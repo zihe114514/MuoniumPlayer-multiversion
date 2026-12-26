@@ -334,6 +334,40 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void straightAlphaPassPreservesEveryChannelAndAlphaPair() throws Exception {
+        try (Gpu gpu = new Gpu(); var pass = new SkijaTrailRenderer.WorkerPass()) {
+            var src = pass.targets[0];
+            SkijaTrailRenderer.ensureTarget(gpu.context, src, 256, 256);
+            var bytes = ByteBuffer.allocateDirect(256 * 256 * 4);
+            for (int a = 255; a >= 0; a--) {
+                for (int c = 0; c < 256; c++) {
+                    bytes.put((byte) c).put((byte) (255 - c)).put((byte) 0).put((byte) a);
+                }
+            }
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, src.texture);
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 256, 256,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, bytes.flip());
+            int output = pass.resolve(0, 256, 256);
+            try {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, output);
+                GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, bytes.clear());
+                for (int a = 0; a < 256; a++) {
+                    for (int c = 0; c < 256; c++) {
+                        int offset = (a * 256 + c) * 4;
+                        int expected = a == 0 ? c : Math.min(255, (c * 255 + a / 2) / a);
+                        assertEquals(expected, bytes.get(offset) & 255);
+                        assertEquals(a, bytes.get(offset + 3) & 255);
+                    }
+                }
+            } finally {
+                GL11.glDeleteTextures(output);
+            }
+        }
+    }
+
+    @Test
     void gpuGlowWritesColoredRowAndOffsetAtlasCell() throws Exception {
         try (Gpu gpu = new Gpu();
              var file = getClass().getResourceAsStream("/muonium/fonts/sfbold.otf")) {
@@ -404,6 +438,28 @@ class SkijaTrailGpuTest {
                                     gpu.capacityWidth, gpu.capacityHeight));
                             assertEquals(hit, gpu.read(256, 128), "分步预热必须与同步烘焙逐像素一致");
                             assertFalse(SkijaTrailRenderer.needsGlyphWarmup());
+                        }
+                        // Drive the borrowed-context branch on this GL fixture. It exercises the
+                        // interrupted pyramid, not the Vulkan layout transitions or image copies.
+                        for (int steps = 1; steps <= 9; steps++) {
+                            SkijaTrailRenderer.release();
+                            int count = steps;
+                            // gpu.read changes GL bindings. Unlike a real Vulkan context this
+                            // test device needs the host's GL handoff before starting Skia.
+                            assertTrue(SkijaHost.renderOffscreen(() -> {
+                                boolean previous = SkijaImages.usesRasterTextures();
+                                try {
+                                    SkijaImages.useRasterTextures(true);
+                                    for (int i = 0; i < count; i++) assertTrue(SkijaTrailRenderer.prepareFirstGlyph(glow));
+                                    if (count == 9) assertFalse(SkijaTrailRenderer.prepareFirstGlyph(glow));
+                                } finally {
+                                    SkijaImages.useRasterTextures(previous);
+                                }
+                            }));
+                            assertEquals(hit, gpu.read(256, 128), "预热不应接触图集");
+                            assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertEquals(hit, gpu.read(256, 128), "在第 " + steps + " 步转正式绘制仍应逐像素一致");
                         }
                     }
                     System.out.println("[GpuGlow] variant=" + variant + " row=" + row + " alpha=" + coverage + " warm=" + warm);

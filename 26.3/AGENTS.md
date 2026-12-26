@@ -88,6 +88,12 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 在 Minecraft 视频设置选 Vulkan 并重启。启动目标客户端时给游戏 JVM 传 `-Dmuonium.vulkan.probe=true`，可加 `-Dmuonium.vulkan.probe.resize=true` 在第 60 帧切换窗口尺寸，`-Dmuonium.vulkan.probe.exit=true` 在回读完成后退出。默认均关闭。核对日志显示实际使用 Vulkan 和 `[Muonium/VulkanProbe] PASS checked=120 mismatches=0 presented=120`，要求缩放时还需 `resized=true`。检查的是最终 blit 之前主颜色纹理的局部 RGB 和 present 返回次数。普通 JUnit、构建及 OpenGL 启动均不能代替这项验证。
 
+### 3D 歌词换句与局部颜色转换（2026-12-26）
+
+本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对了实际游戏 JAR。两端的 `com.mojang.renderpearl.api.commands.RenderPass.enableScissor(int,int,int,int)` 返回 void。FrontendRenderPass 校验正尺寸与区域边界，VulkanRenderPass.setScissor 将偏移和尺寸原序传给 VkRect2D。若升级后改变原点或窗口翻转逻辑，须重新验证源图与直通 alpha 目标的坐标。
+
+VulkanLyricCanvas 在入队前记下花信或绘光当前 Picture 的保守整数范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
+
 ### 商籁文字平面验证（2026-12-19）
 
 商籁主体位于共享 `core/lyrics3d/Sonnet*`。正常渲染为透明 Skija Picture，经 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。

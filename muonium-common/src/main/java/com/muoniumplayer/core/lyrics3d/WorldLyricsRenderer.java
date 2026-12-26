@@ -460,7 +460,7 @@ public final class WorldLyricsRenderer {
             int inkRgb = inkColor(settings);
             int[] coverLut = settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null;
             if (settings.styleModern && (settings.huiguang || settings.cadenza)) {
-                LyricGlyphAtlas.protectLines(frame, upcoming, settings);
+                LyricGlyphAtlas.protectLines(frame, upcoming, settings, snap.positionMs);
             }
             LyricLine live = async && GlGlyphWorker.available() ? state.justStarted(snap.positionMs) : null;
             float night = 0f;

@@ -10,6 +10,7 @@ import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanConst;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
+import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import io.github.humbleui.skija.BackendRenderTarget;
@@ -107,6 +108,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
                 for (int i = 0; i < size; i++) {
                     pending[i].queued = false;
                     pending[i].pendingPicture = null;
+                    pending[i].pendingInk = null;
                     pending[i].destination = null;
                     sources[i] = null;
                     pending[i] = null;
@@ -118,6 +120,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     private boolean queued;
     private int pendingWidth, pendingHeight, dstX, dstY;
     private GpuTexture destination;
+    private HuiguangTrailCanvas.InkBounds pendingInk;
 
     public static void beginBatch() {
         var window = SkijaVulkanLayer.current();
@@ -164,6 +167,8 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         else glow.draw(owner.context(), surface);
         pendingWidth = width;
         pendingHeight = height;
+        // Capture now. By drain time the picture may be closed and another row recorded.
+        pendingInk = picture == null ? null : HuiguangTrailCanvas.inkBounds(picture, width, height);
         destination = output;
         dstX = x;
         dstY = y;
@@ -179,11 +184,13 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         var commands = RenderSystem.getDevice().createCommandEncoder();
         var pipeline = RenderSystem.getCompiledPipeline(STRAIGHT);
         // Linear filtering can read a texel beyond the active rectangle.
-        boolean clearEdges = lastWidth == 0 || width < lastWidth || height < lastHeight;
+        // A moving crop must also erase last frame's pixels outside the new scissor.
+        boolean clearEdges = pendingInk != null || lastWidth == 0 || width < lastWidth || height < lastHeight;
         try (var pass = commands.createRenderPass(() -> "Muonium lyric straight alpha", textureView,
                 clearEdges ? CLEAR : Optional.empty())) {
             pass.setPipeline(pipeline);
-            pass.enableScissor(0, 0, width, height);
+            if (pendingInk == null) pass.enableScissor(0, 0, width, height);
+            else pass.enableScissor(pendingInk.x(), pendingInk.y(), pendingInk.width(), pendingInk.height());
             pass.setUniform("InSampler", input, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             pass.draw(3, 1, 0, 0);
         }

@@ -416,12 +416,29 @@ final class BlossomRenderer {
         return tip <= root ? -1f : elapsed - Math.max(START[i] - 50f, passes(root) + 30f);
     }
 
-    private static void branchPoint(int i, float u) {
-        float v = 1f - u, root = CX[i] - WIDE[i] * 0.16f, y0 = stem(root), sway = 0.22f * breeze(CX[i], i);
-        shoulderAt(i);
-        float reach = wide(i) ? 2.2f : 1.4f, x1 = CX[i] + WIDE[i] * 0.66f, y1 = y0 - 3.6f, x2 = PLACE[0] + reach + sway, y2 = PLACE[1] + 4.2f, x3 = PLACE[0] + sway, y3 = PLACE[1];
-        PLACE[0] = v * v * v * root + 3f * v * v * u * x1 + 3f * v * u * u * x2 + u * u * u * x3;
-        PLACE[1] = v * v * v * y0 + 3f * v * v * u * y1 + 3f * v * u * u * y2 + u * u * u * y3;
+    // All samples of a branch use the same animated control points, including its leaves.
+    private static final BranchCurve CURVE = new BranchCurve();
+    private static final class BranchCurve {
+        float x0, y0, x1, y1, x2, y2, x3, y3;
+
+        void prepare(int i) {
+            x0 = CX[i] - WIDE[i] * 0.16f;
+            y0 = stem(x0);
+            x1 = CX[i] + WIDE[i] * 0.66f;
+            y1 = y0 - 3.6f;
+            float sway = 0.22f * breeze(CX[i], i);
+            shoulderAt(i);
+            x2 = PLACE[0] + (wide(i) ? 2.2f : 1.4f) + sway;
+            y2 = PLACE[1] + 4.2f;
+            x3 = PLACE[0] + sway;
+            y3 = PLACE[1];
+        }
+
+        void sample(float u) {
+            float v = 1f - u;
+            PLACE[0] = v * v * v * x0 + 3f * v * v * u * x1 + 3f * v * u * u * x2 + u * u * u * x3;
+            PLACE[1] = v * v * v * y0 + 3f * v * v * u * y1 + 3f * v * u * u * y2 + u * u * u * y3;
+        }
     }
 
     /** Climbs from the vine to the shoulder of a word. */
@@ -430,8 +447,9 @@ final class BlossomRenderer {
         float alpha = opacity * (1f - BlossomMotion.smooth(gone(CX[i])));
         if (p <= 0.01f || alpha <= 0.02f) return;
         colors(RGB[i], night);
+        CURVE.prepare(i);
         for (int k = 0; k < BRANCH; k++) {
-            branchPoint(i, p * k / (BRANCH - 1f));
+            CURVE.sample(p * k / (BRANCH - 1f));
             XS[k] = PLACE[0];
             YS[k] = PLACE[1];
             INK[k] = argb(stemDark, alpha * 0.7f);
@@ -447,10 +465,11 @@ final class BlossomRenderer {
         if (age <= 0f || alpha <= 0.02f) return;
         colors(RGB[i], night);
         int leaves = density <= 0.02f ? 0 : wide(i) ? 4 : 2;
+        if (leaves > 0) CURVE.prepare(i);
         for (int k = 0; k < leaves; k++) {
             float u = 0.28f + k * (wide(i) ? 0.19f : 0.34f), p = BlossomMotion.unfold((age - 620f * u - 50f) / 550f);
             if (p <= 0.01f) continue;
-            branchPoint(i, u);
+            CURVE.sample(u);
             leaf(host, PLACE[0] + 11f * away * away, PLACE[1] - 5.5f * away * away, (1f + 0.55f * BlossomMotion.random(order + k * 2.1f)) * p,
                     (k % 2 == 0 ? 98f : 28f) + 6f * breeze(CX[i], k) + 150f * away, (float) Math.exp(-age * 0.0013f), alpha);
         }

@@ -637,6 +637,52 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void flowerReusesOnlyTheActiveIdenticalFrameAndRecoversWhenTheHostDropsIt() {
+        int[] hits = {0}, draws = {0};
+        var presenter = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
+                WorldLyricsRenderer.Host.class.getClassLoader(), new Class<?>[]{WorldLyricsRenderer.Host.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "supportsGpuTrailCanvas" -> true;
+                    case "reuseTrailCanvas" -> ++hits[0] != 2;
+                    case "drawGpuTrailCanvas" -> {
+                        draws[0]++;
+                        yield true;
+                    }
+                    default -> throw new AssertionError(method.getName());
+                });
+        var settings = WorldLyricsSettings.defaults();
+        settings.blossom = true;
+        var line = new WorldLyricsState.SpawnedLine(List.of("A B"), 0, 600, 0, 0, 0, 0, 0, null);
+        var widths = WorldLyricsState.cachedTextMetrics(line, s -> 10f * s.length(), presenter,
+                LyricGlyphAtlas.fontGeneration());
+        var active = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, true);
+        var exit = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, false);
+        try {
+            for (int i = 0; i < 3; i++) {
+                assertTrue(BlossomCanvas.render(presenter, active, widths, settings, 0xff1234, null,
+                        1, 1200, 1_200_000_000L + i, 0));
+            }
+            assertEquals(2, hits[0]);
+            assertEquals(2, draws[0], "宿主不能复用时必须当帧补画");
+            settings.glowSpread += .5f;
+            for (var row : List.of(active, exit, active)) {
+                assertTrue(BlossomCanvas.render(presenter, row, widths, settings, 0xff1234, null,
+                        1, 1200, 1_200_000_005L, 0));
+            }
+            assertEquals(5, draws[0], "调色、退场和退场占用过的纹理槽必须重画");
+            assertTrue(BlossomCanvas.render(presenter, active, widths, settings, 0xff1234, null,
+                    1, 1201, 1_201_000_000L, 0));
+            assertEquals(6, draws[0], "时间推进一毫秒也不能复用旧动效");
+            LyricGlyphAtlas.onFontChanged();
+            assertTrue(BlossomCanvas.render(presenter, active, widths, settings, 0xff1234, null,
+                    1, 1201, 1_201_000_001L, 0));
+            assertEquals(7, draws[0]);
+        } finally {
+            BlossomCanvas.release();
+        }
+    }
+
+    @Test
     void stagedGeometryIsReadyAtHandoffAndDiscardedWhenTimingsChange() throws Exception {
         for (boolean paint : new boolean[]{false, true}) {
             try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB CD")) {

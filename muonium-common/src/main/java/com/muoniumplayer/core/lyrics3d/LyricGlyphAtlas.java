@@ -371,6 +371,10 @@ public final class LyricGlyphAtlas {
         int shelfX;
         int shelfY;
         int shelfH;
+        // 动效大晕格排完一行后，右侧余宽往往还能纵排一列正文。
+        // 主区与侧列各自推进，不能让墨格撑高晕格行，也不能让换行覆盖侧列。
+        int shelfLimit, columnY;
+        boolean inkPage;
         // 只比较先后顺序。格子持有归属页，命中不再读时钟和遍历所有页。
         long lastUse;
         long lastUseNanos = frameNanos;
@@ -386,6 +390,17 @@ public final class LyricGlyphAtlas {
             this.handle = handle;
             this.width = width;
             this.height = height;
+            shelfLimit = width;
+        }
+
+        void splitForGlow(int cellWidth) {
+            int pitch = cellWidth + CELL_GAP;
+            if (pitch > 0 && pitch <= width) shelfLimit = width / pitch * pitch;
+        }
+
+        int[] probeColumn(int w, int h) {
+            if (shelfLimit + w + CELL_GAP > width || columnY + h + CELL_GAP > height) return null;
+            return new int[]{shelfLimit, columnY};
         }
 
         /** 格间空隙（烘焙像素），与 UV 半像素内缩一起防止渗色。 */
@@ -397,9 +412,9 @@ public final class LyricGlyphAtlas {
          * 失败不留洞。
          */
         int[] probe(int w, int h) {
-            if (w > width || h > height) return null;
+            if (w > shelfLimit || h > height) return null;
             // 当前 shelf 放得下？（格间空隙计入占用）
-            if (shelfX + w + CELL_GAP <= width && shelfY + Math.max(shelfH, h + CELL_GAP) <= height) {
+            if (shelfX + w + CELL_GAP <= shelfLimit && shelfY + Math.max(shelfH, h + CELL_GAP) <= height) {
                 return new int[] {shelfX, shelfY};
             }
             // 开新 shelf？
@@ -412,6 +427,10 @@ public final class LyricGlyphAtlas {
         void commit(int x, int y, int w, int h) {
             if (vacant != null && vacant.x == x && vacant.y == y) {
                 vacant = null;
+                return;
+            }
+            if (x == shelfLimit) {
+                columnY = y + h + CELL_GAP;
                 return;
             }
             if (y != shelfY) {
@@ -873,7 +892,7 @@ public final class LyricGlyphAtlas {
         int cellH = inkH + pad * 2;
         if (cellW > PAGE_SIZE || cellH > PAGE_SIZE) return null;
 
-        int[] at = probeOrMakePageLocked(h, cellW, cellH);
+        int[] at = probeOrMakePageLocked(h, cellW, cellH, true);
         if (at == null) return null;
         Page page = PAGES.get(at[2]);
         int cellX = at[0], cellY = at[1];
@@ -1009,11 +1028,13 @@ public final class LyricGlyphAtlas {
     private static Upcoming upcoming;
     private static final BitSet SEEN_CHARACTERS = new BitSet();
     private static final BitSet WINDOW_CHARACTERS = new BitSet();
+    private static final BitSet ACTIVE_AND_NEXT = new BitSet();
     private static boolean haveWindow;
+    private static boolean warmingAfterDraw;
 
     /** 正式绘制之前，记录本帧在场各句及下一句的字符集合，包括尚未出现的字。
      * 字体、色调或同字位置即使不同，也按可能命中保护。无完整窗口时沿用时间防抖。 */
-    static void protectLines(WorldLyricsState.Frame frame, LyricLine next, WorldLyricsSettings settings) {
+    static void protectLines(WorldLyricsState.Frame frame, LyricLine next, WorldLyricsSettings settings, long positionMs) {
         synchronized (LOCK) {
             haveWindow = false;
             if (PAGES.size() < MAX_PAGES || frame.rows.isEmpty()) return;
@@ -1022,7 +1043,15 @@ public final class LyricGlyphAtlas {
             if (next != null && settings.translation != WorldLyricsState.TRANSLATION_OFF) {
                 includeText(WorldLyricsState.secondaryText(next));
             }
-            for (var row : frame.rows) includeRow(row);
+            for (var row : frame.rows) {
+                if (row.active || !settings.huiguang
+                        || positionMs - row.floating.startMs < HuiguangMotion.ENTRY_WINDOW_MS) includeRow(row);
+            }
+            ACTIVE_AND_NEXT.clear();
+            ACTIVE_AND_NEXT.or(WINDOW_CHARACTERS);
+            if (settings.huiguang) {
+                for (var row : frame.rows) if (!row.active) includeRow(row);
+            }
             haveWindow = true;
         }
     }
@@ -1306,7 +1335,12 @@ public final class LyricGlyphAtlas {
             if (plan.glowOn && plan.glowIndex < count && plan.variantStride > 0
                     && tier == TextGlow.GLOW_TIER_ULTRA && host.supportsGpuGlow()) {
                 if (GlGlyphWorker.available()) {
-                    if (advanceWorkerLocked(plan, false, overlap)) return;
+                    warmingAfterDraw = haveWindow;
+                    try {
+                        if (advanceWorkerLocked(plan, false, overlap)) return;
+                    } finally {
+                        warmingAfterDraw = false;
+                    }
                 } else if (plan.ticket != null) {
                     plan.cancelTicket();
                 }
@@ -1333,8 +1367,8 @@ public final class LyricGlyphAtlas {
                         continue;
                     }
                     if (!BLOOM_PREWARM.pending() || BLOOM_PREWARM.done() || host.supportsGpuGlow()) {
-                        // 冷启动最多六步，给 30 FPS 留出 200 ms。绘光的亮暗变体共享同一无色场，
-                        // 不能拿总格数估计首字耗时。预热中途开唱时由正式绘制接着完成。
+                        // 短前奏剩余不足 200 ms 即转正常绘制。开唱时可接续尚未完成的金字塔，
+                        // 亮暗变体共用同一个无色场，不能拿总格数估计首字耗时。
                         if (leadMs > 200 && tier == TextGlow.GLOW_TIER_ULTRA
                                 && glow != 0 && host.supportsGpuGlow() && SkijaTrailRenderer.needsGlyphWarmup()) {
                             BloomLayout layout = bloomLayout(ch, plan.spread);
@@ -1347,7 +1381,7 @@ public final class LyricGlyphAtlas {
                         prewarmGlowLocked(plan, ch, ink, glow, strength);
                         // 同一字的第二种颜色只需重新合成。已有分组时复用刚生成的无色场，
                         // 仍受原有两格和总耗时预算限制。没有余量时留给后续游标按原顺序处理。
-                        if (cells != null && i < plan.variantStride && bakesThisFrame == 1
+                        if (!waitingForPage && cells != null && i < plan.variantStride && bakesThisFrame == 1
                                 && tier == TextGlow.GLOW_TIER_ULTRA && SkijaTrailRenderer.canPairGlyph()
                                 && totalBakeNanosThisFrameLocked() < TOTAL_BAKE_NANOS_BUDGET) {
                             // 末组是心象高亮或绘光飞行档。中间的绘光暗档继续走普通游标。
@@ -1372,10 +1406,14 @@ public final class LyricGlyphAtlas {
                     if (waitingForPage) plan.inkIndex--;
                     return;
                 }
-                // 短句或刚腾出空位时让正文追上后台晕格。只有已在异步准备辉光且
-                // 本帧格子开销很小时才追加一个字，不在同一帧再开启同步卷积。
-                if (overlap && plan.ticket != null && inkBakesThisFrame == 1 && totalBakeNanosThisFrameLocked() < 400_000L
-                        && plan.inkIndex < count) continue;
+                // 绘光的整行译文和未唱正文同时上屏。仅在它的短窗口中放宽追赶条件，
+                // 逐块出现的心象保留原来的 400 微秒阈值。两者都不超出剩余预算。
+                if (overlap && plan.ticket != null && inkBakesThisFrame == 1 && plan.inkIndex < count) {
+                    long allowance = plan.huiguang && leadMs > 0 && leadMs < 1000
+                            ? Math.min(INK_BAKE_NANOS_BUDGET, TOTAL_BAKE_NANOS_BUDGET) / 2
+                            : Math.min(400_000L, TOTAL_BAKE_NANOS_BUDGET / 2);
+                    if (totalBakeNanosThisFrameLocked() < allowance) continue;
+                }
                 return;
             }
         }
@@ -1702,12 +1740,23 @@ public final class LyricGlyphAtlas {
      * PAGES 里的下标，新建页在末尾）。放不下/防抖放弃返回 null。
      */
     private static int[] probeOrMakePageLocked(Host h, int cellW, int cellH) {
+        return probeOrMakePageLocked(h, cellW, cellH, false);
+    }
+
+    private static int[] probeOrMakePageLocked(Host h, int cellW, int cellH, boolean ink) {
+        boolean animated = upcoming != null && upcoming.variantStride != 0 && upcoming.glowOn;
         // 从新页往回填，让同一批字留在一起。先往最老的页塞墨格会反复刷新它的
         // 最后使用时间，致使下一批大晕格连续几帧都找不到可以回收的冷页。
         for (int i = PAGES.size() - 1; i >= 0; i--) {
             Page p = PAGES.get(i);
             if (p.previousFont) continue;
-            int[] at = p.probe(cellW, cellH);
+            int[] at;
+            if (animated && ink != p.inkPage) {
+                if (!ink) continue;
+                at = p.probeColumn(cellW, cellH);
+            } else {
+                at = p.probe(cellW, cellH);
+            }
             if (at != null) {
                 return new int[] {at[0], at[1], i};
             }
@@ -1715,6 +1764,15 @@ public final class LyricGlyphAtlas {
         if (PAGES.size() >= MAX_PAGES) {
             int[] slot = haveWindow ? reuseSlotLocked(cellW, cellH) : null;
             if (slot != null) return slot;
+            // 尺寸、画质或模式变化后仍可使用其他页的剩余主区。
+            if (animated) {
+                for (int i = PAGES.size() - 1; i >= 0; i--) {
+                    Page page = PAGES.get(i);
+                    if (page.previousFont || ink == page.inkPage) continue;
+                    int[] at = page.probe(cellW, cellH);
+                    if (at != null) return new int[]{at[0], at[1], i};
+                }
+            }
             if (!evictLocked()) {
                 waitingForPage = true;
                 return null;
@@ -1728,6 +1786,8 @@ public final class LyricGlyphAtlas {
         }
         if (handle == null) return null;
         Page page = new Page(handle, PAGE_SIZE, PAGE_SIZE);
+        page.inkPage = ink;
+        if (animated && !ink) page.splitForGlow(cellW);
         PAGES.add(page);
         int[] at = page.probe(cellW, cellH);
         if (at == null) { // 单格超页（不可能，前面已拦），防御
@@ -1751,18 +1811,31 @@ public final class LyricGlyphAtlas {
                 return new int[]{free.x, free.y, i};
             }
         }
-        var it = CELLS.entrySet().iterator();
-        while (it.hasNext()) {
-            var entry = it.next();
+        CellKey candidate = null;
+        long oldest = Long.MAX_VALUE;
+        for (var entry : CELLS.entrySet()) {
             GlyphCell cell = entry.getValue();
             if (cell.w != w || cell.h != h || cell.lastUse > frameStartUse || cell.owner.previousFont
-                    || cell.owner.vacant != null || WINDOW_CHARACTERS.get(entry.getKey().ch())) continue;
-            it.remove();
-            cell.key = null; // 两张热表命中均须先核对键类型
-            cell.owner.vacant = cell;
-            return new int[]{cell.x, cell.y, PAGES.indexOf(cell.owner)};
+                    || cell.owner.vacant != null) continue;
+            CellKey key = entry.getKey();
+            if (!WINDOW_CHARACTERS.get(key.ch())) {
+                candidate = key;
+                break;
+            }
+            // 收尾时只借用本帧没有用到的淡出句暗档或飞行档。短句退场时末尾还会
+            // 继续点亮，因此必须保留尚未使用的正常亮档；主句和预备句整组保留。
+            if (warmingAfterDraw && key instanceof Glow glow && glow.strength != strengthKey(upcoming.strength)
+                    && !ACTIVE_AND_NEXT.get(key.ch())
+                    && cell.lastUse < oldest) {
+                candidate = key;
+                oldest = cell.lastUse;
+            }
         }
-        return null;
+        if (candidate == null) return null;
+        GlyphCell cell = CELLS.remove(candidate);
+        cell.key = null; // 两张热表命中均须先核对键类型
+        cell.owner.vacant = cell;
+        return new int[]{cell.x, cell.y, PAGES.indexOf(cell.owner)};
     }
 
     /** 优先腾出旧字体页。当前字体按 LRU 逐出，预热可分帧腾出连续闲置一秒以上的页。 */

@@ -101,8 +101,9 @@ public final class HuiguangTrailCanvas {
     public record InkBounds(int x, int y, int width, int height) {}
 
     public static InkBounds inkBounds(Picture picture, int w, int h) {
-        if (picture == null || lastPicture == null || picture != lastPicture.get() || w != width || h != height
-                || !(left < right && top < bottom)) return null;
+        if (picture == null) return null;
+        if (lastPicture == null || picture != lastPicture.get()) return BlossomCanvas.inkBounds(picture, w, h);
+        if (w != width || h != height || !(left < right && top < bottom)) return null;
         int x = Math.max(0, (int) Math.floor(left));
         int y = Math.max(0, (int) Math.floor(top));
         int r = Math.min(w, (int) Math.ceil(right));

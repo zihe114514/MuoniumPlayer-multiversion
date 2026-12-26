@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import io.github.humbleui.skija.*;
 import io.github.humbleui.types.Rect;
@@ -20,8 +21,12 @@ final class BlossomCanvas {
     private int used;
     private static boolean failed;
     // 旋转和逐字缩放时靠仅含覆盖率的字形图复用描边，渐变、亮度和透明度仍逐帧计算。
-    private record Mask(Image image, Rect source, Rect target) {}
+    private record Mask(Image image, Rect source, Rect target, int width, int height, int pad) {}
     private static final LinkedHashMap<Integer, Mask> MASKS = new LinkedHashMap<>(128, .75f, true);
+    private record Gradient(int high, int middle, int low, Shader shader) {}
+    private static final Gradient[] GRADIENTS = new Gradient[128];
+    private static boolean haveGradients;
+    private static final ActiveCanvas ACTIVE = new ActiveCanvas();
     private static int generation = -1;
     private static String upcoming;
     private static int warmIndex, warmOutlined;
@@ -30,6 +35,13 @@ final class BlossomCanvas {
     private static void clearMasks() {
         for (Mask mask : MASKS.values()) mask.image.close();
         MASKS.clear();
+        for (int i = 0; i < GRADIENTS.length; i++) {
+            Gradient g = GRADIENTS[i];
+            if (g != null) g.shader.close();
+            GRADIENTS[i] = null;
+        }
+        haveGradients = false;
+        ACTIVE.clear();
         upcoming = null;
         warmIndex = 0;
     }
@@ -60,7 +72,8 @@ final class BlossomCanvas {
             bitmap.setImmutable();
             Image image = Image.makeRasterFromBitmap(bitmap);
             if (image == null) return null;
-            Mask result = new Mask(image, Rect.makeWH(width, height), Rect.makeXYWH(-pad, -pad, width, height));
+            Mask result = new Mask(image, Rect.makeWH(width, height), Rect.makeXYWH(-pad, -pad, width, height),
+                    width, height, pad);
             MASKS.put(key, result);
             if (MASKS.size() > 256) MASKS.remove(MASKS.keySet().iterator().next()).image.close();
             return result;
@@ -109,7 +122,8 @@ final class BlossomCanvas {
     }
 
     static void releaseIdle(long now) {
-        if ((atlas != null || !MASKS.isEmpty()) && now - lastUse > 30_000_000_000L) release();
+        if ((atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null)
+                && now - lastUse > 30_000_000_000L) release();
     }
     private final Canvas canvas;
     private final CFontRenderer font;
@@ -117,6 +131,34 @@ final class BlossomCanvas {
     private final float bake;
     private final Paint paint;
     private final WorldLyricsSettings settings;
+    private float left = Float.POSITIVE_INFINITY, top = Float.POSITIVE_INFINITY;
+    private float right = Float.NEGATIVE_INFINITY, bottom = Float.NEGATIVE_INFINITY;
+    private boolean unbounded;
+    private static Picture submitted;
+    private static HuiguangTrailCanvas.InkBounds submittedBounds;
+    private static int submittedWidth, submittedHeight;
+
+    private void include(float x, float y) {
+        left = Math.min(left, x);
+        top = Math.min(top, y);
+        right = Math.max(right, x);
+        bottom = Math.max(bottom, y);
+    }
+
+    // Coordinates describe only the final conversion. The Skia clip, resolution, UVs and plane stay fixed.
+    private HuiguangTrailCanvas.InkBounds bounds(int x, int y, int scale, int w, int h) {
+        if (unbounded || !(left < right && top < bottom)) return null;
+        int l = Math.max(0, (int) Math.floor((x + left) * scale) - 2);
+        int t = Math.max(0, (int) Math.floor((y + top) * scale) - 2);
+        int r = Math.min(w, (int) Math.ceil((x + right) * scale) + 2);
+        int b = Math.min(h, (int) Math.ceil((y + bottom) * scale) + 2);
+        if (l >= r || t >= b || w * h - (r - l) * (b - t) < 131072) return null;
+        return new HuiguangTrailCanvas.InkBounds(l, t, r - l, b - t);
+    }
+
+    static HuiguangTrailCanvas.InkBounds inkBounds(Picture picture, int w, int h) {
+        return submitted == picture && submittedWidth == w && submittedHeight == h ? submittedBounds : null;
+    }
 
     BlossomCanvas(Canvas canvas, CFontRenderer font, WorldLyricsState.PixelWidthOf widths,
                   float bake, Paint paint, WorldLyricsSettings settings) {
@@ -129,12 +171,49 @@ final class BlossomCanvas {
     }
 
     static void release() {
-        if (!MASKS.isEmpty() || upcoming != null) clearMasks();
+        if (atlas != null || !MASKS.isEmpty() || upcoming != null || haveGradients || ACTIVE.host != null) clearMasks();
         if (texture != null) texture.close();
         if (atlas != null) atlas.close();
         texture = null;
         atlas = null;
         failed = false;
+    }
+
+    /** Repeat submissions at exactly the same song position may borrow the host texture.
+     * Fading rows use wall time, and must invalidate a slot before overwriting it. */
+    private static final class ActiveCanvas {
+        WorldLyricsRenderer.Host host;
+        WorldLyricsState.LyricGlyphs layout;
+        long position;
+        int slot, rgb, glowMode, glowRgb, flags;
+        float strength, spread, night;
+
+        void clear() {
+            host = null;
+            layout = null;
+        }
+
+        boolean matches(WorldLyricsRenderer.Host current, WorldLyricsState.LyricGlyphs glyphs, long time,
+                        int index, int color, int state, float light, WorldLyricsSettings settings) {
+            return host == current && layout == glyphs && slot == index && position == time && rgb == color
+                    && flags == state && night == light && glowMode == settings.glowColorMode
+                    && glowRgb == settings.glowColorRgb && strength == settings.glowStrength && spread == settings.glowSpread;
+        }
+
+        void store(WorldLyricsRenderer.Host current, WorldLyricsState.LyricGlyphs glyphs, long time,
+                   int index, int color, int state, float light, WorldLyricsSettings settings) {
+            host = current;
+            layout = glyphs;
+            slot = index;
+            position = time;
+            rgb = color;
+            flags = state;
+            night = light;
+            glowMode = settings.glowColorMode;
+            glowRgb = settings.glowColorRgb;
+            strength = settings.glowStrength;
+            spread = settings.glowSpread;
+        }
     }
 
     static boolean render(WorldLyricsRenderer.Host host, WorldLyricsState.Row row, WorldLyricsState.PixelWidthOf widths,
@@ -162,17 +241,31 @@ final class BlossomCanvas {
         int scale = Math.min(LyricGlyphAtlas.bakeScale(), Math.min(2048 / (2 * x), 1024 / height));
         if (scale < 1) return false;
         int w = x * 2 * scale, h = height * scale;
+        boolean plain = palette == null && settings.coverPalette() == null && !settings.colorCustom;
+        int flags = (plain ? 1 : 0) | (settings.glowEnabled ? 2 : 0) | (settings.translationEffects ? 4 : 0)
+                | (HudConfig.worldLyricsBlossomPetals ? 8 : 0) | (HudConfig.worldLyricsBlossomButterfly ? 16 : 0);
+        if (row.active && ACTIVE.matches(host, glyphs, position, slot, rgb, flags, night, settings)
+                && host.reuseTrailCanvas(w, h, -x, -y, x * 2, height, row.alpha, slot)) return true;
+        if (slot == ACTIVE.slot) ACTIVE.clear();
         try (PictureRecorder recorder = new PictureRecorder(); Paint paint = new Paint().setAntiAlias(true)) {
             Canvas canvas = recorder.beginRecording(Rect.makeWH(w, h));
             canvas.scale(scale, scale);
             canvas.translate(x, y);
             BlossomCanvas painter = new BlossomCanvas(canvas, font, widths, LyricGlyphAtlas.bakeScale(), paint, settings);
-            BlossomRenderer.draw(painter, glyphs, widths, settings, rgb, palette == null
-                    && settings.coverPalette() == null && !settings.colorCustom, night, 1f, exit,
+            BlossomRenderer.draw(painter, glyphs, widths, settings, rgb, plain, night, 1f, exit,
                     line.huiguangLinger ? BlossomMotion.EXIT_MS : BlossomMotion.EXIT_QUICK_MS);
             painter.flush();
             try (Picture picture = recorder.finishRecordingAsPicture()) {
-                return host.drawGpuTrailCanvas(picture, w, h, -x, -y, x * 2, height, row.alpha, slot);
+                submittedWidth = w;
+                submittedHeight = h;
+                submittedBounds = painter.bounds(x, y, scale, w, h);
+                submitted = picture;
+                boolean accepted = host.drawGpuTrailCanvas(picture, w, h, -x, -y, x * 2, height, row.alpha, slot);
+                if (accepted && row.active) ACTIVE.store(host, glyphs, position, slot, rgb, flags, night, settings);
+                return accepted;
+            } finally {
+                submitted = null;
+                submittedBounds = null;
             }
         } catch (RuntimeException | LinkageError error) {
             disable(error);
@@ -215,11 +308,20 @@ final class BlossomCanvas {
     private static final class Mesh {
         final float[] xy, uv;
         final int[] colors;
+        final short[] indices;
 
         Mesh(int quads) {
-            xy = new float[quads * 12];
-            uv = new float[quads * 12];
-            colors = new int[quads * 6];
+            xy = new float[quads * 8];
+            uv = new float[quads * 8];
+            colors = new int[quads * 4];
+            indices = new short[quads * 6];
+            for (int i = 0; i < quads; i++) {
+                int offset = i * 6, vertex = i * 4;
+                indices[offset] = indices[offset + 3] = (short) vertex;
+                indices[offset + 1] = (short) (vertex + 1);
+                indices[offset + 2] = indices[offset + 4] = (short) (vertex + 2);
+                indices[offset + 5] = (short) (vertex + 3);
+            }
         }
 
         void vertex(int i, float x, float y, float u, float v, int color) {
@@ -231,9 +333,9 @@ final class BlossomCanvas {
         }
 
         void copyFrom(Mesh src, int offset) {
-            System.arraycopy(src.xy, offset * 12, xy, 0, xy.length);
-            System.arraycopy(src.uv, offset * 12, uv, 0, uv.length);
-            System.arraycopy(src.colors, offset * 6, colors, 0, colors.length);
+            System.arraycopy(src.xy, offset * 8, xy, 0, xy.length);
+            System.arraycopy(src.uv, offset * 8, uv, 0, uv.length);
+            System.arraycopy(src.colors, offset * 4, colors, 0, colors.length);
         }
     }
 
@@ -241,7 +343,7 @@ final class BlossomCanvas {
     private void flush() {
         if (used == 0) return;
         paint.setColor(-1).setShader(texture);
-        // 大尾批次只保留 64 的倍数，零头最多再提交一次。所有顶点数组合计约 320 KiB。
+        // 大尾批次只保留 64 的倍数，零头最多再提交一次。含索引合计不超过 245 KiB。
         for (int offset = 0; offset < used;) {
             int count = used - offset;
             if (count > 64) count &= ~63;
@@ -251,7 +353,7 @@ final class BlossomCanvas {
                 mesh = TAILS[count];
                 mesh.copyFrom(FULL, offset);
             }
-            Canvas._nDrawVertices(canvas._ptr, 0, mesh.xy, mesh.colors, mesh.uv, null,
+            Canvas._nDrawVertices(canvas._ptr, 0, mesh.xy, mesh.colors, mesh.uv, mesh.indices,
                     BlendMode.MODULATE.ordinal(), paint._ptr);
             offset += count;
         }
@@ -262,18 +364,20 @@ final class BlossomCanvas {
     private void quad(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
                       float[] uv, int top, int bottom) {
         if (used == BATCH_QUADS) flush();
-        int i = used++ * 6;
+        int i = used++ * 4;
         FULL.vertex(i,     ax, ay, uv[0], uv[1], top);
         FULL.vertex(i + 1, bx, by, uv[0], uv[3], bottom);
         FULL.vertex(i + 2, cx, cy, uv[2], uv[3], bottom);
-        FULL.vertex(i + 3, ax, ay, uv[0], uv[1], top);
-        FULL.vertex(i + 4, cx, cy, uv[2], uv[3], bottom);
-        FULL.vertex(i + 5, dx, dy, uv[2], uv[1], top);
+        FULL.vertex(i + 3, dx, dy, uv[2], uv[1], top);
     }
 
     void sprite(int id, float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
                 int top, int bottom) {
         if ((top >>> 24) + (bottom >>> 24) < 2) return;
+        include(ax, ay);
+        include(bx, by);
+        include(cx, cy);
+        include(dx, dy);
         prepareAtlas();
         quad(ax, ay, bx, by, cx, cy, dx, dy, CORNERS[id], top, bottom);
     }
@@ -287,6 +391,8 @@ final class BlossomCanvas {
             float scale = width * .5f / Math.max(.0001f, (float) Math.sqrt(dx * dx + dy * dy));
             float lx = xs[i] - dy * scale, ly = ys[i] + dx * scale;
             float rx = xs[i] + dy * scale, ry = ys[i] - dx * scale;
+            include(lx, ly);
+            include(rx, ry);
             if (i > 0) quad(ax, ay, lx, ly, rx, ry, bx, by, WHITE, colors[i - 1], colors[i]);
             ax = lx;
             ay = ly;
@@ -301,6 +407,9 @@ final class BlossomCanvas {
     }
 
     void drawStar(float x, float y, float size, float angle, int color) {
+        float radius = Math.abs(size) * .5f + .26f;
+        include(x - radius, y - radius);
+        include(x + radius, y + radius);
         flush();
         canvas.save();
         canvas.translate(x, y);
@@ -326,8 +435,15 @@ final class BlossomCanvas {
             paint.setColor(color).setShader(shader);
             Mask mask = mask(font, c, outline, bake);
             if (mask != null) {
+                // The rotated A8 rectangle stays inside the circle through its furthest corner.
+                float dx = Math.max(half + mask.pad / bake, (mask.width - mask.pad) / bake - half);
+                float dy = Math.max(mid + mask.pad / bake, (mask.height - mask.pad) / bake - mid);
+                float radius = (float) Math.sqrt(dx * dx + dy * dy) * Math.abs(scale);
+                include(x + half - radius, y + mid - radius);
+                include(x + half + radius, y + mid + radius);
                 canvas.drawImageRect(mask.image, mask.source, mask.target, SamplingMode.LINEAR, paint, true);
             } else {
+                unbounded = true;
                 paint.setMode(outline ? PaintMode.STROKE : PaintMode.FILL).setStrokeWidth(.16f * bake);
                 font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 0, 2, paint);
             }
@@ -359,9 +475,19 @@ final class BlossomCanvas {
                     int high, int half, int low) {
         float size = WorldLyricsState.LYRIC_SIZE * bake;
         float radius = (float) Math.hypot(widths.charWidth(c) * bake * .5f, size * .6f) * 1.45f * progress;
-        try (Shader color = Shader.makeLinearGradient(0, 0, 0, size,
-                     new int[]{high | 0xff000000, half | 0xff000000, low | 0xff000000}, new float[]{0, .45f, 1});
-             Shader mask = progress >= .999f ? null : Shader.makeRadialGradient(widths.charWidth(c) * bake * .5f,
+        // The gradient follows the glyph's local coordinates. Only the reveal radius changes each frame.
+        int hash = (high * 31 + half) * 31 + low;
+        int index = (hash ^ (hash >>> 16)) & (GRADIENTS.length - 1);
+        Gradient gradient = GRADIENTS[index];
+        if (gradient == null || gradient.high != high || gradient.middle != half || gradient.low != low) {
+            Shader shader = Shader.makeLinearGradient(0, 0, 0, size,
+                    new int[]{high | 0xff000000, half | 0xff000000, low | 0xff000000}, new float[]{0, .45f, 1});
+            if (gradient != null) gradient.shader.close();
+            GRADIENTS[index] = gradient = new Gradient(high, half, low, shader);
+            haveGradients = true;
+        }
+        Shader color = gradient.shader;
+        try (Shader mask = progress >= .999f ? null : Shader.makeRadialGradient(widths.charWidth(c) * bake * .5f,
                      size * .55f, radius, new int[]{-1,-1,0x00ffffff}, new float[]{0, .66f, 1});
              Shader bloom = mask == null ? null : Shader.makeBlend(BlendMode.MODULATE, color, mask)) {
             glyph(c, x, y, rot, scale, BlossomRenderer.argb(0xffffff, alpha), bloom == null ? color : bloom, false, null);

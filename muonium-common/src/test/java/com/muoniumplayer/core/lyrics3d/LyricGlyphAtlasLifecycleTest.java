@@ -15,6 +15,31 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class LyricGlyphAtlasLifecycleTest {
 
+    @Test
+    void mixedSizesFillTheGutterWithoutAdvancingOrOverlappingGlowRows() {
+        var page = new LyricGlyphAtlas.Page(1, 1024, 1024);
+        page.splitForGlow(174);
+        for (int i = 0; i < 25; i++) {
+            int[] glow = page.probe(174, 191);
+            assertNotNull(glow);
+            assertEquals(176 * (i % 5), glow[0]);
+            assertEquals(193 * (i / 5), glow[1]);
+            if (i < 7) {
+                int[] ink = page.probeColumn(98, 127);
+                assertNotNull(ink);
+                assertEquals(880, ink[0]);
+                assertEquals(129 * i, ink[1]);
+                assertEquals(ink[1], page.probeColumn(98, 127)[1], "失败或未提交不能吃掉空位");
+                page.commit(ink[0], ink[1], 98, 127);
+            }
+            page.commit(glow[0], glow[1], 174, 191);
+        }
+        assertNull(page.probeColumn(98, 127));
+        assertNull(page.probeColumn(144, 1), "侧列也要保留双线性采样间距");
+        assertNull(page.probe(174, 191));
+        assertEquals(903, page.columnY);
+    }
+
     @SuppressWarnings("unchecked")
     private static List<LyricGlyphAtlas.Page> pages() throws Exception {
         Field field = LyricGlyphAtlas.class.getDeclaredField("PAGES");
@@ -168,10 +193,10 @@ class LyricGlyphAtlasLifecycleTest {
             var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
                     LyricGlyphAtlas.Host.class, int.class, int.class);
             probe.setAccessible(true);
-            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults());
+            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults(), 1000);
             assertNull(probe.invoke(null, host, 28, 40), "本帧提交的字不能覆盖");
             LyricGlyphAtlas.beginFrame();
-            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults());
+            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults(), 1000);
             int[] slot = (int[]) probe.invoke(null, host, 28, 40);
             assertEquals(90, slot[0], "在场主行、译文和预备行都要保留");
             assertEquals(0, slot[2]);

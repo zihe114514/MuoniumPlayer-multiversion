@@ -60,10 +60,15 @@ public final class SkijaTrailRenderer {
                 // Skia FBO: bottom-left. NativeImage/world UV: first row is the top.
                 ivec2 p = ivec2(gl_FragCoord.xy) - uOffset;
                 p.y = uHeight - 1 - p.y;
-                ivec4 q = ivec4(floor(texelFetch(uSource, p, 0) * 255.0 + 0.5));
+                vec4 sampleColor = texelFetch(uSource, p, 0);
+                if (sampleColor.a == 0.0 || sampleColor.a == 1.0) {
+                    fragColor = sampleColor;
+                    return;
+                }
+                // Partial coverage uses exactly the same byte rounding as the CPU and Vulkan paths.
+                ivec4 q = ivec4(floor(sampleColor * 255.0 + 0.5));
                 ivec3 rgb = q.rgb;
-                // Match readPixelsAbgr's integer rounding before LINEAR world sampling.
-                if (q.a > 0 && q.a < 255) rgb = min(ivec3(255), (rgb * 255 + q.a / 2) / q.a);
+                rgb = min(ivec3(255), (rgb * 255 + q.a / 2) / q.a);
                 fragColor = vec4(vec3(rgb), float(q.a)) / 255.0;
             }
             """;
@@ -105,6 +110,11 @@ public final class SkijaTrailRenderer {
     /** Both backends honor the user switch. Only the GL path touches the GL circuit breaker. */
     public static boolean canReplayPicture() {
         return ENABLED && SkijaHost.context() != null && !SkijaHost.isDisabled() && !SkijaHost.inFrame();
+    }
+
+    /** A Vulkan window lends its context to SkijaHost. Private D3D and worker contexts never qualify. */
+    public static boolean isVulkanWindow(DirectContext context) {
+        return context != null && SkijaImages.usesRasterTextures() && context == SkijaHost.context();
     }
 
     /** Replay synchronously. The caller owns the Picture and may close it immediately. */
@@ -204,7 +214,9 @@ public final class SkijaTrailRenderer {
     }
 
     public static boolean needsGlyphWarmup() {
-        return !glyphPipelineStarted && GpuTextGlow.enabled() && available() && !DxSession.ready();
+        if (glyphPipelineStarted || !GpuTextGlow.enabled()) return false;
+        if (SkijaImages.usesRasterTextures()) return canReplayPicture();
+        return available() && !DxSession.ready();
     }
 
     public static boolean needsWindowPreparation(boolean trails) {
@@ -263,13 +275,22 @@ public final class SkijaTrailRenderer {
     }
 
 
-    /** Only a deferred GL glyph already in this batch can share a submission with a second tint. */
+    /** Vulkan alternates two glyph targets. GL needs a small glyph as the first job of the batch. */
     public static boolean canPairGlyph() {
+        if (SkijaImages.usesRasterTextures()) return canReplayPicture();
         return batching && queued == 1 && group[0].glyph && group[0].w <= 1024 && group[0].h <= 512;
     }
 
     public static boolean prepareFirstGlyph(GpuTextGlow glow) {
         try {
+            // The first mask and blur stages only use Skia-owned surfaces. On Vulkan the
+            // borrowed window context submits them without entering any OpenGL state guard.
+            if (SkijaImages.usesRasterTextures()) {
+                if (!needsGlyphWarmup()) return false;
+                boolean step = glow.prepareFirstGlyph(SkijaHost.context());
+                if (!step) glyphPipelineStarted = true;
+                return step;
+            }
             cancelWindowPreparation();
             if (!needsGlyphWarmup() || !canPrepare(glow.width(), glow.height())) return false;
             if (prepareTarget(glow.width(), glow.height())) return true;

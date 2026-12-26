@@ -14,7 +14,8 @@ final class GlTrailStrokes {
     static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("muonium.lyrics3d.directTrails"));
     private static final String FRAGMENT = """
         #version 150
-        uniform vec2 points[21];
+        // 21 samples followed by the lower and upper corners of four padded spans.
+        uniform vec2 points[29];
         uniform vec4 layers;
         uniform vec3 ink;
         uniform float surfaceH;
@@ -23,12 +24,18 @@ final class GlTrailStrokes {
             vec2 p = vec2(gl_FragCoord.x, surfaceH - gl_FragCoord.y);
             // Distance to the union of round-ended segments also gives round joins.
             float d2 = 1e12;
-            for (int i = 0; i < 20; ++i) {
-                vec2 a = p - points[i];
-                vec2 b = points[i + 1] - points[i];
-                vec2 v = a - b * clamp(dot(a, b) / max(dot(b, b), 1e-8), 0.0, 1.0);
-                d2 = min(d2, dot(v, v));
+            for (int group = 0; group < 4; ++group) {
+                if (any(lessThan(p, points[21 + 2 * group])) ||
+                    any(greaterThan(p, points[22 + 2 * group]))) continue;
+                for (int j = 0; j < 5; ++j) {
+                    int i = 5 * group + j;
+                    vec2 a = p - points[i];
+                    vec2 b = points[i + 1] - points[i];
+                    vec2 v = a - b * clamp(dot(a, b) / max(dot(b, b), 1e-8), 0.0, 1.0);
+                    d2 = min(d2, dot(v, v));
+                }
             }
+            if (d2 > 49.0) discard;
             // Half-widths for a 10px glyph at 2x. One physical pixel of edge coverage.
             vec4 coverage = clamp(vec4(6.2, 4.0, 2.6, 0.9) + (0.5 - sqrt(d2)), 0.0, 1.0);
             vec2 axis = points[20] - points[0];
@@ -46,6 +53,26 @@ final class GlTrailStrokes {
     // The worker may link a private program. Only the window thread owns these handles.
     private static int program, points, layers, ink, surfaceH;
     private static boolean failed;
+    private static final float[] uniforms = new float[58];
+
+    /** Each consecutive span shares its end point with the next. The outer AA edge
+     * reaches 6.7 physical pixels. Keep all four spans in the same uniform upload. */
+    private static void pack(float[] xy) {
+        System.arraycopy(xy, 0, uniforms, 0, 42);
+        for (int first = 0, out = 42; first < 40; first += 10) {
+            float x0 = xy[first], y0 = xy[first + 1], x1 = x0, y1 = y0;
+            for (int i = first + 2; i <= first + 10; i += 2) {
+                x0 = Math.min(x0, xy[i]);
+                y0 = Math.min(y0, xy[i + 1]);
+                x1 = Math.max(x1, xy[i]);
+                y1 = Math.max(y1, xy[i + 1]);
+            }
+            uniforms[out++] = x0 - 7;
+            uniforms[out++] = y0 - 7;
+            uniforms[out++] = x1 + 7;
+            uniforms[out++] = y1 + 7;
+        }
+    }
 
     static int compile() {
         try {
@@ -95,7 +122,8 @@ final class GlTrailStrokes {
             int a = color >>> 24;
             // For a gradient Skia multiplies the paint opacity by the shader's own head alpha.
             float scale = (a / 255f) / 255f;
-            GL20.glUniform2fv(points, xy);
+            pack(xy);
+            GL20.glUniform2fv(points, uniforms);
             GL20.glUniform4f(layers, (int) (a * .30f) * scale, (int) (a * .30f) * scale,
                     (int) (a * .85f) * scale, (int) (a * .95f) * scale);
             GL20.glUniform3f(ink, (color >> 16 & 255) / 255f, (color >> 8 & 255) / 255f, (color & 255) / 255f);
