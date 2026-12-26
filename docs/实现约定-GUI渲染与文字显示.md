@@ -178,3 +178,40 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 CoverCache.Cover 在后台按 BufferedImage.getRGB 的 ARGB 语义生成像素，同一份封面共享给取色、主图和缩略图。模糊图仍使用原卷积和裁切。Textures.Pixels 只在上传结束前保留，DynamicTexture 仍由渲染线程创建并经过已有 OpenGL 或栅格上传路径，静态过滤方式不变。当前曲目主图与缩略图优先，普通队列有积压时最多连续优先两项，所有任务共享原 tick 限额。色板按纹理位置最多记录 128 项，只有弱引用的纹理仍是管理器内的同一实例时才交给新队列对象，强制刷新跳过复用。删除、替换或重载导致实例失配，退出释放记录。
 
 验证入口为 CoverPipelineTest、TextureUploadQueueTest、CoverColorPublicationStaticTest、VideoCoverFramesTest。无游戏窗口的栅格探针仅验证安装与队列行为，游戏端 Vulkan 与 OpenGL 的帧时间和动效仍需单独实测。
+
+## GGTU 超分与插帧（2026-12-26）
+
+支持范围按 [GGTU 发行列表](https://modrinth.com/mod/ggtu/versions) 与本仓库目标取交集。下表的 ID 指向本次逐包核对的发行文件，可通过 Modrinth 的版本 API 复核 SHA-512。其公开仓库的 1.1.0 只适合了解流程。当前实现以发行 JAR 内的 Mixin 配置、FrameGenMixin、WorldRenderHook、FramePresentHook、FrameGenerator、FramePresenter 和对应加载器实际解析的游戏 JAR 为准。
+
+| MC | 加载器与开发依赖 | GGTU 版本与 Modrinth ID | 合成触点 |
+| --- | --- | --- | --- |
+| 1.20.1 | Fabric 0.19.3、API 0.92.11+1.20.1 | 5.2.6 / Rqo1Yz6M | 即时主 FBO，运镜在插帧前 |
+| 1.20.1 | Forge 47.4.0 | 1.2.6 / f3UX1c4C | 即时主 FBO，DX 继续走 RenderTickEvent.END |
+| 1.21.1 | Fabric 0.19.3、API 0.116.15+1.21.1 | 5.2.6 / 9nMpMoi6 | 即时主 FBO，运镜在插帧前 |
+| 1.21.1 | NeoForge 21.1.249 | 1.2.6 / gO8OcrbF | 即时主 FBO，运镜在插帧前 |
+| 1.21.11 | Fabric 0.19.3、API 0.141.6+1.21.11 | 5.2.6 / tV6b1wWj | Blaze3D GlTexture |
+| 26.1.2 | Fabric 0.19.3、API 0.155.3+26.1.2 | 5.2.6 / rhAnfR2T | Blaze3D GlTexture |
+| 26.2 | Fabric 0.19.3、API 0.158.0+26.2 | 1.2.6 / 4tWXD7d3 | Blaze3D GlTexture 或 Vulkan |
+| 26.3 | Fabric 0.19.5、API 0.161.0+26.3 | 1.2.6 / xagFv2Di | RenderPearl GlTexture 或 Vulkan |
+| 26.3 | NeoForge 26.3.0.16-beta | 1.2.6 / t0SVRzCx | RenderPearl GlTexture 或 Vulkan |
+| 26.4 | Fabric 0.20.1、API 0.169.4+26.4 | 1.2.6 / UtF9Vztp | RenderPearl GlTextureAccessor 或 Vulkan |
+
+26.3 的 t0SVRzCx 在 META-INF/neoforge.mods.toml 中要求 NeoForge `[26.3.0.51-beta,26.4)` 和 Cloth Config `[26.3.159,27)`。仓库开发版本 26.3.0.16-beta 只能验证播放器构建，不能用它声称完成两模组联测。Forge 47 的外壳不登记 GgtuPresentMixin。表外加载器和 1.21.10 不额外登记。
+
+### 帧归属与清理
+
+GGTU 在世界绘制阶段切换内部目标，恢复主目标以后再处理原版 GUI。1.20.1、1.21.1 的 FrameGenMixin 重定向主目标的 blitToScreen(II)V，1.21.11、26.1.2 对应 blitToScreen()V。26.2 的 GpuSurface.blitFromTexture 使用 Blaze3D 的 CommandEncoder、GpuTextureView。26.3 和 26.4 分别使用 RenderPearl 的 api.commands.CommandEncoder、api.textures.GpuTextureView。GGTU 取得真实主目标后调用 com.maxim.resolutionscaler.render.FramePresentHook.present(RenderTarget):void，再进入 presentFrame、presentGenerated、FrameGenerator.generate。生成器从含 GUI 的真实帧提取 UI，可能暂存多张图或交给独立线程显示。FrameSwapMixin 还能跳过已发生的交换。因此不能用交换次数推进 HUD 或消耗正在收集的下一帧。
+
+除 1.20.1 Forge 外，表中加载器在树内登记可选 GgtuPresentMixin。静态 HEAD 回调在游戏渲染线程执行，目标参数为 com.mojang.blaze3d.pipeline.RenderTarget，1.x Fabric 发行命名空间为 net.minecraft.class_276。presentForeign(Runnable):void、尺寸不匹配或无有效目标时交还原版路径。无 GGTU 时沿用原帧末入口。升级 GGTU 后要复查两个方法、实际重定向链及各加载器登记，尤其要在最终重映射 JAR 确认注入。不可跨线程访问 Skija 或 GGTU 的合成队列。
+
+即时端口只在外壳确认 resolutionscaler 已载入且主目标和窗口像素尺寸相同的情况下选用 Minecraft.getMainRenderTarget().frameBufferId。普通界面、缓存 HUD 与玻璃使用同一目标，恢复时读写绑定分别取自原快照。Forge 47 保留只加载启动救援 Mixin 的约束。
+
+延迟端口在真实帧入口借用 RenderTarget.getColorTexture()。GL 由 glId():int 取得名称，26.4 通过既有 Invoker 访问。GgtuFrame 只拥有一个 FBO，每次按当前纹理挂接，检查完整性，再依次执行底图采样、帧末歌词、HUD 和界面、顶层采样与灵动岛。DX 互通也使用相同目标。即使回调失败也在 finally 脱离纹理、分别恢复读写绑定。关闭和重载随 SkijaHost 释放，窗口关闭入口可重复释放。原版路径仍显式传入 FBO 0。
+
+Vulkan 沿用首次窗口 blit 创建的 SkijaVulkanLayer，在真实帧入口以 RenderTarget.getColorTextureView() 和窗口所属 VulkanDevice.createCommandEncoder() 合成，一次推进一个帧槽。生成帧的 blit 与 present 不再次消费图层。MC 继续拥有交换链、颜色视图与队列，关闭走原窗口生命周期。专用 VulkanProbe 仍独立于生产界面。
+
+### 回归方法
+
+各受影响版本运行 Fabric 测试和双加载器构建。26.3 的 SkijaTrailGpuTest.ggtuBorrowsOnlyTheRealColorAndRestoresSeparateBindings 使用隐藏 SDL 窗口检查颜色落点、异常退场、附件解绑和释放。客户端分别检查插帧关闭、同步和异步插帧、缩放窗口、播放器开关及退出，区分真实帧输入、生成器返回图和最终窗口。26.3 Fabric 的本地探针使用 960×540 与 800×500、Iris 1.12.3、Sodium 0.9.4 和 MakeUp-UltraFast 9.6，另用无这两个模组的 Vulkan 环境。标记应独立于会给图层加暗色遮罩的页面测量，完整页面另查截图。生成器返回图的读回不代表所有显示器交换、光影、歌词样式或驱动均已覆盖。
+
+本次在隔离构建快照中完成七树 Fabric 测试与双端构建，客户端仅实测表中七个 Fabric 组合。OpenGL、MakeUp-UltraFast 9.6、开启超分与 2 倍插帧，按上表 Fabric 顺序，真实帧和生成帧各自命中 60/60、60/60、59/59、77/77、77/77、77/77、77/77 个标记。26.3 在 present 入口临时强制切换窗口尺寸的单独压力测试中，两次主图与窗口异尺寸的当帧未读到标记，尺寸一致后恢复。缺 Iris 的 1.20.1 和 1.21.11 对照均在 GGTU FrameGenerator.generate 中发生纹理槽 12 越界。26.1.2 与 26.2 的 Sodium 0.9.4 元数据排除 Iris 1.11.4，两版均用 Sodium 0.9.2 与 Iris 1.11.4 完成实测。

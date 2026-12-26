@@ -10,6 +10,7 @@
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "FramebufferMixin",
+    "GgtuPresentMixin",
     "DxWindowMixin",
     "WorldLyricsRenderTailMixin",
     "TransparentEntityMixin",

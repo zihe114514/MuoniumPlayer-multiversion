@@ -35,6 +35,8 @@ public class MuoniumPlayerMod implements ClientModInitializer {
         // 1. OpenAPI 单例 + 扩展初始化（顺序见 MuoniumPlayerClient 的调用契约）
         // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
         MuoniumPlayerClient.setLoaderId("fabric");
+        com.muoniumplayer.render.skija.SkijaHost.setGgtuLoaded(
+                net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("resolutionscaler"));
         com.muoniumplayer.render.skija.StartupRecovery.initialize(
                 net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("muoniumconfigv1"));
         client.init();

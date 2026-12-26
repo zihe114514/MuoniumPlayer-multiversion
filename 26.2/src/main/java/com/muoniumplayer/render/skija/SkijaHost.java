@@ -312,7 +312,7 @@ public final class SkijaHost {
     private static boolean postCompositeOverlayFailureLogged;
 
     /**
-     * 窗口默认帧缓冲的 FBO 名。合成目标恒为它，理由见 {@link #compositeFrame()}。
+     * 窗口默认帧缓冲的 FBO 名。原版路径使用此目标，GGTU 在插帧前显式传入主颜色附件。见 {@link #compositeFrame()}。
      *
      * <p>写成常量而不是「读当前绑定」是刻意的：每个 render pass 结束时
      * {@code GlCommandEncoder#closePass()} 都会把绑定重置成 0，
@@ -779,20 +779,25 @@ public final class SkijaHost {
      * 否则下一帧会在旧内容上继续画。
      */
     public static void compositeFrame() {
+        compositeFrame(WINDOW_FRAMEBUFFER);
+    }
+
+    /** Explicit destination for the whole composite, including both glass captures. */
+    public static void compositeFrame(int targetFbo) {
         if (!DxSession.active() || DEBUG_DRAW_DIRECT || vulkan) {
-            composeLayers();
+            composeLayers(targetFbo);
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
         DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null);
         try {
-            composeLayers();
+            composeLayers(targetFbo);
         } finally {
-            DxSession.end(0);
+            DxSession.end(targetFbo);
         }
     }
 
-    private static void composeLayers() {
+    private static void composeLayers(int targetFbo) {
         Runnable topOverlay = postCompositeOverlay;
         boolean topFromHud = postCompositeFromHud;
         postCompositeOverlay = null;
@@ -830,7 +835,7 @@ public final class SkijaHost {
                     hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
             return;
         }
-        GlassBackdrop.captureNow(0, window.getWidth(), window.getHeight(),
+        GlassBackdrop.captureNow(targetFbo, window.getWidth(), window.getHeight(),
                 client != null && client.gui != null && client.gui.screen() != null);
 
         // 3D 歌词插槽：玻璃底图采集完之后、Skija（播放器等界面）合成之前 ——
@@ -844,19 +849,19 @@ public final class SkijaHost {
                 hudOffscreen, offscreen, context)) {
             if (drawMain) topHudCacheValid = false;
         } else if (drawHud && !drawMain && hudOffscreenOwned && hudOwnedTexture != 0
-                && SkijaGlBlit.blitPremul(hudOwnedTexture, WINDOW_FRAMEBUFFER,
+                && SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
                         hudOffscreenWidth, hudOffscreenHeight)) {
             if (firstCompositeUnlogged) {
                 firstCompositeUnlogged = false;
                 log("首次帧末原生 GL 合成完成 " + hudOffscreenWidth + "x" + hudOffscreenHeight
-                        + " → 窗口默认帧缓冲");
+                        + " → FBO " + targetFbo);
             }
         } else if (drawHud || drawMain) {
             int vpW = drawMain ? offscreenWidth : hudOffscreenWidth;
             int vpH = drawMain ? offscreenHeight : hudOffscreenHeight;
             boolean hudBlitted = false;
             if (drawHud && hudOffscreenOwned && hudOwnedTexture != 0) {
-                hudBlitted = SkijaGlBlit.blitPremul(hudOwnedTexture, WINDOW_FRAMEBUFFER,
+                hudBlitted = SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
                         hudOffscreenWidth, hudOffscreenHeight);
             }
             if ((drawHud && !hudBlitted) || drawMain) {
@@ -865,20 +870,20 @@ public final class SkijaHost {
                     context.resetAll();
                     resetPixelUnpackLayout();
                     org.lwjgl.opengl.GL30.glBindFramebuffer(
-                            org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, WINDOW_FRAMEBUFFER);
+                            org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, targetFbo);
                     GlStateManager._viewport(0, 0, vpW, vpH);
                     org.lwjgl.opengl.GL11.glViewport(0, 0, vpW, vpH);
                     if (drawHud && !hudBlitted) {
-                        compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, WINDOW_FRAMEBUFFER);
+                        compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, targetFbo);
                     }
                     if (drawMain) {
                         topHudCacheValid = false;
-                        composite(WINDOW_FRAMEBUFFER);
+                        composite(targetFbo);
                     }
                     if (firstCompositeUnlogged) {
                         firstCompositeUnlogged = false;
                         log("首次帧末合成完成 " + vpW + "x" + vpH
-                                + " → 窗口默认帧缓冲");
+                                + " → FBO " + targetFbo);
                     }
                 } catch (Throwable t) {
                     fail("compositeFrame 失败", t);
@@ -896,13 +901,13 @@ public final class SkijaHost {
             boolean canReuseTopHud = topFromHud && !drawMain && !hudRedrewThisFrame
                     && topHudCacheValid && offscreen != null && offscreenOwned && ownedTexture != 0
                     && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight();
-            if (canReuseTopHud && SkijaGlBlit.blitPremul(ownedTexture, WINDOW_FRAMEBUFFER,
+            if (canReuseTopHud && SkijaGlBlit.blitPremul(ownedTexture, targetFbo,
                     offscreenWidth, offscreenHeight)) {
                 return;
             }
-            GlassBackdrop.captureTopmostNow(0, window.getWidth(), window.getHeight());
+            GlassBackdrop.captureTopmostNow(targetFbo, window.getWidth(), window.getHeight());
             if (context != null) context.resetAll();
-            renderPostCompositeOverlay(topOverlay);
+            renderPostCompositeOverlay(topOverlay, targetFbo);
             if (topFromHud && !drawMain && offscreenOwned && ownedTexture != 0
                     && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight()) {
                 topHudCacheValid = true;
@@ -1161,7 +1166,7 @@ public final class SkijaHost {
         return true;
     }
 
-    private static void renderPostCompositeOverlay(Runnable overlay) {
+    private static void renderPostCompositeOverlay(Runnable overlay, int targetFbo) {
         if (overlay == null || disabled || (offscreen == null && hudOffscreen == null) || context == null) return;
         if (beginFrame() == null) return;
         boolean prevTopmost = GlassBackdrop.pushTopmost();
@@ -1183,7 +1188,7 @@ public final class SkijaHost {
         }
         pendingComposite = false;
         if (offscreenOwned && ownedTexture != 0
-                && SkijaGlBlit.blitPremul(ownedTexture, WINDOW_FRAMEBUFFER, offscreenWidth, offscreenHeight)) {
+                && SkijaGlBlit.blitPremul(ownedTexture, targetFbo, offscreenWidth, offscreenHeight)) {
             frameCleared = false;
             return;
         }
@@ -1192,10 +1197,10 @@ public final class SkijaHost {
             context.resetAll();
             resetPixelUnpackLayout();
             org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, WINDOW_FRAMEBUFFER);
+                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, targetFbo);
             GlStateManager._viewport(0, 0, offscreenWidth, offscreenHeight);
             org.lwjgl.opengl.GL11.glViewport(0, 0, offscreenWidth, offscreenHeight);
-            composite(WINDOW_FRAMEBUFFER);
+            composite(targetFbo);
         } catch (Throwable failure) {
             fail("顶层灵动岛合成失败", failure);
         } finally {
@@ -1819,6 +1824,7 @@ public final class SkijaHost {
         SkijaImages.clear();
         closeDirect();
         closeOffscreen();
+        GgtuFrame.release();
         if (vulkan) {
             discardVulkanFrame();
             closeVulkanTop();

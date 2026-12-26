@@ -9,6 +9,7 @@
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "GlSurfaceMixin",
+    "GgtuPresentMixin",
     "VulkanSurfaceMixin",
     "GameRendererRenderLevelMixin",
     "GameRendererAccessor",

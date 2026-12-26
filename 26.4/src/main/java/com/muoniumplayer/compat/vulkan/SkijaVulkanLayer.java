@@ -15,6 +15,7 @@ import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
 import com.mojang.renderpearl.backend.vulkan.VulkanGpuTexture;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaVulkanFrames;
+import com.muoniumplayer.render.skija.GgtuFrame;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.GlassBackdrop;
 import io.github.humbleui.skija.BackendTexture;
@@ -82,6 +83,16 @@ public final class SkijaVulkanLayer implements AutoCloseable {
     VulkanCommandEncoder encoder() { return device.createCommandEncoder(); }
     long frame() { return presented; }
     public void afterPresent() { presented++; }
+
+    /** The first swapchain blit still owns attachment. Count one slot per real frame. */
+    public static void beforeGeneration(GpuTextureView color) {
+        SkijaVulkanLayer ui = current;
+        if (ui == null || ui.failed) return;
+        GgtuFrame.beforeGeneration(() -> {
+            ui.renderUi(ui.encoder(), color);
+            ui.afterPresent();
+        });
+    }
 
     // Alternate scratch slots for the two allowed glow bakes per frame. Keep thin rows
     // separate so a long line never inflates a square glyph target.

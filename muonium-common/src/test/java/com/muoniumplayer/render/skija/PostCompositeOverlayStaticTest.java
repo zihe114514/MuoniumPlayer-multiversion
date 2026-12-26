@@ -99,9 +99,16 @@ class PostCompositeOverlayStaticTest {
             String compositor = source.substring(compositeFrame, deferMethod);
             int consumeQueuedOverlay = compositor.indexOf("Runnable topOverlay = postCompositeOverlay;");
             int clearQueuedOverlay = compositor.indexOf("postCompositeOverlay = null;", consumeQueuedOverlay);
-            int captureBase = compositor.indexOf("GlassBackdrop.captureNow(0, window.getWidth(), window.getHeight(),");
-            int captureTopmost = compositor.indexOf("GlassBackdrop.captureTopmostNow(0, window.getWidth(), window.getHeight());");
-            int drawIsland = compositor.indexOf("renderPostCompositeOverlay(topOverlay)");
+            boolean explicitTarget = !port.equals("1.21.10");
+            String fbo = explicitTarget ? "targetFbo" : "0";
+            int captureBase = compositor.indexOf("GlassBackdrop.captureNow(" + fbo + ", window.getWidth(), window.getHeight(),");
+            int captureTopmost = compositor.indexOf("GlassBackdrop.captureTopmostNow(" + fbo + ", window.getWidth(), window.getHeight());");
+            int drawIsland = compositor.indexOf(explicitTarget
+                    ? "renderPostCompositeOverlay(topOverlay, targetFbo)" : "renderPostCompositeOverlay(topOverlay)");
+            if (explicitTarget) {
+                int drawMain = compositor.indexOf("composite(targetFbo);");
+                assertTrue(drawMain > captureBase && drawMain < captureTopmost, port + ": base and lens must share the real frame");
+            }
             assertTrue(consumeQueuedOverlay >= 0 && clearQueuedOverlay > consumeQueuedOverlay,
                     port + ": queued overlay must be consumed exactly at frame composition");
             assertTrue(captureBase >= 0 && captureTopmost > captureBase && drawIsland > captureTopmost,

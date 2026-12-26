@@ -1,6 +1,7 @@
 package com.muoniumplayer.mixin;
 
 import com.mojang.renderpearl.backend.opengl.GlSurface;
+import com.muoniumplayer.render.skija.GgtuFrame;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.DxSession;
 import org.spongepowered.asm.mixin.Mixin;
@@ -19,7 +20,7 @@ public class GlSurfaceMixin {
 
     @Inject(method = "present()V", at = @At("HEAD"))
     private void muonium$compositeSkijaFrame(CallbackInfo ci) {
-        SkijaHost.compositeFrame();
+        if (!GgtuFrame.handled()) SkijaHost.compositeFrame();
     }
 
     @Inject(method = "present()V", at = @At("RETURN"))

@@ -95,13 +95,16 @@ class Port2612StaticTest {
     }
 
     @Test
-    @DisplayName("合成目标是写死的窗口默认帧缓冲，不是「当前绑定」")
+    @DisplayName("原版合成固定到窗口，GGTU 显式传递目标，均不读取当前绑定")
     void 合成目标不读当前绑定() throws IOException {
         String host = stripComments(read(SKIJA_HOST));
         assertTrue(host.contains("private static final int WINDOW_FRAMEBUFFER = 0;"),
                 "合成目标必须是常量。每个 render pass 结束时 GlCommandEncoder#closePass() 都会把绑定重置成 0，"
                         + "「当前绑定」在帧末不携带任何有用信息");
-        assertTrue(host.contains("composite(WINDOW_FRAMEBUFFER)"),
+        assertTrue(host.contains("compositeFrame(WINDOW_FRAMEBUFFER);")
+                        && host.contains("void compositeFrame(int targetFbo)")
+                        && host.contains("composeLayers(targetFbo);")
+                        && host.contains("composite(targetFbo);"),
                 "compositeFrame 必须把目标显式传给 composite(int)");
         // 只看 composite(int) 的方法体：beginDirect（A/B 对比用的调试路径）仍然合法地用 savedFbo。
         int begin = host.indexOf("private static void composite(int targetFbo)");

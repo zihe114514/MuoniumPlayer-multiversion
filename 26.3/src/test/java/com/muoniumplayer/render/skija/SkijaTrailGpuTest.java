@@ -563,6 +563,49 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void ggtuBorrowsOnlyTheRealColorAndRestoresSeparateBindings() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            gpu.read(1, 1);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            int[] borrowed = {0};
+            try {
+                GgtuFrame.compositeGl(gpu.texture, fbo -> {
+                    borrowed[0] = fbo;
+                    assertNotEquals(0, fbo);
+                    assertNotEquals(gpu.fbo, fbo);
+                    assertEquals(fbo, GgtuFrame.destination());
+                    GL11.glClearColor(1f, 0f, 1f, 1f);
+                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                });
+                assertTrue(GgtuFrame.handled(), "mid-frame swaps must leave the next HUD alone");
+                assertEquals(0, GgtuFrame.destination());
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                ByteBuffer pixel = gpu.read(1, 1);
+                assertEquals(255, pixel.get(0) & 255);
+                assertEquals(0, pixel.get(1));
+                assertEquals(255, pixel.get(2) & 255);
+                assertThrows(IllegalStateException.class, () -> GgtuFrame.compositeGl(gpu.texture, fbo -> {
+                    GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+                    throw new IllegalStateException("aborted draw");
+                }));
+                assertEquals(0, GgtuFrame.destination());
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, borrowed[0]);
+                assertEquals(GL11.GL_NONE, GL30.glGetFramebufferAttachmentParameteri(
+                        GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE));
+                GgtuFrame.compositeGl(0, fbo -> fail("missing texture must fall back"));
+                assertFalse(GgtuFrame.handled());
+            } finally {
+                GgtuFrame.release();
+            }
+            assertFalse(GL30.glIsFramebuffer(borrowed[0]));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
     void cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild() throws Exception {
         try (Gpu gpu = new Gpu()) {
             int source = GL11.glGenTextures();

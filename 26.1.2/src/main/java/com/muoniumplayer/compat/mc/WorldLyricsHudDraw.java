@@ -327,7 +327,7 @@ public final class WorldLyricsHudDraw {
                 return;
             }
             com.mojang.blaze3d.platform.Window win = mc.getWindow();
-            if (gpu == null || !drawDx(gpu)) LyricPresentRenderer.drawToFbo0(snapProj, snapView,
+            if (gpu == null || !drawDx(gpu)) LyricPresentRenderer.drawToFramebuffer(snapProj, snapView,
                     snapBobConjValid ? snapBobConj : null,
                     win != null ? win.getWidth() : target.width,
                     win != null ? win.getHeight() : target.height);

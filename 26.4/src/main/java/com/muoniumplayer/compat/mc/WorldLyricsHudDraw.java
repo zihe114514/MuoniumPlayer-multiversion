@@ -372,7 +372,7 @@ public final class WorldLyricsHudDraw {
                 LyricPresentRenderer.drawVulkan(color, snapProj, snapView, snapBobConjValid ? snapBobConj : null);
             } else if (gpu == null || !drawDx(gpu)) {
                 com.mojang.blaze3d.platform.Window win = mc.getWindow();
-                LyricPresentRenderer.drawToFbo0(snapProj, snapView,
+                LyricPresentRenderer.drawToFramebuffer(snapProj, snapView,
                         snapBobConjValid ? snapBobConj : null,
                         win != null ? win.getWidth() : target.width,
                         win != null ? win.getHeight() : target.height);
