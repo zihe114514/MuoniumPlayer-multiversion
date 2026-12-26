@@ -101,6 +101,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
             "com/muoniumplayer/mixin/GgtuPresentMixin.java",
+            "com/muoniumplayer/mixin/HudFrameMixin.java",
             "com/muoniumplayer/mixin/DxWindowMixin.java",
             "com/muoniumplayer/mixin/GlSurfaceMixin.java",
             "com/muoniumplayer/mixin/FrontendDeviceAccessor.java",

@@ -7,6 +7,9 @@ import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.rendering.MusicCapsuleCard;
+import com.muoniumplayer.render.skija.SkijaHudCache;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
@@ -73,6 +76,15 @@ public final class MuoniumPlayerClient {
      * 而更新清单是按「MC 版本 + 加载器」分桶的，所以必须由外壳告诉它。
      */
     private static volatile String loaderId = "unknown";
+    private static boolean deferQuickPlay;
+
+    public static void setDeferQuickPlay(boolean value) {
+        deferQuickPlay = value;
+    }
+
+    public static boolean deferQuickPlay() {
+        return deferQuickPlay;
+    }
 
     /** 由 Fabric / NeoForge 外壳在 {@link #init()} 之前调用。 */
     public static void setLoaderId(String id) {
@@ -273,15 +285,6 @@ public final class MuoniumPlayerClient {
                 });
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
-        // ---- Gnetum 共存兼容：检测 + 自动关 Muonium HUD 元素缓存 + 聊天栏告知 ----
-        // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
-        // 帧末合成的旁路渲染，它的缓存 FBO 里没有我们的像素，回调被跳帧 = HUD 整块消失
-        //（闪烁）。Fabric 走完整元素 ID，原地更新 Gnetum 缓存开关以保留分帧计时。
-        // 内部自带「本次启动只查一次」「已关就不说话」闸门，未装 Gnetum 时零成本。
-        com.muoniumplayer.core.thirdparty.GnetumCompat.clientTick(
-                mc.player != null && mc.level != null, this.api,
-                "fabric".equals(loaderId) ? MOD_ID + ":" + PLAYER_HUD_PATH : null);
-
         // ---- 驱动所有注册的 EventHandler（如 MuoniumPlayerEventHandler 的调度队列）----
         for (EventHandler handler : this.api.getEventHandlers()) {
             handler.onLoop();
@@ -474,43 +477,54 @@ public final class MuoniumPlayerClient {
         }
     }
 
-    /**
-     * HUD 渲染（对应 1.8.9 的 {@code RenderGameOverlayEvent.Post} + {@code ElementType.TEXT}）。
-     *
-     * <p>两个加载器都在「原版 HUD 全部画完之后」调用本方法：Fabric 是
-     * {@code HudRenderCallback}，NeoForge 是 {@code RenderGuiEvent.Post}。
-     * 注意 26.x 起 Screen 打开期间这条回调照常触发（不再有 1.8.9 的「开界面即停 HUD」），
-     * 所以编辑器打开时要在这里显式停掉真实 HUD，否则它和编辑器的实时预览同屏各画一份。</p>
-     */
-    /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
+    private final SkijaHudCache.Activity hudActivity = new SkijaHudCache.Activity();
+    private boolean hudLayersCanceled;
     private boolean lastHudScreenOpen;
+    private boolean hudSuppressed;
 
+    public void setHudLayersCanceled(boolean canceled) {
+        hudLayersCanceled = canceled;
+    }
+
+    /** One request after the outer HUD invocation, even if a layer cache skipped our notice. */
     public void onHudRender() {
         if (this.api == null) {
             return;
         }
         try {
             if (hudRenderDisabled) return;
-            Screen open = Minecraft.getInstance().gui.screen();
-            if (open != null && !(open instanceof NCMScreen) && !(open instanceof MusicCardOverlay)
+            Minecraft mc = Minecraft.getInstance();
+            Screen open = mc.gui.screen();
+            if (hudLayersCanceled || mc.level == null || mc.player == null || mc.gui.hud.isHidden()
+                    || open instanceof net.minecraft.client.gui.screens.LevelLoadingScreen
+                    || (open != null && !(open instanceof NCMScreen) && !(open instanceof MusicCardOverlay)
                     && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                    && !DownloadDynamicIsland.needsTrackNoticeOverlay())) {
+                hudSuppressed = true;
                 return;
             }
             boolean noScreen = open == null;
             boolean screenOpenNow = !noScreen;
-            if (screenOpenNow != lastHudScreenOpen) {
+            if (hudSuppressed || screenOpenNow != lastHudScreenOpen) {
+                hudSuppressed = false;
                 lastHudScreenOpen = screenOpenNow;
-                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
+                SkijaHudCache.markDirty();
             }
-            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            // Wake before consulting the cache. A paused mirror can seek without changing songs.
+            boolean notice = DownloadDynamicIsland.needsTrackNoticeOverlay();
+            CloudMusic.PlaybackSnapshot playback = MusicCapsuleCard.currentSnapshot();
+            boolean live = CloudMusic.hasLiveTrack();
+            boolean island = noScreen && DownloadDynamicIsland.needsHudSurface();
+            boolean glass = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
+            boolean deferIsland = island && glass;
+            hudActivity.observe(playback.sessionId, playback.songId, CloudMusic.lyricsRevision,
+                    playback.positionMs, playback.playing, island, live);
             boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible()
-                    && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
-                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            boolean hudIdle = noScreen && !shortcuts.visible() && !notice
+                    && !DownloadDynamicIsland.isDownloadActive() && !playback.preparing
+                    && (!live || (!playback.playing && !island && !pausedHudAnimating()));
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            DownloadDynamicIsland.setHudOverlayDeferred(glass);
             try {
                 SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
                         currentDelta, RenderSystem::setFrameDeltaTime);
@@ -519,7 +533,6 @@ public final class MuoniumPlayerClient {
             }
             if (deferIsland) {
                 Runnable islandOverlay = () -> {
-                    DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();
                     Interpolations.calcFrameDelta();
                     DownloadDynamicIsland.renderPostCompositeHudIsland();
@@ -530,6 +543,13 @@ public final class MuoniumPlayerClient {
             hudRenderDisabled = true;
             reportRenderFailure("HUD", t);
         }
+    }
+
+    private static boolean pausedHudAnimating() {
+        MuoniumPlayerExtension extension = MuoniumPlayerExtension.getInstance();
+        return extension.musicInfo.isEnabled() && extension.musicInfo.needsContinuousHudFrames()
+                || extension.musicLyrics.isEnabled() && extension.musicLyrics.needsContinuousHudFrames()
+                || SkijaHost.hudUsesGlass();
     }
 
     /**

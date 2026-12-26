@@ -202,7 +202,15 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         }
     }
 
+    private boolean scrollingLines;
+
+    public boolean needsContinuousHudFrames() {
+        return shouldRender() && (BlossomLyricStyle.isActive()
+                ? blossomStyle.isSettling(singleLine.getValue()) : scrollingLines);
+    }
+
     private void renderContents() {
+        scrollingLines = false;
         // 镜像态下没有内部引擎：进度取快照，否则这一行先 NPE，桌面歌词也永远出不来。
         float songProgress = (float) CloudMusic.positionMsNow();
 
@@ -449,6 +457,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         } else {
             line.offsetY = targetY;
         }
+        if (Math.abs(line.offsetY - targetY) > .01) scrollingLines = true;
         return line.offsetY;
     }
 

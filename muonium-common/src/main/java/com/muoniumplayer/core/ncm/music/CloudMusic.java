@@ -1661,6 +1661,8 @@ public class CloudMusic implements SharedConstants {
 
     static AtomicBoolean playing = new AtomicBoolean(true);
 
+    private static final AtomicBoolean playbackShutdown = new AtomicBoolean();
+
     static {
         // 用户改了播放速度：套到正在出声的两路 deck 上。房间里这一次也会被 applyPlaybackSpeedTo
         // 改写成默认值，所以用户值只是先存着，出房后再由 observePlaybackSpeedLock 套回去。
@@ -1669,31 +1671,35 @@ public class CloudMusic implements SharedConstants {
         // 让解码器/混音链在 JVM 存活期间就被打断并释放，而不是等守护线程被 JVM 直接遗弃。
         // 关闭钩子里不 join 不等待——守护化已保证 JVM 不会被 PlayThread 拖住，这里能停多少
         // 算多少，纯优化。与 QishuiBackendLifecycle 同一模式（static 块装钩子、只管自己的资源）。
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            // 先把「最后听到的位置」写进快照，再做播放收尾——收尾会拆掉播放器，
-            // 之后就再也读不到位置了。store 全 catch，钩子里不可能被它拖住。
-            try {
-                PlaybackResumeStore.flushPending();
-                if (canRememberPlayback()) {
-                    PlaybackResumeStore.noteTrackEvent(playList, curIdx, currentPlaybackPositionMillis(),
-                            playMode, currentPlaylistContext);
-                }
-            } catch (Throwable ignored) {
+        Runtime.getRuntime().addShutdownHook(new Thread(CloudMusic::shutdownPlayback, "MuoniumPlayer-PlaybackShutdown"));
+    }
+
+    /** Hosts with closeable module loaders must finish before their classes become inaccessible. */
+    public static void shutdownPlayback() {
+        if (!playbackShutdown.compareAndSet(false, true)) return;
+        // 先把「最后听到的位置」写进快照，再做播放收尾——收尾会拆掉播放器，
+        // 之后就再也读不到位置了。store 全 catch，钩子里不可能被它拖住。
+        try {
+            PlaybackResumeStore.flushPending();
+            if (canRememberPlayback()) {
+                PlaybackResumeStore.noteTrackEvent(playList, curIdx, currentPlaybackPositionMillis(),
+                        playMode, currentPlaylistContext);
             }
-            doBreak = true;
-            playing.set(false);
-            HudConfig.flushVolumeSave();
-            LiveStreamSession.shutdown();
-            Thread active = playThread;
-            if (active instanceof PlayThread) {
-                ((PlayThread) active).cancelPlayback();
-            } else if (active != null) {
-                active.interrupt();
-            }
-            // 全局分析池只在游戏退出时关闭，普通切歌只取消所属任务。
-            com.muoniumplayer.automix.inference.FoliaMusicSeparator.shutdown();
-            AutomixWork.shutdown();
-        }, "MuoniumPlayer-PlaybackShutdown"));
+        } catch (Throwable ignored) {
+        }
+        doBreak = true;
+        playing.set(false);
+        HudConfig.flushVolumeSave();
+        LiveStreamSession.shutdown();
+        Thread active = playThread;
+        if (active instanceof PlayThread) {
+            ((PlayThread) active).cancelPlayback();
+        } else if (active != null) {
+            active.interrupt();
+        }
+        // 全局分析池只在游戏退出时关闭，普通切歌只取消所属任务。
+        com.muoniumplayer.automix.inference.FoliaMusicSeparator.shutdown();
+        AutomixWork.shutdown();
     }
 
     static String preparationFailure(FutureTask<Void> task, long elapsedNanos) {

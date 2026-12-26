@@ -26,6 +26,8 @@
     "CineRollMixin",
     "CineFovMixin",
     "CineHudMixin",
+    "HudFrameMixin",
+    "HudLayerGateMixin",
     "SpinEntityMixin",
     "SpinPacketMixin"
   ],

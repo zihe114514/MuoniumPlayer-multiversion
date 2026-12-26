@@ -158,9 +158,13 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             com.muoniumplayer.compat.mc.WorldBillboard.releaseIdleVulkanCanvases();
             if (!SkijaHost.hasVulkanFrame()) {
                 composedHud = 0;
+                // A glass-only HUD can request its first backdrop without producing any pixels yet.
+                if (SkijaHost.needsBaseCapture()) captureIfAvailable(encoder, color);
                 com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentVulkan(color);
                 return;
             }
+            // drawVulkanFrame consumes the pending tasks. Snapshot demand before that happens.
+            boolean needsBase = SkijaHost.needsBaseCapture();
             long hud = SkijaHost.vulkanHudKey();
             // A hit leaves the layer in GENERAL. MC still captures the clean scene, presents
             // world lyrics and blends the overlay into this frame's new color target.
@@ -172,15 +176,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
                 reuseLogged = true;
                 System.out.println(TAG + "Reusing composed HUD layer");
             }
-            if (!backdropFailed) {
-                try {
-                    captureBackdrop(encoder, color);
-                } catch (RuntimeException | LinkageError error) {
-                    backdropFailed = true;
-                    System.err.println(TAG + "Vulkan glass disabled: " + error);
-                    releaseBackdrop();
-                }
-            }
+            if (needsBase) captureIfAvailable(encoder, color);
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentVulkan(color);
             composite(color);
             if (!logged) {
@@ -192,6 +188,17 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             SkijaHost.suspendVulkan(failure);
         } finally {
             SkijaHost.discardVulkanFrame();
+        }
+    }
+
+    private void captureIfAvailable(VulkanCommandEncoder encoder, GpuTextureView color) {
+        if (backdropFailed) return;
+        try {
+            captureBackdrop(encoder, color);
+        } catch (RuntimeException | LinkageError error) {
+            backdropFailed = true;
+            System.err.println(TAG + "Vulkan glass disabled: " + error);
+            releaseBackdrop();
         }
     }
 

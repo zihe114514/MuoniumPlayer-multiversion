@@ -23,11 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>这一层会<b>改写另一个 mod 的配置文件</b>，写错了不是难看是事故（把用户的
  * gnetum.json 写成半残、或者把无关元素一并关掉），所以两路都钉：
  * JSON 改写逻辑用真对象跑（仅修改内存对象），
- * 闸门与五树接线用源码形状钉（与 GameRestart / 公告同一路数）。</p>
+ * 闸门与各树接线用源码形状钉（与 GameRestart / 公告同一路数）。</p>
  */
 class GnetumCompatStaticTest {
 
-    /** 五棵版本树（各树 MuoniumPlayerClient 的 tick 钩子是本兼容唯一的执行入口）。 */
+    /** 26.3 从原版 HUD 外层驱动，其余车道仍使用原兼容入口。 */
     private static final String[] TREES = {
             "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"};
 
@@ -163,13 +163,40 @@ class GnetumCompatStaticTest {
     }
 
     @Test
-    @DisplayName("接线：五棵树 tick 都挂上，进世界判据同一条")
+    @DisplayName("26.3 只在外层提取一次，旧车道保留原有判据")
     void wiringIsInPlaceOnEveryTree() throws IOException {
         for (String tree : TREES) {
             Path client = ProjectPaths.repoRoot().resolve(Paths.get(
                     tree, "src", "main", "java", "com", "muoniumplayer", "MuoniumPlayerClient.java"));
             assertTrue(Files.isRegularFile(client), "树缺 MuoniumPlayerClient: " + client);
             String text = new String(Files.readAllBytes(client), StandardCharsets.UTF_8);
+            if (tree.equals("26.3")) {
+                assertFalse(text.contains("GnetumCompat"));
+                Path java = client.getParent();
+                String frame = Files.readString(java.resolve("mixin/HudFrameMixin.java"));
+                assertTrue(frame.contains("At.Shift.AFTER"));
+                String startup = Files.readString(java.resolve("mixin/StartupGateMixin.java"));
+                assertTrue(startup.contains("cookie.quickPlayData().isEnabled()"));
+                assertTrue(startup.contains(".schedule(next)") && startup.contains("StartupRecovery.required()"));
+                String gate = Files.readString(ProjectPaths.repoRoot().resolve(
+                        "26.3/neoforge/src/main/java/com/muoniumplayer/mixin/HudLayerGateMixin.java"));
+                assertTrue(gate.contains("renderInner") && gate.contains("setHudLayersCanceled(true)")
+                        && gate.contains("setHudLayersCanceled(false)"));
+                assertTrue(text.contains("hudLayersCanceled ||") && text.contains("hud.isHidden()"));
+                assertEquals(2, frame.split("\\.onHudRender\\(", -1).length);
+                for (String loader : new String[] {"fabric", "neoforge"}) {
+                    Path root = ProjectPaths.repoRoot().resolve(tree).resolve(loader).resolve("src/main");
+                    String config = Files.readString(root.resolve("resources/muonium.mixins.json"));
+                    assertTrue(config.contains("HudFrameMixin"));
+                    assertEquals(loader.equals("neoforge"), config.contains("HudLayerGateMixin"));
+                    String entry = Files.readString(root.resolve("java/com/muoniumplayer").resolve(
+                            loader.equals("fabric") ? "MuoniumPlayerMod.java" : "loader/neoforge/MuoniumPlayerNeoForge.java"));
+                    assertFalse(entry.contains(".onHudRender(") || entry.contains("GnetumCompat"));
+                    assertTrue(entry.contains(".onRenderLayerNotice("));
+                    assertTrue(entry.contains("setDeferQuickPlay(") && entry.contains("\"gnetum\""));
+                }
+                continue;
+            }
             assertTrue(text.contains("GnetumCompat.clientTick("),
                     tree + ": 未挂 Gnetum 共存兼容 tick 钩子");
             assertTrue(text.contains("mc.player != null && mc.level != null, this.api"),

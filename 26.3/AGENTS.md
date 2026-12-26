@@ -128,3 +128,9 @@ LyricGlyphAtlasBridge 仅因 PageTexture.uploadSub 在返回前已将输入写�
 旧 Skija 设置中心的六个适配触点、`mixin/configskija/ConfigToastMouseMixin`、两侧 `muonium.mixins.json` 的对应注册项以及 `MConfigHudRenderProbeTest` 已随旧界面移除，不再登记。`MuoniumPlayerClient` 里不再有 H 键分派、`dev_open_hud` 触发器或 `SkijaConfigService` 的 tick/HUD/屏幕回调；`isHudEditorScreen` 只认 `HudStudioScreen`。
 
 `WorldBillboardCanvasPictureCacheTest` 依赖本树 `WorldBillboard` 包可见嵌套类型 `CanvasPictureCache`（其他六树未定义），按版本差异测试登记 OPTIONAL_TEST；它与设置界面无关。
+
+## Gnetum 与独立 HUD（2026-12-26）
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 及 NeoForge 26.3.0.16-beta 分别核对了解析的游戏 JAR。两端 HudFrameMixin 只在 Gui.extractRenderState(DeltaTracker, boolean, boolean) 内围绕 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 登记一次 Skija 请求，保留原版 HUD 事件的故障提示。NeoForge 外壳的 HudLayerGateMixin 在 GuiLayerManager.render 入口先按取消处理，通过 Pre 后在 renderInner 的调用前放行。追帧以最后一次进入的分支为准。不得用元素回调计数代替真实帧，不再调用 GnetumCompat 或写其配置。
+
+两端使用各自加载器判断是否同装 Gnetum。开启快速启动且无启动修复页时，StartupGateMixin 将原版初始任务经 Minecraft.schedule(Runnable) 入队，等初始化尾部的元素收集结束后再进世界。NeoForge 客户端停止事件在模组类加载器关闭前运行原有播放器收尾，JVM 钩子保留为一次性后备。验证要覆盖全新配置快速进世界、正常进世界、隐藏 HUD、暂停拖动、切屏和退出。双后端的图层顺序与缓存条件见 GUI 渲染实现约定。

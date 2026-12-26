@@ -215,3 +215,15 @@ Vulkan 沿用首次窗口 blit 创建的 SkijaVulkanLayer，在真实帧入口�
 各受影响版本运行 Fabric 测试和双加载器构建。26.3 的 SkijaTrailGpuTest.ggtuBorrowsOnlyTheRealColorAndRestoresSeparateBindings 使用隐藏 SDL 窗口检查颜色落点、异常退场、附件解绑和释放。客户端分别检查插帧关闭、同步和异步插帧、缩放窗口、播放器开关及退出，区分真实帧输入、生成器返回图和最终窗口。26.3 Fabric 的本地探针使用 960×540 与 800×500、Iris 1.12.3、Sodium 0.9.4 和 MakeUp-UltraFast 9.6，另用无这两个模组的 Vulkan 环境。标记应独立于会给图层加暗色遮罩的页面测量，完整页面另查截图。生成器返回图的读回不代表所有显示器交换、光影、歌词样式或驱动均已覆盖。
 
 本次在隔离构建快照中完成七树 Fabric 测试与双端构建，客户端仅实测表中七个 Fabric 组合。OpenGL、MakeUp-UltraFast 9.6、开启超分与 2 倍插帧，按上表 Fabric 顺序，真实帧和生成帧各自命中 60/60、60/60、59/59、77/77、77/77、77/77、77/77 个标记。26.3 在 present 入口临时强制切换窗口尺寸的单独压力测试中，两次主图与窗口异尺寸的当帧未读到标记，尺寸一致后恢复。缺 Iris 的 1.20.1 和 1.21.11 对照均在 GGTU FrameGenerator.generate 中发生纹理槽 12 越界。26.1.2 与 26.2 的 Sodium 0.9.4 元数据排除 Iris 1.11.4，两版均用 Sodium 0.9.2 与 Iris 1.11.4 完成实测。
+
+### 26.3 双后端 HUD 与 Gnetum（2026-12-26）
+
+范围限 26.3。Fabric 0.19.5、API 0.161.0+26.3 与 NeoForge 26.3.0.16-beta 均使用原名。分别对 compile-classpath 中的 merged 与 patched JAR 执行 javap -p -c。GameRenderer.extract 内偏移 136 调用 Gui.extractRenderState(DeltaTracker, boolean, boolean)，其中调用 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 的字节码偏移分别为 104、103。两者返回 void。HudFrameMixin 在调用后、Screen 提取前驱动播放器，保留 Hud.isHidden()、LevelLoadingScreen 以及界面判定。NeoForge 的 GuiLayerManager.render(GuiGraphicsExtractor, DeltaTracker) 在 Pre 取消时直接返回，正常分支偏移 30 调用同参私有 renderInner，独立外壳只记录这一决定。两端事件继续提交原版故障提示。
+
+Gnetum 4.7.0 的 HudMixin 可以在追帧时再次调用原版 HUD，RootLayerMixin 和 NeoForge 的图层拦截可以跳过独立监听器。26.3 已取消对 gnetum.json 的读取、写入和反射刷新，现有配置不做逆向迁移。新目录中首次 Quick Play 经 Minecraft.onGameLoadFinished(GameLoadCookie) 调用 Gui.buildInitialScreens 返回的 Runnable，加载界面会同步触发 Gnetum 调试层，而它在 onGameLoadFinished 尾部才填充元素表。两端 GameLoadCookie.quickPlayData().isEnabled() 为 true 且同装时，沿 BlockableEventLoop<Runnable>.schedule(Runnable) 入客户端队列。此方法在本线程也只入队，原有修复页面优先。启动探测由 FabricLoader.isModLoaded(String) 或 ModList.isLoaded(String) 提供。
+
+基础 HUD、主界面、岛和电影按序合成。电影与岛分开登记，电影不写入岛缓存。GL 上同帧两者存在时，独立回调在同一次顶层绘制中顺序运行。Vulkan 保持原有图层提交、翻转及队列屏障。GGTU 的真实帧消费入口保持不变。两端 Skija 0.143.17 的 Surface.getGenerationId() 返回 int。清屏之后与恢复画布之后比较写入代数，无写入就跳过对应层混合。未知代数及 DX 录制保守保留。独立世界歌词和电影不受空 HUD 阻塞。基础 HUD 是否请求底图随缓存记录，首个无像素请求也要有机会采集。GL 的岛从当前目标单独采样，Vulkan 在消费待办前快照采集需求。尺寸、GUI 缩放、隐藏恢复、曲目、播放状态、暂停位置、歌词修订及岛的显隐都会触发相应更新。窗口释放和上下文重建沿用 SkijaHost 关闭路径。
+
+暂停仅在没有滚动、动画封面、岛、界面交互、玻璃采样、歌词弹簧等持续绘制需求时，沿用 1.5 秒稳定期后最高 10 Hz 的空闲策略。显示中的快捷键引导也会阻止休眠。播放位置沿用音频和镜像时钟。全局选行原有的 300 ms 提前量与 Blossom 按行尾选行分别验收。
+
+NeoForge 26.3.0.16-beta 的 Minecraft.exitWorldAndClose 在开头调用 ClientLifecycleHooks.handleClientStopping，在 NeoForge.EVENT_BUS 同步发布 ClientStoppingEvent。该事件在模块关闭前执行 CloudMusic.shutdownPlayback，一次性闸门避免 JVM 钩子重复执行。房间退出和普通切歌都不提前关闭分析池。

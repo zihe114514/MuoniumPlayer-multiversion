@@ -497,6 +497,23 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         hudOverlayDeferred = deferred;
     }
 
+    /** Keep the notification queue, exit tail and handoff alive even with Always On disabled. */
+    public static boolean needsHudSurface() {
+        if (INSTANCE.visibility > VisibilityClock.HIDDEN || LANDING.active()
+                || AutomixTransitionAnimation.hasStandaloneOverlay()) return true;
+        if (!HudConfig.dynamicIslandEnabled) return false;
+        if (HudConfig.dynamicIslandAlwaysOn || isDownloadActive() || musicCardOwnsSurface
+                || INSTANCE.musicCardInteraction.animationActive()) return true;
+        advanceQueuedNotice(System.currentTimeMillis());
+        return noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
+                || musicCardClaimsSurface() || getStyle() == DynamicIslandStyle.MUSIC_CAPSULE
+                && MusicCapsuleCard.rowContentActive();
+    }
+
+    public static boolean hudOverlayDeferred() {
+        return hudOverlayDeferred;
+    }
+
     /** Renders the in-game island and transition ring inside a post-composite pass. */
     public static void renderPostCompositeHudIsland() {
         maintainMusicCardContext();

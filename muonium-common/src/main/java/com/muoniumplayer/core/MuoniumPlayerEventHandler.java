@@ -104,6 +104,8 @@ public class MuoniumPlayerEventHandler implements EventHandler {
         PlayerWarmup.prepareHud();
 
         MusicSpectrumRenderer.renderHud();
+        // The host owns the post-composite callback. Do not enqueue a second, unguarded copy.
+        if (DownloadDynamicIsland.hudOverlayDeferred()) return;
         Runnable islandOverlay = () -> {
             DownloadDynamicIsland.renderHudOverlay();
             // 卡点运镜的转场遮罩/黑边不在常规 HUD 路:26.3 的 Hud.extractRenderState

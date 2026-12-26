@@ -148,6 +148,11 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
 
     private static final String[] EMPTY_ROWS = new String[0];
 
+    boolean isSettling(boolean singleLine) {
+        return beatPulse > 0 || (singleLine ? singleScaleInit && !singleScaleSpring.isArrived()
+                : linesMoving || !movingScales.isEmpty());
+    }
+
     /** 当前样式是否是 Blossom。 */
     public static boolean isActive() {
         return HudConfig.osdLyricStyle == 1;

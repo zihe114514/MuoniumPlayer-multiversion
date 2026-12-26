@@ -120,6 +120,14 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
     private float editorPreviewY;
     private float editorPreviewScale;
 
+    private boolean animatedHudCover;
+
+    public boolean needsContinuousHudFrames() {
+        return downloading || downloadPanelAlpha > .01f || animatedHudCover
+                || coverFadeAlpha > .001f && coverFadeAlpha < .999f
+                || musicName.isScrolling || artists.isScrolling || liquidGlassBackdrop();
+    }
+
     public void onRender() {
 
         // HUD 位置 + 缩放（HudConfig，由 GuiHudEditor 拖拽/滚轮调整）。
@@ -168,6 +176,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             // 动态封面就绪时优先用它;没有(或用户关掉)时仍是静态小封面。
             Location cover = CloudMusic.preferredCoverLocation(playingMusic, playingMusic.getSmallCoverLocation());
             ITextureObject texture = TextureManager.getInstance().getTexture(cover);
+            animatedHudCover = texture instanceof com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture;
 
             double imgSpacing = 4;
 

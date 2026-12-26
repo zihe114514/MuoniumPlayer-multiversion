@@ -107,6 +107,17 @@ public final class GlassBackdrop {
         final BlurCache blur = new BlurCache();
     }
 
+    // Render-thread demand, including requests before a first image is available.
+    private static long sampleRequests;
+
+    public static long sampleRequests() {
+        return sampleRequests;
+    }
+
+    public static void skipBaseCapture() {
+        topmostAvailable = false;
+    }
+
     private static final CaptureTarget baseTarget = new CaptureTarget();
     private static final CaptureTarget topmostTarget = new CaptureTarget();
 
@@ -477,6 +488,7 @@ public final class GlassBackdrop {
      * <p>返回的对象由本类持有，<b>调用方不要 close</b>。
      */
     public static Image image() {
+        sampleRequests++;
         if (SkijaImages.externalSurfaces()) return activeTarget().image;
         return broken ? null : wrapIntoSkia(activeTarget());
     }

@@ -25,6 +25,30 @@ public final class SkijaHudCache {
     private static long lastDrawNanos;
     private static long idleSinceNanos;
     private static boolean playerListVisible;
+
+    /** Render-thread observation only. Never adjust the playback or lyric clock. */
+    public static final class Activity {
+        private long session, song, revision, position;
+        private boolean initialized, playing, island, live;
+
+        public void observe(long session, long song, long revision, long position,
+                            boolean playing, boolean island, boolean live) {
+            if (!initialized || this.session != session || this.song != song || this.revision != revision
+                    || this.playing != playing || this.island != island || this.live != live
+                    || (!playing && this.position != position)) {
+                idleSinceNanos = 0L;
+                markDirty();
+            }
+            initialized = true;
+            this.session = session;
+            this.song = song;
+            this.revision = revision;
+            this.position = position;
+            this.playing = playing;
+            this.island = island;
+            this.live = live;
+        }
+    }
     private static int cachedWidth;
     private static int cachedHeight;
     private static boolean valid;

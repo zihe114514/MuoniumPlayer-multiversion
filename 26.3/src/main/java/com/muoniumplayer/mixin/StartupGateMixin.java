@@ -12,9 +12,16 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class StartupGateMixin {
     @Inject(method = "buildInitialScreens(Lnet/minecraft/client/GameLoadCookie;)Ljava/lang/Runnable;",
             at = @At("RETURN"), cancellable = true, require = 1)
-    private void muonium$gateStartup(CallbackInfoReturnable<Runnable> callback) {
-        if (!StartupRecovery.required()) return;
+    private void muonium$gateStartup(net.minecraft.client.GameLoadCookie cookie,
+                                     CallbackInfoReturnable<Runnable> callback) {
         Runnable next = callback.getReturnValue();
-        callback.setReturnValue(() -> StartupScreen.open(next));
+        if (StartupRecovery.required()) {
+            callback.setReturnValue(() -> StartupScreen.open(next));
+        } else if (com.muoniumplayer.MuoniumPlayerClient.deferQuickPlay()
+                && cookie != null && cookie.quickPlayData().isEnabled()) {
+            // Quick Play can draw a loading screen synchronously before Gnetum gathers its
+            // debug element at onGameLoadFinished TAIL. schedule always enqueues, even on this thread.
+            callback.setReturnValue(() -> net.minecraft.client.Minecraft.getInstance().schedule(next));
+        }
     }
 }
