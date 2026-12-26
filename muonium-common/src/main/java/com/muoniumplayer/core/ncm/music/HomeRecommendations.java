@@ -61,6 +61,7 @@ public final class HomeRecommendations {
 
     public static void invalidate(MusicPlatform platform) {
         MusicSourceIdentity.invalidate(platform);
+        com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         REQUESTS.invalidate(source(platform));
     }
 

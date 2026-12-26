@@ -27,6 +27,7 @@ public final class SongUrl {
     private final String reason;
     private final int resultCode;
     private final String hitPrefix;
+    private final boolean standardDenied;
 
     public SongUrl(String url, AudioQuality quality, String format, long sizeBytes,
                    boolean trial, long trialStartMs, long trialEndMs, String reason) {
@@ -37,6 +38,14 @@ public final class SongUrl {
     public SongUrl(String url, AudioQuality quality, String format, long sizeBytes,
                    boolean trial, long trialStartMs, long trialEndMs, String reason,
                    int resultCode, String hitPrefix) {
+        this(url, quality, format, sizeBytes, trial, trialStartMs, trialEndMs, reason,
+                resultCode, hitPrefix, false);
+    }
+
+    private SongUrl(String url, AudioQuality quality, String format, long sizeBytes,
+                    boolean trial, long trialStartMs, long trialEndMs, String reason,
+                    int resultCode, String hitPrefix, boolean standardDenied) {
+        this.standardDenied = standardDenied;
         this.url = url;
         this.quality = quality;
         this.format = format;
@@ -57,6 +66,13 @@ public final class SongUrl {
     /** 不可用 + 上游 result 码（归因分级用）。 */
     public static SongUrl unavailable(AudioQuality quality, String reason, int resultCode) {
         return new SongUrl("", quality, "", 0, false, 0, 0, reason, resultCode, null);
+    }
+
+    /** True only when every requested standard rendition was explicitly denied. */
+    public boolean standardDenied() { return standardDenied; }
+
+    public static SongUrl unavailable(AudioQuality quality, String reason, int resultCode, boolean standardDenied) {
+        return new SongUrl("", quality, "", 0, false, 0, 0, reason, resultCode, null, standardDenied);
     }
 
     public String getUrl() { return url; }

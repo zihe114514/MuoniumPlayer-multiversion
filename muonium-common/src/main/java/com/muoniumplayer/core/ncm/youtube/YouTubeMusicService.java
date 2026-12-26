@@ -62,6 +62,7 @@ public final class YouTubeMusicService {
     private static final int METADATA_MAX_BYTES = 24 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int REQUEST_TIMEOUT_MS = 25_000;
+    private static final int SEARCH_TIMEOUT_MS = 8_000;
     /**
      * 一段音频的响应头超时。1 MiB 走代理可能要十几秒，比 JSON 那一档宽松。
      *
@@ -1481,15 +1482,16 @@ public final class YouTubeMusicService {
         // （Precondition check failed），实测就是电台那一跳踩到的。搜索与取流本来就自带，
         // 所以这里只在没有时补上，不去改动已经跑通的那两类的请求字节。
         if (!body.has("context")) body.add("context", clientContext());
+        int timeout = "search".equals(endpoint) ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
         HttpRequest request = HttpRequest.newBuilder(URI.create(API_ENDPOINT + endpoint + "?prettyPrint=false"))
-                .timeout(Duration.ofMillis(REQUEST_TIMEOUT_MS))
+                .timeout(Duration.ofMillis(timeout))
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .header("Origin", "https://www.youtube.com")
                 .header("User-Agent", USER_AGENT)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toString().getBytes(StandardCharsets.UTF_8)))
                 .build();
-        return send(request, maxBytes);
+        return send(request, maxBytes, timeout);
     }
 
     /**
@@ -1540,7 +1542,12 @@ public final class YouTubeMusicService {
 
     private static JsonObject send(HttpRequest request, int maxBytes)
             throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = exchange(request, maxBytes, REQUEST_TIMEOUT_MS);
+        return send(request, maxBytes, REQUEST_TIMEOUT_MS);
+    }
+
+    private static JsonObject send(HttpRequest request, int maxBytes, long timeout)
+            throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = exchange(request, maxBytes, timeout);
         byte[] raw = response.body() == null ? new byte[0] : response.body();
         String text = new String(raw, StandardCharsets.UTF_8);
         if (response.statusCode() < 200 || response.statusCode() >= 300) {

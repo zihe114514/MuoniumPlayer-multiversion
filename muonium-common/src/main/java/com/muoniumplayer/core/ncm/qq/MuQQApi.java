@@ -939,6 +939,8 @@ public final class MuQQApi {
         }
         if (sip.startsWith("http://")) sip = "https://" + sip.substring("http://".length());
 
+        boolean standardRequested = false;
+        boolean allStandardDenied = true;
         for (int i = 0; i < cands.size(); i++) {
             String purl = null;
             int stepResult = -1;
@@ -948,6 +950,10 @@ public final class MuQQApi {
                 if (purlEl != null && !purlEl.isJsonNull()) purl = purlEl.getAsString();
                 JsonElement resEl = info.get("result");
                 if (resEl != null && !resEl.isJsonNull()) stepResult = resEl.getAsInt();
+            }
+            if (cands.get(i).q == AudioQuality.STANDARD) {
+                standardRequested = true;
+                allStandardDenied &= stepResult == SongUrl.RESULT_NO_PERMISSION;
             }
             if (purl != null && !purl.isEmpty()) {
                 QCand cand = cands.get(i);
@@ -983,7 +989,7 @@ public final class MuQQApi {
                 reason = !needBuy && !track.getVip() ? "暂时无法播放" : "需要 QQ 音乐会员/付费";
         }
         MuLog.info("QQ vkey " + mid + ": 无 purl, result=" + result + " → " + reason);
-        return SongUrl.unavailable(quality, reason, result);
+        return SongUrl.unavailable(quality, reason, result, standardRequested && allStandardDenied);
     }
 
     // ── 歌词 ───────────────────────────────────────────────────────────────

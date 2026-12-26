@@ -314,6 +314,11 @@ public final class MusicServices {
             Quality effectiveQuality = requestedQuality == null ? Quality.STANDARD : requestedQuality;
             QishuiMusicService.ResolveResult result =
                     QishuiMusicService.getSongUrl(music.getSourceId(), effectiveQuality);
+            if (result != null) {
+                music.setQishuiPlayAuth(result.playAuth);
+                music.setQishuiActualTier(result.actualTier);
+                music.setQishuiTrialResolve(!result.full);
+            }
             return result == null ? null : new Tuple<>(result.url, result.format);
         }
         if (music.isBodian()) {
@@ -368,7 +373,7 @@ public final class MusicServices {
             if (result == null || !result.getAvailable() || isBlank(result.getUrl())) {
                 // 失败归因留给播放层读：result 码落行上（104003/104004/104013 分级文案）。
                 if (result != null && track.getSource() == MusicSource.QQ) {
-                    music.setQqResultCode(result.getResultCode());
+                    music.setQqFailure(result.getResultCode(), result.standardDenied());
                     music.setQqTrialResolve(false);
                 }
                 return null;
@@ -604,7 +609,15 @@ public final class MusicServices {
         }
     }
 
+    private static boolean hasAccount(MusicPlatform platform) {
+        return platform != null && switch (platform) {
+            case NETEASE, QQ, KUGOU, BILIBILI, YOUTUBE, QISHUI, BODIAN, APPLE, SPOTIFY -> true;
+            case LOCAL, KUWO, MIGU, GD, SMTC -> false;
+        };
+    }
+
     public static synchronized void logout(MusicPlatform platform) {
+        if (!hasAccount(platform)) return;
         com.muoniumplayer.core.settings.AccountStorage.beginLogout();
         logoutSession(platform);
         if (com.muoniumplayer.core.settings.AccountStorage.rejectedLogout())
@@ -668,6 +681,7 @@ public final class MusicServices {
     }
 
     public static boolean isLoggedIn(MusicPlatform platform) {
+        if (!hasAccount(platform)) return false;
         if (platform == MusicPlatform.YOUTUBE) return YouTubeSessionStore.isLoggedIn();
         if (platform == MusicPlatform.BILIBILI) return BilibiliMusicService.isLoggedIn();
         if (platform == MusicPlatform.QISHUI) return QishuiMusicService.isLoggedIn();
@@ -681,10 +695,6 @@ public final class MusicServices {
         if (platform == MusicPlatform.APPLE) {
             return com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn();
         }
-        // 本地文件没有账号态；挡在这里避免为它初始化网易云会话。
-        if (platform == MusicPlatform.LOCAL) {
-            return false;
-        }
         initializeIfNeeded();
         if (platform == MusicPlatform.QQ) {
             return SERVICE.getQq().getLoggedIn();
@@ -693,6 +703,7 @@ public final class MusicServices {
     }
 
     public static String getAccountName(MusicPlatform platform) {
+        if (!hasAccount(platform)) return "无需登录";
         if (platform == MusicPlatform.YOUTUBE) {
             // 匿名能搜能播，所以「未登录」不是错误状态，只是能力受限：歌词与私人歌单要登录。
             if (!YouTubeSessionStore.isLoggedIn()) return "无需登录（匿名）";
@@ -725,6 +736,7 @@ public final class MusicServices {
      * 而两处必须请出<b>同一个</b>地址：贴图位置是按账号定的，两处若请求不同尺寸就会互相覆盖。</p>
      */
     public static String getAccountAvatarUrl(MusicPlatform platform) {
+        if (!hasAccount(platform)) return "";
         if (platform == MusicPlatform.YOUTUBE) return YouTubeSessionStore.snapshot().avatarUrl;
         if (platform == MusicPlatform.BILIBILI) return BilibiliMusicService.getAvatarUrl();
         if (platform == MusicPlatform.QISHUI) return QishuiMusicService.getAvatarUrl();
@@ -755,6 +767,7 @@ public final class MusicServices {
      * 就绪判断交给 {@link com.muoniumplayer.core.rendering.texture.AccountAvatar}。</p>
      */
     public static Location getAccountAvatarLocation(MusicPlatform platform) {
+        if (!hasAccount(platform)) return null;
         if (platform == MusicPlatform.YOUTUBE) return null;
         if (platform == MusicPlatform.APPLE) return null; // 无头像可下，走字母头像兜底。
         if (platform == MusicPlatform.SPOTIFY) {

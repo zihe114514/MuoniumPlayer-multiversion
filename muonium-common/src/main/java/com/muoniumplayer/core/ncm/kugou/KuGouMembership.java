@@ -58,6 +58,7 @@ public final class KuGouMembership {
     /** 清空快照。换账号、登出、切身份后调用。 */
     public static void invalidate() {
         synchronized (LOCK) {
+            if (ready) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
             snapshot = null;
             ready = false;
             accountKey = "";
@@ -97,10 +98,13 @@ public final class KuGouMembership {
                     ready = false;
                     return null;
                 }
+                boolean changed = snapshot == null || !ready || !key.equals(accountKey)
+                        || snapshot.unlocksCatalog() != fresh.unlocksCatalog();
                 snapshot = fresh;
                 accountKey = key;
                 updatedAt = System.currentTimeMillis();
                 ready = true;
+                if (changed) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
             }
             return fresh;
         } catch (Throwable throwable) {

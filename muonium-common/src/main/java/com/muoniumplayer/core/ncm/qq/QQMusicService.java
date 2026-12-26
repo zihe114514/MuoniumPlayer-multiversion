@@ -589,6 +589,8 @@ public final class QQMusicService {
                             result.openid, result.unionid, credentials.getQqLoginType(),
                             result.expiredAt);
                 }
+                HomeRecommendations.invalidate(MusicPlatform.QQ);
+                UnifiedMusicSearchService.clearCache();
                 System.out.println("[Music/QQ] 凭证静默续期成功");
             } catch (Throwable t) {
                 System.err.println("[Music/QQ] 凭证静默续期异常: " + t.getMessage());

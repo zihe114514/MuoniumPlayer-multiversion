@@ -227,7 +227,7 @@ class PartyTieredResolveStaticTest {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
                 "switching", "CrossSourceSwitcher.java")));
         String gate = region(switcher, "public static boolean canAutoSwitch(Music current, boolean allowInRoom) {",
-                "自动路径：记一次「试过」，再跑流水线");
+                "public static Match findReplacementForAuto(");
 
         assertTrue(gate.contains("allowsAutomaticReplacement(current, allowInRoom) && canSearchAgain(current.getStableKey())"));
         assertTrue(gate.contains("if (!allowInRoom && MpPartyClient.inRoom()) return false;"),
@@ -275,7 +275,7 @@ class PartyTieredResolveStaticTest {
         String switcher = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core", "ncm", "music",
                 "switching", "CrossSourceSwitcher.java")));
         String capable = region(switcher, "public static boolean rescueCapable() {",
-                "自动路径：记一次「试过」，再跑流水线");
+                "public static Match findReplacementForAuto(");
         assertTrue(capable.contains("return SwitchSourceSettings.isEnabled();"),
                 "能力位只看总开关：逐曲目的判据留在 canAutoSwitch 里，别混进上报");
     }

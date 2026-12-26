@@ -34,6 +34,7 @@ public final class NeteaseAccountSession {
 
     public static synchronized void clearAccount() {
         generation++;
+        if (profile != null) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         profile = null;
         playLists = null;
         likeList = null;
@@ -43,7 +44,10 @@ public final class NeteaseAccountSession {
     static synchronized boolean publish(long request, User user, List<PlayList> playlists,
                                         List<Long> likes, Set<Long> cloudSongs) {
         if (generation != request) return false;
+        boolean hadAccess = profile != null && profile.isVipMember();
         profile = user;
+        if (hadAccess != (user != null && user.isVipMember()))
+            com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         playLists = playlists;
         likeList = likes;
         if (cloudSongs != null) userCloudSongIds = cloudSongs;

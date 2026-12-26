@@ -85,7 +85,7 @@ public final class PlatformAccess {
                             : Boolean.valueOf(CloudMusic.profile.isVipMember());
                 case KUGOU:
                     return KuGouDevice.isLoggedIn()
-                            ? Boolean.valueOf(KuGouDevice.vipType() > 0) : Boolean.FALSE;
+                            ? Boolean.valueOf(com.muoniumplayer.core.ncm.kugou.KuGouMembership.unlocksCatalog()) : Boolean.FALSE;
                 case QISHUI:
                     return QishuiMusicService.isLoggedIn()
                             ? Boolean.valueOf(QishuiMusicService.isVipAccount()) : Boolean.FALSE;

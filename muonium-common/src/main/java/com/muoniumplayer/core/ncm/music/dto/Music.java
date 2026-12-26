@@ -180,6 +180,7 @@ public class Music {
      * 播放失败归因按它说人话，不再笼统「当前账号拿不到完整版」。
      */
     private transient volatile int qqResultCode = -1;
+    private transient volatile boolean qqStandardDenied;
     /** 自由选择的 GD 曲目的 GD Studio 聚合源 key（netease/joox/...）。 */
     private transient String gdPlatform;
     private transient String gdPicId;
@@ -1013,6 +1014,11 @@ public class Music {
     }
 
     public void setQqResultCode(int code) {
+        setQqFailure(code, false);
+    }
+
+    public void setQqFailure(int code, boolean standardDenied) {
+        qqStandardDenied = standardDenied;
         qqResultCode = code;
     }
 
@@ -1203,11 +1209,19 @@ public class Music {
      * 走的是它自己平台的官方链路，恢复旧落点只会让徽标归因到本次根本没参与供流的平台。</p>
      */
     public Tuple<String, String> getPlayUrl() {
-        var scope = new ResolutionScope(getSource(), getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
+        var identity = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(getSource());
+        var scope = new ResolutionScope(identity, getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
         long started = System.nanoTime();
         try {
-            return requests().resolve(scope, this::resolvePlayUrlWithBadge,
+            Tuple<String, String> resolved = requests().resolve(scope, this::resolvePlayUrlWithBadge,
                     PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+            if (!identity.invalidated() || partyStreamUrl != null && !partyStreamUrl.isBlank()) return resolved;
+            if (Thread.currentThread().isInterrupted()) return null;
+            var refreshed = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(getSource());
+            var retry = new ResolutionScope(refreshed, getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
+            resolved = requests().resolve(retry, this::resolvePlayUrlWithBadge,
+                    PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+            return refreshed.invalidated() ? null : resolved;
         } finally {
             PlaybackPerformance.elapsed(PlaybackPerformance.Metric.URL, started);
         }
@@ -1219,7 +1233,7 @@ public class Music {
     @Setter(AccessLevel.NONE)
     private transient volatile PlayUrlRequests playUrlRequests;
 
-    private record ResolutionScope(MusicPlatform platform, String id, Quality quality,
+    private record ResolutionScope(com.muoniumplayer.core.ncm.music.MusicSourceIdentity platform, String id, Quality quality,
                                    String partyUrl, String partyType) {
         @Override public String toString() { return platform + "/" + quality; }
     }
@@ -1265,6 +1279,8 @@ public class Music {
         // 绝不显示从上一次失败解析带过来的质量徽标。
         this.playbackQuality = PlaybackQuality.UNKNOWN;
         this.kuGouPlaybackFailure = null;
+        setQqResultCode(-1);
+        this.qqTrialResolve = false;
 
         // 同理，旧徽标也绝不沿用。第三方链（脚本/解灰）成功会写一枚真实的新徽标；
         // 官方链路成功则什么都不写 —— 留着上一轮「已换源 · X」就是在把本次自己平台
@@ -1402,6 +1418,14 @@ public class Music {
     private Tuple<String, String> resolveLocalPlayUrl() {
         playbackQuality = PlaybackQuality.UNKNOWN;
         return new Tuple<>(LOCAL_PSEUDO_URL_PREFIX + Long.toUnsignedString(id), "");
+    }
+
+    /** Only for a verified in-flight match. The persistent and replay queues use metadata alone. */
+    public void copyResolvedPlaybackState(Music resolved) {
+        if (!equals(resolved)) throw new IllegalArgumentException("Playback identity changed");
+        playbackQuality = resolved.playbackQuality;
+        qishuiPlayAuth = resolved.qishuiPlayAuth;
+        qishuiActualTier = resolved.qishuiActualTier;
     }
 
     public boolean isProviderPreview() {
@@ -1897,6 +1921,12 @@ public class Music {
         return normalized == null ? Tuple.of(stream.url, "audio") : normalized;
     }
 
+    public boolean kuGouAccessDenied() {
+        return kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.LOGIN
+                || kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.VERIFICATION
+                || kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.ACCOUNT;
+    }
+
     public String kuGouPlaybackFailureHint() {
         KuGouMusicApi.PlaybackFailure failure = kuGouPlaybackFailure;
         return (failure == null ? KuGouMusicApi.PlaybackFailure.UNAVAILABLE : failure).hint();
@@ -1927,7 +1957,10 @@ public class Music {
                 return resolveWithMuSource(requestedQuality);
             }
         }, "内置音源层 " + requestedQuality.getQuality());
-        if (result != null || requestedQuality == Quality.STANDARD) return result;
+        if (result != null || requestedQuality == Quality.STANDARD || Thread.currentThread().isInterrupted()) return result;
+        // A high-tier denial alone says nothing about the standard fallback.
+        if (isQQ() && (qqStandardDenied && qqResultCode == com.muoniumplayer.core.music.source.SongUrl.RESULT_NO_PERMISSION
+                || qqResultCode == com.muoniumplayer.core.music.source.SongUrl.RESULT_DEVICE_LIMIT)) return null;
 
         return resolveWithTimeout(new Callable<Tuple<String, String>>() {
             @Override

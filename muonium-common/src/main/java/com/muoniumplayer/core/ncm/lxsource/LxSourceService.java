@@ -151,6 +151,7 @@ public final class LxSourceService {
 
     /** 停掉当前运行时并按存档重新起一个。 */
     public static void reload() {
+        com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         synchronized (LOCK) {
             LxRuntime previous = runtime;
             runtime = null;

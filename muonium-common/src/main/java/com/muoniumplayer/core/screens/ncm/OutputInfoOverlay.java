@@ -91,6 +91,13 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Field("分页搜索命中 / 查询", Count.SEARCH_HIT.total() + " / " + Count.SEARCH_PROBE.total()),
                 new Field("在线歌单命中 / 查询", Count.LIST_HIT.total() + " / " + Count.LIST_PROBE.total()),
                 new Field("请求合并 · 搜索 / 歌单", Count.SEARCH_JOIN.total() + " / " + Count.LIST_JOIN.total()))),
+                new Section("换源与恢复 · 中位数 / P95 · 毫秒", List.of(
+                timing("换源全程", Metric.SWITCH_LOOKUP), timing("候选验证", Metric.SWITCH_CHECK),
+                new Field("匹配成功 / 未匹配", Count.SWITCH_FOUND.total() + " / " + Count.SWITCH_MISSED.total()),
+                new Field("请求合并 / 复用", Count.SWITCH_JOINED.total() + " / " + Count.SWITCH_KNOWN.total()),
+                new Field("取消 / 超时 / 繁忙", Count.SWITCH_CANCELLED.total() + " / "
+                        + Count.SWITCH_TIMEOUT.total() + " / " + Count.SWITCH_BUSY.total()),
+                new Field("权限受限 / 恢复就绪", Count.ACCESS_DENIED.total() + " / " + Count.SOURCE_RECOVERED.total()))),
                 new Section("本次运行 · 次数", List.of(
                 new Field("缓存命中 / 探测", Count.CACHE_HIT.total() + " / " + Count.CACHE_PROBE.total()),
                 new Field("预备 / 直连", Count.PREPARED.total() + " / " + Count.DIRECT.total()),

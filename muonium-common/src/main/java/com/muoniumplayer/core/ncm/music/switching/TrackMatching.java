@@ -89,7 +89,9 @@ public final class TrackMatching {
      * 这条降级与 {@link NeteaseGreyUnblocker} 用的是同一个理由。</p>
      */
     public static List<Music> searchPlatform(MusicPlatform platform, String keyword, String title, String artist) {
+        if (Thread.currentThread().isInterrupted()) return List.of();
         List<Music> primary = safeSearch(platform, keyword);
+        if (Thread.currentThread().isInterrupted()) return List.of();
         if (!primary.isEmpty()) return primary;
         if (artist.isEmpty() || keyword.equals(title)) return primary;
         return safeSearch(platform, title);

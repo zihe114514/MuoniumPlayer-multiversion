@@ -23,6 +23,7 @@ public final class MuCredentialStore {
 
     private final Path file;
     private String neteaseCookie = "";
+    private boolean savePending;
     private String qqMusicId = "";
     private String qqMusicKey = "";
     // 2026-11 补齐：QQ 凭证续期字段（旧文件缺这些键读默认值，格式只增不改）。
@@ -67,6 +68,7 @@ public final class MuCredentialStore {
             qqUnionid = stringOrEmpty(json, "qqUnionid");
             qqLoginType = intOr(json, "qqLoginType", 0);
             qqExpiredAt = longOr(json, "qqExpiredAt", 0L);
+            savePending = false;
             MuLog.debug("Loaded music auth from " + file);
         } catch (Exception e) {
             MuLog.error("Failed to load music auth file", e);
@@ -74,6 +76,8 @@ public final class MuCredentialStore {
     }
 
     public synchronized void setNetease(String cookie) {
+        // Searches and URL resolution re-enter initialize. Retry failed writes, skip unchanged snapshots.
+        if (!savePending && java.util.Objects.equals(neteaseCookie, cookie)) return;
         this.neteaseCookie = cookie;
         save();
     }
@@ -126,6 +130,7 @@ public final class MuCredentialStore {
     public long getQqExpiredAt() { return qqExpiredAt; }
 
     private void save() {
+        savePending = true;
         try {
             Path parent = file.getParent();
             if (parent != null) Files.createDirectories(parent);
@@ -141,6 +146,7 @@ public final class MuCredentialStore {
             json.addProperty("qqExpiredAt", qqExpiredAt);
             json.addProperty("lastUpdated", System.currentTimeMillis());
             com.muoniumplayer.core.settings.AccountStorage.save(file, GSON.toJson(json));
+            savePending = false;
         } catch (Exception e) {
             MuLog.error("Failed to save music auth file", e);
         }

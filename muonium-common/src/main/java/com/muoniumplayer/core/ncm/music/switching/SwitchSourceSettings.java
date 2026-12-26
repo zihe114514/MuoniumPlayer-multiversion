@@ -52,6 +52,7 @@ public final class SwitchSourceSettings {
         synchronized (LOCK) {
             if (enabled == value) return;
             enabled = value;
+            CrossSourceSwitcher.invalidateAccess();
             saveLocked();
         }
     }

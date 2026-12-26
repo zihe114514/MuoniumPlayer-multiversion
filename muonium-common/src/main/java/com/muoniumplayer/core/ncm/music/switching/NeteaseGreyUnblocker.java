@@ -71,7 +71,7 @@ public final class NeteaseGreyUnblocker {
     /** 直链会过期，所以正结果只短期复用。 */
     private static final long POSITIVE_CACHE_MILLIS = 8L * 60L * 1000L;
     /** 解不开的歌记一段时间，避免每次点击都重跑整条流水线。 */
-    private static final long NEGATIVE_CACHE_MILLIS = 10L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_MILLIS = 30_000L;
 
     private static final Map<Long, CacheEntry> CACHE = new ConcurrentHashMap<Long, CacheEntry>();
 
@@ -101,8 +101,12 @@ public final class NeteaseGreyUnblocker {
     private static final class CacheEntry {
         final Result result;
         final long expiresAt;
+        final Quality quality;
+        final long revision;
 
-        CacheEntry(Result result, long expiresAt) {
+        CacheEntry(Result result, long expiresAt, Quality quality, long revision) {
+            this.quality = quality;
+            this.revision = revision;
             this.result = result;
             this.expiresAt = expiresAt;
         }
@@ -159,10 +163,12 @@ public final class NeteaseGreyUnblocker {
         if (!NeteaseUnblockSettings.isEnabled()) return null;
 
         long id = music.getId();
+        long revision = CrossSourceSwitcher.accessRevision();
         CacheEntry cached = CACHE.get(id);
         long now = System.currentTimeMillis();
         if (cached != null) {
-            if (cached.expiresAt > now) return cached.result;
+            if (cached.expiresAt > now && cached.quality == quality && cached.revision == revision)
+                return cached.result;
             CACHE.remove(id, cached);
         }
 
@@ -179,9 +185,12 @@ public final class NeteaseGreyUnblocker {
             System.err.println("[Music/Unblock] 解灰流水线异常 " + music.getStableKey() + ": " + failure.getMessage());
         }
 
+        if (Thread.currentThread().isInterrupted() || revision != CrossSourceSwitcher.accessRevision()
+                || !NeteaseUnblockSettings.isEnabled()) return null;
+        if (CACHE.size() >= 256) CACHE.clear();
         long expiry = System.currentTimeMillis()
                 + (result == null ? NEGATIVE_CACHE_MILLIS : POSITIVE_CACHE_MILLIS);
-        CACHE.put(id, new CacheEntry(result, expiry));
+        CACHE.put(id, new CacheEntry(result, expiry, quality, revision));
 
         if (result == null) {
             DownloadDynamicIsland.showNeteaseUnblockFailure(music.getName());
@@ -259,7 +268,7 @@ public final class NeteaseGreyUnblocker {
 
     private static List<Music> searchOfficial(MusicPlatform platform, String title, String artist) {
         List<Music> primary = safeOfficialSearch(platform, TrackMatching.searchQuery(title, artist));
-        if (!primary.isEmpty() || artist.isEmpty()) return primary;
+        if (!primary.isEmpty() || artist.isEmpty() || Thread.currentThread().isInterrupted()) return primary;
         // 平台之间的艺人写法差异（罗马音 / 团名 / 合唱顺序）比曲名差异大得多，
         // 带艺人搜不到时再退一次纯曲名，比直接放弃这一整个源划算。
         return safeOfficialSearch(platform, title);

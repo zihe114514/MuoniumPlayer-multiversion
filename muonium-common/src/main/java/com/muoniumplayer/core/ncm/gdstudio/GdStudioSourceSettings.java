@@ -45,6 +45,7 @@ public final class GdStudioSourceSettings {
         if (!key.isEmpty() && !GdStudioMusicService.isKnownPlatform(key)) return false;
         load();
         synchronized (LOCK) {
+            if (!platform.equals(key)) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
             platform = key;
             savePlatformLocked();
             return true;

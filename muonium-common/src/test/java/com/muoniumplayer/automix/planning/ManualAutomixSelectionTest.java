@@ -84,10 +84,24 @@ class ManualAutomixSelectionTest {
 
     @Test
     void nextAfterUnavailableQqRowKeepsAudibleTrackAndRespectsQueueChanges() throws Exception {
+        verifyFailedNavigation(104003, "QqUnavailable", false);
+    }
+
+    @Test
+    void deviceLimitSkipsFailedRowOnlyUntilAccessChanges() throws Exception {
+        verifyFailedNavigation(104013, "AccessDenied", true);
+    }
+
+    @Test
+    void missingStreamDoesNotTrapNextOnSameRow() throws Exception {
+        verifyFailedNavigation(0, "IllegalStateException", false);
+    }
+
+    private void verifyFailedNavigation(int code, String reason, boolean accessChanged) throws Exception {
         Music unavailable = new StubSong() {
             @Override public boolean isQQ() { return true; }
             @Override public Tuple<String, String> getPlayUrl() {
-                setQqResultCode(104003);
+                setQqResultCode(code);
                 return null;
             }
         };
@@ -109,7 +123,7 @@ class ManualAutomixSelectionTest {
             } finally {
                 enabled.setBoolean(null, previous);
             }
-            assertEquals("QqUnavailable", get(failed, "failure").getClass().getSimpleName());
+            assertEquals(reason, get(failed, "failure").getClass().getSimpleName());
             call(owner, "cancelManualSelection");
             Method remember = ownerType.getDeclaredMethod("rememberUnavailable", selectionType);
             remember.setAccessible(true);
@@ -118,7 +132,8 @@ class ManualAutomixSelectionTest {
             assertSame(next, get(active.move(1), "selectedSong"));
             assertEquals(0, CloudMusic.curIdx);
             call(owner, "cancelManualSelection");
-            CloudMusic.queueRevision++;
+            if (accessChanged) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
+            else CloudMusic.queueRevision++;
             assertSame(unavailable, get(active.move(1), "selectedSong"));
         } finally {
             next.release.countDown();
