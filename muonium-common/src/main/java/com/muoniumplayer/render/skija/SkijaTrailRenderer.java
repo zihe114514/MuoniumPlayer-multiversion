@@ -151,6 +151,23 @@ public final class SkijaTrailRenderer {
     public static boolean renderCanvas(CanvasDraw draw, int width, int height, int texture,
                                        int textureWidth, int textureHeight, int slot, Object textureOwner) {
         if (!available() || DxSession.active()) return false;
+        // 分块合成没有纹理输入，也不调用 Ganesh。只有本批尚无 Skia 工作时才能独立交接状态。
+        // 已经排队的混合批次仍由 renderRegion 统一处理，不能跨过同槽的待提交写入。
+        if (!batching && primer == null && draw instanceof HuiguangTrailCanvas.Strokes strokes
+                && slot >= 0 && slot < SONNET_SLOT && texture > 0
+                && width > 0 && height > 0 && width <= textureWidth && height <= textureHeight
+                && width == HuiguangTrailCanvas.canvasWidth() && height == HuiguangTrailCanvas.canvasHeight()
+                && GL.getCapabilities().OpenGL32 && (owner == null || owner == SkijaHost.context())) {
+            bindContext(SkijaHost.context());
+            int tiles = GlTrailStrokes.tileProgram(strokes.count());
+            if (tiles > 0) {
+                ensureProgram();
+                conversionPending = false;
+                GlTrailStrokes.drawTiles(strokes, width, height, outputFbo, vao, texture, textureOwner);
+                trailStarted = true;
+                return true;
+            }
+        }
         return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, null, draw,
                 width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
     }
@@ -473,6 +490,10 @@ public final class SkijaTrailRenderer {
         if (sourceUniform >= 0) GL20.glUniform1i(sourceUniform, 0);
     }
 
+    static void attachTrailOutput(int texture, Object textureOwner) {
+        attachOutput(TARGET, texture, textureOwner);
+    }
+
     private static void attachOutput(Target target, int texture, Object textureOwner) {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, texture, 0);
@@ -488,7 +509,7 @@ public final class SkijaTrailRenderer {
         }
     }
 
-    private static void detachOutput() {
+    static void detachOutput() {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, 0, 0);
     }

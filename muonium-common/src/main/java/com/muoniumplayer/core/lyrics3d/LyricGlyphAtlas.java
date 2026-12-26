@@ -1108,7 +1108,7 @@ public final class LyricGlyphAtlas {
         int workerIndex, tintIndex;
         int fieldIndex;
         int fieldSpreadBits;
-        int inkIndex, glowIndex;
+        int inkIndex, glowIndex, whiteIndex;
         int ink, glow, tier;
         float strength, spread;
         boolean glowOn;
@@ -1181,7 +1181,7 @@ public final class LyricGlyphAtlas {
             this.spread = spread;
             this.glow = glow;
             this.tier = tier;
-            inkIndex = glowIndex = 0;
+            inkIndex = glowIndex = whiteIndex = 0;
         }
 
         boolean prepareVariants(WorldLyricsSettings settings) {
@@ -1339,7 +1339,15 @@ public final class LyricGlyphAtlas {
             Upcoming plan = upcomingLocked(text);
             plan.configureCells(inkRgb & 0xFFFFFF, glowOn && glowStrength > 0.004f,
                     glowStrength, glowSpread, glowColorRgb & 0xFFFFFF, tier, lut, settings, night, next, endMs);
-            if (!canPrewarmLocked()) return;
+            if (!canPrewarmLocked()) {
+                if (plan.huiguang && leadMs > 40 && leadMs < 1000 && !prewarmedThisFrame
+                        && bakesThisFrame > 0 && inkBakesThisFrame == 0 && decorBakesThisFrame == 0
+                        && plan.ticket == null && !GlGlyphWorker.available() && bakeFont != null
+                        && host.acceptsBorrowedPixels() && host.supportsInkTint() && host.supportsGpuGlow()) {
+                    prewarmWhiteLocked(plan);
+                }
+                return;
+            }
             ensureBakeFontLocked();
             if (bakeFont == null || bakeFont.fontHeight <= 0) return;
             if (!plan.prepareVariants(settings)) return;
@@ -1407,9 +1415,13 @@ public final class LyricGlyphAtlas {
                         if (!waitingForPage && cells != null && i < plan.variantStride && bakesThisFrame == 1
                                 && tier == TextGlow.GLOW_TIER_ULTRA && SkijaTrailRenderer.canPairGlyph()
                                 && totalBakeNanosThisFrameLocked() < TOTAL_BAKE_NANOS_BUDGET) {
-                            // 末组是心象高亮或绘光飞行档。中间的绘光暗档继续走普通游标。
+                            // 短句入场会同时用到整行暗档，只有已点亮且仍在飞行的字需要飞行档。
+                            // 日间暗档没有光晕，或已命中时仍按原序预热末组。
                             WarmCell other = cells[cells.length - plan.variantStride + i];
-                            if (other == null && plan.huiguang) other = cells[plan.variantStride + i];
+                            if (plan.huiguang) {
+                                WarmCell unlit = cells[plan.variantStride + i];
+                                if (other == null || (pairReadyInk && needsGlowLocked(plan, unlit))) other = unlit;
+                            }
                             if (other != null && other.strength > .004f && other.glow != 0) {
                                 getGlowCell(ch, other.strength, plan.spread, other.glow, other.ink, tier);
                             }
@@ -1443,6 +1455,31 @@ public final class LyricGlyphAtlas {
                     if (totalBakeNanosThisFrameLocked() < allowance) continue;
                 }
                 return;
+            }
+        }
+    }
+
+    /**
+     * 连续短句时，当前行的光晕可能占满所有空闲帧。白色覆盖与渐变、分词、点亮时间都无关，
+     * 可在变体布局完成前交给后台。此处只消费已完成的结果，仍由正常入口统一检查页和帧预算。
+     */
+    private static void prewarmWhiteLocked(Upcoming plan) {
+        long limit = Math.min(INK_BAKE_NANOS_BUDGET, TOTAL_BAKE_NANOS_BUDGET) / 2;
+        if (totalBakeNanosThisFrameLocked() >= limit || plan.whiteIndex >= plan.measurements.length()) return;
+        int queued = 0;
+        int end = Math.min(plan.measurements.length(), plan.whiteIndex + 16);
+        prewarmedThisFrame = true;
+        for (int i = plan.whiteIndex; i < end; i++) {
+            char ch = plan.measurements.charAt(i);
+            if (!Character.isLetterOrDigit(ch) || CELLS.containsKey(inkKey(ch, 0xffffff))) {
+                if (plan.whiteIndex == i) plan.whiteIndex++;
+                continue;
+            }
+            if (INK_PREWARM.ready(ch)) {
+                if (getInkCell(ch, 0xffffff) != null && plan.whiteIndex == i) plan.whiteIndex++;
+                if (inkBakesThisFrame >= 2 || totalBakeNanosThisFrameLocked() >= limit) return;
+            } else if (queued < 2 && INK_PREWARM.hasRoom() && INK_PREWARM.offer(bakeFont, ch, minPadBake())) {
+                queued++;
             }
         }
     }

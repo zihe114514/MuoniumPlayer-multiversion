@@ -982,6 +982,72 @@ class SkijaTrailGpuTest {
         }
     }
 
+    @Test
+    void tiledTrailsMatchInstancedBlendingAndKeepIndependentGlState() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        try (Gpu gpu = new Gpu()) {
+            int w = 256, h = 128;
+            for (int count : new int[]{32, 2, 17, 1}) {
+                assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, 0, 0));
+                for (int n = 0; n < count; n++) {
+                    float[] xs = new float[21], ys = new float[21];
+                    for (int i = 0; i <= 20; i++) {
+                        xs[i] = -4.25f + i * 6.95f;
+                        ys[i] = 2.375f + n * 1.875f + (float) Math.sin(i * .31 + n) * 9f;
+                    }
+                    HuiguangTrailCanvas.strokeTrail(xs, ys, 21, (0xd46619 * (n + 1)) & 0xffffff,
+                            .28f + n * .018f, 10f);
+                }
+                try (Picture picture = HuiguangTrailCanvas.finishRecording()) {
+                    var strokes = HuiguangTrailCanvas.strokes(picture, w, h);
+                    assertNotNull(strokes);
+                    assertEquals(count, strokes.count());
+                    gpu.render(picture, w, h, 0);
+                    var expected = gpu.read(w, h);
+                    GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+                    GL30.glEnablei(GL11.GL_BLEND, 0);
+                    GL30.glDisablei(GL11.GL_BLEND, 1);
+                    GL30.glColorMaski(0, false, true, false, true);
+                    GL30.glColorMaski(1, true, false, true, false);
+                    GL11.glViewport(3, 4, 53, 49);
+                    GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                    GL11.glScissor(12, 14, 20, 23);
+                    GL11.glEnable(GL11.GL_CULL_FACE);
+                    GL11.glEnable(GL11.GL_COLOR_LOGIC_OP);
+                    int program = GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
+                    int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+                    SkijaHost.beginOffscreenBatch();
+                    try {
+                        assertTrue(SkijaTrailRenderer.renderCanvas(strokes, w, h, gpu.texture,
+                                gpu.capacityWidth, gpu.capacityHeight, 0, gpu));
+                    } finally {
+                        SkijaHost.endOffscreenBatch();
+                    }
+                    assertEquals(program, GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM));
+                    assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                    assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                    assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                    assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+                    assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_CULL_FACE));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_COLOR_LOGIC_OP));
+                    int[] values = new int[4];
+                    GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, values);
+                    assertArrayEquals(new int[]{0, 1, 0, 1}, values);
+                    GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 1, values);
+                    assertArrayEquals(new int[]{1, 0, 1, 0}, values);
+                    GL11.glGetIntegerv(GL11.GL_VIEWPORT, values);
+                    assertArrayEquals(new int[]{3, 4, 53, 49}, values);
+                    GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, values);
+                    assertArrayEquals(new int[]{12, 14, 20, 23}, values);
+                    assertEquals(expected, gpu.read(w, h), "笔画顺序或反预乘发生变化，笔数 " + count);
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                }
+            }
+        }
+    }
+
     private static void awaitGpu(java.util.function.BooleanSupplier complete) throws InterruptedException {
         long start = System.nanoTime();
         while (!complete.getAsBoolean()) {

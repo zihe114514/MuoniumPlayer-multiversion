@@ -42,7 +42,7 @@ public final class HuiguangTrailCanvas {
     private static WeakReference<Picture> lastPicture;
     private static Strokes strokes;
 
-    /** 同步借用的单行轨迹。原始笔画全部保留，GL 可见索引不参与 Skia 的绘制或回退。 */
+    /** 同步借用的单行轨迹。原始笔画全部保留，GPU 可见索引不参与 Skia 的绘制或回退。 */
     public static final class Strokes implements WorldLyricsRenderer.CanvasDraw {
         private static final int LIMIT = 64;
         private final float[][] paths = new float[LIMIT][];
@@ -102,7 +102,7 @@ public final class HuiguangTrailCanvas {
             visible[count++] = path;
         }
 
-        /** 与普通 Picture 录制使用同一个 Skia 笔刷。闭合曲线和超出 GL 像素预算的行也完整绘制。 */
+        /** 与普通 Picture 录制使用同一个 Skia 笔刷。闭合曲线和超出分块像素预算的行也完整绘制。 */
         @Override public InkBounds draw(Canvas target) {
             if (this != strokes) throw new IllegalStateException("Expired trail batch");
             for (int i = 0; i < total; i++) {
@@ -126,6 +126,106 @@ public final class HuiguangTrailCanvas {
             } finally {
                 if (recording) abandonRecording();
             }
+        }
+    }
+
+    /** 渲染线程暂存的稀疏网格。首个 vec4 为原点、分块边长的指数和列数。
+     * 每笔 14 个 vec4，依次为 21 点、颜色、四层透明度和裁剪范围。 */
+    public static final class TileGrid {
+        public static final int STRIDE = 14 * 4;
+        public static final int MAX_TILES = 2048;
+        public static final int PATH_FLOATS = 4 + Strokes.LIMIT * STRIDE;
+        private final float[] paths = new float[PATH_FLOATS];
+        private final int[] masks = new int[2 * MAX_TILES];
+        private int left, top, right, bottom;
+        private int pathLength, maskLength;
+
+        public int left() { return left; }
+        public int top() { return top; }
+        public int width() { return right - left; }
+        public int height() { return bottom - top; }
+
+        /** 仅上传有效前缀。掩码按 uvec4 补全，着色器只访问实际网格。 */
+        public void writePaths(java.nio.FloatBuffer out) { out.put(paths, 0, pathLength); }
+        public void writeMasks(java.nio.IntBuffer out) { out.put(masks, 0, maskLength); }
+
+        /** 单个空分块，仅在窗口预热时绑定实际管线，不读写任何歌词笔画。 */
+        public void emptyTile() {
+            left = top = 0;
+            right = bottom = 1;
+            paths[0] = paths[1] = paths[2] = 0;
+            paths[3] = 1;
+            pathLength = maskLength = 4;
+            java.util.Arrays.fill(masks, 0, 4, 0);
+        }
+
+        /** 在同一行上使用 32 或 64 位掩码，每一位都对应原始混合次序中的一笔。 */
+        public boolean pack(Strokes strokes, boolean wide) {
+            int count = strokes.count();
+            if (count <= 0 || count > (wide ? 64 : 32)) return false;
+            int words = wide ? 2 : 1;
+            pathLength = 4 + count * STRIDE;
+            left = top = Integer.MAX_VALUE;
+            right = bottom = 0;
+            for (int i = 0; i < count; i++) {
+                left = Math.min(left, strokes.left(i));
+                top = Math.min(top, strokes.top(i));
+                right = Math.max(right, strokes.right(i));
+                bottom = Math.max(bottom, strokes.bottom(i));
+            }
+            int shift = 3, columns, size;
+            while (true) {
+                columns = ((right - left - 1) >> shift) + 1;
+                size = columns * (((bottom - top - 1) >> shift) + 1);
+                if (size <= MAX_TILES) break;
+                shift++;
+            }
+            maskLength = (size * words + 3) & ~3;
+            java.util.Arrays.fill(masks, 0, maskLength, 0);
+            paths[0] = left;
+            paths[1] = top;
+            paths[2] = shift;
+            paths[3] = columns;
+            for (int i = 0; i < count; i++) {
+                int base = 4 + i * STRIDE;
+                float[] xy = strokes.points(i);
+                System.arraycopy(xy, 0, paths, base, 42);
+                int argb = strokes.argb(i), a = argb >>> 24;
+                paths[base + 44] = (argb >> 16 & 255) / 255f;
+                paths[base + 45] = (argb >> 8 & 255) / 255f;
+                paths[base + 46] = (argb & 255) / 255f;
+                paths[base + 47] = a / 255f;
+                // 保留各自原有的透明度运算顺序。GL 实例路径会在 CPU 端乘入笔画强度。
+                float scale = paths[base + 47] / 255f;
+                int outer = (int) (a * .30f), inner = (int) (a * .85f), core = (int) (a * .95f);
+                paths[base + 48] = paths[base + 49] = wide ? outer / 255f : outer * scale;
+                paths[base + 50] = wide ? inner / 255f : inner * scale;
+                paths[base + 51] = wide ? core / 255f : core * scale;
+                paths[base + 52] = strokes.left(i);
+                paths[base + 53] = strokes.top(i);
+                paths[base + 54] = strokes.right(i);
+                paths[base + 55] = strokes.bottom(i);
+                // 相邻五段组共用端点，最外层圆头与抗锯齿最多需要 6.91 个像素。
+                for (int p = 0; p < 40; p += 10) {
+                    float x0 = xy[p], x1 = x0, y0 = xy[p + 1], y1 = y0;
+                    for (int j = p + 2; j <= p + 10; j += 2) {
+                        x0 = Math.min(x0, xy[j]);
+                        y0 = Math.min(y0, xy[j + 1]);
+                        x1 = Math.max(x1, xy[j]);
+                        y1 = Math.max(y1, xy[j + 1]);
+                    }
+                    int xMin = Math.max(0, ((int) Math.floor(x0 - 7) - left) >> shift);
+                    int yMin = Math.max(0, ((int) Math.floor(y0 - 7) - top) >> shift);
+                    int xMax = (Math.min(right, (int) Math.ceil(x1 + 7)) - left - 1) >> shift;
+                    int yMax = (Math.min(bottom, (int) Math.ceil(y1 + 7)) - top - 1) >> shift;
+                    for (int y = yMin; y <= yMax; y++) {
+                        int row = y * columns;
+                        for (int x = xMin; x <= xMax; x++)
+                            masks[words * (row + x) + (i >>> 5)] |= 1 << (i & 31);
+                    }
+                }
+            }
+            return true;
         }
     }
 

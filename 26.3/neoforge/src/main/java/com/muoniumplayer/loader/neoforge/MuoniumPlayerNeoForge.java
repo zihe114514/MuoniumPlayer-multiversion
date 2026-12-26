@@ -12,6 +12,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
@@ -42,6 +43,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- mod 总线（加载期一次性事件）----
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeyMappings);
+        modBus.addListener(this::onRegisterRenderPipelines);
 
         // 一起听通道：负载登记也在 mod 总线上，因此把总线传进去。
         MpNetNeoForge.register(modBus);
@@ -60,6 +62,10 @@ public final class MuoniumPlayerNeoForge {
 
         // 3D 世界歌词：装纹理宿主（保留 1.21.1 的装配入口契约）。
         WorldLyricsBridge.install();
+    }
+
+    private void onRegisterRenderPipelines(RegisterRenderPipelinesEvent event) {
+        event.registerOptionalPipeline(com.muoniumplayer.compat.vulkan.VulkanLyricCanvas.trailPipeline());
     }
 
     /**

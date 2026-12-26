@@ -102,9 +102,13 @@ VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，�
 
 ### 绘光拖尾提交与预热（2026-12-26）
 
-26.3 Fabric Loader 0.19.5（Fabric API 0.161.0+26.3）和 NeoForge 26.3.0.16-beta 沿用下节的收集阶段。WorldBillboard 实现 StrokeHost，同步消费一行数据后才能返回。OpenGL 和 Vulkan 暂存目标只保留本次转换所需的整数范围、尺寸和目标，不能把笔画数组交给延迟执行的几何回调。绘光仍使用原来的文字混合方式，花信的透明度规则只用于花信。
+26.3 Fabric Loader 0.19.5（Fabric API 0.161.0+26.3）和 NeoForge 26.3.0.16-beta 沿用下节的收集阶段。WorldBillboard 实现 StrokeHost，同步消费一行数据后才能返回。分块绘制直接写直通 RGBA。通用画笔路径保留原来的暂存和转换，不能把笔画数组交给延迟执行的几何回调。绘光仍使用原来的文字混合方式，花信的透明度规则只用于花信。
 
-两端实际游戏 JAR 均核对了 Minecraft.isGameLoadFinished() 返回 boolean、Minecraft.level 是 ClientLevel、RenderSystem.getCompiledPipeline(RenderPipeline) 返回 CompiledRenderPipeline，Skija 0.143.17 的 DirectContext.flushAndSubmit(Surface) 返回 DirectContext。Vulkan 在窗口呈现前经 SkijaVulkanLayer.renderUi 和 WorldBillboard.releaseIdleVulkanCanvases 进入菜单预热。只在游戏已加载、没有世界、已选绘光且启用世界歌词时推进。每个窗口分别准备管线、辉光暂存图、画笔和首次转换，进入世界后不再主动编译。暂存图由窗口管理，不分配图集格，不发布世界行槽。窗口销毁时连同预热进度失效。
+两端分别核对了本树解析的游戏、加载器和 API 字节码。Fabric 在 ClientModInitializer.onInitializeClient() 中用可访问的 RenderPipelines.registerOptional(RenderPipeline) 登记，返回 RenderPipeline。NeoForge 里该方法私有，由 Minecraft 构造期间的 ClientHooks.initClientHooks → RenderPipelines.registerCustomPipelines → ModLoader.postEvent 在模组总线派发 RegisterRenderPipelinesEvent，使用 registerOptionalPipeline(RenderPipeline) 返回 void。两个入口只登记描述。ShaderManager 在资源加载时编译可选管线，绘制通过 RenderSystem.getCompiledPipelineNullable(RenderPipeline) 取当前的 CompiledRenderPipeline，重载后不能复用老句柄。
+
+分块着色器位于本树 assets/muonium/shaders/core/lyric_trails.fsh。两端 CommandEncoder.transientMemory() 的 allocateGpuMapped(long,long,int) 返回 GpuBufferSlice.MappedView。以 DeviceLimits.minUniformOffsetAlignment() 对齐，写入后关闭映射，RenderPass.setUniform(String,GpuBufferSlice) 绑定当前批次。两块 std140 缓冲分别为 14352 和 16384 字节。分块绘制只使用输出纹理，不改变源纹理布局。只有通用画笔、花信和辉光按需建立 Ganesh 源图。同槽再次绘制必须先处理之前待转换的内容。
+
+Vulkan 在窗口呈现前经 SkijaVulkanLayer.renderUi 和 WorldBillboard.releaseIdleVulkanCanvases 进入菜单预热。只在游戏已加载、没有世界、已选绘光且启用世界歌词时推进。分块路径借用辉光暂存图绘制一块透明样本。分块管线失败后当前窗口使用原画笔，可用 -Dmuonium.lyrics3d.vulkanTiles=false 对照。预热不分配图集格、不发布世界行槽。窗口销毁时清理暂存图和预热进度。
 
 ### 3D 歌词可见性与墨格交接（2026-12-26）
 

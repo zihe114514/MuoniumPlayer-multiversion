@@ -38,6 +38,7 @@ public final class GlGlyphWorker implements Runnable {
     private final ArrayBlockingQueue<Job> queue = new ArrayBlockingQueue<>(1);
     private final AtomicInteger conversion = new AtomicInteger();
     private final AtomicInteger strokeProgram = new AtomicInteger();
+    private final AtomicInteger tileProgram = new AtomicInteger();
     private final boolean prepareTrails = com.muoniumplayer.core.settings.HudConfig.worldLyricsHuiguang;
     private final Object generation = new Object();
     private final Thread thread = new Thread(this, "Muonium-LyricGL");
@@ -216,6 +217,10 @@ public final class GlGlyphWorker implements Runnable {
         return available() ? worker.strokeProgram.getAndSet(0) : 0;
     }
 
+    static int takeTileProgram() {
+        return available() ? worker.tileProgram.getAndSet(0) : 0;
+    }
+
     static int takeProgram() {
         return available() ? worker.conversion.getAndSet(0) : 0;
     }
@@ -267,6 +272,8 @@ public final class GlGlyphWorker implements Runnable {
                     if (unused != 0) GL20.glDeleteProgram(unused);
                     unused = strokeProgram.getAndSet(0);
                     if (unused > 0) GL20.glDeleteProgram(unused);
+                    unused = tileProgram.getAndSet(0);
+                    if (unused > 0) GL20.glDeleteProgram(unused);
                 }
             }
         } catch (InterruptedException cancelled) {
@@ -292,7 +299,10 @@ public final class GlGlyphWorker implements Runnable {
                     new Surface[]{target.surface});
             skia.flushAndSubmit(target.surface);
             conversion.set(SkijaTrailRenderer.primeConversion(target));
-            if (prepareTrails && GlTrailStrokes.ENABLED) strokeProgram.set(GlTrailStrokes.compile());
+            if (prepareTrails && GlTrailStrokes.ENABLED) {
+                tileProgram.set(GlTrailStrokes.compileTiles());
+                strokeProgram.set(GlTrailStrokes.compile());
+            }
             int sample = pass.resolve(0, 64, 64);
             try {
                 if (!completePage(sample, 64, 64)) throw new IllegalStateException("Incomplete transfer texture");

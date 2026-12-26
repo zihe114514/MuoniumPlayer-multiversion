@@ -388,6 +388,49 @@ class LyricGlyphAtlasBloomFieldTest {
         assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
     }
 
+    @Test
+    void aBusyGlowFrameCanConsumeReadyHuiguangInkWithoutChargingAnotherGlow() throws Exception {
+        host.tint = host.borrow = host.gpu = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.huiguang = true;
+        settings.sonnet = false;
+        settings.translation = WorldLyricsState.TRANSLATION_OFF;
+        var next = new LyricLine(1000, "ABCD");
+        var queue = (InkPrewarm) field("INK_PREWARM").get(null);
+        var executor = InkPrewarm.class.getDeclaredField("RASTER");
+        executor.setAccessible(true);
+        var worker = (java.util.concurrent.ExecutorService) executor.get(null);
+        var glowCount = field("bakesThisFrame");
+        assertTrue(LyricGlyphAtlas.isFunctional());
+
+        LyricGlyphAtlas.beginFrame();
+        glowCount.setInt(null, 2);
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0x123456, 1f, 600, 4000);
+        assertTrue(host.pixels.isEmpty(), "光晕占用帧不能同步光栅化下一句");
+        worker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        assertTrue(queue.ready('A'));
+        assertTrue(queue.ready('B'));
+        assertNull(queuedInk(queue, 'C'));
+
+        LyricGlyphAtlas.beginFrame();
+        glowCount.setInt(null, 2);
+        field("bakeNanosThisFrame").setLong(null, longField("TOTAL_BAKE_NANOS_BUDGET"));
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0x123456, 1f, 580, 4000);
+        assertTrue(queue.ready('A'));
+        assertTrue(host.pixels.isEmpty());
+
+        int[] first = queuedInk(queue, 'A'), second = queuedInk(queue, 'B');
+        LyricGlyphAtlas.beginFrame();
+        glowCount.setInt(null, 2);
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0x123456, 1f, 560, 4000);
+        assertTrue(host.pixels.size() == 1 || host.pixels.size() == 2);
+        assertSame(host.pixels.size() == 1 ? first : second, host.lastInput);
+        assertFalse(queue.ready('A'));
+        assertEquals(2, glowCount.getInt(null));
+        assertEquals(0, host.gpuJobs);
+        assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
+    }
+
     private static int[] queuedInk(InkPrewarm queue, char c) throws Exception {
         var jobs = InkPrewarm.class.getDeclaredField("jobs");
         jobs.setAccessible(true);

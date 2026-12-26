@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -42,6 +43,7 @@ public class MuoniumPlayerMod implements ClientModInitializer {
         com.muoniumplayer.render.skija.StartupRecovery.initialize(
                 net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("muoniumconfigv1"));
         client.init();
+        RenderPipelines.registerOptional(com.muoniumplayer.compat.vulkan.VulkanLyricCanvas.trailPipeline());
 
         // 2. 一起听（服务端房间）通道：服务器没装一起听服务端 mod 时全程无副作用，
         //    装了则由 MpPartyClient 接管房间内的播放/点歌，复用播放器现有的播放链路。

@@ -5,14 +5,180 @@ import io.github.humbleui.skija.Picture;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL14;
 import org.lwjgl.opengl.GL20;
+import org.lwjgl.opengl.GL30;
 import org.lwjgl.opengl.GL31;
 
-/** Four round strokes in one pass per flight. Only the current 21-point, 2x recording
- * can take this path. Other pictures use the original Skia replay. */
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.FloatBuffer;
+import java.nio.IntBuffer;
+
+/** Ordered four-layer compositing. Retain the instanced path for GL 3.2 and long lines. */
 final class GlTrailStrokes {
     private GlTrailStrokes() {}
 
     static final boolean ENABLED = !"false".equalsIgnoreCase(System.getProperty("muonium.lyrics3d.directTrails"));
+    private static final int TILE_PATHS = 32;
+    private static final int TILE_FLOATS = 4 + TILE_PATHS * HuiguangTrailCanvas.TileGrid.STRIDE;
+    private static final String TILE_FRAGMENT = """
+        #version 150
+        uniform vec4 records[449];
+        uniform uvec4 cells[512];
+        out vec4 fragColor;
+
+        // GLSL 1.50 has integer operations but no findLSB. Isolate one bit before
+        // decoding its five-bit index. In particular bit 31 stays unsigned.
+        int firstPath(uint bits) {
+            uint bit = bits & (0u - bits);
+            return ((bit & 0xaaaaaaaau) != 0u ? 1 : 0)
+                 | ((bit & 0xccccccccu) != 0u ? 2 : 0)
+                 | ((bit & 0xf0f0f0f0u) != 0u ? 4 : 0)
+                 | ((bit & 0xff00ff00u) != 0u ? 8 : 0)
+                 | ((bit & 0xffff0000u) != 0u ? 16 : 0);
+        }
+        vec4 stroke(int base, vec2 p) {
+            vec4 bounds = records[base + 13];
+            if (any(lessThan(p, bounds.xy)) || any(greaterThan(p, bounds.zw))) return vec4(0.0);
+            vec2 first = records[base].xy;
+            vec2 axis = records[base + 10].xy - first;
+            float t = clamp(dot(p - first, axis) / max(dot(axis, axis), 1e-8), 0.0, 1.0);
+            if (t == 0.0) return vec4(0.0);
+            vec2 start = first;
+            float d2 = 49.0;
+            for (int i = 0; i < 20; ++i) {
+                vec4 pair = records[base + (i + 1) / 2];
+                vec2 end = (i & 1) == 0 ? pair.zw : pair.xy;
+                vec2 a = p - start;
+                vec2 b = end - start;
+                vec2 v = a - b * clamp(dot(a, b) / max(dot(b, b), 1e-8), 0.0, 1.0);
+                d2 = min(d2, dot(v, v));
+                start = end;
+            }
+            if (d2 >= 49.0) return vec4(0.0);
+            vec4 coverage = clamp(vec4(6.2, 4.0, 2.6, 0.9) + (0.5 - sqrt(d2)), 0.0, 1.0);
+            vec4 alpha = coverage * records[base + 12] * t;
+            vec4 ink = vec4(records[base + 11].rgb, 1.0);
+            vec4 color = vec4(0.0);
+            for (int i = 0; i < 4; ++i) {
+                vec4 src = ink * alpha[i];
+                color = floor((src + color * (1.0 - src.a)) * 255.0 + 0.5) / 255.0;
+            }
+            return color;
+        }
+        void main() {
+            ivec4 grid = ivec4(records[0]);
+            ivec2 cell = (ivec2(gl_FragCoord.xy) - grid.xy) >> grid.z;
+            int index = cell.y * grid.w + cell.x;
+            uint bits = cells[index >> 2][index & 3];
+            ivec4 q = ivec4(0);
+            while (bits != 0u) {
+                int path = firstPath(bits);
+                ivec4 src = ivec4(floor(stroke(1 + path * 14, gl_FragCoord.xy) * 255.0 + 0.5));
+                q = src + (q * (255 - src.a) + 127) / 255;
+                bits &= bits - 1u;
+            }
+            if (q.a == 0) fragColor = vec4(0.0);
+            else fragColor = vec4(vec3(min(ivec3(255), (q.rgb * 255 + q.a / 2) / q.a)), float(q.a)) / 255.0;
+        }
+        """;
+
+    private static final class TileBuffers {
+        final HuiguangTrailCanvas.TileGrid grid = new HuiguangTrailCanvas.TileGrid();
+        final FloatBuffer data = ByteBuffer.allocateDirect(TILE_FLOATS * 4).order(ByteOrder.nativeOrder()).asFloatBuffer();
+        final IntBuffer cells = ByteBuffer.allocateDirect(HuiguangTrailCanvas.TileGrid.MAX_TILES * 4)
+                .order(ByteOrder.nativeOrder()).asIntBuffer();
+        final int[] viewport = new int[4], scissor = new int[4], mask = new int[4];
+    }
+
+    private static final float[] TRANSPARENT = new float[4];
+    private static final int[] DISABLE = {GL11.GL_CULL_FACE, GL11.GL_COLOR_LOGIC_OP,
+            GL11.GL_DITHER, GL30.GL_FRAMEBUFFER_SRGB, GL30.GL_RASTERIZER_DISCARD};
+    private static TileBuffers buffers;
+    private static int tileProgram, tileData, tileCells;
+
+    static int compileTiles() {
+        if (GL11.glGetInteger(GL20.GL_MAX_FRAGMENT_UNIFORM_COMPONENTS)
+                < TILE_FLOATS + HuiguangTrailCanvas.TileGrid.MAX_TILES) return -1;
+        try {
+            return SkijaTrailRenderer.linkProgram(TILE_FRAGMENT);
+        } catch (RuntimeException | LinkageError error) {
+            System.err.println("[MuoniumPlayer] 绘光分块着色器不可用，保留实例绘制 " + error);
+            return -1;
+        }
+    }
+
+    static int tileProgram(int count) {
+        if (!ENABLED || count < 1 || count > TILE_PATHS || tileProgram < 0) return 0;
+        if (tileProgram == 0) {
+            tileProgram = GlGlyphWorker.takeTileProgram();
+            if (tileProgram == 0) tileProgram = compileTiles();
+            if (tileProgram <= 0) return 0;
+            tileData = GL20.glGetUniformLocation(tileProgram, "records[0]");
+            tileCells = GL20.glGetUniformLocation(tileProgram, "cells[0]");
+            if (tileData < 0 || tileCells < 0) {
+                GL20.glDeleteProgram(tileProgram);
+                tileProgram = -1;
+                return 0;
+            }
+            buffers = new TileBuffers();
+        }
+        return tileProgram;
+    }
+
+    /** Raw GL only. No sampling, vertex buffers, depth or stencil attachments. Keep read FBO,
+     * all sampler bindings, pixel store, blend equations and other draw buffers untouched. */
+    static void drawTiles(HuiguangTrailCanvas.Strokes strokes, int width, int height,
+                          int fbo, int vao, int texture, Object owner) {
+        var grid = buffers.grid;
+        if (!grid.pack(strokes, false)) throw new IllegalStateException("Invalid GL stroke count");
+        grid.writePaths(buffers.data.clear());
+        grid.writeMasks(buffers.cells.clear());
+        int prevDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        int prevProgram = GL11.glGetInteger(GL20.GL_CURRENT_PROGRAM);
+        int prevVao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+        boolean scissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        boolean blend = GL30.glIsEnabledi(GL11.GL_BLEND, 0);
+        int[] v = buffers.viewport, s = buffers.scissor, m = buffers.mask;
+        GL11.glGetIntegerv(GL11.GL_VIEWPORT, v);
+        GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, s);
+        GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, m);
+        boolean restricted = (m[0] & m[1] & m[2] & m[3]) == 0;
+        int enabled = 0;
+        GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, fbo);
+        try {
+            SkijaTrailRenderer.attachTrailOutput(texture, owner);
+            for (int i = 0; i < DISABLE.length; i++) {
+                if (GL11.glIsEnabled(DISABLE[i])) {
+                    enabled |= 1 << i;
+                    GL11.glDisable(DISABLE[i]);
+                }
+            }
+            if (restricted) GL30.glColorMaski(0, true, true, true, true);
+            if (blend) GL30.glDisablei(GL11.GL_BLEND, 0);
+            GL20.glUseProgram(tileProgram);
+            GL30.glBindVertexArray(vao);
+            GL20.glUniform4fv(tileData, buffers.data.flip());
+            GL30.glUniform4uiv(tileCells, buffers.cells.flip());
+            if (!scissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            GL11.glScissor(0, 0, width, height);
+            GL30.glClearBufferfv(GL11.GL_COLOR, 0, TRANSPARENT);
+            GL11.glViewport(grid.left(), grid.top(), grid.width(), grid.height());
+            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+        } finally {
+            SkijaTrailRenderer.detachOutput();
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDraw);
+            GL30.glBindVertexArray(prevVao);
+            GL20.glUseProgram(prevProgram);
+            GL11.glViewport(v[0], v[1], v[2], v[3]);
+            GL11.glScissor(s[0], s[1], s[2], s[3]);
+            if (!scissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            if (blend) GL30.glEnablei(GL11.GL_BLEND, 0);
+            if (restricted) GL30.glColorMaski(0, m[0] != 0, m[1] != 0, m[2] != 0, m[3] != 0);
+            for (int i = 0; i < DISABLE.length; i++) {
+                if ((enabled & 1 << i) != 0) GL11.glEnable(DISABLE[i]);
+            }
+        }
+    }
     // 每笔 18 个 vec4，含 21 点、四个分段范围、四层透明度、颜色、表面高度和裁剪矩形。
     private static final int BATCH = 8;
     private static final int STRIDE = 18 * 4;
@@ -107,6 +273,9 @@ final class GlTrailStrokes {
     }
 
     static void release() {
+        if (tileProgram > 0) GL20.glDeleteProgram(tileProgram);
+        tileProgram = 0;
+        buffers = null;
         if (program > 0) GL20.glDeleteProgram(program);
         program = 0;
         failed = false;
