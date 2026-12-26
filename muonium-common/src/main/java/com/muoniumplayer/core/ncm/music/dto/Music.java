@@ -2153,7 +2153,11 @@ public class Music {
      * 和 {@code fileid}（后者还得先按 hash 去查），与网易云那句 {@code /api/like} 完全不是一回事。</p>
      */
     public void setLike(boolean like) {
-        if (isNetease()) CloudMusicApi.like(this.id, like);
+        if (isNetease()) {
+            if (!com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.confirmedLike(CloudMusicApi.like(this.id, like))) {
+                throw new IllegalStateException("网易云未确认收藏状态变更");
+            }
+        }
         else if (isQQ()) {
             if (!com.muoniumplayer.core.ncm.music.MusicServices.QQ.setQQLike(this, like)) {
                 throw new IllegalStateException("QQ 音乐未确认收藏状态变更");

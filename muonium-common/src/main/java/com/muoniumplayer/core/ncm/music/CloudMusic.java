@@ -254,11 +254,15 @@ public class CloudMusic implements SharedConstants {
      *   <li>不设 {@code playedFrom}：听歌打卡从真正续播那一刻才开始。</li>
      * </ul>
      */
+    private static volatile List<Music> restoringWindow;
+    private static boolean resumeAfterRestore;
+
     private static void restoreLastSession() {
         try {
-            PlaybackResumeStore.Snapshot snapshot = PlaybackResumeStore.read();
+            PlaybackResumeStore.Snapshot snapshot = PlaybackResumeStore.readWindow();
             if (snapshot == null || personalFmActive) return;
-            List<Music> queue = new PlaybackQueue(snapshot.queue);
+            PlaybackQueue queue = new PlaybackQueue(snapshot.queue);
+            long revision;
             int index = Math.max(0, Math.min(snapshot.index, queue.size() - 1));
 
             PlaybackResumePoint resume = new PlaybackResumePoint(queue.get(index), snapshot.positionMillis);
@@ -268,11 +272,24 @@ public class CloudMusic implements SharedConstants {
                         || !playList.isEmpty() || personalFmActive || MpPartyClient.inRoom()
                         || LiveStreamSession.isActive() || ExternalPlayback.isMirroring()
                         || SpotifyConnectMirror.isMirroring()) return;
-                installQueue(queue, index);
+                synchronized (playNextLedger) {
+                    installQueue(queue, index);
+                    playNextLedger.restore(queue, index, snapshot.pendingCount);
+                    revision = queueRevision;
+                    restoringWindow = snapshot.hasArchive() ? queue : null;
+                    resumeAfterRestore = false;
+                }
                 playMode = snapshot.playMode == null ? PlayMode.Sequential : snapshot.playMode;
                 currentPlaylistContext = snapshot.context;
                 currentlyPlaying = queue.get(index);
                 pendingResume.set(resume);
+            }
+            if (snapshot.hasArchive()) {
+                MultiThreadingUtil.runAsync(() -> {
+                    PlaybackResumeStore.Snapshot full = PlaybackResumeStore.complete(snapshot);
+                    PlaybackQueue expanded = full == null ? null : new PlaybackQueue(full.queue);
+                    MultiThreadingUtil.runOnMainThread(() -> finishRestore(queue, revision, full, expanded));
+                });
             }
             System.out.println("[NCM] Restored last session: " + queue.size() + " tracks, at "
                     + queue.get(index).getName() + " (" + resume.positionMillis + " ms)");
@@ -289,6 +306,31 @@ public class CloudMusic implements SharedConstants {
             System.err.println("[NCM] Session restore skipped: " + failure);
             discardResumeOffset();
         }
+    }
+
+    static void finishRestore(PlaybackQueue window, long revision, PlaybackResumeStore.Snapshot full,
+                              PlaybackQueue expanded) {
+        synchronized (PLAYER_STATE_LOCK) {
+            boolean resume;
+            synchronized (playNextLedger) {
+                if (restoringWindow != window) return;
+                restoringWindow = null;
+                resume = resumeAfterRestore;
+                resumeAfterRestore = false;
+                if (playList != window || generation.get() != 0L || player != null || playThread != null
+                        || restoredResumePoint() == null || personalFmActive || MpPartyClient.inRoom()
+                        || LiveStreamSession.isActive() || ExternalPlayback.isMirroring()
+                        || SpotifyConnectMirror.isMirroring()) return;
+                if (full != null && expanded != null && queueRevision == revision && window.version() == 0
+                        && expanded.get(full.index) == currentlyPlaying) {
+                    installQueue(expanded, full.index);
+                    playNextLedger.restore(expanded, full.index, full.pendingCount);
+                    PlaybackResumeStore.adoptRestored(expanded, full);
+                }
+            }
+            if (resume) resumeRestoredPlayback();
+        }
+        postView(PlaybackView::libraryChanged);
     }
 
     public static void notifyLibraryChanged() {
@@ -393,6 +435,7 @@ public class CloudMusic implements SharedConstants {
                 playMode = PlayMode.Sequential;
                 break;
         }
+        PlaybackResumeStore.queueEdited();
         return playMode;
     }
 
@@ -548,6 +591,7 @@ public class CloudMusic implements SharedConstants {
                 queue.add(current + 1 + offset, entry);
                 playNextLedger.remember(entry);
                 queueRevision++;
+                PlaybackResumeStore.queueEdited();
                 return true;
             }
         }
@@ -840,6 +884,21 @@ public class CloudMusic implements SharedConstants {
     }
 
     /** 切歌/队列推进等终态边界：无条件落盘。任何线程可调，store 内部自锁。 */
+    static void saveQueueEdit() {
+        synchronized (PLAYER_STATE_LOCK) {
+            if (canRememberPlayback()) notePlaybackEvent();
+        }
+    }
+
+    private static boolean canRememberPlayback() {
+        List<Music> queue = playList;
+        int index = curIdx;
+        return queue != restoringWindow && currentlyPlaying != null && index >= 0 && index < queue.size()
+                && queue.get(index) == currentlyPlaying && (player != null || restoredResumePoint() != null)
+                && !personalFmActive && !MpPartyClient.inRoom() && !LiveStreamSession.isActive()
+                && !ExternalPlayback.isMirroring() && !SpotifyConnectMirror.isMirroring();
+    }
+
     static void notePlaybackEvent() {
         PlaybackResumeStore.requestSave(playList, curIdx, currentPlaybackPositionMillis(),
                 playMode, currentPlaylistContext, 0L);
@@ -1022,6 +1081,10 @@ public class CloudMusic implements SharedConstants {
     }
 
     static void resumeRestoredPlayback() {
+        if (restoringWindow == playList) {
+            resumeAfterRestore = true;
+            return;
+        }
         startPlaybackList(playList, curIdx, true);
     }
 
@@ -1233,6 +1296,7 @@ public class CloudMusic implements SharedConstants {
             rest.removeIf(head::equals);
             if (rest.isEmpty()) return;
             installedQueue.addAll(rest);
+            PlaybackResumeStore.queueEdited();
             appended = rest.size();
             // automix 之前按"没有下一首"预测过一次，递增 revision 让它重新预测并重新预解码。
             queueRevision++;
@@ -1275,7 +1339,10 @@ public class CloudMusic implements SharedConstants {
                 synchronized (playNextLedger) {
                     if (selectedPlaybackQueue() != owned || currentPlaylistContext != source
                             || MpPartyClient.inRoom()) return;
-                    if (owned.extendPreview(version, start.size(), tail)) queueRevision++;
+                    if (owned.extendPreview(version, start.size(), tail)) {
+                        queueRevision++;
+                        PlaybackResumeStore.queueEdited();
+                    }
                 }
             }
         });
@@ -1333,8 +1400,8 @@ public class CloudMusic implements SharedConstants {
         PersonalFmManager.clearPrefetchState();
 
         // 浅拷贝列表以避免打乱时影响来源歌单；FM 会话始终保持接口返回顺序。
-        List<Music> safeSongList = new PlaybackQueue(songs);
-        if (!personalFmActive && playMode == PlayMode.Random) {
+        List<Music> safeSongList = resumeLastSession && songs == playList ? songs : new PlaybackQueue(songs);
+        if (!resumeLastSession && !personalFmActive && playMode == PlayMode.Random) {
             startIdx = handleRandomPlayMode(safeSongList, startIdx);
         }
 
@@ -1475,7 +1542,7 @@ public class CloudMusic implements SharedConstants {
         // 守护线程不阻塞 JVM 退出，正常切歌仍由 stopExistingPlayThread 显式取消。
         next.setDaemon(true);
         synchronized (PLAYER_STATE_LOCK) {
-            installQueue(songs, startIdx);
+            if (songs != playList || startIdx != curIdx) installQueue(songs, startIdx);
             playThread = next;
             awaitingPlaybackAction = false;
             doBreak = false;
@@ -1501,8 +1568,10 @@ public class CloudMusic implements SharedConstants {
             // 之后就再也读不到位置了。store 全 catch，钩子里不可能被它拖住。
             try {
                 PlaybackResumeStore.flushPending();
-                PlaybackResumeStore.noteTrackEvent(playList, curIdx, currentPlaybackPositionMillis(),
-                        playMode, currentPlaylistContext);
+                if (canRememberPlayback()) {
+                    PlaybackResumeStore.noteTrackEvent(playList, curIdx, currentPlaybackPositionMillis(),
+                            playMode, currentPlaylistContext);
+                }
             } catch (Throwable ignored) {
             }
             doBreak = true;

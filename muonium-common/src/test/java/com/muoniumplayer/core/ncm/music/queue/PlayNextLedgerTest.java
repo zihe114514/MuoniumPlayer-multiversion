@@ -14,6 +14,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * 「下一首播放」记账本的回归测试：<b>位置每次从活队列现算，所以没有任何下标会烂掉</b>。
@@ -312,6 +313,27 @@ class PlayNextLedgerTest {
         assertEquals(1, ledger.view(queue, 1, next).size());
         ledger.clear();
         assertTrue(ledger.view(queue, 0, next).isEmpty());
+    }
+
+    @Test
+    void appendAndMovePreserveContiguousRangeUntilAQueueEditInvalidatesIt() {
+        PlayNextLedger ledger = new PlayNextLedger();
+        PlaybackQueue queue = new PlaybackQueue(songs(2));
+        for (int i = 1; i <= 1000; i++) assertEquals(i, ledger.enqueue(queue, 0, song(i + 5)));
+        assertEquals(1000, ledger.pendingRun(queue, 0));
+        Music moved = queue.get(1);
+        long version = queue.version();
+        assertTrue(ledger.move(queue, 0, 0, 999));
+        assertSame(moved, queue.get(1000));
+        assertTrue(queue.version() > version);
+        assertEquals(1000, ledger.pendingRun(queue, 0));
+        queue.add(7, song(90));
+        assertEquals(6, ledger.pendingRun(queue, 0));
+        assertEquals(7, ledger.enqueue(queue, 0, song(400)));
+        ledger.forget(queue.get(3));
+        assertEquals(2, ledger.pendingRun(queue, 0));
+        ledger.clear();
+        assertEquals(0, ledger.pendingRun(queue, 0));
     }
 
     private static List<Music> songs(int count) {

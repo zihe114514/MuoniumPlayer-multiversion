@@ -8,6 +8,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.kugou.KuGouLikedCache;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountSession;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
@@ -157,11 +158,12 @@ public final class LikeButton {
      */
     public static boolean toggleLiked(Music music, Runnable onLiked, ConfirmationHost confirmation) {
         if (!canFavourite(music)) return false;
-        String key = music.getStableKey();
+        long owner = music.isNetease() ? NeteaseAccountSession.currentGeneration() : -1L;
+        String key = music.isNetease() ? music.getStableKey() + "/" + owner : music.getStableKey();
         if (PENDING.isPending(key)) return true;
         if (!isLiked(music)) {
             Object request = PENDING.begin(key, null);
-            if (request != null) changeLiked(music, key, request, true, onLiked);
+            if (request != null) changeLiked(music, key, owner, request, true, onLiked);
             return true;
         }
 
@@ -175,30 +177,34 @@ public final class LikeButton {
                         : "取消后，这首歌曲将从“我喜欢的音乐”中移除。",
                 "取消收藏",
                 () -> {
-                    if (!key.equals(music.getStableKey()) || !canFavourite(music) || !isLiked(music)) return;
+                    if (!currentRequest(music, key, owner) || !canFavourite(music) || !isLiked(music)) return;
                     Object request = PENDING.begin(key, ticket);
-                    if (request != null) changeLiked(music, key, request, false, null);
+                    if (request != null) changeLiked(music, key, owner, request, false, null);
                 });
         return true;
     }
 
-    private static void changeLiked(Music music, String key, Object request, boolean liked, Runnable onLiked) {
+    private static boolean currentRequest(Music music, String key, long owner) {
+        if (!music.isNetease()) return key.equals(music.getStableKey());
+        return owner == NeteaseAccountSession.currentGeneration() && key.equals(music.getStableKey() + "/" + owner);
+    }
+
+    private static void changeLiked(Music music, String key, long owner, Object request, boolean liked, Runnable onLiked) {
         boolean submitted = false;
         try {
             if (onLiked != null) onLiked.run();
-            noteLiked(music, liked);
-            // 主页「本周新增收藏」只数用户发起收藏的这一下；失败回滚走 finishLiked，不在这里。
-            if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.noteLiked();
+            var netease = music.isNetease() ? NeteaseAccountSession.prepareLike(owner, music.getId(), liked) : null;
+            noteLiked(music, owner, liked);
             MultiThreadingUtil.runAsync(() -> {
                 boolean completed = false;
                 try {
-                    completed = writeLiked(music, liked);
+                    completed = netease != null ? netease.getAsBoolean() : writeLiked(music, liked);
                     if (!completed) {
                         MultiThreadingUtil.LOGGER.warn("Favourite request failed for {} (liked={})", key, liked);
                     }
                 } finally {
                     boolean rollback = !completed;
-                    MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, request, liked, rollback));
+                    MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, owner, request, liked, rollback));
                 }
             }).whenComplete((unused, failure) -> {
                 if (failure != null) MultiThreadingUtil.LOGGER.catching(failure);
@@ -207,17 +213,13 @@ public final class LikeButton {
         } finally {
             // 动画、乐观写入或提交任务抛错也不能留下永久占位；原异常继续向调用方传播。
             if (!submitted) {
-                MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, request, liked, true));
+                MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, owner, request, liked, true));
             }
         }
     }
 
     /** 这里只表示没有已知失败；网易云的 void 入口不能证明上游确认成功。 */
     private static boolean writeLiked(Music music, boolean liked) {
-        if (music.isNetease()) {
-            music.setLike(liked);
-            return true;
-        }
         if (music.isQQ()) return MusicServices.QQ.setQQLike(music, liked);
         if (music.isQishui()) return QishuiMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBodian()) return BodianMusicService.setTrackLiked(music.getSourceId(), liked);
@@ -230,28 +232,24 @@ public final class LikeButton {
     }
 
     /** 仅由客户端线程执行；回滚仍须属于这次请求，且不能覆盖已改变的本地判断。 */
-    private static void finishLiked(Music music, String key, Object request, boolean liked, boolean rollback) {
+    private static void finishLiked(Music music, String key, long owner, Object request, boolean liked, boolean rollback) {
         if (!PENDING.owns(key, request)) return;
         try {
-            if (rollback && key.equals(music.getStableKey()) && isLiked(music) == liked) {
-                noteLiked(music, !liked);
-                if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.rollbackLiked();
+            if (!currentRequest(music, key, owner)) return;
+            if (rollback) {
+                if (isLiked(music) == liked) noteLiked(music, owner, !liked);
+            } else {
+                if (music.isNetease()) NeteaseAccountSession.updateLike(owner, music.getId(), liked);
+                if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.noteLiked();
             }
         } finally {
             PENDING.finish(key, request);
         }
     }
 
-    private static void noteLiked(Music music, boolean liked) {
+    private static void noteLiked(Music music, long owner, boolean liked) {
         if (music.isNetease()) {
-            var likes = CloudMusic.likeList;
-            if (likes != null) {
-                if (liked) {
-                    if (!likes.contains(music.getId())) likes.add(music.getId());
-                } else {
-                    likes.remove(music.getId());
-                }
-            }
+            NeteaseAccountSession.updateLike(owner, music.getId(), liked);
         } else if (music.isQQ()) {
             synchronized (QQ_LIKED) {
                 if (liked) QQ_LIKED.add(music.getStableKey());

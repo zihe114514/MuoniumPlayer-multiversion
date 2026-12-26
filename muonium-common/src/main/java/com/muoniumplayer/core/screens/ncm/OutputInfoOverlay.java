@@ -91,6 +91,12 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Field("分页搜索命中 / 查询", Count.SEARCH_HIT.total() + " / " + Count.SEARCH_PROBE.total()),
                 new Field("在线歌单命中 / 查询", Count.LIST_HIT.total() + " / " + Count.LIST_PROBE.total()),
                 new Field("请求合并 · 搜索 / 歌单", Count.SEARCH_JOIN.total() + " / " + Count.LIST_JOIN.total()))),
+                new Section("播放记忆 · 中位数 / P95 · 毫秒", List.of(
+                timing("捕获进度", Metric.RESUME_CAPTURE), timing("后台存档", Metric.RESUME_WRITE),
+                timing("完整队列恢复", Metric.RESTORE_QUEUE), timing("收听历史保存", Metric.HISTORY_SAVE),
+                new Field("进度 / 完整队列写入", Count.RESUME_WRITES.total() + " / " + Count.QUEUE_WRITES.total()),
+                new Field("跳过 / 写入失败", Count.RESUME_SKIPPED.total() + " / " + Count.RESUME_FAILURES.total()),
+                new Field("存档累计写入", Count.RESUME_BYTES.total() / 1024L + " KiB"))),
                 new Section("换源与恢复 · 中位数 / P95 · 毫秒", List.of(
                 timing("换源全程", Metric.SWITCH_LOOKUP), timing("候选验证", Metric.SWITCH_CHECK),
                 new Field("匹配成功 / 未匹配", Count.SWITCH_FOUND.total() + " / " + Count.SWITCH_MISSED.total()),

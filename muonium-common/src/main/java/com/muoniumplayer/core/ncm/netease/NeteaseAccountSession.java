@@ -26,10 +26,36 @@ public final class NeteaseAccountSession {
     private NeteaseAccountSession() {}
 
     // 仅保护账号切换和结果发布。网络查询在锁外完成。
-    private static long generation;
+    private static volatile long generation;
 
-    static synchronized long currentGeneration() {
+    public static long currentGeneration() {
         return generation;
+    }
+
+    public static synchronized void updateLike(long owner, long songId, boolean liked) {
+        if (owner != generation || likeList == null || likeList.contains(songId) == liked) return;
+        var copy = new java.util.ArrayList<>(likeList);
+        if (liked) copy.add(songId);
+        else copy.removeIf(id -> id == songId);
+        likeList = new NeteaseLikes(copy);
+    }
+
+    public static boolean confirmedLike(com.muoniumplayer.core.ncm.RequestUtil.RequestAnswer answer) {
+        if (answer == null || answer.getStatus() != 200) return false;
+        try {
+            var body = answer.toJsonObject();
+            if (body == null || !body.has("code") || !body.get("code").isJsonPrimitive()) return false;
+            return "200".equals(body.get("code").getAsString());
+        } catch (RuntimeException malformed) {
+            return false;
+        }
+    }
+
+    /** Capture the request options before handing off to the worker. Never use a later login. */
+    public static java.util.function.BooleanSupplier prepareLike(long owner, long songId, boolean liked) {
+        var options = OptionsUtil.createOptions("weapi");
+        return () -> owner == generation && java.util.Objects.equals(options.getCookie(), OptionsUtil.getCookie())
+                && confirmedLike(CloudMusicApi.like(songId, liked, options));
     }
 
     public static synchronized void clearAccount() {
@@ -49,7 +75,7 @@ public final class NeteaseAccountSession {
         if (hadAccess != (user != null && user.isVipMember()))
             com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         playLists = playlists;
-        likeList = likes;
+        likeList = likes == null ? null : new NeteaseLikes(likes);
         if (cloudSongs != null) userCloudSongIds = cloudSongs;
         return true;
     }

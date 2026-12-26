@@ -22,6 +22,15 @@ public final class PlaybackQueue extends AbstractList<Music> implements RandomAc
 
     public long version() { return version; }
 
+    void move(int from, int to) {
+        tracks.add(to, tracks.remove(from));
+        version++;
+        modCount++;
+    }
+
+    /** Caller owns the queue ledger. Copy just the references, never the song payloads. */
+    public List<Music> snapshotEntries() { return new ArrayList<>(tracks); }
+
     /** Called under the queue ledger lock. A changed slot invalidates the entire preview. */
     public boolean extendPreview(long expectedVersion, int prefixSize, List<Music> tail) {
         return version == expectedVersion && tracks.size() == prefixSize && !tail.isEmpty() && addAll(tail);

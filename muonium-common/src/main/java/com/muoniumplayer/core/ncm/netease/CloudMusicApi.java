@@ -611,6 +611,10 @@ public class CloudMusicApi {
     }
 
     public RequestUtil.RequestAnswer like(long id, boolean like) {
+        return like(id, like, OptionsUtil.createOptions("weapi"));
+    }
+
+    public RequestUtil.RequestAnswer like(long id, boolean like, RequestUtil.RequestOptions options) {
 
         Map<String, Object> data = new HashMap<>();
         data.put("alg", "itembased");
@@ -618,7 +622,7 @@ public class CloudMusicApi {
         data.put("like", like);
         data.put("time", 3);
 
-        return RequestUtil.createRequest("/api/radio/like", data, OptionsUtil.createOptions("weapi"));
+        return RequestUtil.createRequest("/api/radio/like", data, options);
     }
 
     /**

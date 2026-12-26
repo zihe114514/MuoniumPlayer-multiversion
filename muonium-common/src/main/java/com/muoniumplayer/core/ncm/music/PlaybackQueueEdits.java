@@ -51,8 +51,14 @@ final class PlaybackQueueEdits {
                 if (active) playNextLedger.replacePendingIdentity(sibling, copy);
             }
             if (active) queueRevision++;
+            if (active) PlaybackResumeStore.queueEdited();
             return true;
         }
+    }
+
+    private static void userQueueChanged() {
+        queueRevision++;
+        PlaybackResumeStore.queueEdited();
     }
 
     /** 用户加入队列的曲目是否仍在等待播放。 */
@@ -96,7 +102,7 @@ final class PlaybackQueueEdits {
                 rank = 1;
             } else {
                 rank = playNextLedger.enqueue(queue, current, song);
-                queueRevision++;
+                userQueueChanged();
             }
         }
 
@@ -141,7 +147,7 @@ final class PlaybackQueueEdits {
             if (source != null && (!playNextLedger.matches(queue, current, fromOffset, source)
                     || !playNextLedger.matches(queue, current, toOffset, target))) return false;
             if (!playNextLedger.move(queue, current, fromOffset, toOffset)) return false;
-            queueRevision++;
+            userQueueChanged();
             return true;
         }
     }
@@ -154,6 +160,7 @@ final class PlaybackQueueEdits {
         synchronized (playNextLedger) {
             PlayNextLedger.ReorderResult result = playNextLedger.reorder(playList, curIdx, order, expected);
             if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++;
+            if (result == PlayNextLedger.ReorderResult.CHANGED) PlaybackResumeStore.queueEdited();
             return result != PlayNextLedger.ReorderResult.REJECTED;
         }
     }
@@ -176,7 +183,7 @@ final class PlaybackQueueEdits {
             int current = curIdx;
             if (expected != null && !playNextLedger.matches(queue, current, offset, expected)) return false;
             if (!playNextLedger.remove(queue, current, offset)) return false;
-            queueRevision++;
+            userQueueChanged();
             return true;
         }
     }
@@ -189,7 +196,7 @@ final class PlaybackQueueEdits {
     static int clearQueuedNextSongs() {
         synchronized (playNextLedger) {
             int removed = playNextLedger.dropPending(playList, curIdx);
-            if (removed > 0) queueRevision++;
+            if (removed > 0) userQueueChanged();
             return removed;
         }
     }

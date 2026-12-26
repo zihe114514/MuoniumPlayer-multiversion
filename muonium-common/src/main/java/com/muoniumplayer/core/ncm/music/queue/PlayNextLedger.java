@@ -57,28 +57,54 @@ public final class PlayNextLedger {
     }
 
     /** 将新副本插在已有待播段末尾，返回其从 1 开始的排位。 */
+    private PlaybackQueue appendQueue;
+    private long appendVersion;
+    private int appendAnchor;
+    private int appendCount;
+
     public synchronized int enqueue(List<Music> queue, int current, Music song) {
         int index = insertIndex(queue, current);
         Music entry = song.queueIdentityCopy();
         queue.add(index, entry);
         remember(entry);
-        return Math.max(1, index - Math.max(0, current));
+        int rank = Math.max(1, index - Math.max(0, current));
+        if (queue instanceof PlaybackQueue owned && current >= 0 && index > current) {
+            appendQueue = owned;
+            appendVersion = owned.version();
+            appendAnchor = current;
+            appendCount = rank;
+        }
+        return rank;
     }
 
     public synchronized void remember(Music entry) {
-        if (entry != null && queued.add(entry)) snapshot = null;
+        if (entry != null && queued.add(entry)) {
+            snapshot = null;
+            appendQueue = null;
+        }
     }
 
     public synchronized void forget(Music entry) {
-        if (queued.remove(entry)) snapshot = null;
+        if (queued.remove(entry)) {
+            snapshot = null;
+            appendQueue = null;
+        }
     }
 
     public synchronized void clear() {
         snapshot = null;
         queued.clear();
+        appendQueue = null;
     }
 
     /** 登记数可包含因乱序等原因落在连续段之外的曲目。 */
+    /** Restore only the contiguous pending segment, retaining per-slot object identity. */
+    public synchronized void restore(List<Music> queue, int current, int count) {
+        clear();
+        int end = current + Math.min(count, queue.size() - current - 1);
+        for (int i = current + 1; i <= end; i++) remember(queue.get(i));
+    }
+
     public synchronized int tracked() {
         return queued.size();
     }
@@ -90,6 +116,7 @@ public final class PlayNextLedger {
     public synchronized boolean replacePendingIdentity(Music replaced, Music replacement) {
         if (replacement != null && replaced != replacement && queued.remove(replaced)) {
             snapshot = null;
+            appendQueue = null;
             queued.add(replacement);
             return true;
         }
@@ -102,6 +129,8 @@ public final class PlayNextLedger {
 
     public synchronized int pendingRun(List<Music> queue, int current) {
         if (queued.isEmpty()) return 0;
+        if (appendQueue != null && appendQueue == queue && appendAnchor == current
+                && appendVersion == appendQueue.version()) return appendCount;
         if (snapshot != null && snapshot.queue == queue && snapshot.current == current
                 && snapshot.version == snapshot.queue.version()) return snapshot.entries.size();
         int run = 0;
@@ -168,7 +197,8 @@ public final class PlayNextLedger {
         if (from == to || from < 0 || to < 0 || Math.max(from, to) >= pendingRun(queue, current)) return false;
         int first = current + 1 + Math.min(from, to);
         int end = current + 2 + Math.max(from, to);
-        Collections.rotate(queue.subList(first, end), from < to ? -1 : 1);
+        if (queue instanceof PlaybackQueue owned) owned.move(current + 1 + from, current + 1 + to);
+        else Collections.rotate(queue.subList(first, end), from < to ? -1 : 1);
         return true;
     }
 
@@ -210,6 +240,7 @@ public final class PlayNextLedger {
         int run = pendingRun(queue, current);
         if (run == 0) return 0;
         snapshot = null;
+        appendQueue = null;
         int start = current + 1;
         for (int i = 0; i < run; i++) queued.remove(queue.get(start + i));
         queue.subList(start, start + run).clear();

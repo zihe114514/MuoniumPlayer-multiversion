@@ -281,12 +281,17 @@ public final class UserStorage {
     }
 
     public static void clearResume(Path path) throws IOException {
-        if (!managed(path)) { Files.deleteIfExists(path); return; }
+        if (!managed(path)) {
+            Files.deleteIfExists(path);
+            ResumeFiles.clearQueues(path);
+            return;
+        }
         locked(path, () -> {
             JsonObject known = snapshots.get(path);
             if (known != null && Files.exists(path) && known.equals(new Gson().fromJson(Files.readString(path), JsonObject.class))) {
                 Files.deleteIfExists(path);
                 snapshots.remove(path);
+                ResumeFiles.clearQueues(path);
             }
         });
     }
@@ -294,27 +299,31 @@ public final class UserStorage {
     static void write(Path path, Gson gson, JsonObject local) throws IOException {
         locked(path, () -> {
             JsonObject disk = Files.exists(path) ? gson.fromJson(Files.readString(path), JsonObject.class) : new JsonObject();
-            if (disk == null) throw new IOException("Invalid settings");
-            JsonObject base = snapshots.getOrDefault(path, new JsonObject());
-            if (disk.has("version") && local.has("version") && disk.get("version").isJsonPrimitive()
-                    && disk.getAsJsonPrimitive("version").isNumber() && local.get("version").isJsonPrimitive()
-                    && local.getAsJsonPrimitive("version").isNumber() && disk.get("version").getAsInt() > local.get("version").getAsInt())
-                throw new IOException("Newer settings format");
-            boolean resume = path.endsWith("playback_resume.json");
-            if (resume && disk.has("savedAt") && local.has("savedAt")
-                    && disk.get("savedAt").getAsLong() > local.get("savedAt").getAsLong()) return;
-            JsonObject result = resume ? local : merge(base, local, disk, path.endsWith("listening_stats.json"), "");
-            if (Files.isRegularFile(path) && managed(path)) {
-                Path backups = shared(path) ? ROOT.resolve("backups") : LOCAL.resolve("storage/backups").toAbsolutePath();
-                Files.createDirectories(backups);
-                if (!backups.toRealPath().equals(backups)) throw new IOException("Unsafe backup path");
-                Path previous = backups.resolve(path.getFileName());
-                if (Files.notExists(previous) || System.currentTimeMillis() - Files.getLastModifiedTime(previous).toMillis() > 86400000L)
-                    publish(previous, gson.toJson(PrivateData.backup(disk)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-            if (!disk.equals(result) || Files.notExists(path)) publish(path, gson.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            remember(path, local);
+            writeLocked(path, gson, local, disk);
         });
+    }
+
+    static void writeLocked(Path path, Gson gson, JsonObject local, JsonObject disk) throws IOException {
+        if (disk == null) throw new IOException("Invalid settings");
+        JsonObject base = snapshots.getOrDefault(path, new JsonObject());
+        if (disk.has("version") && local.has("version") && disk.get("version").isJsonPrimitive()
+                && disk.getAsJsonPrimitive("version").isNumber() && local.get("version").isJsonPrimitive()
+                && local.getAsJsonPrimitive("version").isNumber() && disk.get("version").getAsInt() > local.get("version").getAsInt())
+            throw new IOException("Newer settings format");
+        boolean resume = path.endsWith("playback_resume.json");
+        if (resume && disk.has("savedAt") && local.has("savedAt")
+                && disk.get("savedAt").getAsLong() > local.get("savedAt").getAsLong()) return;
+        JsonObject result = resume ? local : merge(base, local, disk, path.endsWith("listening_stats.json"), "");
+        if (Files.isRegularFile(path) && managed(path)) {
+            Path backups = shared(path) ? ROOT.resolve("backups") : LOCAL.resolve("storage/backups").toAbsolutePath();
+            Files.createDirectories(backups);
+            if (!backups.toRealPath().equals(backups)) throw new IOException("Unsafe backup path");
+            Path previous = backups.resolve(path.getFileName());
+            if (Files.notExists(previous) || System.currentTimeMillis() - Files.getLastModifiedTime(previous).toMillis() > 86400000L)
+                publish(previous, gson.toJson(PrivateData.backup(disk)).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        if (!disk.equals(result) || Files.notExists(path)) publish(path, gson.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        remember(path, local);
     }
 
     static JsonObject merge(JsonObject base, JsonObject local, JsonObject disk, boolean stats, String field) {
