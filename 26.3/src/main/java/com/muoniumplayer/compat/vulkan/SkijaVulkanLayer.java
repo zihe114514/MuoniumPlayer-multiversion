@@ -159,7 +159,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             if (!SkijaHost.hasVulkanFrame()) {
                 composedHud = 0;
                 // A glass-only HUD can request its first backdrop without producing any pixels yet.
-                if (SkijaHost.needsBaseCapture()) captureIfAvailable(encoder, color);
+                if (SkijaHost.needsBaseCapture()) captureIfAvailable(encoder, color, false);
                 com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentVulkan(color);
                 return;
             }
@@ -168,15 +168,19 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             long hud = SkijaHost.vulkanHudKey();
             // A hit leaves the layer in GENERAL. MC still captures the clean scene, presents
             // world lyrics and blends the overlay into this frame's new color target.
-            if (hud == 0 || composedHud != hud || surface == null
-                    || surface.getWidth() != color.getWidth(0) || surface.getHeight() != color.getHeight(0)) {
-                draw(encoder, color, SkijaHost::drawVulkanFrame);
+            boolean redraw = hud == 0 || composedHud != hud || surface == null
+                    || surface.getWidth() != color.getWidth(0) || surface.getHeight() != color.getHeight(0);
+            if (redraw) {
+                drawLayer(encoder, color, SkijaHost::drawVulkanFrame);
                 composedHud = hud;
             } else if (!reuseLogged && Boolean.getBoolean("muonium.debug.glass")) {
                 reuseLogged = true;
                 System.out.println(TAG + "Reusing composed HUD layer");
             }
-            if (needsBase) captureIfAvailable(encoder, color);
+            // A due capture can carry the layer return in the same command buffer.
+            // The queue boundary before Ganesh and both dependency scopes remain intact.
+            boolean queued = needsBase && captureIfAvailable(encoder, color, redraw);
+            if (redraw && !queued) transition(encoder, layer, null, 1, false, false);
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentVulkan(color);
             composite(color);
             if (!logged) {
@@ -191,15 +195,19 @@ public final class SkijaVulkanLayer implements AutoCloseable {
         }
     }
 
-    private void captureIfAvailable(VulkanCommandEncoder encoder, GpuTextureView color) {
-        if (backdropFailed) return;
+    private boolean captureIfAvailable(VulkanCommandEncoder encoder, GpuTextureView color, boolean returnLayer) {
+        if (backdropFailed) return false;
+        boolean queued = false;
         try {
-            captureBackdrop(encoder, color);
+            boolean screen = Minecraft.getInstance().gui.screen() != null;
+            queued = captureBackdrop(encoder, color, screen, returnLayer);
+            if (queued) GlassBackdrop.publishExternalCapture(backdropView, backdrop.getWidth(0), backdrop.getHeight(0), screen);
         } catch (RuntimeException | LinkageError error) {
             backdropFailed = true;
             System.err.println(TAG + "Vulkan glass disabled: " + error);
             releaseBackdrop();
         }
+        return queued;
     }
 
     private void init() {
@@ -232,6 +240,11 @@ public final class SkijaVulkanLayer implements AutoCloseable {
     }
 
     void draw(VulkanCommandEncoder encoder, GpuTextureView color, Consumer<Canvas> draw) {
+        drawLayer(encoder, color, draw);
+        transition(encoder, layer, null, 1, false, false);
+    }
+
+    private void drawLayer(VulkanCommandEncoder encoder, GpuTextureView color, Consumer<Canvas> draw) {
         RenderSystem.assertOnRenderThread();
         int w = color.getWidth(0), h = color.getHeight(0);
         if (color.texture().getFormat() != GpuFormat.RGBA8_UNORM)
@@ -248,7 +261,6 @@ public final class SkijaVulkanLayer implements AutoCloseable {
         transition(encoder, layer, null, 1, true, fresh);
         encoder.submit();
         SkijaVulkanFrames.submit(context, surface, draw);
-        transition(encoder, layer, null, 1, false, false);
     }
 
     void composite(GpuTextureView color) {
@@ -258,7 +270,17 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             pass.setPipeline(pipeline);
             RenderSystem.bindDefaultUniforms(pass);
             pass.setUniform("InSampler", view, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-            pass.draw(3, 1, 0, 0);
+            var regions = SkijaHost.vulkanRegions();
+            int count = composedHud == 0 ? 0 : regions.size(color.getWidth(0), color.getHeight(0));
+            if (count == 0) {
+                pass.draw(3, 1, 0, 0);
+            } else {
+                // Window blit flips the game image. Convert once from top-left HUD pixels.
+                for (int i = 0; i < count; i++) {
+                    pass.enableScissor(regions.x(i), regions.bottomUpY(i), regions.width(i), regions.height(i));
+                    pass.draw(3, 1, 0, 0);
+                }
+            }
         }
     }
 
@@ -273,31 +295,36 @@ public final class SkijaVulkanLayer implements AutoCloseable {
 
     private static void transition(VulkanCommandEncoder encoder, GpuTexture single, GpuTexture[] sources,
                                    int count, boolean toSkia, boolean fresh) {
+        try (var stack = MemoryStack.stackPush()) {
+            var commands = encoder.allocateAndBeginTransientCommandBuffer();
+            recordTransition(stack, commands, single, sources, count, toSkia, fresh);
+            if (vkEndCommandBuffer(commands) != VK_SUCCESS) throw new IllegalStateException("Barrier recording failed");
+            encoder.execute(commands);
+        }
+    }
+
+    private static void recordTransition(MemoryStack stack, org.lwjgl.vulkan.VkCommandBuffer commands,
+                                         GpuTexture single, GpuTexture[] sources, int count, boolean toSkia, boolean fresh) {
         // Only our two fullscreen fragment shaders sample these private images in MC.
         // Initialization and Ganesh may use transfer or other stages. Keep their full scope.
         int mcStage = fresh ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
         int allAccess = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
         int mcAccess = fresh ? allAccess : VK_ACCESS_SHADER_READ_BIT;
-        try (var stack = MemoryStack.stackPush()) {
-            var commands = encoder.allocateAndBeginTransientCommandBuffer();
-            var barriers = VkImageMemoryBarrier.calloc(count, stack);
-            for (int i = 0; i < count; i++) {
-                var texture = sources == null ? single : sources[i];
-                var barrier = barriers.get(i).sType$Default()
-                        .oldLayout(toSkia ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
-                        .newLayout(toSkia ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL)
-                        .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
-                        .srcAccessMask(toSkia ? mcAccess : allAccess)
-                        .dstAccessMask(toSkia ? allAccess : mcAccess)
-                        .image(((VulkanGpuTexture) texture).vkImage());
-                barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
-            }
-            vkCmdPipelineBarrier(commands, toSkia ? mcStage : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
-                    toSkia ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : mcStage,
-                    0, null, null, barriers);
-            if (vkEndCommandBuffer(commands) != VK_SUCCESS) throw new IllegalStateException("Barrier recording failed");
-            encoder.execute(commands);
+        var barriers = VkImageMemoryBarrier.calloc(count, stack);
+        for (int i = 0; i < count; i++) {
+            var texture = sources == null ? single : sources[i];
+            var barrier = barriers.get(i).sType$Default()
+                    .oldLayout(toSkia ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+                    .newLayout(toSkia ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_GENERAL)
+                    .srcQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED).dstQueueFamilyIndex(VK_QUEUE_FAMILY_IGNORED)
+                    .srcAccessMask(toSkia ? mcAccess : allAccess)
+                    .dstAccessMask(toSkia ? allAccess : mcAccess)
+                    .image(((VulkanGpuTexture) texture).vkImage());
+            barrier.subresourceRange().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).levelCount(1).layerCount(1);
         }
+        vkCmdPipelineBarrier(commands, toSkia ? mcStage : VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                toSkia ? VK_PIPELINE_STAGE_ALL_COMMANDS_BIT : mcStage,
+                0, null, null, barriers);
     }
 
     private void releaseLayer() {
@@ -318,11 +345,11 @@ public final class SkijaVulkanLayer implements AutoCloseable {
 
     // Copy the clean scene after Skia has consumed the previous capture, before blending the UI.
     // Use the same queue throughout. The borrowed image is always shader-readable when Skia runs.
-    private void captureBackdrop(VulkanCommandEncoder encoder, GpuTextureView color) {
-        boolean screen = Minecraft.getInstance().gui.screen() != null;
+    private boolean captureBackdrop(VulkanCommandEncoder encoder, GpuTextureView color,
+                                    boolean screen, boolean returnLayer) {
         int w = color.getWidth(0), h = color.getHeight(0);
         int scale = GlassBackdrop.externalCaptureScale(w, h, screen);
-        if (scale == 0) return;
+        if (scale == 0) return false;
         int bw = Math.max(1, w / scale), bh = Math.max(1, h / scale);
         if (backdrop == null || backdrop.getWidth(0) != bw || backdrop.getHeight(0) != bh) {
             releaseBackdrop();
@@ -345,6 +372,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
         }
         try (var stack = MemoryStack.stackPush()) {
             var commands = encoder.allocateAndBeginTransientCommandBuffer();
+            if (returnLayer) recordTransition(stack, commands, layer, null, 1, false, false);
             var barriers = VkImageMemoryBarrier.calloc(2, stack);
             var source = barriers.get(0);
             var destination = barriers.get(1);
@@ -377,7 +405,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             if (vkEndCommandBuffer(commands) != VK_SUCCESS) throw new IllegalStateException("Background recording failed");
             encoder.execute(commands);
         }
-        GlassBackdrop.publishExternalCapture(backdropView, bw, bh, screen);
+        return true;
     }
 
     private void releaseBackdrop() {

@@ -635,6 +635,36 @@ class SkijaTrailGpuTest {
                     for (int i = 0; i < 4; i++) assertEquals(color.get(i), pixel.get(i));
                     assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                 }
+
+                HudRegions regions = new HudRegions();
+                regions.reset(16, 8);
+                float[] identity = {1,0,0, 0,1,0, 0,0,1};
+                regions.include(identity, 1, 0, 4, 2, 0);
+                regions.include(identity, 9, 4, 3, 3, 0);
+                for (boolean enabled : new boolean[]{true, false}) {
+                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                    GL11.glClearColor(0, 0, 0, 0);
+                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                    GL11.glScissor(4, 3, 2, 1);
+                    if (enabled) GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                    assertTrue(SkijaGlBlit.blitPremul(source, gpu.fbo, 16, 8, regions));
+                    int[] box = new int[4];
+                    GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
+                    assertArrayEquals(new int[]{4,3,2,1}, box);
+                    assertEquals(enabled, GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                    ByteBuffer pixels = gpu.read(16, 8);
+                    for (int y = 0; y < 8; y++) {
+                        for (int x = 0; x < 16; x++) {
+                            boolean covered = (x >= 1 && x < 5 && y >= 6)
+                                    || (x >= 9 && x < 12 && y >= 1 && y < 4);
+                            for (int c = 0; c < 4; c++) {
+                                assertEquals(covered ? color.get(c) & 255 : 0,
+                                        pixels.get((16*y+x)*4+c) & 255, x + "/" + y + "/" + c);
+                            }
+                        }
+                    }
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                }
             } finally {
                 SkijaGlBlit.release();
                 GL11.glDeleteTextures(source);

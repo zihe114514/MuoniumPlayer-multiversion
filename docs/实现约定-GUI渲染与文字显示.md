@@ -227,3 +227,35 @@ Gnetum 4.7.0 的 HudMixin 可以在追帧时再次调用原版 HUD，RootLayerMi
 暂停仅在没有滚动、动画封面、岛、界面交互、玻璃采样、歌词弹簧等持续绘制需求时，沿用 1.5 秒稳定期后最高 10 Hz 的空闲策略。显示中的快捷键引导也会阻止休眠。播放位置沿用音频和镜像时钟。全局选行原有的 300 ms 提前量与 Blossom 按行尾选行分别验收。
 
 NeoForge 26.3.0.16-beta 的 Minecraft.exitWorldAndClose 在开头调用 ClientLifecycleHooks.handleClientStopping，在 NeoForge.EVENT_BUS 同步发布 ClientStoppingEvent。该事件在模块关闭前执行 CloudMusic.shutdownPlayback，一次性闸门避免 JVM 钩子重复执行。房间退出和普通切歌都不提前关闭分析池。
+
+### 26.3 HUD 局部合成与状态交接（2026-12-26）
+
+只在 26.3 SkijaHost 的常规缓存 HUD 和独立顶层选择区域路径。HudRegions 是渲染线程临时记录器。各区域表示这张缓存纹理的全部可见内容，命中时照常叠到新游戏画面上。原纹理尺寸、清屏、抗锯齿、预乘混合、采样方式和歌词时钟不变。其他车道不启动记录器。
+
+桌面歌词、歌曲卡和可确定边界的灵动岛在实际绘图矩阵下报告局部矩形。使用 Surface.getGenerationId() 比对每段已知绘制之外的写入，遇到额外扩展绘制、调试文字、未结束的段、无效矩阵或跨尺寸复用即回退整屏。边界先在布局空间留出轮廓和文字余量，再向外取整和增加设备像素余量。最多四块，重叠区域反复合并以免半透明像素混合两次，覆盖达到四分之三时整屏合成。扩展组件若无法限定笔迹范围，保持未登记。新特效若会越出已登记矩形，要扩大范围或撤销对应登记。换窗口、重建离屏目标、失败或重新绘制时废弃旧范围。记录器结束后不保留 Surface、Canvas 和变换回调。
+
+OpenGL 的 SkijaGlBlit 保持整屏视口，一次保存状态后绘制不重叠的裁剪区，最后恢复 GL_SCISSOR_BOX 及开关、FBO、采样器、程序与纹理单元。Windows 自管顶层从 beginFrame 到最后贴图沿用同一份 GlSnapshot，仅限没有外部后端交接的连续阶段。独立 FBO 与 DX 路径仍显式交接。Vulkan 的合成范围与 composedHud 同步复用，在一次最终 RenderPass 内按区域绘制。两端的窗口裁剪 Y 都从顶向下坐标换成 height - bottom。Skia 的矩形裁剪在原画布矩阵下执行，不再手工翻转。
+
+Vulkan 界面重画与底图采集同时发生时，先向同一临时命令缓冲写入界面图层交还屏障，再录入采集原有的屏障与 blit。命令缓冲只结束并交给 encoder.execute 一次。无底图需求、时间闸未到或采集失败且未入队时，仍需单独交还图层。encoder.submit 和 Skia submit 的队列时序不变。缓存命中时不可再次把 GENERAL 当成 COLOR_ATTACHMENT_OPTIMAL 交还。
+
+独立核对 26.3 Fabric 0.19.5 + API 0.161.0+26.3、NeoForge 26.3.0.16-beta 的实际游戏和依赖字节码。Skija 0.143.17 的 Canvas.getLocalToDeviceAsMatrix33()、Matrix33.getMat() 返回变换与 float[]，Canvas.clipRect(Rect,boolean) 接受本地裁剪框。LWJGL 3.4.3 GL11.glGetIntegerv(int,int[]) 与 glScissor(int,int,int,int) 均为静态 void。RenderPearl RenderPass.enableScissor 和 draw 都接收四个 int 并返回 void，FrontendRenderPass 校验范围，VulkanRenderPass 将坐标传入 VkRect2D。VulkanCommandEncoder.execute(VkCommandBuffer) 把命令记录交给 submissionBuilder，并不替代显式提交。回归见 HudRegionsTest 与 SkijaTrailGpuTest.cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild，客户端核对整张离屏像素、移动、缩放、透明边缘和帧耗时。
+
+### 26.3 HUD 时间采样与分层复用（2026-12-26）
+
+适用于 26.3 Fabric 0.19.5、API 0.161.0+26.3 及 NeoForge 26.3.0.16-beta。沿用第三阶段的 Skija 表面、区域与 GPU 交接，不增加 MC、加载器或图形 API 注入点。其余车道未传入 HudFrameClock，沿用原间隔判定。
+
+基础层和延后绘制的岛各自维护下一次更新时间。正常按周期累加截止时间，保留显示帧取整造成的余量。迟到一个完整周期后从当前帧重新起算，单次请求不补画历史帧。muonium.skija.hudFps 表示平均重画目标，默认 60，最高 240，非正值仍走不节流路径。显隐边沿、Tab、换曲、歌词版本、暂停拖动、恢复、窗口像素与 GUI 尺寸变化可提前唤醒。暂停无持续动画且岛已移到独立层时，基础层可以在 1.5 秒稳定期后按最高 10 Hz 更新。未分层的岛与歌曲卡、歌词和频谱仍在基础层，不能假定任意扩展都能独立冻结。
+
+SkijaHost 只在本轮 HUD 调度时取一个纳秒值。渲染时为对应图层安装时间步长，finally 恢复 RenderSystem 并撤销线程局部时钟。MuoniumPlayerEventHandler 在该作用域内不重复执行 Interpolations.calcFrameDelta。基础层组件用 HudFrameClock.positionMillis 从 CloudMusic.positionMsNow 首次取值，当前帧其余读取复用。画布之外不缓存该读数。准备态显示轨与实际播放轨不可互换。通知过期、下载、音频和网络仍用各自时间来源。
+
+OpenGL 普通玻璃模式可复用 Skia 自管或宿主自持的顶层，保持完整 GL 状态快照。实时背景采集仍逐帧更新，不能为省采集成本修改用户的实时设置。Vulkan 纯 HUD 的最终合成版本在基础层或岛任一更新时推进，重画一层不强制重新绘制另一层。屏幕、电影、失败、窗口重建不能复用旧内容。上下文关闭时清空调度状态，由原宿主释放表面。既有 DX 路径不复用 GL 顶层。
+
+验证用 HudFrameClockTest 的合成时钟、时间步长与采样边界，配合 HudRegionsTest、SkijaHudCacheTest 及真实游戏同装探针。性能比较应分开纯歌词、实时底图和普通底图，核对可见重画次数、暂停静止后岛是否继续更新，以及恢复或拖动当帧是否实际绘制。
+
+### 缓存合成开销（2026-12-26）
+
+26.3 Fabric Loader 0.19.5、API 0.161.0+26.3 与 NeoForge 26.3.0.16-beta 实测。沿用已核对的 GL 调用、Vulkan 混合通道与本树时钟，不新增宿主接口。GPU 时间戳对照只用于开发实验。局部合成的 GPU 中位耗时较低，运行中反复试画整屏缺少稳定的整帧收益，交付路径不分配查询池、不做自动切换。
+
+HudRegions 在 reset 时清空面积。在 add 合并时逐个扣除旧矩形，最后只加一次合并后的包围框。size 只检查有效性、窗口尺寸和原有 75% 面积阈值，不按显示帧重复遍历。OpenGL 与 Vulkan 保持相同的区域判定。SkijaGlBlit 在已有 GL 状态快照内核对绘制帧缓冲、视口、颜色掩码、深度测试与写入、面剔除和混合开关，相同时跳过设置和恢复。裁剪框、纹理单元、混合因子和着色器的保护仍按原流程。没有跨帧缓存外部 GL 状态，不调整底图采集、分辨率、歌词时间或动画周期。
+
+回归覆盖 HudRegionsTest、SkijaTrailGpuTest.cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild 以及 Gnetum 同装的四组客户端画面读回。对照开关与逐帧计数只放在开发探针。

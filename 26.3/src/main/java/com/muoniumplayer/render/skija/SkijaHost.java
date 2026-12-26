@@ -1,6 +1,7 @@
 package com.muoniumplayer.render.skija;
 
 import com.mojang.renderpearl.backend.opengl.GlStateManager;
+import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import io.github.humbleui.skija.BackendRenderTarget;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.ColorSpace;
@@ -94,6 +95,21 @@ public final class SkijaHost {
     // Window-local consumer. A redraw changes the generation even when another HUD request
     // in the same present is throttled. The low bit distinguishes HUD with/without the island.
     private static long hudGeneration;
+    private static final HudFrameClock hudClock = new HudFrameClock();
+    private static boolean islandDue;
+    private static boolean timedHud;
+    private static final HudRegions hudRegions = new HudRegions();
+    private static final HudRegions islandRegions = new HudRegions();
+    private static final HudRegions composedRegions = new HudRegions();
+
+    public static HudRegions vulkanRegions() {
+        return composedRegions;
+    }
+
+    private static void track(HudRegions regions, Surface surface, int initial) {
+        regions.begin(surface.getWidth(), surface.getHeight(), initial,
+                surface::getGenerationId, () -> canvas.getLocalToDeviceAsMatrix33().getMat());
+    }
 
     public static long vulkanHudKey() {
         if (!pendingHudComposite || pendingComposite || hudOffscreen == null || cineOverlay != null) return 0;
@@ -104,8 +120,14 @@ public final class SkijaHost {
     public static void drawVulkanFrame(Canvas destination) {
         if (!vulkan || inFrame) throw new IllegalStateException("Invalid Vulkan UI frame");
         try {
-            if (pendingHudComposite && hudHasPixels && hudOffscreen != null) drawSnapshot(destination, hudOffscreen);
-            if (pendingComposite && offscreen != null) drawSnapshot(destination, offscreen);
+            boolean regional = vulkanHudKey() != 0;
+            composedRegions.reset(hudOffscreenWidth, hudOffscreenHeight);
+            if (!regional) composedRegions.abort();
+            if (pendingHudComposite && hudHasPixels && hudOffscreen != null) {
+                if (regional) composedRegions.union(hudRegions);
+                drawSnapshot(destination, hudOffscreen, regional ? hudRegions : null);
+            }
+            if (pendingComposite && offscreen != null) drawSnapshot(destination, offscreen, null);
             if (postCompositeOverlay != null || cineOverlay != null) {
                 Window window = Minecraft.getInstance().getWindow();
                 int width = window.getWidth(), height = window.getHeight();
@@ -114,9 +136,10 @@ public final class SkijaHost {
                 if (width <= 0 || height <= 0 || frameGuiWidth <= 0 || frameGuiHeight <= 0) return;
                 frameGuiScale = (double) width / frameGuiWidth;
                 boolean cacheHud = postCompositeFromHud && !pendingComposite && cineOverlay == null;
-                if (!cacheHud || !topHudCacheValid || hudRedrewThisFrame
+                if (!cacheHud || !topHudCacheValid || islandDue
                         || vulkanTop == null || vulkanTop.getWidth() != width || vulkanTop.getHeight() != height) {
                     topHudCacheValid = false;
+                    overlayFailed = false;
                     if (postCompositeOverlay != null) {
                         GlassBackdrop.prepareExternalTopmost(pendingHudComposite && hudHasPixels ? hudOffscreen : null,
                                 pendingComposite ? offscreen : null);
@@ -128,14 +151,20 @@ public final class SkijaHost {
                         }
                         Canvas top = vulkanTop.getCanvas();
                         top.clear(0);
-                        drawExternalOverlay(top, postCompositeOverlay, true);
+                        if (regional) track(islandRegions, vulkanTop, vulkanTop.getGenerationId());
+                        try {
+                            drawExternalOverlay(top, postCompositeOverlay, true);
+                        } finally {
+                            if (regional) islandRegions.finish();
+                        }
                         drawExternalOverlay(top, cineOverlay, false);
-                        topHudCacheValid = cacheHud;
+                        topHudCacheValid = cacheHud && !overlayFailed;
                     } finally {
                         GlassBackdrop.endExternalTopmost();
                     }
                 }
-                drawSnapshot(destination, vulkanTop);
+                if (regional) composedRegions.union(islandRegions);
+                drawSnapshot(destination, vulkanTop, regional ? islandRegions : null);
             } else {
                 topHudCacheValid = false;
             }
@@ -172,6 +201,7 @@ public final class SkijaHost {
             SkijaClip.resetFrame();
             draw.run();
         } catch (RuntimeException | LinkageError failure) {
+            overlayFailed = true;
             if (!postCompositeOverlayFailureLogged) {
                 postCompositeOverlayFailureLogged = true;
                 log("顶层绘制失败，跳过本次覆盖层: " + failure);
@@ -191,9 +221,26 @@ public final class SkijaHost {
         }
     }
 
-    private static void drawSnapshot(Canvas destination, Surface source) {
+    private static void drawSnapshot(Canvas destination, Surface source, HudRegions regions) {
         try (Image image = source.makeImageSnapshot()) {
-            destination.drawImage(image, 0f, 0f);
+            if (image == null) return;
+            // The enclosing Vulkan canvas already has its Y transform. Keep the
+            // original 1:1 draw and sampling; only restrict the destination clip.
+            int n = regions == null ? 0 : regions.size(source.getWidth(), source.getHeight());
+            if (n == 0) {
+                destination.drawImage(image, 0f, 0f);
+                return;
+            }
+            for (int i = 0; i < n; i++) {
+                int depth = destination.save();
+                try {
+                    destination.clipRect(io.github.humbleui.types.Rect.makeXYWH(regions.x(i), regions.y(i),
+                            regions.width(i), regions.height(i)), false);
+                    destination.drawImage(image, 0f, 0f);
+                } finally {
+                    destination.restoreToCount(depth);
+                }
+            }
         }
     }
 
@@ -319,6 +366,7 @@ public final class SkijaHost {
     private static boolean postCompositeFromHud;
     private static boolean hudRedrewThisFrame;
     private static boolean topHudCacheValid;
+    private static boolean overlayFailed;
     private static boolean postCompositeOverlayFailureLogged;
 
     /**
@@ -715,6 +763,11 @@ public final class SkijaHost {
      * 入口的 mixin 触发：那时这一帧的最终画面已经在窗口默认帧缓冲里，我们盖在最上面。
      */
     public static void endFrame() {
+        finishFrame(true);
+    }
+
+    // Only a contiguous top-layer draw and composite may borrow the same GL snapshot.
+    private static void finishFrame(boolean restore) {
         if (!inFrame) {
             return;
         }
@@ -747,7 +800,7 @@ public final class SkijaHost {
             try {
                 closeDirect();
             } finally {
-                restoreMinecraftState();
+                if (restore) restoreMinecraftState();
             }
         }
     }
@@ -877,7 +930,7 @@ public final class SkijaHost {
             if (drawMain) topHudCacheValid = false;
         } else if (drawHud && !drawMain && hudOffscreenOwned && hudOwnedTexture != 0
                 && SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
-                        hudOffscreenWidth, hudOffscreenHeight)) {
+                        hudOffscreenWidth, hudOffscreenHeight, hudRegions)) {
             if (firstCompositeUnlogged) {
                 firstCompositeUnlogged = false;
                 log("首次帧末原生 GL 合成完成 " + hudOffscreenWidth + "x" + hudOffscreenHeight
@@ -889,7 +942,7 @@ public final class SkijaHost {
             boolean hudBlitted = false;
             if (drawHud && hudOffscreenOwned && hudOwnedTexture != 0) {
                 hudBlitted = SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
-                        hudOffscreenWidth, hudOffscreenHeight);
+                        hudOffscreenWidth, hudOffscreenHeight, hudRegions);
             }
             if ((drawHud && !hudBlitted) || drawMain) {
                 try {
@@ -925,22 +978,39 @@ public final class SkijaHost {
         // exclusively for the island, so its liquid surface can refract the topmost layer
         // without replacing the clean source used by player panels.
         if (topOverlay != null) {
-            boolean canReuseTopHud = topFromHud && !drawMain && !hudRedrewThisFrame
-                    && topHudCacheValid && offscreen != null && offscreenOwned && ownedTexture != 0
-                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight();
-            if (canReuseTopHud && SkijaGlBlit.blitPremul(ownedTexture, targetFbo,
-                    offscreenWidth, offscreenHeight)) {
+            boolean cacheable = topFromHud && !drawMain && timedHud && !DxSession.active();
+            if (cacheable && !islandDue && topHudCacheValid && offscreen != null
+                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight()) {
+                compositeCachedIsland(targetFbo);
                 return;
             }
             if (hasIsland) GlassBackdrop.captureTopmostNow(targetFbo, window.getWidth(), window.getHeight());
-            if (context != null) context.resetAll();
-            renderPostCompositeOverlay(topOverlay, targetFbo);
-            if (topFromHud && !drawMain && offscreenOwned && ownedTexture != 0
-                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight()) {
-                topHudCacheValid = true;
+            if (topFromHud && !drawMain) {
+                renderPostCompositeOverlay(topOverlay, targetFbo, true);
+            } else {
+                renderPostCompositeOverlay(topOverlay, targetFbo);
             }
+            topHudCacheValid = cacheable && !overlayFailed && !disabled && offscreen != null
+                    && offscreenWidth == window.getWidth() && offscreenHeight == window.getHeight();
         } else {
             topHudCacheValid = false;
+        }
+    }
+
+    /** Reuse the original top surface even when Skia, rather than the host, owns the GL texture. */
+    private static void compositeCachedIsland(int targetFbo) {
+        if (offscreenOwned && ownedTexture != 0 && SkijaGlBlit.blitPremul(
+                ownedTexture, targetFbo, offscreenWidth, offscreenHeight, islandRegions)) return;
+        try {
+            SNAPSHOT.capture();
+            context.resetAll();
+            resetPixelUnpackLayout();
+            compositeSurface(offscreen, offscreenWidth, offscreenHeight, targetFbo, islandRegions);
+        } catch (Throwable failure) {
+            topHudCacheValid = false;
+            fail("顶层缓存合成失败", failure);
+        } finally {
+            restoreMinecraftState();
         }
     }
 
@@ -991,7 +1061,8 @@ public final class SkijaHost {
             }
             endFrame();
         }
-        if (DEBUG_DRAW_DIRECT || !SkijaHudCache.isEnabled()) {
+        timedHud = !DEBUG_DRAW_DIRECT && SkijaHudCache.isEnabled();
+        if (!timedHud) {
             if (beginFrame() == null) {
                 return false;
             }
@@ -1003,7 +1074,8 @@ public final class SkijaHost {
             return true;
         }
         if (guiWidth != hudGuiWidth || guiHeight != hudGuiHeight) SkijaHudCache.markDirty();
-        if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
+        if (!SkijaHudCache.shouldRedrawAt(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null,
+                System.nanoTime(), hudClock)) {
             if (!vulkan || !pendingHudComposite) hudRedrewThisFrame = false;
             pendingHudComposite = true;
             return true;
@@ -1047,6 +1119,8 @@ public final class SkijaHost {
                 else c.clear(0x00000000);
                 // SkSurface changes generation on writes. Inspect after restore, including saveLayer.
                 clearedGeneration = hudOffscreen.getGenerationId();
+                if (!bypassThrottle) track(hudRegions, hudOffscreen, clearedGeneration);
+                else hudRegions.abort();
             }
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
@@ -1056,14 +1130,20 @@ public final class SkijaHost {
             SkijaGfx.beginFrame();
             SkijaClip.resetFrame();
 
-            double hudDelta = SkijaHudCache.beginDraw(pixelWidth, pixelHeight, fallbackDelta);
+            double hudDelta = SkijaHudCache.beginDrawAt(pixelWidth, pixelHeight, fallbackDelta, hudClock.time());
             if (applyDelta != null) {
                 applyDelta.accept(hudDelta);
                 deltaOverridden = true;
             }
-            draw.run();
+            hudClock.enter();
+            try {
+                draw.run();
+            } finally {
+                hudClock.leave();
+            }
             return true;
         } catch (Throwable t) {
+            hudRegions.abort();
             SkijaHudCache.invalidate();
             // Release the active canvas stack before fail() tears down its DX12 context.
             hudFailure = t;
@@ -1085,6 +1165,7 @@ public final class SkijaHost {
                         recorded = !vulkan && DxSession.finish();
                     }
                     if (hudFailure == null && hudOffscreen != null) {
+                        hudRegions.finish();
                         hudHasPixels = recorded || clearedGeneration == 0
                                 || clearedGeneration != hudOffscreen.getGenerationId();
                         hudSamplesBackdrop = reads != GlassBackdrop.sampleRequests();
@@ -1096,6 +1177,7 @@ public final class SkijaHost {
                         pendingHudComposite = true;
                     }
                 } catch (Throwable t) {
+                    hudRegions.abort();
                     fail("renderCachedHud 收尾失败", t);
                 } finally {
                     canvas = null;
@@ -1197,54 +1279,84 @@ public final class SkijaHost {
         return true;
     }
 
-    /** Defer a HUD overlay (e.g. liquid-glass island) that shares the HUD cache cadence. */
+    /** A realtime GL lens samples the current window. Vulkan consumes the previous capture
+     * and keeps the normal HUD cadence even while the base layer is idle. */
     public static boolean deferHudPostCompositeOverlay(Runnable overlay) {
         if (overlay == null || disabled || context == null) return false;
         if (!vulkan && (DEBUG_DRAW_DIRECT || (offscreen == null && hudOffscreen == null))) return false;
         postCompositeOverlay = overlay;
         postCompositeFromHud = true;
+        islandDue = !timedHud || hudClock.islandDue(!topHudCacheValid || (!vulkan && GlassBackdrop.realtime()));
+        // A paused base can remain cached while the island animates.
+        if (vulkan && islandDue && !hudRedrewThisFrame) hudGeneration++;
         return true;
     }
 
+    public static void drawHudIsland(Runnable draw) {
+        if (!timedHud) {
+            com.muoniumplayer.core.rendering.animation.Interpolations.calcFrameDelta();
+            draw.run();
+            return;
+        }
+        double previous = RenderSystem.getFrameDeltaTime();
+        hudClock.enter();
+        try {
+            RenderSystem.setFrameDeltaTime(hudClock.islandDelta(previous));
+            draw.run();
+        } finally {
+            RenderSystem.setFrameDeltaTime(previous);
+            hudClock.leave();
+        }
+    }
+
     private static void renderPostCompositeOverlay(Runnable overlay, int targetFbo) {
+        renderPostCompositeOverlay(overlay, targetFbo, false);
+    }
+
+    private static void renderPostCompositeOverlay(Runnable overlay, int targetFbo, boolean regional) {
+        overlayFailed = true;
         if (overlay == null || disabled || (offscreen == null && hudOffscreen == null) || context == null) return;
         if (beginFrame() == null) return;
-        boolean prevTopmost = GlassBackdrop.pushTopmost();
+        boolean sharedState = !offscreenOwned && !DEBUG_DRAW_DIRECT && !DxSession.active();
+        boolean trackIsland = regional && offscreen != null && !DEBUG_DRAW_DIRECT && !DxSession.active();
         try {
-            overlay.run();
-        } catch (Throwable failure) {
-            if (!postCompositeOverlayFailureLogged) {
-                postCompositeOverlayFailureLogged = true;
-                log("顶层灵动岛绘制失败，本帧已跳过: " + failure);
+            boolean prevTopmost = GlassBackdrop.pushTopmost();
+            try {
+                if (trackIsland) track(islandRegions, offscreen, offscreen.getGenerationId());
+                overlay.run();
+                overlayFailed = false;
+            } catch (Throwable failure) {
+                islandRegions.abort();
+                if (!postCompositeOverlayFailureLogged) {
+                    postCompositeOverlayFailureLogged = true;
+                    log("顶层灵动岛绘制失败，本帧已跳过: " + failure);
+                }
+            } finally {
+                GlassBackdrop.popTopmost(prevTopmost);
+                finishFrame(!sharedState);
             }
-        } finally {
-            GlassBackdrop.popTopmost(prevTopmost);
-            endFrame();
-        }
-        if (!pendingComposite || disabled) {
-            frameCleared = false;
-            pendingComposite = false;
-            return;
-        }
-        pendingComposite = false;
-        if (offscreenOwned && ownedTexture != 0
-                && SkijaGlBlit.blitPremul(ownedTexture, targetFbo, offscreenWidth, offscreenHeight)) {
-            frameCleared = false;
-            return;
-        }
-        try {
-            SNAPSHOT.capture();
-            context.resetAll();
-            resetPixelUnpackLayout();
-            org.lwjgl.opengl.GL30.glBindFramebuffer(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER, targetFbo);
-            GlStateManager._viewport(0, 0, offscreenWidth, offscreenHeight);
-            org.lwjgl.opengl.GL11.glViewport(0, 0, offscreenWidth, offscreenHeight);
-            composite(targetFbo);
+            if (trackIsland) islandRegions.finish();
+            if (!pendingComposite || disabled) return;
+            HudRegions regions = trackIsland ? islandRegions : null;
+            if (offscreenOwned && ownedTexture != 0
+                    && SkijaGlBlit.blitPremul(ownedTexture, targetFbo, offscreenWidth, offscreenHeight, regions)) return;
+            if (!sharedState) {
+                SNAPSHOT.capture();
+                context.resetAll();
+                resetPixelUnpackLayout();
+            }
+            try {
+                // finishFrame has already flushed the offscreen surface. The wrapper
+                // points at this frame's real destination (including the GGTU case).
+                compositeSurface(offscreen, offscreenWidth, offscreenHeight, targetFbo, regions);
+            } finally {
+                if (!sharedState) restoreMinecraftState();
+            }
         } catch (Throwable failure) {
+            islandRegions.abort();
             fail("顶层灵动岛合成失败", failure);
         } finally {
-            restoreMinecraftState();
+            if (sharedState) restoreMinecraftState();
             frameCleared = false;
             pendingComposite = false;
         }
@@ -1256,20 +1368,16 @@ public final class SkijaHost {
     }
 
     private static void compositeSurface(Surface source, int width, int height, int targetFbo) {
+        compositeSurface(source, width, height, targetFbo, null);
+    }
+
+    private static void compositeSurface(Surface source, int width, int height, int targetFbo, HudRegions regions) {
         Surface targetSurface = ensureCompositeSurface(targetFbo, width, height);
         if (source == null || targetSurface == null) {
             return;
         }
-        // makeImageSnapshot 在 GPU 目标上通常只是加一次纹理引用，不做像素拷贝。
-        try (Image snapshot = source.makeImageSnapshot()) {
-            if (snapshot == null) {
-                return;
-            }
-            // 离屏是 TOP_LEFT 原点的 Skia 自有目标，目标 FBO 是 BOTTOM_LEFT，
-            // 翻转由 SurfaceOrigin 处理，这里直接 1:1 贴上去即可。
-            targetSurface.getCanvas().drawImage(snapshot, 0f, 0f);
-            context.flushAndSubmit(targetSurface);
-        }
+        drawSnapshot(targetSurface.getCanvas(), source, regions);
+        context.flushAndSubmit(targetSurface);
     }
 
     private static Surface ensureCompositeSurface(int targetFbo, int width, int height) {
@@ -1842,6 +1950,8 @@ public final class SkijaHost {
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
+        hudClock.reset();
+        timedHud = islandDue = false;
         postCompositeOverlay = cineOverlay = null;
         postCompositeFromHud = topHudCacheValid = false;
         DxSession.close();
@@ -1890,6 +2000,9 @@ public final class SkijaHost {
     }
 
     private static void closeHudOffscreen() {
+        hudRegions.abort();
+        islandRegions.abort();
+        composedRegions.abort();
         hudHasPixels = hudSamplesBackdrop = false;
         hudGuiWidth = hudGuiHeight = 0;
         DxSession.clearHud();

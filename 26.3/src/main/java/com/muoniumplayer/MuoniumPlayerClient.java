@@ -480,6 +480,7 @@ public final class MuoniumPlayerClient {
     private final SkijaHudCache.Activity hudActivity = new SkijaHudCache.Activity();
     private boolean hudLayersCanceled;
     private boolean lastHudScreenOpen;
+    private boolean lastHudGlass;
     private boolean hudSuppressed;
 
     public void setHudLayersCanceled(boolean canceled) {
@@ -517,12 +518,16 @@ public final class MuoniumPlayerClient {
             boolean island = noScreen && DownloadDynamicIsland.needsHudSurface();
             boolean glass = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
             boolean deferIsland = island && glass;
+            if (glass != lastHudGlass) {
+                lastHudGlass = glass;
+                SkijaHudCache.markDirty();
+            }
             hudActivity.observe(playback.sessionId, playback.songId, CloudMusic.lyricsRevision,
                     playback.positionMs, playback.playing, island, live);
             boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible() && !notice
-                    && !DownloadDynamicIsland.isDownloadActive() && !playback.preparing
-                    && (!live || (!playback.playing && !island && !pausedHudAnimating()));
+            boolean hudIdle = noScreen && !shortcuts.visible() && !playback.preparing
+                    && (deferIsland || (!notice && !DownloadDynamicIsland.isDownloadActive()))
+                    && (!live || (!playback.playing && (deferIsland || !island) && !pausedHudAnimating()));
             double currentDelta = RenderSystem.getFrameDeltaTime();
             DownloadDynamicIsland.setHudOverlayDeferred(glass);
             try {
@@ -534,8 +539,7 @@ public final class MuoniumPlayerClient {
             if (deferIsland) {
                 Runnable islandOverlay = () -> {
                     RenderSystem.refreshResolution();
-                    Interpolations.calcFrameDelta();
-                    DownloadDynamicIsland.renderPostCompositeHudIsland();
+                    SkijaHost.drawHudIsland(DownloadDynamicIsland::renderPostCompositeHudIsland);
                 };
                 if (!SkijaHost.deferHudPostCompositeOverlay(islandOverlay)) inSkijaFrame(islandOverlay);
             }

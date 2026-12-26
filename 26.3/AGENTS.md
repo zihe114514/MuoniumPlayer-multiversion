@@ -144,3 +144,19 @@ LyricGlyphAtlasBridge 仅因 PageTexture.uploadSub 在返回前已将输入写�
 26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 及 NeoForge 26.3.0.16-beta 分别核对了解析的游戏 JAR。两端 HudFrameMixin 只在 Gui.extractRenderState(DeltaTracker, boolean, boolean) 内围绕 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 登记一次 Skija 请求，保留原版 HUD 事件的故障提示。NeoForge 外壳的 HudLayerGateMixin 在 GuiLayerManager.render 入口先按取消处理，通过 Pre 后在 renderInner 的调用前放行。追帧以最后一次进入的分支为准。不得用元素回调计数代替真实帧，不再调用 GnetumCompat 或写其配置。
 
 两端使用各自加载器判断是否同装 Gnetum。开启快速启动且无启动修复页时，StartupGateMixin 将原版初始任务经 Minecraft.schedule(Runnable) 入队，等初始化尾部的元素收集结束后再进世界。NeoForge 客户端停止事件在模组类加载器关闭前运行原有播放器收尾，JVM 钩子保留为一次性后备。验证要覆盖全新配置快速进世界、正常进世界、隐藏 HUD、暂停拖动、切屏和退出。双后端的图层顺序与缓存条件见 GUI 渲染实现约定。
+
+### HUD 局部合成（2026-12-26）
+
+两端按本树 GUI 约定共用 HudRegions。只在可证实边界且窗口大小一致时限制最终混合区域。GL 批内一次性恢复游戏状态，Vulkan 在同一个 RenderPass 内按区域采样，Skia 交还与玻璃采集同帧时合并命令缓冲。不得把合并录入解释为取消图形队列依赖。新组件绘制需验证阴影、叠层、移动旧位置、变换矩阵及未知扩展回退。使用 HudRegionsTest、真实 GL 探针及双加载器双后端游戏回读对照，计时与读回分开运行。
+
+### 第四阶段 HUD 动画时钟（2026-12-26）
+
+26.3 两端使用 HudFrameClock。在本帧提取时采样时间，按基础层和延后绘制的玻璃岛分别判断到期，分别从本层上次实际绘制计算动画时间。缓存命中仍要向当前游戏画面合成。只有实际绘制的作用域可以复用一次播放毫秒读数，不能把暂停、拖动、切歌前的值传到下一帧。全局选行、歌词偏移、音频线程和镜像外推继续遵守既有播放约定。普通玻璃可复用 Skia 自管目标，OpenGL 实时玻璃保持逐帧采集。Vulkan 顶层独立刷新时要使最终合成层同时失效。回归覆盖 HudFrameClockTest、SkijaHudCacheTest 与四个游戏组合，分开比较默认实时与普通采集。
+
+### HUD 缓存合成开销（2026-12-26）
+
+尺寸和边界可信时保持局部合成，正式路径不做运行时 GPU 竞速。HudRegions 在收集和合并矩形时更新面积，重置时清零。SkijaGlBlit 只切换和恢复实际需要改变的 GL 状态，保留原有上下文状态快照。用 HudRegionsTest 和真实 GL 状态恢复探针回归，双端分别核对 OpenGL 与 Vulkan 的像素覆盖和歌词时间。
+
+### 26.3 内嵌 IRC 与 HUD 合成（2026-12-27）
+
+IRC 的 PlayerFrameUnderIrc 通过 SkijaHost.compositeFrame(int) 传入本次提前合成的目标帧缓冲。26.3 专用 PlayerFrameTargetMixin 围绕 composeLayers(I)V 保留底图采集、世界歌词顺序与合成结束清理。开发运行未必加载嵌套库。改合成流程后须核对两个加载器最终 JAR 中的 IRC 注入目标，并用内嵌包进游戏检查首帧。旧库和修复库都标为 2.8.1，不能只凭版本号判断。
