@@ -91,6 +91,13 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Field("分页搜索命中 / 查询", Count.SEARCH_HIT.total() + " / " + Count.SEARCH_PROBE.total()),
                 new Field("在线歌单命中 / 查询", Count.LIST_HIT.total() + " / " + Count.LIST_PROBE.total()),
                 new Field("请求合并 · 搜索 / 歌单", Count.SEARCH_JOIN.total() + " / " + Count.LIST_JOIN.total()))),
+                new Section("收藏与歌单 · 中位数 / P95 · 毫秒", List.of(
+                timing("收藏索引", Metric.FAVORITE_LOAD), timing("红心操作", Metric.FAVORITE_WRITE),
+                timing("歌单操作", Metric.PLAYLIST_WRITE),
+                new Field("索引完成 / 待重试", Count.FAVORITE_LOADED.total() + " / " + Count.FAVORITE_RETRY.total()),
+                new Field("收藏成功 / 失败", Count.FAVORITE_OK.total() + " / " + Count.FAVORITE_FAILED.total()),
+                new Field("歌单成功 / 失败", Count.PLAYLIST_OK.total() + " / " + Count.PLAYLIST_FAILED.total()),
+                new Field("重复点击 / 过期回调", Count.FAVORITE_JOINED.total() + " / " + Count.LIBRARY_STALE.total()))),
                 new Section("播放记忆 · 中位数 / P95 · 毫秒", List.of(
                 timing("捕获进度", Metric.RESUME_CAPTURE), timing("后台存档", Metric.RESUME_WRITE),
                 timing("完整队列恢复", Metric.RESTORE_QUEUE), timing("收听历史保存", Metric.HISTORY_SAVE),

@@ -65,6 +65,7 @@ public class MusicWidget extends RoundedRectWidget {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (like != null) like.syncPermissions();
         super.onRender(mouseX, mouseY);
         // 父行的 isHovering 在按钮接管鼠标时为 false。用整行矩形保持操作区连续。
         boolean over = testHovered(mouseX, mouseY);
@@ -429,7 +430,7 @@ public class MusicWidget extends RoundedRectWidget {
         // ===== 收藏：歌曲喜欢/取消喜欢 + 加入歌单 =====
         // 酷狗也走这两个按钮。原先它们被写死成 music.isNetease()，所以切到酷狗后整排收藏控件
         // 直接消失——不是"点了没反应"，是根本没画出来。现在改成"当前源是否支持收藏"。
-        final boolean likeable = style.likeable;
+
         final boolean playlistAddable = style.addable;
         // 红心那一颗（描边与实心红心两态、爆心、取消收藏的二次确认）整个交给 {@link LikeButton}，
         // 私人 FM 的 hero 卡用的是同一份。这里只报位置：挂在固定的时长槽位左边缘上，而不是时长
@@ -481,7 +482,7 @@ public class MusicWidget extends RoundedRectWidget {
             // 隐藏的控件位置不可靠（B 站就只有收藏没有加入歌单，全不支持的源两个都没有），
             // 回退到固定的时长槽位会让下一首图标压到红心身上。
             double anchorX = playlistAddable ? btnAddToPlaylist.getRelativeX()
-                    : likeable ? like.getRelativeX()
+                    : like.isLikeable() ? like.getRelativeX()
                     : actionsAnchorX(lblMusicDuration);
             btnPlayNext.setPosition(anchorX - ACTION_GAP - btnPlayNext.getWidth(), btnPlayNext.getRelativeY());
         });
@@ -514,21 +515,7 @@ public class MusicWidget extends RoundedRectWidget {
                             (removed, failure) -> TrackBatch.removed(playList, target, Boolean.TRUE.equals(removed)));
                     return true;
                 }
-                Music removal = this.music;
-                MultiThreadingUtil.runAsync(() -> {
-                    boolean removed = BodianMusicService.removeTrackFromPlaylist(
-                            playList.getPlatformPlaylistId(), removal.getSourceId());
-                    MultiThreadingUtil.runOnMainThread(() -> {
-                        DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
-                                removed ? "已从「" + playList.getName() + "」移除《" + removal.getName() + "》"
-                                        : "移除失败：上游未确认写入", removed);
-                        if (removed) {
-                            NCMScreen.getInstance().markDirty();
-                            if (NCMScreen.getInstance().getCurrentPanel() instanceof PlaylistPanel page
-                                    && page.playList == playList) page.refreshTracks();
-                        }
-                    });
-                });
+                TrackMenu.removeBodianTrack(this.music, playList);
                 return true;
             });
         }

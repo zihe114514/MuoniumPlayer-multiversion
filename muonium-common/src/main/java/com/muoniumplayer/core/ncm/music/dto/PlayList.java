@@ -33,6 +33,56 @@ public class PlayList {
 
     @SerializedName("trackCount")
     private final int count;
+    private transient volatile Integer confirmedCount;
+    private transient java.util.Map<String, TrackChange> changesWhileLoading;
+    private record TrackChange(Music track, boolean adding) {}
+
+    public int getCount() {
+        Integer latest = confirmedCount;
+        return latest == null ? count : latest;
+    }
+
+    public boolean staleAccount() {
+        MusicSourceIdentity source = loadedSource;
+        return source != null && source.invalidated();
+    }
+
+    /** Bulk removal publishes one array, even when thousands of songs are selected. */
+    public synchronized void applyConfirmedRemovals(java.util.Set<Music> songs, MusicSourceIdentity owner) {
+        if (localPlaylist || searchMode || owner.invalidated() || getPlatform() != owner.platform()) return;
+        if (loadedSource != null && !owner.equals(loadedSource)) return;
+        if (musicsLoaded && musics != null) {
+            if (!(musics instanceof CopyOnWriteArrayList<?>)) musics = new CopyOnWriteArrayList<>(musics);
+            musics.removeAll(songs);
+            confirmedCount = musics.size();
+        } else {
+            if (musicsQueried) {
+                if (changesWhileLoading == null) changesWhileLoading = new java.util.LinkedHashMap<>();
+                for (Music track : songs) changesWhileLoading.put(track.getSourceId(), new TrackChange(track, false));
+            }
+            confirmedCount = Math.max(0, getCount() - songs.size());
+        }
+    }
+
+    public synchronized void applyConfirmedTrack(Music track, boolean adding, MusicSourceIdentity owner) {
+        if (localPlaylist || searchMode || owner.invalidated() || getPlatform() != owner.platform()) return;
+        if (loadedSource != null && !owner.equals(loadedSource)) return;
+        if (musicsQueried && !musicsLoaded) {
+            if (changesWhileLoading == null) changesWhileLoading = new java.util.LinkedHashMap<>();
+            changesWhileLoading.put(track.getSourceId(), new TrackChange(track, adding));
+        }
+        if (musicsLoaded && musics != null) {
+            if (!(musics instanceof CopyOnWriteArrayList<?>)) musics = new CopyOnWriteArrayList<>(musics);
+            if (adding) {
+                if (musics.contains(track)) return;
+                musics.add(0, track);
+            } else if (!musics.remove(track)) return;
+            confirmedCount = musics.size();
+        } else {
+            confirmedCount = Math.max(0, getCount() + (adding ? 1 : -1));
+        }
+    }
+
 
     @SerializedName(value = "playCount")
     private final long playCount;
@@ -101,7 +151,7 @@ public class PlayList {
     }
 
     public List<Music> getMusics() {
-        boolean startQuery = false;
+        MusicSourceIdentity request = null;
         List<Music> currentMusics;
 
         synchronized (this) {
@@ -109,12 +159,12 @@ public class PlayList {
             currentMusics = this.musics;
             if (!localPlaylist && !this.musicsQueried && !searchMode) {
                 this.musicsQueried = true;
-                startQuery = true;
+                request = loadedSource = MusicSourceIdentity.capture(getPlatform());
             }
         }
 
-        if (startQuery) {
-            startMusicQuery();
+        if (request != null) {
+            startMusicQuery(request);
         }
         return currentMusics;
     }
@@ -131,24 +181,30 @@ public class PlayList {
     // Room and batch consumers subscribe only to completion. UI may opt into an early prefix.
     private transient List<MusicsLoadedCallback> previewCallbacks;
     private transient volatile List<Music> prefix;
-    private transient MusicSourceIdentity loadedSource;
+    private transient volatile MusicSourceIdentity loadedSource;
+    private transient boolean favoriteCollection;
     private transient long readStarted;
 
     public List<Music> playableTracks() {
+        MusicSourceIdentity source = loadedSource;
+        if (source != null && source.invalidated()) return List.of();
         List<Music> early = prefix;
-        if (early != null && !loadedSource.invalidated()) return early;
+        if (early != null) return early;
         List<Music> current = musics;
         return current == null ? List.of() : current;
     }
 
-    public boolean hasPreview() { return prefix != null && !loadedSource.invalidated(); }
+    public boolean hasPreview() {
+        MusicSourceIdentity source = loadedSource;
+        return source != null && !source.invalidated() && prefix != null;
+    }
 
     public void loadMusicsWithCallback(MusicsLoadedCallback callback, MusicsLoadedCallback preview) {
         if (callback == null) {
             return;
         }
 
-        boolean startQuery = false;
+        MusicSourceIdentity request = null;
         boolean online = !localPlaylist && !searchMode;
         if (online) PlaybackPerformance.Count.LIST_PROBE.mark();
         List<Music> alreadyLoaded = null;
@@ -167,7 +223,7 @@ public class PlayList {
                 }
                 if (!localPlaylist && !this.musicsQueried && !searchMode) {
                     this.musicsQueried = true;
-                    startQuery = true;
+                    request = loadedSource = MusicSourceIdentity.capture(getPlatform());
                 }
             }
         }
@@ -175,19 +231,23 @@ public class PlayList {
         if (early != null) preview.onMusicsLoaded(early);
         if (alreadyLoaded != null) {
             callback.onMusicsLoaded(alreadyLoaded);
-        } else if (startQuery) {
-            startMusicQuery();
+        } else if (request != null) {
+            startMusicQuery(request);
         }
     }
 
     private transient List<MusicsLoadedCallback> musicLoadCallbacks;
 
     private void ensureMusicsList() {
-        if (loadedSource != null && loadedSource.invalidated() && !localPlaylist && !searchMode && (musicsLoaded || !musicsQueried)) {
+        if (loadedSource != null && loadedSource.invalidated() && !localPlaylist && !searchMode) {
+            if (musicLoadCallbacks != null) musicLoadCallbacks.clear();
+            previewCallbacks = null;
             prefix = null;
             musicsLoaded = musicsQueried = false;
             musics = null;
             loadedSource = null;
+            confirmedCount = null;
+            changesWhileLoading = null;
         }
         if (this.musics == null) {
             this.musics = new CopyOnWriteArrayList<>();
@@ -201,16 +261,18 @@ public class PlayList {
         return this.musicLoadCallbacks;
     }
 
-    private void startMusicQuery() {
+    private void startMusicQuery(MusicSourceIdentity request) {
         readStarted = System.nanoTime();
-        loadedSource = MusicSourceIdentity.capture(getPlatform());
-        PlaylistPages.request(this, () -> PlaylistService.loadTracks(this), this::receive);
+        com.muoniumplayer.core.ncm.music.library.PlaylistChanges.observe(this, request);
+        PlaylistPages.request(this, () -> request.invalidated() ? null : PlaylistService.loadTracks(this),
+                (tracks, complete) -> receive(request, tracks, complete));
     }
 
-    private void receive(List<Music> tracks, boolean complete) {
+    void receive(MusicSourceIdentity request, List<Music> tracks, boolean complete) {
         List<MusicsLoadedCallback> callbacks;
         List<Music> result;
         synchronized (this) {
+            if (loadedSource != request) return;
             if (!complete) {
                 if (prefix != null || loadedSource.invalidated()) return;
                 prefix = tracks;
@@ -218,13 +280,28 @@ public class PlayList {
                 callbacks = previewCallbacks == null ? List.of() : List.copyOf(previewCallbacks);
             } else {
                 if (tracks != null && !loadedSource.invalidated()) {
+                    if (changesWhileLoading != null) {
+                        List<Music> merged = new ArrayList<>(tracks);
+                        java.util.Set<String> removed = new java.util.HashSet<>();
+                        List<Music> added = new ArrayList<>();
+                        for (TrackChange change : changesWhileLoading.values()) {
+                            if (!change.adding) removed.add(change.track.getSourceId());
+                            else if (!merged.contains(change.track)) added.add(change.track);
+                        }
+                        if (!removed.isEmpty()) merged.removeIf(song -> removed.contains(song.getSourceId()));
+                        java.util.Collections.reverse(added);
+                        merged.addAll(0, added);
+                        tracks = merged;
+                        confirmedCount = merged.size();
+                    }
                     musics.clear();
                     musics.addAll(tracks);
                     musicsLoaded = true;
                 } else {
                     musicsQueried = musicsLoaded = false;
                 }
-                result = musics;
+                changesWhileLoading = null;
+                result = request.invalidated() ? List.of() : musics;
                 callbacks = List.copyOf(getMusicLoadCallbacks());
                 getMusicLoadCallbacks().clear();
                 previewCallbacks = null;

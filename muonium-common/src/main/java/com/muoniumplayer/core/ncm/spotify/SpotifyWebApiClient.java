@@ -1,5 +1,8 @@
 package com.muoniumplayer.core.ncm.spotify;
 
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -188,11 +191,20 @@ public final class SpotifyWebApiClient {
                                               Map<String, String> query, String formBody,
                                               String jsonBody, int attempt,
                                               boolean retryServerErrors) throws IOException {
+        return requestForAccount(method, url, query, formBody, jsonBody, attempt, retryServerErrors,
+                MusicSourceIdentity.capture(MusicPlatform.SPOTIFY));
+    }
+
+    private static JsonObject requestForAccount(String method, String url, Map<String, String> query,
+                                                 String formBody, String jsonBody, int attempt, boolean retryServerErrors,
+                                                 MusicSourceIdentity owner) throws IOException {
+        if (owner.invalidated()) throw new IOException("Spotify session changed");
         SpotifyAuthStore.Session session = SpotifyAuthStore.snapshot();
         if (session.isReauthRequired() && !session.tokenReady()) {
             throw new SpotifyApiException(0, "REAUTH_REQUIRED", true);
         }
-        String token = currentAccessToken(session);
+        String token = currentAccessToken(session, owner);
+        if (owner.invalidated()) throw new IOException("Spotify session changed");
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Authorization", "Bearer " + token);
         String urlWithQuery = appendQuery(url, query);
@@ -200,26 +212,29 @@ public final class SpotifyWebApiClient {
         Response response = transport().send(new Request(urlWithQuery, method, headers,
                 formBody, jsonBody));
 
+        if (owner.invalidated()) throw new IOException("Spotify session changed");
         if (response.code == 401) {
             // access token 失效（过期/被轮换/远端吊销）。强制刷新一次再重放；
             // 重放仍 401 就不是「该刷新了」而是凭据已死，转重新授权。
             if (attempt == 0) {
-                invalidateAccessToken();
-                return requestWithAuth(method, url, query, formBody, jsonBody, attempt + 1, retryServerErrors);
+                SpotifyAuthStore.ifCurrent(owner, () -> {
+                    if (token.equals(SpotifyAuthStore.snapshot().accessToken)) invalidateAccessToken();
+                });
+                return requestForAccount(method, url, query, formBody, jsonBody, attempt + 1, retryServerErrors, owner);
             }
-            SpotifyAuthStore.markReauthRequired();
+            SpotifyAuthStore.ifCurrent(owner, SpotifyAuthStore::markReauthRequired);
             throw new SpotifyApiException(401, "REAUTH_REQUIRED", true);
         }
         if (response.code == 429 && attempt == 0) {
             long waitMillis = retryAfterMillis(response);
             if (waitMillis >= 0 && waitMillis <= MAX_RETRY_AFTER_MILLIS) {
                 sleepQuietly(waitMillis + 250L);
-                return requestWithAuth(method, url, query, formBody, jsonBody, attempt + 1, retryServerErrors);
+                return requestForAccount(method, url, query, formBody, jsonBody, attempt + 1, retryServerErrors, owner);
             }
         }
         if (response.code >= 500 && attempt == 0 && retryServerErrors) {
             sleepQuietly(400L);
-            return requestWithAuth(method, url, query, formBody, jsonBody, attempt + 1);
+            return requestForAccount(method, url, query, formBody, jsonBody, attempt + 1, retryServerErrors, owner);
         }
 
         JsonObject payload = parseBody(response);
@@ -236,7 +251,7 @@ public final class SpotifyWebApiClient {
      * <p>单飞的结构在这里：先查一遍快照，不够新才进锁；进了锁<b>再查一遍</b> ——
      * 另一个线程可能刚刷完出来。刷新本身只发生在双查都失败之后。</p>
      */
-    private static String currentAccessToken(SpotifyAuthStore.Session session) throws IOException {
+    private static String currentAccessToken(SpotifyAuthStore.Session session, MusicSourceIdentity owner) throws IOException {
         if (session.tokenReady()) return session.accessToken;
         if (!session.canRefresh()) {
             throw new SpotifyApiException(0, "NOT_LOGGED_IN", session.isReauthRequired());
@@ -247,7 +262,8 @@ public final class SpotifyWebApiClient {
             if (!latest.canRefresh()) {
                 throw new SpotifyApiException(0, "NOT_LOGGED_IN", latest.isReauthRequired());
             }
-            refreshTokens(latest.refreshToken);
+            if (owner.invalidated()) throw new IOException("Spotify session changed");
+            refreshTokens(latest.refreshToken, owner);
             return SpotifyAuthStore.snapshot().accessToken;
         }
     }
@@ -263,7 +279,7 @@ public final class SpotifyWebApiClient {
      * <p>Spotify 刷新成功时<b>可能不回新的 refresh_token</b>；{@link SpotifyAuthStore#saveTokenResponse}
      * 对缺席字段保留旧值，所以这里整份交给它落。</p>
      */
-    private static void refreshTokens(String refreshToken) throws IOException {
+    private static void refreshTokens(String refreshToken, MusicSourceIdentity owner) throws IOException {
         Map<String, String> form = new LinkedHashMap<>();
         form.put("grant_type", "refresh_token");
         form.put("refresh_token", refreshToken);
@@ -275,12 +291,12 @@ public final class SpotifyWebApiClient {
         if (response.code < 200 || response.code >= 300) {
             String reason = errorReason(payload, response.code);
             if ("invalid_grant".equals(reason)) {
-                SpotifyAuthStore.markReauthRequired();
+                SpotifyAuthStore.ifCurrent(owner, SpotifyAuthStore::markReauthRequired);
                 throw new SpotifyApiException(response.code, "REAUTH_REQUIRED", true);
             }
             throw new SpotifyApiException(response.code, reason, false);
         }
-        SpotifyAuthStore.saveTokenResponse(payload);
+        SpotifyAuthStore.ifCurrent(owner, () -> SpotifyAuthStore.saveTokenResponse(payload, false));
     }
 
     /** 429 / 5xx 的有界重试（最多一次）在 form 端点也要有：token 服务一样会抖。 */

@@ -70,6 +70,8 @@ public class FavoritesPanel extends NCMPanel {
     private final boolean asyncLoad;
     private volatile boolean loading;
     private long asyncGeneration;
+    private com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner;
+    private final boolean[] loadedTabs = new boolean[3];
 
     /** Distributed self-loading SPlayer Favorites page (mounts header immediately, loads data in slot). */
     public FavoritesPanel() {
@@ -135,6 +137,7 @@ public class FavoritesPanel extends NCMPanel {
         });
 
         if (this.asyncLoad) {
+            java.util.Arrays.fill(loadedTabs, false);
             this.startAsyncLoad();
         } else {
             this.loading = false;
@@ -144,6 +147,17 @@ public class FavoritesPanel extends NCMPanel {
     }
 
     private void startAsyncLoad() {
+        var account = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.current();
+        if (!account.equals(owner)) {
+            owner = account;
+            playlists.clear();
+            albums.clear();
+            artists.clear();
+            java.util.Arrays.fill(loadedTabs, false);
+            java.util.Arrays.fill(tabOffsets, 0);
+            this.gridViewport = -1;
+        }
+        final int tab = selectedTab;
         final long generation = ++this.asyncGeneration;
         final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
         this.loading = true;
@@ -152,7 +166,7 @@ public class FavoritesPanel extends NCMPanel {
             FavoritePages.FavoritesData loaded = null;
             Throwable failure = null;
             try {
-                loaded = FavoritePages.loadFavoritesData();
+                loaded = FavoritePages.loadTab(account, tab);
             } catch (Throwable throwable) {
                 failure = throwable;
                 System.err.println("[Music/Favorites] async load failed: " + throwable);
@@ -161,7 +175,8 @@ public class FavoritesPanel extends NCMPanel {
             final Throwable error = failure;
             MultiThreadingUtil.runOnMainThread(() -> {
                 NCMScreen screen = NCMScreen.getInstance();
-                if (generation != this.asyncGeneration
+                if (generation != this.asyncGeneration || account.invalidated()
+                        || account.platform() != MusicServices.getCurrentPlatform()
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
                     if (generation == this.asyncGeneration) resumeLoadOnReturn(() -> {
@@ -177,12 +192,17 @@ public class FavoritesPanel extends NCMPanel {
                     this.contentSlot.showError(detail, this::startAsyncLoad);
                     return;
                 }
-                this.playlists.clear();
-                this.playlists.addAll(result.playlists);
-                this.albums.clear();
-                this.albums.addAll(result.albums);
-                this.artists.clear();
-                this.artists.addAll(result.artists);
+                loadedTabs[tab] = true;
+                if (tab == 0) {
+                    playlists.clear();
+                    playlists.addAll(result.playlists);
+                } else if (tab == 1) {
+                    albums.clear();
+                    albums.addAll(result.albums);
+                } else {
+                    artists.clear();
+                    artists.addAll(result.artists);
+                }
                 this.gridViewport = -1.0;
                 this.syncSlotAfterTabChange();
             });
@@ -191,6 +211,8 @@ public class FavoritesPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (asyncLoad && owner != null && (owner.invalidated()
+                || owner.platform() != MusicServices.getCurrentPlatform())) startAsyncLoad();
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.grid != null && this.grid.isScrollActive());
         super.onRender(mouseX, mouseY);
@@ -210,7 +232,14 @@ public class FavoritesPanel extends NCMPanel {
         this.selectedTab = Math.max(0, Math.min(2, index));
         // SPlayerTabs 的回调只通知不改选中：指示条与主色由调用方同步（歌手页在 renderTabs 里做同一步）。
         this.tabs.selected(this.selectedTab);
-        if (this.loading) return;
+        if (asyncLoad && !loadedTabs[selectedTab]) {
+            startAsyncLoad();
+            return;
+        }
+        if (this.loading) {
+            asyncGeneration++;
+            this.loading = false;
+        }
         this.syncSlotAfterTabChange();
     }
 

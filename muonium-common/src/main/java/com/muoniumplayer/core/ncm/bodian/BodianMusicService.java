@@ -52,6 +52,7 @@ public final class BodianMusicService {
     private static volatile String likedTrackIdsOwner = "";
     private static volatile long likedTrackIdsGeneration;
     private static volatile boolean likedTrackIdsLoading;
+    private static long likedRetryAt;
     private static volatile long likedTrackIdsLoadToken;
 
     private BodianMusicService() {
@@ -558,11 +559,13 @@ public final class BodianMusicService {
                 likedTrackIds = Collections.emptySet();
                 likedTrackIdsLoaded = false;
                 likedTrackIdsOwner = session.uid;
+                likedRetryAt = 0;
                 likedTrackIdsGeneration++;
                 likedTrackIdsLoadToken++;
                 likedTrackIdsLoading = false;
             }
-            if (likedTrackIdsLoaded || likedTrackIdsLoading) return;
+            if (likedTrackIdsLoaded || likedTrackIdsLoading
+                    || likedRetryAt != 0 && System.nanoTime() - likedRetryAt < 0) return;
             generation = likedTrackIdsGeneration;
             likedTrackIdsLoading = true;
             final long loadToken = ++likedTrackIdsLoadToken;
@@ -579,13 +582,16 @@ public final class BodianMusicService {
                     "GET", session, true);
             String playlistId = string(data, "id");
             Set<String> ids = new LinkedHashSet<>();
+            if (playlistId.isEmpty()) throw new IllegalStateException("No favorite playlist");
             if (!playlistId.isEmpty()) {
-                for (int page = 1; page <= 100; page++) {
+                for (int page = 1; page <= 500; page++) {
+                    if (!sameSession(BodianSessionStore.snapshot(), session) || likedTrackIdsLoadToken != loadToken) return;
                     JsonObject pageData = request("service/playlist/" + encode(playlistId) + "/musicList",
                             mapOf("pn", String.valueOf(page), "rn", "100", "source", "5"), null,
                             "GET", session, true);
                     JsonArray rows = array(pageData, "list");
-                    if (rows == null || rows.isEmpty()) break;
+                    if (rows == null) throw new IllegalStateException("Missing favorite page");
+                    if (rows.isEmpty()) break;
                     for (JsonElement row : rows) {
                         if (row != null && row.isJsonObject()) {
                             String id = first(string(row.getAsJsonObject(), "id"),
@@ -594,6 +600,7 @@ public final class BodianMusicService {
                         }
                     }
                     if (rows.size() < 100) break;
+                    if (page == 500) throw new IllegalStateException("Incomplete favorites");
                 }
             }
             synchronized (BodianMusicService.class) {
@@ -605,6 +612,9 @@ public final class BodianMusicService {
                 }
             }
         } catch (Throwable failure) {
+            synchronized (BodianMusicService.class) {
+                if (likedTrackIdsLoadToken == loadToken) likedRetryAt = System.nanoTime() + 15_000_000_000L;
+            }
             System.err.println("[Music/Bodian] Liked-song index failed: " + failure.getMessage());
         } finally {
             synchronized (BodianMusicService.class) {
@@ -909,6 +919,7 @@ public final class BodianMusicService {
         likedTrackIds = Collections.emptySet();
         likedTrackIdsLoaded = false;
         likedTrackIdsOwner = "";
+        likedRetryAt = 0;
         likedTrackIdsGeneration++;
         likedTrackIdsLoading = false;
         likedTrackIdsLoadToken++;

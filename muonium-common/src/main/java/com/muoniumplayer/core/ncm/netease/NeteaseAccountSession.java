@@ -27,17 +27,27 @@ public final class NeteaseAccountSession {
 
     // 仅保护账号切换和结果发布。网络查询在锁外完成。
     private static volatile long generation;
+    private static volatile long likesRevision;
 
     public static long currentGeneration() {
         return generation;
     }
 
     public static synchronized void updateLike(long owner, long songId, boolean liked) {
-        if (owner != generation || likeList == null || likeList.contains(songId) == liked) return;
+        if (owner != generation || likeList == null) return;
+        likesRevision++;
+        if (likeList.contains(songId) == liked) return;
         var copy = new java.util.ArrayList<>(likeList);
         if (liked) copy.add(songId);
         else copy.removeIf(id -> id == songId);
         likeList = new NeteaseLikes(copy);
+    }
+
+    public static synchronized void removeLikes(long owner, Set<Long> songIds) {
+        if (owner != generation || likeList == null || songIds.isEmpty()) return;
+        likesRevision++;
+        List<Long> copy = new java.util.ArrayList<>(likeList);
+        if (copy.removeAll(songIds)) likeList = new NeteaseLikes(copy);
     }
 
     public static boolean confirmedLike(com.muoniumplayer.core.ncm.RequestUtil.RequestAnswer answer) {
@@ -75,7 +85,7 @@ public final class NeteaseAccountSession {
         if (hadAccess != (user != null && user.isVipMember()))
             com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
         playLists = playlists;
-        likeList = likes == null ? null : new NeteaseLikes(likes);
+        likeList = likes == null || likes instanceof NeteaseLikes ? likes : new NeteaseLikes(likes);
         if (cloudSongs != null) userCloudSongIds = cloudSongs;
         return true;
     }
@@ -167,11 +177,16 @@ public final class NeteaseAccountSession {
             }
 
             List<PlayList> refreshedPlaylists = NeteaseAccountRepository.loadUserPlaylistsStrict(refreshedProfile);
-            List<Long> refreshedLikeList = NeteaseAccountRepository.loadLikeList(refreshedProfile);
+            long before = likesRevision;
+            List<Long> refreshedLikeList = NeteaseAccountRepository.loadLikeListStrict(refreshedProfile);
             Set<Long> refreshedCloudSongIds = NeteaseAccountRepository.loadCloudSongIds();
 
-            if (!publish(request, refreshedProfile, refreshedPlaylists, refreshedLikeList, refreshedCloudSongIds)) {
-                return NeteaseRefreshResult.failure(System.currentTimeMillis() - startedAt, "账号已切换");
+            synchronized (NeteaseAccountSession.class) {
+                // A later click or confirmation wins over a snapshot fetched before the write.
+                if (before != likesRevision && likeList != null) refreshedLikeList = likeList;
+                if (!publish(request, refreshedProfile, refreshedPlaylists, refreshedLikeList, refreshedCloudSongIds)) {
+                    return NeteaseRefreshResult.failure(System.currentTimeMillis() - startedAt, "账号已切换");
+                }
             }
             return NeteaseRefreshResult.success(System.currentTimeMillis() - startedAt,
                     refreshedPlaylists.size(), refreshedLikeList.size());

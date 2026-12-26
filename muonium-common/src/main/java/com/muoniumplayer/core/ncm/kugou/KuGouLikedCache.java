@@ -9,6 +9,10 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.settings.ConfigPaths;
 
 import java.io.File;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collection;
@@ -54,7 +58,7 @@ public final class KuGouLikedCache {
 
     private static final Object LOCK = new Object();
 
-    private static final Set<String> LIKED =
+    private static volatile Set<String> LIKED =
             Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
     /** 是否已经拿到过一份可信的全量索引（服务端或磁盘）。没有它时 {@link #contains} 只做乐观判定。 */
@@ -63,147 +67,193 @@ public final class KuGouLikedCache {
     private static volatile String account = "";
     private static volatile boolean loadedFromDisk;
 
-    private KuGouLikedCache() {
-    }
+    private static final ScheduledThreadPoolExecutor IO = new ScheduledThreadPoolExecutor(1, task -> {
+        Thread thread = new Thread(task, "Muonium-KuGou-Likes");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private static volatile MusicSourceIdentity owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
+    private static long revision;
+    private static boolean writing;
+    private static boolean restoring;
+
+    private KuGouLikedCache() {}
 
     public static boolean contains(String stableKey) {
         if (stableKey == null) return false;
-        if (!loadedFromDisk) restoreFromDisk();
+        if (!loadedFromDisk || owner.invalidated()) {
+            synchronized (LOCK) {
+                checkAccount();
+                if (!loadedFromDisk && !restoring) {
+                    restoring = true;
+                    IO.execute(() -> {
+                        try { restoreFromDisk(); }
+                        finally { synchronized (LOCK) { restoring = false; } }
+                    });
+                }
+            }
+        }
         return LIKED.contains(stableKey);
     }
 
-    public static void add(String stableKey) {
-        if (stableKey == null) return;
-        if (!ensureRoom()) return;
-        LIKED.add(stableKey);
-        persist();
+    private static void checkAccount() {
+        if (!owner.invalidated()) return;
+        LIKED = ConcurrentHashMap.newKeySet();
+        indexed = loadedFromDisk = false;
+        account = "";
+        revision++;
+        owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
     }
 
-    public static void remove(String stableKey) {
-        if (stableKey == null) return;
-        if (!LIKED.remove(stableKey)) return;
-        persist();
-    }
-
-    /** 索引是否已经建立过。{@code false} 意味着红心状态不可信，调用方不该据此显示「收藏失败」。 */
-    public static boolean hasPersistedIndex() {
-        return indexed;
-    }
-
-    /**
-     * 用一份「完整」的已收藏集合整体替换当前状态。
-     *
-     * <p>只有在确实拿到了整张「我喜欢」歌单时才该调用——否则会把用户刚点的那几首抹掉。
-     * 需要传 hash 的调用方用 {@link #replaceWithServerIndex}。</p>
-     */
-    public static void replace(Collection<String> stableKeys) {
-        LIKED.clear();
-        if (stableKeys != null) {
-            for (String key : stableKeys) {
-                if (key != null && LIKED.size() < MAX_ENTRIES) LIKED.add(key);
-            }
+    static long revision() {
+        synchronized (LOCK) {
+            checkAccount();
+            return revision;
         }
-        indexed = true;
-        persist();
     }
 
-    /**
-     * 用服务端全量收藏（一组 hash）重建索引。
-     *
-     * @param hashes {@code get_list_all_file_v3} 里那些条目的 hash，大小写都收
-     */
+    public static void add(String key) { change(MusicSourceIdentity.capture(MusicPlatform.KUGOU), key, true); }
+    public static void remove(String key) { change(MusicSourceIdentity.capture(MusicPlatform.KUGOU), key, false); }
+
+    static void change(MusicSourceIdentity request, String key, boolean add) {
+        if (key == null || request.invalidated()) return;
+        String user = KuGouDevice.userId();
+        synchronized (LOCK) {
+            checkAccount();
+            if (!owner.equals(request) || user.isEmpty()) return;
+            if (add ? LIKED.size() >= MAX_ENTRIES || !LIKED.add(key) : !LIKED.remove(key)) return;
+            account = user;
+            loadedFromDisk = true;
+            revision++;
+            scheduleWrite();
+        }
+    }
+
+    public static boolean hasPersistedIndex() { return !owner.invalidated() && indexed; }
+
+    public static void replace(Collection<String> keys) {
+        replace(keys, revision());
+    }
+
+    private static boolean replace(Collection<String> keys, long expected) {
+        String user = KuGouDevice.userId();
+        Set<String> next = ConcurrentHashMap.newKeySet();
+        if (keys != null) for (String key : keys) {
+            if (key != null && !key.isBlank()) next.add(key);
+            if (next.size() >= MAX_ENTRIES) break;
+        }
+        synchronized (LOCK) {
+            checkAccount();
+            if (expected != revision || user.isEmpty()) return false;
+            account = user;
+            LIKED = next;
+            indexed = loadedFromDisk = true;
+            revision++;
+            scheduleWrite();
+            return true;
+        }
+    }
+
     public static void replaceWithServerIndex(Collection<String> hashes) {
-        Set<String> keys = new LinkedHashSet<String>();
-        if (hashes != null) {
-            for (String hash : hashes) {
-                String key = Music.kuGouStableKey(hash);
-                if (!key.isEmpty()) keys.add(key);
-                if (keys.size() >= MAX_ENTRIES) break;
-            }
+        replaceWithServerIndex(hashes, revision());
+    }
+
+    static boolean replaceWithServerIndex(Collection<String> hashes, long expected) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (hashes != null) for (String hash : hashes) {
+            String key = Music.kuGouStableKey(hash);
+            if (!key.isEmpty()) keys.add(key);
+            if (keys.size() >= MAX_ENTRIES) break;
         }
-        replace(keys);
+        return replace(keys, expected);
     }
 
     public static void clear() {
         synchronized (LOCK) {
-            LIKED.clear();
+            owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
+            LIKED = ConcurrentHashMap.newKeySet();
             indexed = false;
             account = "";
             loadedFromDisk = true;
-        }
-        try {
-            File file = ConfigPaths.KUGOU_LIKED;
-            if (file.isFile()) file.delete();
-        } catch (Throwable ignored) {
-            // 删不掉不影响本次会话：内存状态已经清了。
+            long expected = ++revision;
+            IO.execute(() -> {
+                synchronized (LOCK) {
+                    if (revision != expected) return;
+                }
+                try { Files.deleteIfExists(ConfigPaths.KUGOU_LIKED.toPath()); }
+                catch (java.io.IOException failure) { System.err.println("[Music/KuGou] 收藏缓存清理失败"); }
+            });
         }
     }
 
-    /**
-     * 从磁盘恢复索引（不发请求）。
-     *
-     * <p>账号对不上时按「没有索引」处理：宁可红心初始不准，也不能把上一个账号的收藏画给这个账号。
-     * 多次调用是幂等的，第二次之后直接返回。</p>
-     */
     public static synchronized void restoreFromDisk() {
-        loadedFromDisk = true;
+        long expected = revision();
         String currentAccount = KuGouDevice.userId();
         if (indexed && currentAccount.equals(account)) return;
         try {
             File file = ConfigPaths.KUGOU_LIKED;
-            if (!file.isFile()) return;
-            String text = new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8);
-            JsonElement parsed = new JsonParser().parse(text);
+            if (!file.isFile() || currentAccount.isEmpty()) return;
+            JsonElement parsed = new JsonParser().parse(Files.readString(file.toPath(), StandardCharsets.UTF_8));
             if (parsed == null || !parsed.isJsonObject()) return;
             JsonObject root = parsed.getAsJsonObject();
-            String stored = root.has("account") && !root.get("account").isJsonNull()
-                    ? root.get("account").getAsString() : "";
-            if (!stored.equals(currentAccount)) return;
-            JsonArray keys = root.has("keys") && root.get("keys").isJsonArray()
-                    ? root.get("keys").getAsJsonArray() : null;
+            if (!root.has("account") || !currentAccount.equals(root.get("account").getAsString())) return;
+            JsonArray keys = root.getAsJsonArray("keys");
             if (keys == null) return;
-            LIKED.clear();
+            Set<String> restored = ConcurrentHashMap.newKeySet();
             for (JsonElement element : keys) {
                 if (element == null || !element.isJsonPrimitive()) continue;
-                String key = element.getAsString();
-                if (key != null && !key.trim().isEmpty() && LIKED.size() < MAX_ENTRIES) LIKED.add(key.trim());
+                String key = element.getAsString().trim();
+                if (!key.isEmpty()) restored.add(key);
+                if (restored.size() >= MAX_ENTRIES) break;
             }
-            account = stored;
-            indexed = root.has("indexed") && !root.get("indexed").isJsonNull()
-                    && root.get("indexed").getAsBoolean();
-        } catch (Throwable throwable) {
-            System.err.println("[Music/KuGou] 收藏索引读取失败，按未建立处理: " + throwable.getMessage());
+            synchronized (LOCK) {
+                if (revision != expected || owner.invalidated()) return;
+                account = currentAccount;
+                LIKED = restored;
+                indexed = root.has("indexed") && root.get("indexed").getAsBoolean();
+            }
+        } catch (Exception failure) {
+            System.err.println("[Music/KuGou] 收藏索引读取失败");
+        } finally {
+            synchronized (LOCK) {
+                if (revision == expected) loadedFromDisk = true;
+            }
         }
     }
 
-    /** 上限保护：满了就拒绝再装，并让调用方知道（返回 false）。 */
-    private static boolean ensureRoom() {
-        if (LIKED.size() < MAX_ENTRIES) return true;
-        System.err.println("[Music/KuGou] 收藏索引已达 " + MAX_ENTRIES
-                + " 条上限，本次乐观记录被丢弃（不影响服务端写入）");
-        return false;
+    private static void scheduleWrite() {
+        if (writing) return;
+        writing = true;
+        IO.schedule(KuGouLikedCache::persist, 300, TimeUnit.MILLISECONDS);
     }
 
-    /** 把当前索引落盘。失败只影响下次启动的初始状态，不影响本次会话。 */
     private static void persist() {
+        Set<String> source;
+        String user;
+        long expected;
+        boolean complete;
         synchronized (LOCK) {
-            try {
-                File file = ConfigPaths.KUGOU_LIKED;
-                File parent = file.getParentFile();
-                if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
-                    return;
-                }
-                JsonObject root = new JsonObject();
-                account = KuGouDevice.userId();
-                root.addProperty("account", account);
-                root.addProperty("indexed", indexed);
-                JsonArray keys = new JsonArray();
-                for (String key : LIKED) keys.add(key);
-                root.add("keys", keys);
-                Files.write(file.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
-            } catch (Throwable throwable) {
-                System.err.println("[Music/KuGou] 收藏索引写入失败: " + throwable.getMessage());
+            writing = false;
+            if (owner.invalidated() || account.isEmpty()) return;
+            source = LIKED;
+            user = account;
+            expected = revision;
+            complete = indexed;
+        }
+        try {
+            JsonObject root = new JsonObject();
+            root.addProperty("account", user);
+            root.addProperty("indexed", complete);
+            JsonArray keys = new JsonArray();
+            for (String key : source) keys.add(key);
+            root.add("keys", keys);
+            synchronized (LOCK) {
+                if (owner.invalidated() || expected != revision) return;
             }
+            com.muoniumplayer.core.settings.JsonConfigStorage.writeObject(
+                    ConfigPaths.KUGOU_LIKED, new com.google.gson.Gson(), root);
+        } catch (Exception failure) {
+            System.err.println("[Music/KuGou] 收藏索引保存失败");
         }
     }
 }

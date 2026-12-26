@@ -113,6 +113,12 @@ public final class FavoritePages {
         MusicPlatform platform = MusicServices.getCurrentPlatform();
         if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
         else if (platform == MusicPlatform.QISHUI) awaitQishuiAccountData();
+        PlayList result = resolveLikedPlaylist(platform);
+        if (result != null) result.setFavoriteCollection(true);
+        return result;
+    }
+
+    private static PlayList resolveLikedPlaylist(MusicPlatform platform) {
         switch (platform) {
             case NETEASE:
                 return NeteaseLibrary.likedNeteasePlaylist();
@@ -146,8 +152,6 @@ public final class FavoritePages {
                         0L, null, "YouTube Music", 0L);
                 shell.setPlatform(MusicPlatform.YOUTUBE);
                 shell.setPlatformPlaylistId("LM");
-                shell.setSearchMode(true);
-                shell.setSearchResultList(true);
                 return shell;
             }
             default:
@@ -167,6 +171,16 @@ public final class FavoritePages {
             this.albums = albums;
             this.artists = artists;
         }
+    }
+
+    static FavoritesData loadTab(com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner, int tab) {
+        MusicPlatform platform = owner.platform();
+        if (owner.invalidated()) return null;
+        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
+        if (owner.invalidated()) return null;
+        return new FavoritesData(tab == 0 ? favoritePlaylists(platform) : List.of(),
+                tab == 1 ? favoriteAlbums(platform) : List.of(),
+                tab == 2 ? favoriteArtists(platform) : List.of());
     }
 
     public static FavoritesData loadFavoritesData() {

@@ -31,17 +31,19 @@ import java.util.function.Consumer;
 /** QQ 音乐的曲库、扫码与账号缓存。与跨平台入口共用同一份 API 会话和凭据存储。 */
 public final class QQMusicService {
     private final MuQQApi api;
+    private final QQFavorites favorites;
     private final MuCredentialStore credentials;
     private final Runnable initialize;
     private final MuHttp http = new MuHttp();
     private final Object lock;
-    private final AccountPlaylists playlists = new AccountPlaylists("QQ音乐", "Mu QQ Refresh");
+    private final AccountPlaylists playlists = new AccountPlaylists(com.muoniumplayer.core.ncm.music.MusicPlatform.QQ, "QQ音乐", "Mu QQ Refresh");
     private volatile long generation;
     private volatile QQUserInfo qqUserInfo;
     private boolean qqCredentialRefreshAttempted;
 
     public QQMusicService(MuQQApi api, MuCredentialStore credentials, Runnable initialize) {
         this.api = api;
+        favorites = new QQFavorites(api::readLikes);
         this.lock = credentials;
         this.credentials = credentials;
         this.initialize = initialize;
@@ -90,6 +92,7 @@ public final class QQMusicService {
 
     /** 只在 lock 内换代。旧线程不能发布资料、覆盖新凭据或清除新请求的 loading。 */
     private void invalidateAccount() {
+        favorites.reset();
         generation++;
         qqUserInfo = null;
         qqCredentialRefreshAttempted = false;
@@ -294,11 +297,18 @@ public final class QQMusicService {
         return api.updatePlaylistTrack(parseQQPlaylistId(playlistId), songId, add);
     }
 
+    public boolean isQQLiked(Music music) {
+        return music != null && api.getLoggedIn() && favorites.contains(music.getSourceMid());
+    }
+
     public boolean setQQLike(Music music, boolean liked) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QQ);
         initialize.run();
         if (!api.getLoggedIn() || music == null || !music.isQQ()) return false;
         long songId = parseQQSongId(music);
-        return api.setLike(songId, music.getSourceMid(), liked);
+        if (owner.invalidated() || !api.setLike(songId, music.getSourceMid(), liked)) return false;
+        favorites.change(owner, music.getSourceMid(), liked);
+        return !owner.invalidated();
     }
 
     private long parseQQSongId(Music music) {

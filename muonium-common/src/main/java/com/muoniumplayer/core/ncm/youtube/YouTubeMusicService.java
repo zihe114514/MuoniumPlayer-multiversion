@@ -51,8 +51,8 @@ public final class YouTubeMusicService {
     private static final String USER_AGENT =
             "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip";
     private static final String SEARCH_VIDEO_PARAMS = "EgIQAQ%3D%3D";
-    private static final Set<String> likedTrackIds = java.util.Collections.synchronizedSet(new HashSet<>());
-    private static volatile boolean likedTrackIdsLoaded;
+    private static final com.muoniumplayer.core.ncm.music.library.FavoriteIndex LIKES =
+            new com.muoniumplayer.core.ncm.music.library.FavoriteIndex(com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     /**
      * 元数据响应的上限。{@link #MAX_BYTES} 是按「搜索 / 取流」那种小响应定的，
@@ -742,9 +742,18 @@ public final class YouTubeMusicService {
      * 否则超过 100 首的歌单会静默缺尾。</p>
      */
     public static Playlist getPlaylist(String playlistIdOrUrl, int limit) {
+        return getPlaylist(playlistIdOrUrl, limit, null);
+    }
+
+    private static Playlist getPlaylist(String playlistIdOrUrl, int limit,
+            com.muoniumplayer.core.ncm.music.library.FavoriteIndex.Load membership) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
         String id = normalizePlaylistId(playlistIdOrUrl);
         if (id.isEmpty()) return new Playlist("", "", "", 0, List.of());
-        int cap = limit <= 0 ? MAX_TRACKS : Math.min(MAX_TRACKS, limit);
+        boolean library = "LM".equals(id);
+        int maximum = library ? 25_000 : MAX_TRACKS;
+        int cap = limit <= 0 ? maximum : Math.min(maximum, limit);
 
         List<Track> tracks = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -755,7 +764,15 @@ public final class YouTubeMusicService {
             JsonObject body = new JsonObject();
             body.addProperty("browseId", "LM".equals(id) ? "LM" : PLAYLIST_PREFIX + id);
             String continuation = null;
-            for (int page = 0; page < MAX_PAGES; page++) {
+            Set<String> cursors = new HashSet<>();
+            int pages = library ? 500 : MAX_PAGES;
+            for (int page = 0; page < pages; page++) {
+                if (owner.invalidated() || Thread.currentThread().isInterrupted()
+                        || membership != null && !membership.current()) {
+                    PlaylistPages.interrupted();
+                    return membership == null ? new Playlist(id, "", "", 0, List.of()) : null;
+                }
+                int first = tracks.size();
                 JsonObject response = continuation == null
                         ? postMusic("browse", body, MUSIC_CLIENT_NAME)
                         : postMusic("browse", continuationBody(continuation), MUSIC_CLIENT_NAME);
@@ -781,20 +798,36 @@ public final class YouTubeMusicService {
                     Track track = parseListItem(row);
                     if (track == null || !seen.add(track.videoId)) continue;
                     tracks.add(track);
-                    if (tracks.size() >= cap) {
-                        return new Playlist(id, name, cover, declared, tracks);
-                    }
+                    if (tracks.size() >= cap) break;
                 }
 
+                if (membership != null) {
+                    List<String> ids = new ArrayList<>(tracks.size() - first);
+                    for (int i = first; i < tracks.size(); i++) ids.add(tracks.get(i).videoId);
+                    if (!membership.page(ids)) return null;
+                }
                 continuation = findContinuationToken(response);
-                if (continuation == null || continuation.isEmpty()) break;
+                if (tracks.size() >= cap && membership == null) return new Playlist(id, name, cover, declared, tracks);
+                if (continuation == null || continuation.isEmpty()) {
+                    if (membership != null && tracks.isEmpty() && name.isEmpty()) return null;
+                    if (membership != null && declared > tracks.size()) membership.reachedLimit();
+                    return new Playlist(id, name, cover, declared, tracks);
+                }
+                if (membership != null && (tracks.size() >= cap || page + 1 == pages)) {
+                    membership.reachedLimit();
+                    return new Playlist(id, name, cover, declared, tracks);
+                }
+                if (!cursors.add(continuation)) {
+                    PlaylistPages.interrupted();
+                    break;
+                }
                 PlaylistPages.preview(tracks, com.muoniumplayer.core.ncm.music.dto.Music::fromYouTubeMusicTrack);
             }
         } catch (Throwable throwable) {
             PlaylistPages.interrupted();
             System.err.println("[Music/YouTube] Playlist failed for " + id + ": " + describe(throwable));
         }
-        return new Playlist(id, name, cover, declared, tracks);
+        return membership == null ? new Playlist(id, name, cover, declared, tracks) : null;
     }
 
     /**
@@ -1013,9 +1046,7 @@ public final class YouTubeMusicService {
         int cap = Math.max(1, Math.min(100, limit));
         Playlist liked = getPlaylist("LM", 100);
         if (liked == null || liked.tracks.isEmpty()) return java.util.Collections.emptyList();
-        likedTrackIds.clear();
-        for (Track track : liked.tracks) likedTrackIds.add(track.videoId);
-        likedTrackIdsLoaded = true;
+        // Recommendation seeds are a partial page, never an authoritative library snapshot.
 
         List<Track> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -1032,19 +1063,19 @@ public final class YouTubeMusicService {
     }
 
     public static boolean isTrackLiked(String videoId) {
-        if (videoId == null || videoId.trim().isEmpty()) return false;
-        return likedTrackIdsLoaded && likedTrackIds.contains(videoId.trim());
+        if (videoId == null || videoId.isBlank()) return false;
+        LIKES.ensure(load -> YouTubeSessionStore.isLoggedIn() && getPlaylist("LM", 0, load) != null);
+        return LIKES.contains(videoId.trim());
     }
 
     public static void noteTrackLikedLocal(String videoId, boolean liked) {
-        if (videoId == null || videoId.trim().isEmpty()) return;
-        if (liked) likedTrackIds.add(videoId.trim());
-        else likedTrackIds.remove(videoId.trim());
-        likedTrackIdsLoaded = true;
+        if (videoId != null) LIKES.change(com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE), videoId.trim(), liked);
     }
 
-    /** Authenticated like/unlike action used by the common heart button. */
     public static boolean setTrackLiked(String videoId, boolean liked) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
         if (!YouTubeSessionStore.isLoggedIn() || videoId == null || videoId.trim().isEmpty()) return false;
         try {
             JsonObject target = new JsonObject();
@@ -1052,8 +1083,8 @@ public final class YouTubeMusicService {
             JsonObject body = new JsonObject();
             body.add("target", target);
             postMusic(liked ? "like/like" : "like/removelike", body, MUSIC_CLIENT_NAME);
-            noteTrackLikedLocal(videoId, liked);
-            return true;
+            LIKES.change(owner, videoId.trim(), liked);
+            return !owner.invalidated();
         } catch (Throwable throwable) {
             System.err.println("[Music/YouTube] Like update failed: " + describe(throwable));
             return false;

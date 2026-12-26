@@ -167,21 +167,29 @@ public final class TrackMenu {
                     (removed, failure) -> TrackBatch.removed(playlist, music, Boolean.TRUE.equals(removed)));
             return;
         }
+        removeBodianTrack(music, playlist);
+    }
+
+    static void removeBodianTrack(Music music, PlayList playlist) {
+        var change = com.muoniumplayer.core.ncm.music.library.PlaylistChanges.begin(playlist, music);
+        if (change == null) return;
         MultiThreadingUtil.runAsync(() -> {
-            boolean removed = com.muoniumplayer.core.ncm.bodian.BodianMusicService.removeTrackFromPlaylist(
-                    playlist.getPlatformPlaylistId(), music.getSourceId());
-            MultiThreadingUtil.runOnMainThread(() -> {
-                DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
-                        removed ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
-                                : "移除失败：上游未确认写入", removed);
-                if (removed) {
-                    screen.markDirty();
-                    if (screen.getCurrentPanel() instanceof PlaylistPanel page
+            boolean saved = false;
+            try {
+                saved = change.current() && com.muoniumplayer.core.ncm.bodian.BodianMusicService.removeTrackFromPlaylist(
+                        playlist.getPlatformPlaylistId(), music.getSourceId());
+            } finally {
+                boolean removed = saved;
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!change.finish(removed, false)) return;
+                    NCMScreen screen = NCMScreen.getInstance();
+                    DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
+                            removed ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
+                                    : "移除失败：上游未确认写入", removed);
+                    if (removed && screen.getCurrentPanel() instanceof PlaylistPanel page
                             && page.playList == playlist) page.refreshTracks();
-                }
-            });
-        }).whenComplete((unused, failure) -> {
-            if (failure != null) MultiThreadingUtil.LOGGER.catching(failure);
+                });
+            }
         });
     }
 

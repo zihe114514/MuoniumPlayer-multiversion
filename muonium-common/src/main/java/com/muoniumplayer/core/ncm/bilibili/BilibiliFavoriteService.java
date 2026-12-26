@@ -5,6 +5,8 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import com.muoniumplayer.core.ncm.music.library.AccountPlaylists;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.PlaylistRefreshResult;
@@ -42,28 +44,19 @@ public final class BilibiliFavoriteService {
 
     /** 收藏夹内容接口的单页上限，超过会被 B 站夹到 20。 */
     private static final int RESOURCE_PAGE_SIZE = 20;
-    private static final int RESOURCE_MAX_PAGES = 25;
+    private static final int RESOURCE_MAX_PAGES = 1000;
     /** attr 的第 1 位：0 是默认收藏夹，1 是用户自建的其他收藏夹。 */
     private static final int ATTR_NOT_DEFAULT = 2;
     private static final int TYPE_VIDEO = 2;
     private static final String FAV_API_ROOT = BilibiliMusicService.FAV_API_ROOT;
 
-    private static volatile List<PlayList> folderCache = Collections.emptyList();
-    /** 我创建的收藏夹 mlid，按接口给出的顺序；收藏写入只在里面挑。 */
-    private static volatile List<String> ownFolderIds = Collections.emptyList();
-    private static volatile String folderCacheOwner = "";
-    private static volatile boolean foldersLoading;
-    /** mlid → {@code attr} 位掩码。只有我创建的收藏夹才有这一项。 */
-    private static final Map<String, Long> folderAttributes = new ConcurrentHashMap<>();
-
-    /**
-     * 「这条稿件我收过没有」的本地记忆。
-     *
-     * <p>播放列表每一行都要问一次，而 {@code fav/video/favoured} 是一条一次请求的接口；
-     * 不做成内存表的话，翻一页收藏列表就是几十次串行请求。收藏动作成功后会就地更新，
-     * 所以界面不会在点完之后还亮着旧状态。</p>
-     */
+    private static final AccountPlaylists FOLDERS = new AccountPlaylists(
+            MusicPlatform.BILIBILI, "B站收藏夹", "Bilibili Favorites");
+    private static volatile List<String> ownFolderIds = List.of();
+    private static volatile Map<String, Long> folderAttributes = Map.of();
+    private static volatile MusicSourceIdentity owner = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
     private static final Map<String, Boolean> favouredCache = new ConcurrentHashMap<>();
+    private static long favoriteRevision;
 
     private BilibiliFavoriteService() {
     }
@@ -71,147 +64,83 @@ public final class BilibiliFavoriteService {
     // ════════════════════════════ 收藏夹列表 ════════════════════════════
 
     /** 侧栏用：命中缓存直接返回，不触发网络。 */
-    public static List<PlayList> getUserPlaylistsSnapshot() {
-        return folderCache;
-    }
+    public static List<PlayList> getUserPlaylistsSnapshot() { return FOLDERS.snapshot(); }
+    public static boolean areUserPlaylistsLoaded() { return FOLDERS.loaded(); }
+    public static boolean areUserPlaylistsLoading() { return FOLDERS.loading(); }
 
-    public static boolean areUserPlaylistsLoaded() {
-        return !folderCache.isEmpty();
-    }
-
-    public static boolean areUserPlaylistsLoading() {
-        return foldersLoading;
-    }
-
-    /** 异步拉一次收藏夹列表；已有缓存或已有请求在路上时直接返回。 */
     public static void ensureUserPlaylistsAsync(Runnable onComplete) {
-        String mid = BilibiliMusicService.getAccountId();
-        if (mid.isEmpty()) {
-            // 未登录（或刚退出）没有可展示的东西：把回调照样发出去，界面才不至于停在「正在加载…」。
+        if (BilibiliMusicService.getAccountId().isEmpty()) {
             if (onComplete != null) MultiThreadingUtil.runOnMainThread(onComplete);
             return;
         }
-        if (mid.equals(folderCacheOwner) && !folderCache.isEmpty()) {
+        FOLDERS.refresh(false, BilibiliFavoriteService::refreshFolders, result -> {
             if (onComplete != null) MultiThreadingUtil.runOnMainThread(onComplete);
-            return;
-        }
-        if (!mid.equals(folderCacheOwner)) {
-            // 换了账号必须先作废，否则新账号看到的是上一个人的收藏夹。
-            folderCache = Collections.emptyList();
-            ownFolderIds = Collections.emptyList();
-            folderAttributes.clear();
-            favouredCache.clear();
-        }
-        if (foldersLoading) {
-            if (onComplete != null) MultiThreadingUtil.runOnMainThread(onComplete);
-            return;
-        }
-        foldersLoading = true;
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                refreshFolders(mid);
-            } finally {
-                foldersLoading = false;
-                if (onComplete != null) MultiThreadingUtil.runOnMainThread(onComplete);
-            }
         });
     }
 
-    /**
-     * 侧栏刷新按钮：无视已有缓存强制重拉收藏夹列表。
-     *
-     * <p>ensure 那条路命中缓存就返回，没有这个入口侧栏快照就再也不更新。结果在
-     * <b>主线程</b>回调（与 ensure 的回调同一条规则）；刷新已在路上时被 loading 标志
-     * 挡住并立刻回报失败，由调用方决定怎么提示。{@link #refreshFolders(String)} 抛异常
-     * 时不碰 {@code folderCache}，旧数据原样保留。</p>
-     */
     public static void forceRefreshUserPlaylistsAsync(Consumer<PlaylistRefreshResult> callback) {
-        long startedAt = System.currentTimeMillis();
-        String mid = BilibiliMusicService.getAccountId();
-        if (mid.isEmpty()) {
-            if (callback != null) MultiThreadingUtil.runOnMainThread(() ->
-                    callback.accept(PlaylistRefreshResult.failure(
-                            System.currentTimeMillis() - startedAt, "未登录哔哩哔哩账号")));
-            return;
-        }
-        if (foldersLoading) {
-            if (callback != null) MultiThreadingUtil.runOnMainThread(() ->
-                    callback.accept(PlaylistRefreshResult.failure(
-                            System.currentTimeMillis() - startedAt, "B站收藏夹正在刷新中")));
-            return;
-        }
-        foldersLoading = true;
-        MultiThreadingUtil.runAsync(() -> {
-            PlaylistRefreshResult outcome;
-            try {
-                List<PlayList> folders = refreshFolders(mid);
-                outcome = PlaylistRefreshResult.success(System.currentTimeMillis() - startedAt, folders.size());
-            } catch (Throwable throwable) {
-                String detail = throwable.getMessage();
-                outcome = PlaylistRefreshResult.failure(System.currentTimeMillis() - startedAt,
-                        detail == null || detail.trim().isEmpty() ? "网络请求失败" : detail);
-            } finally {
-                foldersLoading = false;
-            }
-            if (callback != null) {
-                // try 与 catch 各赋值一次，outcome 因此不是 effectively final，
-                // lambda 捕获需要一份只赋值一次的拷贝。
-                final PlaylistRefreshResult result = outcome;
-                MultiThreadingUtil.runOnMainThread(() -> callback.accept(result));
-            }
+        var source = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
+        FOLDERS.refresh(true, BilibiliFavoriteService::refreshFolders, outcome -> {
+            if (callback != null) MultiThreadingUtil.runOnMainThread(() -> {
+                if (!source.invalidated()) callback.accept(outcome);
+            });
         });
     }
 
-    /** 我创建的 + 我订阅的收藏夹，按 mlid 去重后合并。同步版本，调用方自己开线程。 */
     public static List<PlayList> userPlaylists() {
+        if (BilibiliMusicService.getAccountId().isEmpty()) return List.of();
+        FOLDERS.reload(BilibiliFavoriteService::refreshFolders);
+        return FOLDERS.snapshot();
+    }
+
+    private static List<PlayList> refreshFolders() throws Exception {
+        MusicSourceIdentity source = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
         String mid = BilibiliMusicService.getAccountId();
-        if (mid.isEmpty()) return List.of();
-        return refreshFolders(mid);
-    }
-
-    private static synchronized List<PlayList> refreshFolders(String mid) {
+        if (mid.isEmpty()) throw new IllegalStateException("未登录哔哩哔哩账号");
         Map<String, PlayList> unique = new LinkedHashMap<>();
-        Set<String> own = new LinkedHashSet<>();
+        Map<String, Long> own = new LinkedHashMap<>();
         collectFolders(unique, own, favApi("folder/created/list-all?up_mid=" + mid + "&type=2"), true);
-        collectFolders(unique, own, favApi("folder/collected/list?up_mid=" + mid
-                + "&pn=1&ps=20&type=2&platform=web"), false);
-        List<PlayList> folders = new ArrayList<>(unique.values());
-        folderCache = folders;
-        ownFolderIds = new ArrayList<>(own);
-        folderCacheOwner = mid;
-        return folders;
+        for (int page = 1; page <= 100; page++) {
+            if (source.invalidated()) throw new IllegalStateException("账号已切换");
+            int before = unique.size();
+            boolean more = collectFolders(unique, own, favApi("folder/collected/list?up_mid=" + mid
+                    + "&pn=" + page + "&ps=20&type=2&platform=web"), false);
+            if (!more || before == unique.size()) break;
+        }
+        synchronized (BilibiliFavoriteService.class) {
+            if (source.invalidated()) throw new IllegalStateException("账号已切换");
+            checkOwner();
+            ownFolderIds = List.copyOf(own.keySet());
+            folderAttributes = Map.copyOf(own);
+        }
+        return new ArrayList<>(unique.values());
     }
 
-    private static void collectFolders(Map<String, PlayList> unique, Set<String> own,
-                                       String url, boolean created) {
-        try {
-            JsonObject response = BilibiliMusicService.getJson(url, true);
-            JsonObject data = BilibiliMusicService.object(response, "data");
-            JsonArray list = BilibiliMusicService.array(data, "list");
-            if (list == null) return;
-            for (JsonElement element : list) {
-                if (element == null || !element.isJsonObject()) continue;
-                JsonObject folder = element.getAsJsonObject();
-                String mlid = BilibiliMusicService.string(folder, "id");
-                if (mlid.isEmpty() || "0".equals(mlid)) continue;
-                String title = BilibiliMusicService.cleanText(BilibiliMusicService.string(folder, "title"));
-                int count = (int) BilibiliMusicService.longValue(folder, "media_count");
-                PlayList playlist = createPlaylist(mlid,
-                        title.isEmpty() ? (created ? "未命名收藏夹" : "订阅的收藏夹") : title,
-                        BilibiliMusicService.normalizeCover(BilibiliMusicService.string(folder, "cover")),
-                        count,
-                        BilibiliMusicService.cleanText(BilibiliMusicService.string(folder, "intro")),
-                        BilibiliMusicService.cleanText(BilibiliMusicService.string(
-                                BilibiliMusicService.object(folder, "upper"), "name")));
-                if (unique.put(playlist.getPlatformPlaylistId(), playlist) == null && created) {
-                    own.add(mlid);
-                    folderAttributes.put(mlid, BilibiliMusicService.longValue(folder, "attr"));
-                }
-            }
-        } catch (Throwable throwable) {
-            System.err.println("[Music/Bilibili] Favorite folder list failed: "
-                    + BilibiliMusicService.describe(throwable));
+    private static boolean collectFolders(Map<String, PlayList> unique, Map<String, Long> own,
+                                          String url, boolean created) throws Exception {
+        JsonObject response = BilibiliMusicService.getJson(url, true);
+        BilibiliMusicService.requireSuccessful(response, "fav/folders");
+        JsonObject data = BilibiliMusicService.object(response, "data");
+        if (data == null) throw new IllegalStateException("收藏夹数据缺失");
+        JsonArray list = BilibiliMusicService.array(data, "list");
+        if (list == null) return false;
+        for (JsonElement element : list) {
+            if (element == null || !element.isJsonObject()) continue;
+            JsonObject folder = element.getAsJsonObject();
+            String mlid = BilibiliMusicService.string(folder, "id");
+            if (mlid.isEmpty() || "0".equals(mlid)) continue;
+            String title = BilibiliMusicService.cleanText(BilibiliMusicService.string(folder, "title"));
+            int count = (int) BilibiliMusicService.longValue(folder, "media_count");
+            PlayList playlist = createPlaylist(mlid,
+                    title.isEmpty() ? (created ? "未命名收藏夹" : "订阅的收藏夹") : title,
+                    BilibiliMusicService.normalizeCover(BilibiliMusicService.string(folder, "cover")),
+                    count, BilibiliMusicService.cleanText(BilibiliMusicService.string(folder, "intro")),
+                    BilibiliMusicService.cleanText(BilibiliMusicService.string(
+                            BilibiliMusicService.object(folder, "upper"), "name")));
+            unique.putIfAbsent(playlist.getPlatformPlaylistId(), playlist);
+            if (created) own.put(mlid, BilibiliMusicService.longValue(folder, "attr"));
         }
+        return "true".equals(BilibiliMusicService.string(data, "has_more"));
     }
 
     private static PlayList createPlaylist(String mlid, String name, String cover, int count,
@@ -250,9 +179,18 @@ public final class BilibiliFavoriteService {
         boolean anyPage = false;
         // 打开的就是「点赞」按钮写入的那个收藏夹：能列出来的当然都收过了，就地给它播种，
         // 省得每行一次 favoured 查询（见 isFavouredLocally 的取舍）。
+        MusicSourceIdentity source = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
+        long revision;
+        synchronized (BilibiliFavoriteService.class) {
+            checkOwner();
+            revision = favoriteRevision;
+        }
         boolean seedFavoured = isDefaultFolder(mlid);
+        Set<String> membership = new LinkedHashSet<>();
         try {
             for (int page = 1; page <= RESOURCE_MAX_PAGES; page++) {
+                if (source.invalidated() || Thread.currentThread().isInterrupted()) return null;
+                int before = tracks.size();
                 JsonObject response = BilibiliMusicService.getJson(favApi("resource/list?media_id=" + mlid
                         + "&pn=" + page + "&ps=" + RESOURCE_PAGE_SIZE
                         + "&type=0&order=mtime&platform=web"), true);
@@ -266,12 +204,20 @@ public final class BilibiliFavoriteService {
                         Music music = toMusic(element);
                         if (music != null) {
                             tracks.add(music);
-                            if (seedFavoured) rememberFavoured(music.getSourceId(), true);
+                            if (seedFavoured) membership.add(music.getSourceId());
                         }
                     }
                 }
-                if (!"true".equals(BilibiliMusicService.string(data, "has_more"))
-                        || medias == null || medias.size() == 0) break;
+                boolean more = "true".equals(BilibiliMusicService.string(data, "has_more"));
+                if (seedFavoured) {
+                    synchronized (BilibiliFavoriteService.class) {
+                        if (!source.invalidated() && favoriteRevision == revision) {
+                            if (!more) favouredCache.keySet().retainAll(membership);
+                            for (int i = before; i < tracks.size(); i++) favouredCache.put(tracks.get(i).getSourceId(), true);
+                        }
+                    }
+                }
+                if (!more || medias == null || medias.size() == 0) break;
                 PlaylistPages.preview(() -> tracks);
             }
             return anyPage ? tracks : null;
@@ -314,8 +260,10 @@ public final class BilibiliFavoriteService {
     public static boolean setFavourite(Music music, boolean favourite) {
         if (music == null || !BilibiliMusicService.isLoggedIn()) return false;
         try {
+            MusicSourceIdentity request = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
             String mlid = defaultFolderId();
             if (mlid.isEmpty()) return false;
+            if (request.invalidated()) return false;
             String avid = avidOf(music.getSourceId());
             if (avid.isEmpty()) return false;
 
@@ -325,9 +273,13 @@ public final class BilibiliFavoriteService {
             form.put(favourite ? "add_media_ids" : "del_media_ids", mlid);
             form.put("csrf", BilibiliSessionStore.getCsrfToken());
             form.put("platform", "web");
+            if (request.invalidated()) return false;
             JsonObject response = BilibiliMusicService.postForm(favApi("resource/deal"), form);
             BilibiliMusicService.requireSuccessful(response, "fav/resource/deal");
-            rememberFavoured(music.getSourceId(), favourite);
+            synchronized (BilibiliFavoriteService.class) {
+                if (request.invalidated()) return false;
+                rememberFavoured(music.getSourceId(), favourite);
+            }
             return true;
         } catch (Throwable throwable) {
             System.err.println("[Music/Bilibili] Favorite write failed for " + music.getStableKey()
@@ -346,6 +298,7 @@ public final class BilibiliFavoriteService {
      */
     public static boolean isFavouredLocally(Music music) {
         if (music == null || !BilibiliMusicService.isLoggedIn()) return false;
+        if (owner.invalidated()) return false;
         Boolean known = favouredCache.get(BilibiliMusicService.nonBlank(music.getSourceId()));
         return known != null && known;
     }
@@ -354,28 +307,33 @@ public final class BilibiliFavoriteService {
      * 记录/撤销界面上的红心状态。点一下红心就立刻变色，靠的是这个方法而不是等接口回来；
      * 写入失败时界面再调用一次把它改回去。
      */
-    public static void rememberFavoured(String sourceId, boolean favoured) {
+    public static synchronized void rememberFavoured(String sourceId, boolean favoured) {
+        checkOwner();
+        favoriteRevision++;
         String id = BilibiliMusicService.nonBlank(sourceId);
         if (!id.isEmpty()) favouredCache.put(id, favoured);
     }
 
     /** 退出登录时清掉账号相关的缓存，避免新账号看到上一个人的收藏夹与红心状态。 */
-    static void clearAccountCaches() {
-        folderCache = Collections.emptyList();
-        ownFolderIds = Collections.emptyList();
-        folderAttributes.clear();
-        favouredCache.clear();
-        folderCacheOwner = "";
-        foldersLoading = false;
+    private static synchronized void checkOwner() {
+        if (owner.invalidated()) resetMembership();
     }
 
-    /**
-     * 默认收藏夹的 mlid；缓存里没有就同步拉一次。拿不到返回空串。
-     *
-     * <p>只在我<b>创建</b>的收藏夹里挑：订阅来的别人收藏夹没有写入权限，
-     * 拿它当 {@code add_media_ids} 会被 B 站拒绝。</p>
-     */
+    private static synchronized void resetMembership() {
+        ownFolderIds = List.of();
+        folderAttributes = Map.of();
+        favouredCache.clear();
+        favoriteRevision++;
+        owner = MusicSourceIdentity.capture(MusicPlatform.BILIBILI);
+    }
+
+    static void clearAccountCaches() {
+        FOLDERS.clear();
+        resetMembership();
+    }
+
     private static String defaultFolderId() {
+        checkOwner();
         List<String> own = ownFolderIds;
         if (own.isEmpty() && !BilibiliMusicService.getAccountId().isEmpty()) {
             userPlaylists();
@@ -397,6 +355,11 @@ public final class BilibiliFavoriteService {
     }
 
     /** {@code bili-fav:123456789} → {@code 123456789}。 */
+    public static boolean isDefaultPlaylist(String platformPlaylistId) {
+        String id = mlidOf(platformPlaylistId);
+        return !id.isEmpty() && isDefaultFolder(id);
+    }
+
     static String mlidOf(String platformPlaylistId) {
         String id = BilibiliMusicService.nonBlank(platformPlaylistId);
         return id.startsWith(FAV_PREFIX) ? id.substring(FAV_PREFIX.length()) : "";

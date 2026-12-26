@@ -8,6 +8,8 @@ import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.kugou.KuGouProfile;
 import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import java.util.concurrent.atomic.AtomicReference;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -210,11 +212,12 @@ public final class KuGouMusicService {
 
     /** FM 里点红心。与 {@link #likeTrack} 是两条链路：这条只喂推荐模型。 */
     public static boolean reportFmRed(Music music) {
+        var owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
         KuGouMusicApi.Track track = trackOf(music);
         if (track == null) return false;
         boolean ok = KuGouMusicApi.personalFmRed(track, lastFmCurMark);
-        if (ok) KuGouLikedCache.add(music.getStableKey());
-        return ok;
+        if (ok) KuGouLikedCache.change(owner, music.getStableKey(), true);
+        return ok && !owner.invalidated();
     }
 
     /** 拉黑歌手（账号级、持久）。 */
@@ -1355,12 +1358,13 @@ public final class KuGouMusicService {
 
     /** 收藏一首歌到「我喜欢」。 */
     public static boolean likeTrack(Music music) {
+        var owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
         if (music == null || !music.isKuGou()) return false;
         KuGouMusicApi.Playlist liked = KuGouMusicApi.likedPlaylist();
-        if (liked == null || nonNull(liked.listId).trim().isEmpty()) return false;
+        if (owner.invalidated() || liked == null || nonNull(liked.listId).trim().isEmpty()) return false;
         boolean added = KuGouMusicApi.addTrackToPlaylist(liked.listId, music.toKuGouTrack());
-        if (added) KuGouLikedCache.add(music.getStableKey());
-        return added;
+        if (added) KuGouLikedCache.change(owner, music.getStableKey(), true);
+        return added && !owner.invalidated();
     }
 
     /**
@@ -1370,12 +1374,13 @@ public final class KuGouMusicService {
      * 而它不在曲目列表里，得先按 hash 去 {@code get_list_all_file_v3} 的结果里找。</p>
      */
     public static boolean unlikeTrack(Music music) {
+        var owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
         if (music == null || !music.isKuGou()) return false;
         KuGouMusicApi.Playlist liked = KuGouMusicApi.likedPlaylist();
-        if (liked == null || nonNull(liked.listId).trim().isEmpty()) return false;
+        if (owner.invalidated() || liked == null || nonNull(liked.listId).trim().isEmpty()) return false;
         boolean removed = removeTrackFromPlaylist(liked.listId, music);
-        if (removed) KuGouLikedCache.remove(music.getStableKey());
-        return removed;
+        if (removed) KuGouLikedCache.change(owner, music.getStableKey(), false);
+        return removed && !owner.invalidated();
     }
 
     /** 新建歌单。成功后刷新缓存。 */
@@ -1523,6 +1528,7 @@ public final class KuGouMusicService {
     public static boolean warmLikedSongs() {
         if (!isLoggedIn()) return false;
         try {
+            long revision = KuGouLikedCache.revision();
             List<String> hashes = KuGouMusicApi.likedHashes(0);
             if (hashes.isEmpty()) {
                 // 空列表有两种可能：真的没收藏，或者请求/解析失败。两者不可区分时保守处理：
@@ -1530,7 +1536,7 @@ public final class KuGouMusicService {
                 System.err.println("[Music/KuGou] 收藏索引：没有拉到任何条目，保留现有状态");
                 return KuGouLikedCache.hasPersistedIndex();
             }
-            KuGouLikedCache.replaceWithServerIndex(hashes);
+            if (!KuGouLikedCache.replaceWithServerIndex(hashes, revision)) return false;
             System.out.println("[Music/KuGou] 已建立酷狗收藏索引 " + hashes.size() + " 条。");
             return true;
         } catch (Throwable throwable) {
@@ -1543,22 +1549,19 @@ public final class KuGouMusicService {
      * 在后台线程重建收藏索引。
      *
      * <p>启动与登录成功都调它，且<b>不阻塞调用方</b>：全量收藏可能有几千首，逐页拉要好几秒，
-     * 放在主线程会让界面开局卡住。同一时刻只允许一个在跑。</p>
+     * 放在主线程会让界面开局卡住。同一账号同时只发起一次，换号后无需等待旧任务。</p>
      */
     public static void warmLikedSongsAsync() {
         if (!isLoggedIn()) return;
-        if (!WARMING.compareAndSet(false, true)) return;
+        var owner = MusicSourceIdentity.capture(MusicPlatform.KUGOU);
+        var active = WARMING.get();
+        if (owner.equals(active) || owner.invalidated() || !WARMING.compareAndSet(active, owner)) return;
         MultiThreadingUtil.runAsync(() -> {
-            try {
-                warmLikedSongs();
-            } finally {
-                WARMING.set(false);
-            }
-        });
+            if (!owner.invalidated()) warmLikedSongs();
+        }).whenComplete((ignored, failure) -> WARMING.compareAndSet(owner, null));
     }
 
-    private static final java.util.concurrent.atomic.AtomicBoolean WARMING
-            = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final AtomicReference<MusicSourceIdentity> WARMING = new AtomicReference<>();
 
     /**
      * 启动时从磁盘恢复收藏索引（不发请求）。
@@ -1577,7 +1580,7 @@ public final class KuGouMusicService {
 
     // ── 我的歌单（缓存 + 异步） ──────────────────────────────────────────────
 
-    private static final AccountPlaylists ACCOUNT_PLAYLISTS = new AccountPlaylists("酷狗", "KuGou Account");
+    private static final AccountPlaylists ACCOUNT_PLAYLISTS = new AccountPlaylists(com.muoniumplayer.core.ncm.music.MusicPlatform.KUGOU, "酷狗", "KuGou Account");
 
     public static List<PlayList> getUserPlaylistsSnapshot() {
         return ACCOUNT_PLAYLISTS.snapshot();

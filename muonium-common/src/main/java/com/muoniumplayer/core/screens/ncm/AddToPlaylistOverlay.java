@@ -29,6 +29,34 @@ import java.util.List;
  * 加入歌单弹窗：展示请求中的状态，并根据网易云接口的 HTTP 状态与业务 code 给出真实结果反馈。
  */
 public class AddToPlaylistOverlay extends NCMPanel {
+    private final com.muoniumplayer.core.ncm.music.MusicSourceIdentity source;
+
+    private com.muoniumplayer.core.ncm.music.library.PlaylistChanges beginChange(PlayList playlist) {
+        if (source.invalidated()) {
+            showStatus("账号已切换，请重新打开歌单列表", FeedbackState.ERROR);
+            return null;
+        }
+        var change = com.muoniumplayer.core.ncm.music.library.PlaylistChanges.begin(playlist, music);
+        if (change == null) showStatus("当前曲目正在处理，请稍后再试", FeedbackState.ERROR);
+        return change;
+    }
+
+    private boolean applyChange(com.muoniumplayer.core.ncm.music.library.PlaylistChanges change,
+                                PlayList playlist, boolean confirmed, boolean alreadyPresent) {
+        if (!change.finish(confirmed, true, alreadyPresent)) {
+            if (selectedPlaylist == playlist) {
+                submitting = false;
+                if (canPresentResult()) showStatus("账号已切换，请重新打开歌单列表", FeedbackState.ERROR);
+            }
+            return false;
+        }
+        if (confirmed && NCMScreen.getInstance().getCurrentPanel() instanceof
+                com.muoniumplayer.core.screens.ncm.panels.PlaylistPanel page && page.playList == playlist) {
+            page.refreshTracks();
+        }
+        return true;
+    }
+
 
     private static final double ROW_HEIGHT = 72.0;
     private static final double ROW_GAP = 8.0;
@@ -85,6 +113,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
 
     public AddToPlaylistOverlay(Music music) {
         this.music = music;
+        this.source = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(music == null ? null : music.getSource());
     }
 
     /** 正在退场：还画得着，但 {@link NCMPanel} 会把它这一帧的输入整个吞掉。 */
@@ -497,6 +526,8 @@ public class AddToPlaylistOverlay extends NCMPanel {
             return;
         }
 
+        var change = beginChange(playlist);
+        if (change == null) return;
         final long operation = ++requestSequence;
         if (!hostGenerationCaptured) {
             hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
@@ -510,6 +541,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         MultiThreadingUtil.runAsync(() -> {
             CloudMusicApi.PlaylistTrackOperationResult result;
             try {
+                if (!change.current()) throw new IllegalStateException("账号已切换");
                 result = music.isBodian()
                         || music.isSpotify() ? playlist.addToListWithResult(music.getSourceId())
                         : playlist.addToListWithResult(musicId);
@@ -520,7 +552,12 @@ public class AddToPlaylistOverlay extends NCMPanel {
             }
 
             final CloudMusicApi.PlaylistTrackOperationResult finalResult = result;
-            MultiThreadingUtil.runOnMainThread(() -> handleSubmitResult(operation, playlist, finalResult));
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (applyChange(change, playlist, finalResult != null && finalResult.isVerified() && (finalResult.isSuccess() || finalResult.isAlreadyExists()),
+                        finalResult != null && finalResult.isAlreadyExists())) {
+                    handleSubmitResult(operation, playlist, finalResult);
+                }
+            });
         });
 
         // 请求在后台执行；保留本层等待真实验证结果，不提前播放成功动画。
@@ -555,6 +592,8 @@ public class AddToPlaylistOverlay extends NCMPanel {
      * {@code alreadyExists} 恒为 false。</p>
      */
     private void submitKuGou(PlayList playlist, String playlistName) {
+        var change = beginChange(playlist);
+        if (change == null) return;
         final long operation = ++requestSequence;
         submitting = true;
         closeAfterMillis = -1L;
@@ -565,16 +604,23 @@ public class AddToPlaylistOverlay extends NCMPanel {
         MultiThreadingUtil.runAsync(() -> {
             boolean ok;
             try {
+                if (!change.current()) throw new IllegalStateException("账号已切换");
                 ok = KuGouMusicService.addTrackToPlaylist(playlist.getPlatformPlaylistId(), target);
             } catch (Throwable ignored) {
                 ok = false;
             }
             final boolean finalOk = ok;
-            MultiThreadingUtil.runOnMainThread(() -> handleKuGouResult(operation, playlist, finalOk));
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (applyChange(change, playlist, finalOk, false)) {
+                    handleKuGouResult(operation, playlist, finalOk);
+                }
+            });
         });
     }
 
     private void submitQQ(PlayList playlist, String playlistName) {
+        var change = beginChange(playlist);
+        if (change == null) return;
         final long operation = ++requestSequence;
         submitting = true;
         closeAfterMillis = -1L;
@@ -584,6 +630,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         MultiThreadingUtil.runAsync(() -> {
             boolean accepted;
             try {
+                if (!change.current()) throw new IllegalStateException("账号已切换");
                 accepted = MusicServices.QQ.updateQQPlaylistTrack(
                         playlist.getPlatformPlaylistId(), target, true);
             } catch (Throwable throwable) {
@@ -591,7 +638,11 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 System.err.println("[Music/QQ] Playlist add failed: " + throwable.getMessage());
             }
             final boolean finalAccepted = accepted;
-            MultiThreadingUtil.runOnMainThread(() -> handleQQResult(operation, playlist, finalAccepted));
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (applyChange(change, playlist, finalAccepted, false)) {
+                    handleQQResult(operation, playlist, finalAccepted);
+                }
+            });
         });
     }
 

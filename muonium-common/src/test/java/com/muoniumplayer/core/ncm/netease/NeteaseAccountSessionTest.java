@@ -11,6 +11,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class NeteaseAccountSessionTest {
     @Test
+    void incompleteRefreshIsDifferentFromAnEmptyCollection() {
+        var body = new com.google.gson.JsonObject();
+        assertThrows(IllegalStateException.class, () -> NeteaseAccountRepository.parseLikes(body, true));
+        body.add("ids", new com.google.gson.JsonArray());
+        assertTrue(NeteaseAccountRepository.parseLikes(body, true).isEmpty());
+    }
+
+    @Test
     void likeRequiresBothHttpAndServiceConfirmation() {
         var body = new com.google.gson.JsonObject();
         assertFalse(NeteaseAccountSession.confirmedLike(null));
