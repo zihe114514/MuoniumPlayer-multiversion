@@ -94,6 +94,11 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Section("收藏与歌单 · 中位数 / P95 · 毫秒", List.of(
                 timing("收藏索引", Metric.FAVORITE_LOAD), timing("红心操作", Metric.FAVORITE_WRITE),
                 timing("歌单操作", Metric.PLAYLIST_WRITE),
+                timing("批量排队", Metric.QUEUE_BATCH), timing("待播列表更新", Metric.QUEUE_PANEL),
+                timing("队列补齐", Metric.QUEUE_MERGE), timing("私人 FM", Metric.FM_LOAD),
+                new Field("批量排队 / 首数", Count.QUEUE_BATCHES.total() + " / " + Count.QUEUE_INSERTED.total()),
+                new Field("补齐 / 已跳过", Count.QUEUE_MERGED.total() + " / " + Count.QUEUE_SKIPPED.total()),
+                new Field("预加载复用 / 推荐过期", Count.QUEUE_REUSED.total() + " / " + Count.FM_STALE.total()),
                 new Field("索引完成 / 待重试", Count.FAVORITE_LOADED.total() + " / " + Count.FAVORITE_RETRY.total()),
                 new Field("收藏成功 / 失败", Count.FAVORITE_OK.total() + " / " + Count.FAVORITE_FAILED.total()),
                 new Field("歌单成功 / 失败", Count.PLAYLIST_OK.total() + " / " + Count.PLAYLIST_FAILED.total()),

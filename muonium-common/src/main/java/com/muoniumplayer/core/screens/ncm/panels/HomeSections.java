@@ -238,7 +238,7 @@ final class HomeSections {
                 if (button != 0) return false;
                 DailyRecommendService.Mix mix = DailyRecommendService.peek(this.platform);
                 if (mix == null) return true;
-                for (Music track : mix.getTracks()) CloudMusic.playNext(track);
+                CloudMusic.playNextBatch(mix.getTracks());
                 return true;
             });
             this.addChild(this.play, this.queue);

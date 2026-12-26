@@ -255,13 +255,18 @@ public class CloudMusic implements SharedConstants {
      * </ul>
      */
     private static volatile List<Music> restoringWindow;
-    private static boolean resumeAfterRestore;
+    private static int restoringIndex;
+
+    static boolean pendingArchive(List<Music> queue) {
+        return queue != null && queue == restoringWindow;
+    }
 
     private static void restoreLastSession() {
         try {
             PlaybackResumeStore.Snapshot snapshot = PlaybackResumeStore.readWindow();
             if (snapshot == null || personalFmActive) return;
             PlaybackQueue queue = new PlaybackQueue(snapshot.queue);
+            queue.restoreOrder(snapshot.order);
             long revision;
             int index = Math.max(0, Math.min(snapshot.index, queue.size() - 1));
 
@@ -277,7 +282,7 @@ public class CloudMusic implements SharedConstants {
                     playNextLedger.restore(queue, index, snapshot.pendingCount);
                     revision = queueRevision;
                     restoringWindow = snapshot.hasArchive() ? queue : null;
-                    resumeAfterRestore = false;
+                    restoringIndex = index;
                 }
                 playMode = snapshot.playMode == null ? PlayMode.Sequential : snapshot.playMode;
                 currentPlaylistContext = snapshot.context;
@@ -288,6 +293,7 @@ public class CloudMusic implements SharedConstants {
                 MultiThreadingUtil.runAsync(() -> {
                     PlaybackResumeStore.Snapshot full = PlaybackResumeStore.complete(snapshot);
                     PlaybackQueue expanded = full == null ? null : new PlaybackQueue(full.queue);
+                    if (expanded != null) expanded.restoreOrder(full.order);
                     MultiThreadingUtil.runOnMainThread(() -> finishRestore(queue, revision, full, expanded));
                 });
             }
@@ -310,26 +316,40 @@ public class CloudMusic implements SharedConstants {
 
     static void finishRestore(PlaybackQueue window, long revision, PlaybackResumeStore.Snapshot full,
                               PlaybackQueue expanded) {
+        long started = System.nanoTime();
         synchronized (PLAYER_STATE_LOCK) {
-            boolean resume;
             synchronized (playNextLedger) {
                 if (restoringWindow != window) return;
                 restoringWindow = null;
-                resume = resumeAfterRestore;
-                resumeAfterRestore = false;
-                if (playList != window || generation.get() != 0L || player != null || playThread != null
-                        || restoredResumePoint() == null || personalFmActive || MpPartyClient.inRoom()
+                if (playList != window || personalFmActive || MpPartyClient.inRoom()
                         || LiveStreamSession.isActive() || ExternalPlayback.isMirroring()
-                        || SpotifyConnectMirror.isMirroring()) return;
-                if (full != null && expanded != null && queueRevision == revision && window.version() == 0
-                        && expanded.get(full.index) == currentlyPlaying) {
-                    installQueue(expanded, full.index);
-                    playNextLedger.restore(expanded, full.index, full.pendingCount);
-                    PlaybackResumeStore.adoptRestored(expanded, full);
+                        || SpotifyConnectMirror.isMirroring() || curIdx < 0 || curIdx >= window.size()) return;
+                boolean edited = queueRevision != revision || window.version() != 0;
+                if (full != null && expanded != null) {
+                    int pending = playNextLedger.pendingRun(window, curIdx);
+                    int prefix = full.index - restoringIndex;
+                    Music anchor = window.get(curIdx);
+                    int extra = window.completeArchive(expanded, prefix, full.index, full.pendingCount);
+                    if (extra < 0) {
+                        PlaybackPerformance.Count.QUEUE_SKIPPED.mark();
+                        return;
+                    }
+                    int previous = curIdx + prefix;
+                    curIdx = findQueueEntry(window, previous, anchor);
+                    if (curIdx == previous + extra && extra > 0) extra = 0;
+                    playNextLedger.restore(window, curIdx, pending + extra);
+                    if (!edited) PlaybackResumeStore.adoptRestored(window, full);
+                    PlaybackPerformance.Count.QUEUE_MERGED.mark();
                 }
+                int run = playNextLedger.pendingRun(window, curIdx);
+                if (playMode == PlayMode.Random && (full == null || full.playMode != playMode))
+                    curIdx = window.shuffle(curIdx, run, null);
+                else if (playMode == PlayMode.Sequential) curIdx = window.sequential(curIdx, run);
+                queueRevision++;
+                if (edited || playThread != null) PlaybackResumeStore.queueEdited();
             }
-            if (resume) resumeRestoredPlayback();
         }
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.QUEUE_MERGE, started);
         postView(PlaybackView::libraryChanged);
     }
 
@@ -429,10 +449,17 @@ public class CloudMusic implements SharedConstants {
                 break;
             case Random:
                 playMode = PlayMode.LoopSingle;
+                synchronized (playNextLedger) { queueRevision++; }
                 break;
             case LoopSingle:
             default:
                 playMode = PlayMode.Sequential;
+                synchronized (playNextLedger) {
+                    if (playList != restoringWindow && playList instanceof PlaybackQueue queue) {
+                        curIdx = queue.sequential(curIdx, playNextLedger.pendingRun(queue, curIdx));
+                    }
+                    queueRevision++;
+                }
                 break;
         }
         PlaybackResumeStore.queueEdited();
@@ -447,14 +474,23 @@ public class CloudMusic implements SharedConstants {
     /** 切入随机模式保留当前对象，沿用同一列表实例供播放线程识别。 */
     private static void prepareRandomQueue() {
         synchronized (playNextLedger) {
-            if (!QueueNavigation.shuffleAroundCurrent(playList, curIdx, currentlyPlaying)) return;
-            curIdx = 0;
-            clearQueuedNext();
+            if (playList == restoringWindow || playList == null || playList.isEmpty()) return;
+            int anchor = Math.max(0, Math.min(curIdx, playList.size() - 1));
+            int pending = playNextLedger.pendingRun(playList, anchor);
+            if (playList instanceof PlaybackQueue queue) {
+                curIdx = queue.shuffle(anchor, pending, null);
+            } else {
+                PlaybackQueue shuffled = new PlaybackQueue(playList);
+                curIdx = shuffled.shuffle(anchor, pending, null);
+                Collections.copy(playList, shuffled);
+            }
+            queueRevision++;
         }
     }
 
     private static void reshuffleRandomQueueForNextCycle(List<Music> songs) {
-        QueueNavigation.shuffleNextCycle(songs, currentlyPlaying);
+        if (songs instanceof PlaybackQueue queue) queue.shuffle(-1, 0, currentlyPlaying);
+        else QueueNavigation.shuffleNextCycle(songs, currentlyPlaying);
     }
 
     public static volatile boolean dontAdd = false;
@@ -469,6 +505,7 @@ public class CloudMusic implements SharedConstants {
             return;
         }
         if (MpPartyClient.interceptPrev()) return;
+        if (!personalFmActive) RecommendationIntent.invalidate();
         // 私人 FM 没有"上一首"。原先的 curIdx <= 0 在实践中等于永远拦住：FM 队列以前每首歌都是一条
         // 独立的单曲队列。现在预备下一首会让队列真的长出历史，如果不改成无条件拦住，FM 就凭空多出
         // 一个官方客户端里并不存在的回退按钮。
@@ -493,6 +530,7 @@ public class CloudMusic implements SharedConstants {
             return;
         }
         if (MpPartyClient.interceptNext()) return;
+        if (!personalFmActive) RecommendationIntent.invalidate();
         // FM 只在「队列里真的没有下一首」（预取还没回来）时才整体换批：
         // 换批走 playFm → stopExistingPlayThread，正在放的歌当场断掉、静音等网络。
         // 预取已把下一首接进队列时，落进下面的 requestManualSelection（原曲不停、
@@ -526,6 +564,22 @@ public class CloudMusic implements SharedConstants {
     /** 队列变化使 AUTOMIX 按旧顺序准备的曲目失效。 */
     static volatile long queueRevision;
 
+    // A contiguous run of proven tail-only edits may reuse the same immediately following slot.
+    private static volatile TailChanges tailChanges = new TailChanges(-1, -1);
+    private record TailChanges(long from, long to) {}
+
+    static void tailChanged() {
+        long revision = queueRevision;
+        TailChanges previous = tailChanges;
+        tailChanges = new TailChanges(previous.to == revision - 1 ? previous.from : revision - 1, revision);
+    }
+
+    static boolean sameNext(long expected, long actual) {
+        if (actual == expected) return true;
+        TailChanges edits = tailChanges;
+        return expected >= 0 && edits.to == actual && edits.from <= expected && expected < actual;
+    }
+
     static boolean hasQueuedNext() {
         return PlaybackQueueEdits.hasQueuedNext();
     }
@@ -540,6 +594,42 @@ public class CloudMusic implements SharedConstants {
 
     public static boolean playNext(Music song) {
         return PlaybackQueueEdits.playNext(song);
+    }
+
+    public static int playNextBatch(List<Music> tracks) {
+        return PlaybackQueueEdits.playNextBatch(tracks);
+    }
+
+    // Called under PLAYER_STATE_LOCK then the ledger. A new selection owns its future pending run.
+    static int stageNextForSelection(List<Music> entries) {
+        if (!(playThread instanceof PlayThread active)) return 0;
+        var pending = active.manualSelection;
+        if (pending == null || pending.naturalAdvance || !(pending.songs instanceof PlaybackQueue target)) return 0;
+        int anchor = findQueueEntry(target, pending.index, pending.selectedSong);
+        if (anchor < 0) return 0;
+        if (pending.replaceQueue && target != playList) return target.stageAfter(anchor, entries);
+        if (target != playList || anchor == curIdx) return 0;
+        return enqueueAfterSelection(target, anchor, entries);
+    }
+
+    static int enqueueAfterSelection(PlaybackQueue target, int anchor, List<Music> entries) {
+        int insertion = anchor + 1 + playNextLedger.pendingRun(target, anchor);
+        int rank = playNextLedger.enqueueBatch(target, anchor, entries);
+        // Going backwards can shift the audible slot. Its identity must stay stable until handover.
+        if (insertion <= curIdx) curIdx += entries.size();
+        queueRevision++;
+        PlaybackResumeStore.queueEdited();
+        return rank;
+    }
+
+    static boolean startQueuedBatch(List<Music> entries) {
+        PlaybackQueue batch = new PlaybackQueue(entries);
+        batch.stagePending(0, entries.size() - 1);
+        currentPlaylistContext = null;
+        play(batch, 0);
+        List<Music> selected = selectedPlaybackQueue();
+        return selected == batch || entries.size() == 1 && selected != null
+                && !selected.isEmpty() && selected.get(0) == entries.get(0);
     }
 
     public static List<Music> getQueuedNextSongs() {
@@ -588,9 +678,11 @@ public class CloudMusic implements SharedConstants {
             synchronized (playNextLedger) {
                 if (!isCurrent() || current < 0 || current >= queue.size()
                         || offset > playNextLedger.pendingRun(queue, current)) return false;
-                queue.add(current + 1 + offset, entry);
+                if (queue instanceof PlaybackQueue owned) owned.insertPending(current, current + 1 + offset, List.of(entry));
+                else queue.add(current + 1 + offset, entry);
                 playNextLedger.remember(entry);
                 queueRevision++;
+                if (offset > 0) tailChanged();
                 PlaybackResumeStore.queueEdited();
                 return true;
             }
@@ -1081,10 +1173,6 @@ public class CloudMusic implements SharedConstants {
     }
 
     static void resumeRestoredPlayback() {
-        if (restoringWindow == playList) {
-            resumeAfterRestore = true;
-            return;
-        }
         startPlaybackList(playList, curIdx, true);
     }
 
@@ -1125,6 +1213,10 @@ public class CloudMusic implements SharedConstants {
             curIdx = index;
             dontAdd = false;
             clearQueuedNext();
+            if (songs instanceof PlaybackQueue owned) {
+                int staged = owned.takeStaged(index);
+                if (staged > 0) playNextLedger.restore(songs, index, staged);
+            }
         }
     }
 
@@ -1148,6 +1240,7 @@ public class CloudMusic implements SharedConstants {
         if (expected != null && currentlyPlaying != expected) return false;
 
         // 直播与引擎互斥的另一侧：显式停播把直播也收掉（底栏停止键的语义是"别响了"）。
+        PersonalFmManager.clearPrefetchState();
         LiveStreamSession.stop("stopPlaybackAndClear");
         List<Music> stoppedQueue = playList;
         long stoppedGeneration = generation.get();
@@ -1232,6 +1325,7 @@ public class CloudMusic implements SharedConstants {
         play(Collections.singletonList(selected), 0);
 
         final List<Music> installedQueue = selectedPlaybackQueue();
+        final MusicSourceIdentity source = MusicSourceIdentity.capture(selected.getSource());
         final List<Music> fallbackTail = tailAfterSelected(results, selectedIndex);
         MultiThreadingUtil.runAsync(() -> {
             List<Music> recent = NeteaseRecentPlaysService.fetchRecentSongs(
@@ -1240,8 +1334,9 @@ public class CloudMusic implements SharedConstants {
             final List<Music> tail = usedRecent
                     ? NeteaseRecentPlaysService.buildTail(selected, recent)
                     : fallbackTail;
-            MultiThreadingUtil.runOnMainThread(() ->
-                    appendSearchSelectionTail(installedQueue, selected, tail, usedRecent));
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!source.invalidated()) appendSearchSelectionTail(installedQueue, selected, tail, usedRecent);
+            });
         });
     }
 
@@ -1287,7 +1382,7 @@ public class CloudMusic implements SharedConstants {
         synchronized (playNextLedger) {
             // 队列必须还是当初装进去的那一条实例，并且仍然只有那一首：用户在这几百毫秒里换了歌、
             // 换了歌单、或者用"下一首播放"插了曲目，都不能再往里追加。
-            if (selectedPlaybackQueue() != installedQueue || installedQueue.size() != 1) return;
+            if (selectedPlaybackQueue() != installedQueue || installedQueue.isEmpty() || MpPartyClient.inRoom()) return;
             Music head = installedQueue.get(0);
             if (head == null || !head.equals(selected)) return;
 
@@ -1295,7 +1390,8 @@ public class CloudMusic implements SharedConstants {
             // 用户点的这首如果就在历史里，它不该在队列里排两遍。
             rest.removeIf(head::equals);
             if (rest.isEmpty()) return;
-            installedQueue.addAll(rest);
+            if (!(installedQueue instanceof PlaybackQueue owned)
+                    || !owned.appendContinuation(1, rest, playMode == PlayMode.Random)) return;
             PlaybackResumeStore.queueEdited();
             appended = rest.size();
             // automix 之前按"没有下一首"预测过一次，递增 revision 让它重新预测并重新预解码。
@@ -1317,7 +1413,9 @@ public class CloudMusic implements SharedConstants {
     @SneakyThrows
     /** The preview is a private copy. Only its own untouched playback queue can accept the tail. */
     public static void playPlaylist(PlayList source, int index) {
+        MusicSourceIdentity account = MusicSourceIdentity.capture(source.getPlatform());
         List<Music> start = source.playableTracks();
+        if (start.isEmpty() || account.invalidated()) return;
         if (!source.hasPreview()) {
             play(start, index);
             return;
@@ -1326,29 +1424,32 @@ public class CloudMusic implements SharedConstants {
         play(start, index);
         List<Music> target = selectedPlaybackQueue();
         if (previous == target || !(target instanceof PlaybackQueue owned) || target.size() != start.size()) return;
-        long version = owned.version();
-        boolean random = playMode == PlayMode.Random;
         source.loadMusicsWithCallback(complete -> {
-            if (!source.isMusicsLoaded() || complete.size() <= start.size()) return;
+            if (account.invalidated() || !source.isMusicsLoaded() || complete.size() <= start.size()) return;
             for (int i = 0; i < start.size(); i++) {
                 if (!java.util.Objects.equals(start.get(i).getStableKey(), complete.get(i).getStableKey())) return;
             }
             List<Music> tail = new ArrayList<>(complete.subList(start.size(), complete.size()));
-            if (random) Collections.shuffle(tail);
+            long started = System.nanoTime();
             synchronized (PLAYER_STATE_LOCK) {
                 synchronized (playNextLedger) {
                     if (selectedPlaybackQueue() != owned || currentPlaylistContext != source
                             || MpPartyClient.inRoom()) return;
-                    if (owned.extendPreview(version, start.size(), tail)) {
+                    boolean keepNext = owned == playList && curIdx >= 0 && curIdx + 1 < owned.size();
+                    if (owned.appendContinuation(start.size(), tail, playMode == PlayMode.Random)) {
                         queueRevision++;
+                        if (keepNext) tailChanged();
                         PlaybackResumeStore.queueEdited();
-                    }
+                        PlaybackPerformance.Count.QUEUE_MERGED.mark();
+                    } else PlaybackPerformance.Count.QUEUE_SKIPPED.mark();
+                    PlaybackPerformance.elapsed(PlaybackPerformance.Metric.QUEUE_MERGE, started);
                 }
             }
         });
     }
 
     public static void play(List<Music> songs, int startIdx) {
+        RecommendationIntent.invalidate();
         exitPersonalFmSession();
         exitHeartMode();
         startPlaybackList(songs, startIdx);
@@ -1400,8 +1501,9 @@ public class CloudMusic implements SharedConstants {
         PersonalFmManager.clearPrefetchState();
 
         // 浅拷贝列表以避免打乱时影响来源歌单；FM 会话始终保持接口返回顺序。
-        List<Music> safeSongList = resumeLastSession && songs == playList ? songs : new PlaybackQueue(songs);
-        if (!resumeLastSession && !personalFmActive && playMode == PlayMode.Random) {
+        boolean batch = songs instanceof PlaybackQueue prepared && prepared.stagedCount() > 0;
+        List<Music> safeSongList = batch || resumeLastSession && songs == playList ? songs : new PlaybackQueue(songs);
+        if (!batch && !resumeLastSession && !personalFmActive && playMode == PlayMode.Random) {
             startIdx = handleRandomPlayMode(safeSongList, startIdx);
         }
 
@@ -1509,6 +1611,7 @@ public class CloudMusic implements SharedConstants {
      * 直播起播前只发取消信号，不等待旧线程的网络/转码收尾；新直播会话立即接管。
      */
     static void stopExistingPlayThreadForLiveStream() {
+        PersonalFmManager.clearPrefetchState();
         stopExistingPlayThread();
     }
 
@@ -1522,6 +1625,9 @@ public class CloudMusic implements SharedConstants {
     }
 
     private static int handleRandomPlayMode(List<Music> songs, int startIdx) {
+        if (songs instanceof PlaybackQueue queue) {
+            return queue.shuffle(Math.max(-1, Math.min(startIdx, queue.size() - 1)), 0, null);
+        }
         if (startIdx == -1) {
             Collections.shuffle(songs);
         } else {
@@ -1597,7 +1703,7 @@ public class CloudMusic implements SharedConstants {
 
     private static class PlayThread extends Thread {
         private volatile List<Music> songs;
-        private final int startIdx;
+        private final Music startEntry;
         private final String startTrackKey;
         /**
          * 起始曲目的续播偏移（毫秒，≥0）。只对队列的第一首生效一次，消费即归零；
@@ -1758,9 +1864,10 @@ public class CloudMusic implements SharedConstants {
         public PlayThread(List<Music> songs, int startIdx, long startOffsetMillis) {
             this.songs = songs;
             this.setName("Play Thread");
-            this.startIdx = startIdx;
+
             Music startSong = songs != null && startIdx >= 0 && startIdx < songs.size()
                     ? songs.get(startIdx) : null;
+            this.startEntry = startSong;
             this.startTrackKey = startSong == null ? null : startSong.getStableKey();
             this.startOffsetMillis = Math.max(0L, startOffsetMillis);
         }
@@ -2533,7 +2640,7 @@ public class CloudMusic implements SharedConstants {
         private NaturalStep advanceNaturalSelection(AudioPlayer activePlayer) {
             if (manualSelection != null) return NaturalStep.RETRY;
             ManualSelection natural = naturalSelection;
-            if (natural != null && (natural.queueRevision != queueRevision || natural.requestedQuality != quality
+            if (natural != null && (!sameNext(natural.queueRevision, queueRevision) || natural.requestedQuality != quality
                     || manualSelection != null || armed != null)) {
                 cancelNaturalSelection();
                 natural = null;
@@ -2557,7 +2664,7 @@ public class CloudMusic implements SharedConstants {
                 if (ended) {
                     synchronized (PLAYER_STATE_LOCK) {
                         if (naturalSelection != natural || manualSelection != null
-                                || natural.queueRevision != queueRevision) return NaturalStep.RETRY;
+                                || !sameNext(natural.queueRevision, queueRevision)) return NaturalStep.RETRY;
                         rememberUnavailable(natural);
                         cancelNaturalSelection();
                         awaitingPlaybackAction = true;
@@ -2737,7 +2844,7 @@ public class CloudMusic implements SharedConstants {
             if (activePlayer == null || !isSessionUsable(targetSession)) return false;
 
             // 索引没变也可能已换源/换歌；位置只能给原始起始曲目，尝试后即作废。
-            long offset = curIdx == startIdx && song.getStableKey().equals(startTrackKey)
+            long offset = song == startEntry && song.getStableKey().equals(startTrackKey)
                     ? startOffsetMillis : 0L;
             startOffsetMillis = 0L;
 
@@ -2798,7 +2905,7 @@ public class CloudMusic implements SharedConstants {
         // The audio, artwork and lyric predictions must agree, including a queued insert and list wrap.
         private void maybeWarmPresentation(AudioPlayer active) {
             long revision = queueRevision;
-            if (presentationRevision == revision || System.nanoTime() < presentationAfter
+            if (sameNext(presentationRevision, revision) || System.nanoTime() < presentationAfter
                     || active.isPausing() || manualSelection != null || manualSkipRequested
                     || awaitingPlaybackAction || !isSessionUsable(session)) return;
             if (active.streamPending() && !active.permitsPreload((long) active.getCurrentTimeMillis(),
@@ -2814,8 +2921,8 @@ public class CloudMusic implements SharedConstants {
             if (next == null || next == currentlyPlaying) return;
             PlaybackSession owner = session;
             try {
-                MusicCoverService.preloadSelection(next, () -> owner.isActive() && revision == queueRevision);
-                LyricRequests.preload(next, owner, () -> revision == queueRevision);
+                MusicCoverService.preloadSelection(next, () -> owner.isActive() && sameNext(revision, queueRevision));
+                LyricRequests.preload(next, owner, () -> sameNext(revision, queueRevision));
             } catch (RuntimeException failure) {
                 System.err.println("[Music] Metadata preload skipped: " + failure.getClass().getSimpleName());
             }
@@ -2954,7 +3061,7 @@ public class CloudMusic implements SharedConstants {
             return !Thread.currentThread().isInterrupted() && !isPlaybackCancelled()
                     && !playListChanged() && !doBreak && manualSelection == null
                     && generation.get() == armGeneration
-                    && CloudMusic.queueRevision == armRevision && scheduledQuality == quality
+                    && sameNext(armRevision, CloudMusic.queueRevision) && scheduledQuality == quality
                     && AutomixSettings.isEnabled();
         }
 
@@ -2987,7 +3094,7 @@ public class CloudMusic implements SharedConstants {
 
             synchronized (PLAYER_STATE_LOCK) {
                 if (manualSelection != null || naturalSelection != null || !isSessionUsable(selection.session)
-                        || selection.songs != playList || selection.queueRevision != queueRevision) return;
+                        || selection.songs != playList || (selection.queueRevision != queueRevision && !sameNext(selection.queueRevision, queueRevision))) return;
                 schedule.naturalStarted(now);
                 // Capture the transfer before publishing the new owner invalidates the prefetch ticket.
                 selection.prefetch = audioPrefetch.transferring(selection.selectedSong, selection.requestedQuality);
@@ -3093,7 +3200,7 @@ public class CloudMusic implements SharedConstants {
             return !isPlaybackCancelled() && !playListChanged() && !doBreak
                     && manualSelection == null && naturalSelection == null && !arming && armed == null
                     && !MediaStorage.memoryOnly() && generation.get() == expectedGeneration
-                    && CloudMusic.queueRevision == expectedRevision;
+                    && sameNext(expectedRevision, CloudMusic.queueRevision);
         }
 
         /**
@@ -3108,6 +3215,11 @@ public class CloudMusic implements SharedConstants {
 
         private void maybeArmNextTrack(AudioPlayer activePlayer) {
             long revision = CloudMusic.queueRevision;
+            if (revision != seenQueueRevision && scheduledQuality == quality && sameNext(seenQueueRevision, revision)) {
+                seenQueueRevision = revision;
+                if (armed != null || arming || naturalSelection != null || audioPrefetch.running())
+                    PlaybackPerformance.Count.QUEUE_REUSED.mark();
+            }
             if (revision != seenQueueRevision || scheduledQuality != quality) {
                 scheduledQuality = quality;
                 cancelNaturalSelection();
@@ -4253,7 +4365,7 @@ public class CloudMusic implements SharedConstants {
             if (transfer == null || transfer.owner != armPreparation || transfer.owner.cancelled()
                     || com.muoniumplayer.core.ncm.lxsource.LxSourceService.isLoading()
                     || transfer.song != selection.selectedSong || transfer.index != selection.index
-                    || transfer.quality != selection.requestedQuality || transfer.revision != queueRevision
+                    || transfer.quality != selection.requestedQuality || !sameNext(transfer.revision, queueRevision)
                     || transfer.generation != session.sessionId || armed != null || selection.songs != songs) return false;
             FutureTask<Void> task = transfer.owner.transferTask();
             if (task == null || task.isDone()) return false;
@@ -4281,7 +4393,7 @@ public class CloudMusic implements SharedConstants {
         private boolean naturalSelectionCurrent(ManualSelection selection) {
             return naturalSelection == selection && !Thread.currentThread().isInterrupted()
                     && isSessionUsable(selection.session)
-                    && selection.queueRevision == queueRevision;
+                    && sameNext(selection.queueRevision, queueRevision);
         }
 
         private void prepareManualSelection(ManualSelection selection) {
@@ -4467,7 +4579,7 @@ public class CloudMusic implements SharedConstants {
             if (selection == null || selection.requestedQuality != quality) return false;
             ArmedTrack track = selection.ready;
             if (!selection.naturalAdvance || naturalSelection != selection || automixPlayback.isActive()
-                    || manualSelection != null || selection.queueRevision != queueRevision
+                    || manualSelection != null || (selection.queueRevision != queueRevision && !sameNext(selection.queueRevision, queueRevision))
                     || peekNextIndex() != selection.index || !isSessionUsable(selection.session)) return false;
             if (track == null || track.deck == null || !track.deck.isPrepared()) return false;
             return performAutomixHandover(outgoing, track, NATURAL_QUICK_MIX_MILLIS, selection);
@@ -4883,7 +4995,8 @@ public class CloudMusic implements SharedConstants {
                 } else {
                     playNextLedger.replacePendingIdentity(selection.selectedSong, track.song);
                 }
-                songs.set(target, track.song);
+                if (songs instanceof PlaybackQueue owned) owned.replaceSlot(target, track.song);
+                else songs.set(target, track.song);
                 dontAdd = false;
             }
             curIdx = target;
@@ -4973,7 +5086,7 @@ public class CloudMusic implements SharedConstants {
                         && track.index >= 0 && track.index < songs.size() ? track.index : -1;
             }
             if (selection.naturalAdvance) {
-                return selection.queueRevision == queueRevision && selection.songs == songs
+                return sameNext(selection.queueRevision, queueRevision) && selection.songs == songs
                         && peekNextIndex() == selection.index && selection.index >= 0 && selection.index < songs.size()
                         && songs.get(selection.index) == selection.selectedSong ? selection.index : -1;
             }
@@ -5157,7 +5270,7 @@ public class CloudMusic implements SharedConstants {
         PlayThread.ManualSelection natural = owner.naturalSelection;
         PlayThread.ArmedTrack track = natural == null ? owner.armed : natural.ready;
         if (track == null || track.roomMode || track.deck == current || track.deck == null
-                || track.generation != generation.get() || track.queueRevision != queueRevision
+                || track.generation != generation.get() || !sameNext(track.queueRevision, queueRevision)
                 || track.index != owner.peekNextIndex() || track.deck.getSourceFile() == null
                 || !track.deck.isPrepared()) return null;
         return track.deck;

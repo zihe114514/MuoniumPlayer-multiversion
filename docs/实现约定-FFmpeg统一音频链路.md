@@ -119,3 +119,7 @@ ProgressiveMusic 仍由单个后台线程执行下载、解码和缓存发布。
 48 kHz 下快路径保留 400 ms，普通路径 600 ms。低吞吐时启动提高到 1–2 秒，重缓冲从 500 ms 起，连续不足时每次增加 250 ms，最多 2 秒，稳定积累 5 秒恢复下限。缓冲超过 180 ms 才显示等待状态，暂停不显示。底栏浅色仅表示完整前缀。PlaybackPerformance 计数属于进程内诊断，重连和定位不等于硬件出声。
 
 未接管的预取随目标撤销，接管后由播放选择负责取消。没有取得下载进展时手动最多等待 6 秒，自然交接 25 秒，仍有进展时保留 90 秒总上限。YouTube 继续专用分段并校验返回位置，Apple 保持原授权流程并校验声明长度与取消，汽水保持原授权处理。直播仍按直播边缘重连，连续仅提供少量帧即中断的链路增加退出上限。验收入口为 AudioRecoveryTest、OnlinePlaybackTest、AudioPrefetchTest、PlaybackTransferTest、LiveStreamPlayerTest 和 YouTubeStaticTest。
+
+## 2026-12-26 第十四阶段的文件播放首段预读
+
+共享文件播放经 AudioPlayer.loadUsableSoundFile、SoundFile、SampleLoader.loadStreamedFloatSample、RafWAVEFileParser.makeSample 创建 RafFloatSample。加载线程先填充从零开始的有效区间，最多 61440 个交错采样，短文件以实际长度为准，再交给原有低优先级预读线程。环容量仍为 65536，窗口仍为 4096。已有起播窗口在准备位置为零时复用，非零 cue 的预读契约不变。primeWindowAt 仍只预热文件页，不将远位置数据发布到正在消费的环。不新增音频回调上的读盘、网络和界面工作。验证见 RafFloatSampleTest 的冷启动、远位置预热、前后跳读、24 位采样、EOF 与退出用例。

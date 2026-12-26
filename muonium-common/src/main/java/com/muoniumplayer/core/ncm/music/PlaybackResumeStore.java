@@ -61,6 +61,7 @@ public final class PlaybackResumeStore {
         public final PlayList context;
         final int pendingCount;
         final JsonObject head;
+        List<Integer> order = List.of();
 
         Snapshot(List<Music> queue, int index, long positionMillis, CloudMusic.PlayMode mode, PlayList context) {
             this(queue, index, positionMillis, mode, context, 0, null);
@@ -105,6 +106,7 @@ public final class PlaybackResumeStore {
         final List<Music> owner;
         final long version;
         final List<Music> tracks;
+        final List<Integer> order;
         boolean archived;
         String archiveId; // allocated only on the writer
 
@@ -113,9 +115,11 @@ public final class PlaybackResumeStore {
             if (queue instanceof PlaybackQueue owned) {
                 version = owned.version();
                 tracks = owned.snapshotEntries();
+                order = owned.orderSnapshot();
             } else {
                 version = -1;
                 tracks = new ArrayList<>(queue);
+                order = List.of();
             }
         }
 
@@ -158,6 +162,7 @@ public final class PlaybackResumeStore {
         }
         try {
             synchronized (CloudMusic.playNextLedger) {
+                if (CloudMusic.pendingArchive(queue)) return;
                 if (index < 0 || index >= queue.size() || queue.get(index) == null) return;
                 if (queue == CloudMusic.playList && (index != CloudMusic.curIdx
                         || queue.get(index) != CloudMusic.currentlyPlaying)) return;
@@ -280,7 +285,7 @@ public final class PlaybackResumeStore {
         root.addProperty("playMode", (event.mode == null ? CloudMusic.PlayMode.Sequential : event.mode).name());
         root.addProperty("active", identity(queue.get(event.index)));
         root.addProperty("queued", event.queued);
-        root.add("queue", encode(queue, first, end));
+        root.add("queue", encode(queue, first, end, image.order));
         PlayList context = event.context;
         if (context != null) {
             JsonObject ctx = new JsonObject();
@@ -305,7 +310,7 @@ public final class PlaybackResumeStore {
             if (!image.archived) {
                 JsonObject data = new JsonObject();
                 data.addProperty("queueId", image.archiveId);
-                data.add("queue", encode(queue, 0, queue.size()));
+                data.add("queue", encode(queue, 0, queue.size(), image.order));
                 archive = GSON.toJson(data).getBytes(StandardCharsets.UTF_8);
             }
         }
@@ -324,7 +329,7 @@ public final class PlaybackResumeStore {
         return track.getSource().name() + "/" + track.getId() + "/" + track.getSourceId();
     }
 
-    private static JsonArray encode(List<Music> queue, int first, int end) {
+    private static JsonArray encode(List<Music> queue, int first, int end, List<Integer> order) {
         JsonArray tracks = new JsonArray();
         for (int i = first; i < end; i++) {
             Music music = queue.get(i);
@@ -334,6 +339,7 @@ public final class PlaybackResumeStore {
             }
             JsonObject track = LibraryTrackJson.serializeTrack(music);
             JsonObject metadata = new JsonObject();
+            if (order.size() == queue.size()) metadata.addProperty("rank", order.get(i));
             metadata.addProperty("durationMillis", Math.max(0L, music.getDuration()));
             metadata.addProperty("foreignCover", music.isForeignCover());
             if (music.isCrossSourceSwitched()) {
@@ -395,10 +401,16 @@ public final class PlaybackResumeStore {
         int pending = readIntClamped(head, "queued", 0, 0, limit - 1);
         List<Music> queue = new ArrayList<>(limit);
         int relative = 0, kept = 0;
+        List<Integer> order = new ArrayList<>();
         Music anchor = null;
         for (int slot = 0; slot < limit; slot++) {
             Music track = decodeTrack(raw.get(slot));
             if (track == null) continue;
+            JsonObject row = raw.get(slot).getAsJsonObject();
+            if (row.has("_resume") && row.get("_resume").isJsonObject()) {
+                int rank = readIntClamped(row.getAsJsonObject("_resume"), "rank", -1, -1, 10_000_000);
+                if (rank >= 0) order.add(rank);
+            }
             if (slot < selected) relative++;
             if (slot == selected) {
                 if (full) {
@@ -419,8 +431,10 @@ public final class PlaybackResumeStore {
         try {
             if (head.has("playMode")) mode = CloudMusic.PlayMode.valueOf(string(head, "playMode"));
         } catch (RuntimeException unknown) { /* old or unrecognized mode */ }
-        return new Snapshot(queue, Math.min(relative, queue.size() - 1), position, mode, readContext(head),
+        Snapshot result = new Snapshot(queue, Math.min(relative, queue.size() - 1), position, mode, readContext(head),
                 same ? kept : 0, head);
+        if (order.size() == queue.size()) result.order = List.copyOf(order);
+        return result;
     }
 
     private static Music decodeTrack(JsonElement element) {

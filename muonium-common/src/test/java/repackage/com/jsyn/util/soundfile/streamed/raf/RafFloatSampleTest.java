@@ -88,6 +88,20 @@ class RafFloatSampleTest {
     }
 
     @Test
+    void firstSequentialSpanIsReadyBeforeAnyEmergencyRead() throws Exception {
+        Path file = temp.resolve("startup-span.wav");
+        writeWav(file, 100_000, 2, 44100);
+        RafFloatSample sample = load(file, 100_000, 2);
+        try {
+            for (int i = 0; i < RafFloatSample.PrefetchRing.VALID_SPAN; i++)
+                assertEquals(valueAt(i), sample.readDouble(i), 2e-4);
+            assertEquals(0L, sample.slowReadCount());
+        } finally {
+            sample.cleanUp();
+        }
+    }
+
+    @Test
     void sequentialReadsHitPrefetchAfterWarmup() throws Exception {
         // 覆盖多个环深：跨过 64K 边界后靠的是预取线程持续补窗，不是初始命中。
         Path file = temp.resolve("seq.wav");

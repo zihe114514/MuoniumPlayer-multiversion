@@ -124,6 +124,40 @@ class QueueReorderIdentityTest {
         assertEquals(2, CloudMusic.getQueuedNextCount());
     }
 
+    @Test
+    void queueAfterPendingStepDoesNotMoveTheAudibleSong() {
+        Music playing = song(101L), previous = song(100L), next = song(102L);
+        var queue = new PlaybackQueue(List.of(previous, playing, next));
+        CloudMusic.installQueue(queue, 1);
+        synchronized (CloudMusic.playNextLedger) {
+            Music inserted = song(103L);
+            assertEquals(1, CloudMusic.enqueueAfterSelection(queue, 0, List.of(inserted)));
+            assertSame(playing, queue.get(CloudMusic.curIdx));
+            assertSame(inserted, queue.get(1));
+            assertEquals(1, CloudMusic.playNextLedger.pendingRun(queue, 0));
+            Music last = song(104L);
+            assertEquals(1, CloudMusic.enqueueAfterSelection(queue, 3, List.of(last)));
+            assertSame(playing, queue.get(CloudMusic.curIdx));
+            assertSame(last, queue.get(4));
+        }
+    }
+
+    @Test
+    void tailEditsKeepTheImmediateTargetButAHeadChangeInvalidatesIt() {
+        Music playing = song(200L);
+        CloudMusic.installQueue(new PlaybackQueue(List.of(playing, song(201L))), 0);
+        CloudMusic.playNextLedger.enqueue(CloudMusic.playList, 0, song(202L));
+        CloudMusic.playNextLedger.enqueue(CloudMusic.playList, 0, song(203L));
+        CloudMusic.playNextLedger.enqueue(CloudMusic.playList, 0, song(204L));
+        long before = CloudMusic.queueRevision;
+        assertTrue(CloudMusic.moveQueuedNext(1, 2));
+        assertTrue(CloudMusic.sameNext(before, CloudMusic.queueRevision));
+        assertTrue(CloudMusic.removeQueuedNext(2));
+        assertTrue(CloudMusic.sameNext(before, CloudMusic.queueRevision));
+        assertTrue(CloudMusic.moveQueuedNext(1, 0));
+        assertFalse(CloudMusic.sameNext(before, CloudMusic.queueRevision));
+    }
+
     @BeforeEach
     void prepareQueue() {
         originalRevision = CloudMusic.queueRevision;

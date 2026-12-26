@@ -117,13 +117,34 @@ public final class PersonalFmManager {
     /** 私人 FM 刻意采用拉取模式：每次恰好只取一条推荐。 */
     private static final int BATCH_SIZE = 1;
     private static final int RECENT_ID_LIMIT = 24;
-    private static final AtomicBoolean LOADING = new AtomicBoolean(false);
-    /**
-     * 后台"预备下一首"独占标志，刻意与 {@link #LOADING} 分开：预备是自动发生的，不能因为它在跑就
-     * 让用户点刷新 / 换模式 / 跳过没反应，反过来也不能让用户操作被一次后台请求饿死。
-     */
-    private static final AtomicBoolean PREFETCHING = new AtomicBoolean(false);
-    /** 防止一次失败的首次请求在每次面板重绘时递归地重新打开自身。 */
+    private static final java.util.concurrent.atomic.AtomicReference<Load> ACTIVE =
+            new java.util.concurrent.atomic.AtomicReference<>();
+    private static volatile MusicSourceIdentity batchOwner;
+
+    /** Captures source, account and mode once. Only this request may deliver a recommendation. */
+    private static final class Load {
+        final MusicSourceIdentity source = MusicSourceIdentity.current();
+        final Mode mode = selectedMode;
+        final String scene = selectedSubMode;
+        final String feed = qishuiModeKey;
+        final int page = qqRadarPage;
+        final List<Music> radar = source.equals(batchOwner) ? qqRemainder : List.of();
+        final long intent = RecommendationIntent.current();
+        final long started = System.nanoTime();
+        final List<Music> queue;
+        volatile boolean play;
+
+        Load(List<Music> queue, boolean play) {
+            this.queue = queue;
+            this.play = play;
+        }
+
+        boolean current() {
+            return ACTIVE.get() == this && RecommendationIntent.matches(intent, source)
+                    && mode == selectedMode && scene.equals(selectedSubMode) && feed.equals(qishuiModeKey);
+        }
+    }
+
     private static final AtomicBoolean INITIAL_REQUEST_ISSUED = new AtomicBoolean(false);
     private static final Set<Long> RECENT_SONG_IDS = new LinkedHashSet<>();
 
@@ -137,6 +158,7 @@ public final class PersonalFmManager {
      */
     private static volatile List<Music> history = Collections.emptyList();
     private static volatile int qqRadarPage = 1;
+    private static volatile List<Music> qqRemainder = List.of();
     private static final int HISTORY_LIMIT = 20;
     /** 已经接进活队列、但还没播到的下一首；播到它时由 {@link #noteFmTrackStarted(Music)} 清掉。 */
     private static volatile Music prefetchedNext;
@@ -158,11 +180,11 @@ public final class PersonalFmManager {
     }
 
     public static List<Music> getCurrentBatchSnapshot() {
-        return new ArrayList<>(currentBatch);
+        return batchOwner != null && batchOwner.invalidated() ? List.of() : new ArrayList<>(currentBatch);
     }
 
     public static List<Music> getHistorySnapshot() {
-        return new ArrayList<>(history);
+        return batchOwner != null && batchOwner.invalidated() ? List.of() : new ArrayList<>(history);
     }
 
     /**
@@ -176,12 +198,17 @@ public final class PersonalFmManager {
      * 的哪一档」的持久选择，各源各存各的，切换平台正是要把它带过去。</p>
      */
     public static void onPlatformChanged(MusicPlatform platform) {
-        if (batchPlatform == platform) return;
+        if (batchPlatform == platform && batchOwner != null && !batchOwner.invalidated()) return;
         batchPlatform = platform;
+        batchOwner = MusicSourceIdentity.capture(platform);
+        RecommendationIntent.invalidate();
+        ACTIVE.set(null);
+        synchronized (RECENT_SONG_IDS) { RECENT_SONG_IDS.clear(); }
         currentBatch = Collections.emptyList();
         history = Collections.emptyList();
         prefetchedNext = null;
-        if (platform == MusicPlatform.QQ) qqRadarPage = 1;
+        qqRadarPage = 1;
+        qqRemainder = List.of();
         status = platform == MusicPlatform.QISHUI ? "进入后获取汽水发现流推荐" : "进入后获取 1 首私人 FM 推荐";
         // 让新平台的 FM 页首次打开时重新拉一次（旧的「已经拉过」标记属于旧平台）。
         INITIAL_REQUEST_ISSUED.set(false);
@@ -224,23 +251,26 @@ public final class PersonalFmManager {
     }
 
     public static String getStatus() {
+        if (batchOwner != null && batchOwner.invalidated()) return "账号已切换，等待获取推荐";
         Music pending = prefetchedNext;
         return pending == null ? status : status + " · 已预备下一首";
     }
 
     /** 是否已经把下一首推荐预备进了活队列。 */
     public static boolean hasPrefetchedNext() {
-        return prefetchedNext != null;
+        return prefetchedNext != null && batchOwner != null && !batchOwner.invalidated();
     }
 
     public static boolean isLoading() {
-        return LOADING.get();
+        Load load = ACTIVE.get();
+        return load != null && (load.queue == null || load.play) && load.current();
     }
 
     /** 在 FM 面板首次打开时加载一次；出错时错误会一直可见，直到用户刷新。 */
     public static void ensureInitialLoad() {
         ensureSettingsLoaded();
-        if (currentBatch.isEmpty() && !LOADING.get() && INITIAL_REQUEST_ISSUED.compareAndSet(false, true)) {
+        if (batchOwner == null || batchOwner.invalidated()) onPlatformChanged(MusicServices.getCurrentPlatform());
+        if (currentBatch.isEmpty() && !isLoading() && INITIAL_REQUEST_ISSUED.compareAndSet(false, true)) {
             requestBatch(selectedMode, selectedSubMode, true);
         }
     }
@@ -293,15 +323,16 @@ public final class PersonalFmManager {
 
     /** 由仅 FM 播放器按钮调用。这是唯一提交电台“垃圾桶”的路径。 */
     public static void skipCurrentAndRequestNext() {
-        if (!CloudMusic.isPersonalFmActive() || !LOADING.compareAndSet(false, true)) {
-            return;
-        }
+        if (!CloudMusic.isPersonalFmActive() || isLoading()) return;
+        Load request = new Load(null, true);
+        ACTIVE.set(request);
 
         final Music current = CloudMusic.currentlyPlaying;
         status = "正在切换私人 FM…";
         notifyUi();
         MultiThreadingUtil.runAsync(() -> {
             try {
+                if (!request.current()) return;
                 if (current != null && current.isNetease()) {
                     // “垃圾桶”操作刻意做成显式：仅仅进入 FM 或按普通“下一首”绝不会调用它。
                     CloudMusicApi.personalFmTrash(current.getId());
@@ -318,9 +349,12 @@ public final class PersonalFmManager {
             } catch (Throwable throwable) {
                 System.err.println("[NCM/FM] Skip feedback failed: " + safeMessage(throwable));
             } finally {
-                LOADING.set(false);
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    boolean valid = request.current();
+                    if (ACTIVE.compareAndSet(request, null) && valid && CloudMusic.isPersonalFmActive()
+                            && CloudMusic.currentlyPlaying == current) requestNextBatchAsync();
+                });
             }
-            requestBatch(selectedMode, selectedSubMode, true);
         });
     }
 
@@ -329,152 +363,122 @@ public final class PersonalFmManager {
      * 把任何曲目标记为垃圾桶。
      */
     public static void requestNextBatchAsync() {
+        Load load = ACTIVE.get();
+        if (load != null) {
+            synchronized (load) {
+                if (load.current()) {
+                    if (load.queue == CloudMusic.playList) load.play = true;
+                    return;
+                }
+            }
+        }
         requestBatch(selectedMode, selectedSubMode, true);
     }
 
     private static void requestBatch(Mode mode, String subMode, boolean startPlaybackAfterLoad) {
-        if (!LOADING.compareAndSet(false, true)) {
-            return;
-        }
-        // 酷狗也有私人 FM，但它的接口是「猜你喜欢」流，没有网易云那套模式/场景参数。
-        // 分支放在这里而不是让调用方分叉：两个源共用同一套批处理、预取与播放衔接逻辑，
-        // 差别只在「怎么拿到一批歌」。
-        if (MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU) {
-            requestKuGouBatch(startPlaybackAfterLoad);
-            return;
-        }
-        // 汽水发现流与私人 FM 同构（上报已听 → 无限续个性化流，2026-10-11 三波实测零重叠），
-        // 所以直接接进同一套 FM 机件。模式选择器在汽水下不生效（同酷狗的待遇），文案里说明。
-        if (MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI) {
-            requestQishuiBatch(startPlaybackAfterLoad);
-            return;
-        }
         MusicPlatform platform = MusicServices.getCurrentPlatform();
-        if (platform == MusicPlatform.QQ && !MusicServices.isLoggedIn(MusicPlatform.QQ)) {
-            status = "QQ 私人 FM 需要先登录 QQ 音乐";
-            LOADING.set(false);
-            notifyUi();
-            return;
-        }
-        if (platform != MusicPlatform.QQ
-                && (CloudMusic.profile == null || CloudMusic.profile.getId() <= 0L)) {
-            status = "私人 FM 需要登录网易云账号";
-            LOADING.set(false);
-            notifyUi();
-            return;
-        }
-
+        onPlatformChanged(platform);
+        if (isLoading()) return;
         selectedMode = mode == null ? Mode.DEFAULT : mode;
         selectedSubMode = selectedMode == Mode.SCENE_RCMD ? normalizeSceneSubMode(subMode) : "";
-        status = "正在获取私人 FM 推荐…";
-        notifyUi();
-
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                List<Music> loaded = fetchRecommendations();
-                retireToHistory();
-                currentBatch = Collections.unmodifiableList(loaded);
-                status = getSelectionLabel() + " · " + loaded.size() + " 首推荐";
-                // playFm() 自身会建立隔离的 FM session，因此首次进入不得
-                // 需要一个已处于活跃状态的 FM session 才能自动启动。
-                if (startPlaybackAfterLoad) {
-                    CloudMusic.playFm(loaded, 0);
-                }
-            } catch (Throwable throwable) {
-                status = "私人 FM 获取失败：" + safeMessage(throwable);
-                System.err.println("[NCM/FM] " + status);
-            } finally {
-                LOADING.set(false);
-                notifyUi();
-            }
-        });
-    }
-
-    /**
-     * 酷狗的私人 FM 分支。
-     *
-     * <p>{@code selectedMode} 仍然写进状态文案，但酷狗端不理解它——那边的接口没有模式参数。
-     * 与其禁掉整个模式选择器，不如照常接受并在文案里说明，用户至少能看出「当前不是网易云」。</p>
-     */
-    private static void requestKuGouBatch(boolean startPlaybackAfterLoad) {
-        if (!KuGouMusicService.isLoggedIn()) {
-            status = "酷狗私人 FM 需要登录酷狗账号";
-            LOADING.set(false);
-            notifyUi();
+        RecommendationIntent.invalidate();
+        Load load = new Load(null, startPlaybackAfterLoad);
+        ACTIVE.set(load);
+        if (platform == MusicPlatform.KUGOU) {
+            requestKuGouBatch(load);
             return;
         }
-        status = "正在获取酷狗私人 FM 推荐…";
-        notifyUi();
-
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                // 传上一首的 hash，避免上游在短时间内又推回同一首。
-                String exclude = currentBatch.isEmpty() ? "" : currentBatch.get(currentBatch.size() - 1).getSourceId();
-                List<Music> loaded = KuGouMusicService.personalFm(kuGouMode(), BATCH_SIZE, exclude);
-                if (loaded.isEmpty()) throw new IllegalStateException("未返回可播放的酷狗推荐");
-                retireToHistory();
-                currentBatch = Collections.unmodifiableList(loaded);
-                status = "酷狗猜你喜欢 · " + loaded.size() + " 首推荐";
-                if (startPlaybackAfterLoad) {
-                    CloudMusic.playFm(loaded, 0);
-                }
-            } catch (Throwable throwable) {
-                status = "酷狗私人 FM 获取失败：" + safeMessage(throwable);
-                System.err.println("[NCM/FM] " + status);
-            } finally {
-                LOADING.set(false);
-                notifyUi();
-            }
-        });
-    }
-
-    /**
-     * 汽水发现流分支。
-     *
-     * <p>数据引擎与私人 FM 同构：每次请求把「听过的歌」（当前批次 + 历史，最近 20 条）以
-     * {@code played_media} 回传，上游据此给下一波全新推荐。模式选择器在这里不生效——
-     * 发现流没有模式参数，与酷狗分支同一待遇：照常接受、状态文案说清。</p>
-     */
-    private static void requestQishuiBatch(boolean startPlaybackAfterLoad) {
-        if (!QishuiMusicService.isLoggedIn()) {
-            status = "汽水发现流需要先登录汽水账号";
-            LOADING.set(false);
-            notifyUi();
+        if (platform == MusicPlatform.QISHUI) {
+            if (!QishuiMusicService.isLoggedIn()) fail(load, "汽水发现流需要先登录汽水账号");
+            else launch(load, "正在获取汽水发现流…");
             return;
         }
-        status = "正在获取汽水发现流…";
-        notifyUi();
+        if (platform == MusicPlatform.QQ && !MusicServices.isLoggedIn(MusicPlatform.QQ)) {
+            fail(load, "QQ 私人 FM 需要先登录 QQ 音乐");
+            return;
+        }
+        if (platform != MusicPlatform.QQ && (CloudMusic.profile == null || CloudMusic.profile.getId() <= 0L)) {
+            fail(load, "私人 FM 需要登录网易云账号");
+            return;
+        }
+        launch(load, "正在获取私人 FM 推荐…");
+    }
 
+    private static void requestKuGouBatch(Load load) {
+        if (!KuGouMusicService.isLoggedIn()) fail(load, "酷狗私人 FM 需要登录酷狗账号");
+        else launch(load, "正在获取酷狗私人 FM 推荐…");
+    }
+
+    private static void fail(Load load, String message) {
+        if (!ACTIVE.compareAndSet(load, null)) return;
+        if (load.queue == null || load.play) {
+            status = message;
+            notifyUi();
+        }
+    }
+
+    private static void launch(Load load, String progress) {
+        if (progress != null) {
+            status = progress;
+            notifyUi();
+        }
         MultiThreadingUtil.runAsync(() -> {
             try {
-                // 后端在线判定挪进后台：探测会发一次健康检查（还有超时），
-                // 而这条链是从面板点击直接进来的 —— 摆在点击处理器上就是「点一下卡一下」。
-                if (!QishuiBackend.isAvailable()) {
-                    status = "汽水发现流需要本机签名后端在线";
-                    return;
-                }
-                List<Music> loaded = QishuiMusicService.discoverFeedTracks(BATCH_SIZE, playedFeedback(),
-                        getSelectedQishuiMode());
-                if (loaded.isEmpty()) throw new IllegalStateException("发现流没有返回可播放曲目");
-                retireToHistory();
-                currentBatch = Collections.unmodifiableList(loaded);
-                QishuiMusicService.FeedMode mode = getSelectedQishuiMode();
-                status = (mode.isDefaultMode() ? "汽水发现流" : "汽水发现流 · " + mode.text)
-                        + " · 为你挑的新歌";
-                if (startPlaybackAfterLoad) {
-                    CloudMusic.playFm(loaded, 0);
-                }
-            } catch (Throwable throwable) {
-                status = "汽水发现流获取失败：" + safeMessage(throwable);
-                System.err.println("[NCM/FM] " + status);
-            } finally {
-                LOADING.set(false);
-                notifyUi();
+                List<Music> songs = load.current() ? fetchRecommendations(load) : List.of();
+                MultiThreadingUtil.runOnMainThread(() -> finish(load, songs, null));
+            } catch (Exception failure) {
+                MultiThreadingUtil.runOnMainThread(() -> finish(load, List.of(), failure));
             }
         });
     }
 
-    /** 上报给发现流的「已听」名单：当前批次在前（正在被换掉的就是最新听的），历史随后。 */
+    private static void finish(Load load, List<Music> songs, Exception error) {
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.FM_LOAD, load.started);
+        if (!load.current() || load.queue != null
+                && (load.queue != CloudMusic.playList || !CloudMusic.isPersonalFmActive())) {
+            ACTIVE.compareAndSet(load, null);
+            PlaybackPerformance.Count.FM_STALE.mark();
+            return;
+        }
+        if (error != null || songs.isEmpty()) {
+            fail(load, "私人 FM 获取失败：" + (error == null ? "未返回可播放曲目" : safeMessage(error)));
+            return;
+        }
+        synchronized (load) {
+            if (!ACTIVE.compareAndSet(load, null)) return;
+        }
+        MusicPlatform platform = load.source.platform();
+        if (platform == MusicPlatform.QQ) {
+            if (load.radar.isEmpty()) qqRadarPage = load.page >= 100 ? 1 : load.page + 1;
+            qqRemainder = radarRemainder(songs);
+            songs = songs.subList(0, 1);
+        }
+        if (platform == MusicPlatform.NETEASE) remember(songs);
+        if (load.queue != null && !load.play) {
+            acceptPrefetchedTrack(load.queue, songs.get(0));
+            return;
+        }
+        switch (platform) {
+            case KUGOU -> {
+                retireToHistory();
+                status = "酷狗猜你喜欢 · " + songs.size() + " 首推荐";
+            }
+            case QISHUI -> {
+                var mode = findQishuiMode(load.feed);
+                retireToHistory();
+                status = (mode.isDefaultMode() ? "汽水发现流" : "汽水发现流 · " + mode.text) + " · 为你挑的新歌";
+            }
+            default -> {
+                retireToHistory();
+                status = platform == MusicPlatform.QQ ? "QQ 私人 FM · " + songs.size() + " 首推荐"
+                        : getSelectionLabel() + " · " + songs.size() + " 首推荐";
+            }
+        }
+        currentBatch = List.copyOf(songs);
+        if (load.play) CloudMusic.playFm(songs, 0);
+        notifyUi();
+    }
+
     private static List<Music> playedFeedback() {
         List<Music> merged = new ArrayList<>(currentBatch.size() + history.size());
         for (Music song : currentBatch) {
@@ -491,26 +495,45 @@ public final class PersonalFmManager {
      * 决定怎么反馈。抽出来给"用户触发的整批请求"和"后台预备下一首"共用，避免两条路径的接口参数和
      * 解析行为日后慢慢分叉。
      */
-    private static List<Music> fetchRecommendations() throws Exception {
-        if (MusicServices.getCurrentPlatform() == MusicPlatform.QQ) {
+    static List<Music> radarRemainder(List<Music> songs) {
+        if (songs.size() <= 1) return List.of();
+        java.util.LinkedHashSet<Music> unique = new java.util.LinkedHashSet<>();
+        for (int i = 1; i < songs.size() && unique.size() < 99; i++) {
+            Music track = songs.get(i);
+            if (track != null && !track.equals(songs.get(0))) unique.add(track);
+        }
+        return List.copyOf(unique);
+    }
+
+    private static List<Music> fetchRecommendations(Load load) throws Exception {
+        MusicPlatform source = load.source.platform();
+        if (source == MusicPlatform.NETEASE && CloudMusic.profile == null)
+            throw new IllegalStateException("私人 FM 需要登录网易云账号");
+        Mode selectedMode = load.mode;
+        String selectedSubMode = load.scene;
+        if (source == MusicPlatform.QQ) {
             if (!MusicServices.isLoggedIn(MusicPlatform.QQ)) {
                 throw new IllegalStateException("QQ 私人 FM 需要先登录 QQ 音乐");
             }
-            int page = qqRadarPage;
+            if (!load.radar.isEmpty()) return load.radar;
+            int page = load.page;
             List<Music> loaded = MusicServices.QQ.getQQPersonalFm(page);
             if (loaded.isEmpty()) throw new IllegalStateException("QQ 雷达没有返回可播放曲目");
-            qqRadarPage = page >= 100 ? 1 : page + 1;
-            return loaded.subList(0, Math.min(BATCH_SIZE, loaded.size()));
+            return loaded;
         }
-        if (MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI) {
+        if (source == MusicPlatform.QISHUI) {
+            if (!QishuiMusicService.isLoggedIn()) throw new IllegalStateException("汽水发现流需要先登录汽水账号");
+            if (!QishuiBackend.isAvailable()) throw new IllegalStateException("汽水发现流需要本机签名后端在线");
             List<Music> loaded = QishuiMusicService.discoverFeedTracks(BATCH_SIZE, playedFeedback(),
-                    getSelectedQishuiMode());
+                    findQishuiMode(load.feed));
             if (loaded.isEmpty()) throw new IllegalStateException("发现流没有返回可播放曲目");
             return loaded;
         }
-        if (MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU) {
+        if (source == MusicPlatform.KUGOU) {
             if (!KuGouMusicService.isLoggedIn()) throw new IllegalStateException("酷狗私人 FM 需要登录");
-            List<Music> loaded = KuGouMusicService.personalFm(kuGouMode(), BATCH_SIZE, "");
+            List<Music> batch = currentBatch;
+            String exclude = batch.isEmpty() ? "" : batch.get(batch.size() - 1).getSourceId();
+            List<Music> loaded = KuGouMusicService.personalFm(kuGouMode(selectedMode), BATCH_SIZE, exclude);
             if (loaded.isEmpty()) throw new IllegalStateException("未返回可播放的酷狗推荐");
             return loaded;
         }
@@ -541,7 +564,7 @@ public final class PersonalFmManager {
      * <p>酷狗独有的 {@code PEAK}（30 秒高潮）在网易云的模式集合里没有对应项，因此从这条映射
      * 永远走不到；要用它得在 UI 上单独加一个模式项，那属于界面改动、不在本协议层范围内。</p>
      */
-    private static KuGouMusicApi.FmMode kuGouMode() {
+    private static KuGouMusicApi.FmMode kuGouMode(Mode selectedMode) {
         return selectedMode == Mode.EXPLORE
                 ? KuGouMusicApi.FmMode.SMALL
                 : KuGouMusicApi.FmMode.NORMAL;
@@ -563,30 +586,20 @@ public final class PersonalFmManager {
      * @param expectedQueue 发起预备时的活队列实例，回来时用它校验用户没有退出 FM 或换掉队列
      */
     public static void prefetchNextAsync(List<Music> expectedQueue) {
-        if (expectedQueue == null || !CloudMusic.isPersonalFmActive()) return;
-        if (prefetchedNext != null || LOADING.get()) return;
-        boolean kuGou = MusicServices.getCurrentPlatform() == MusicPlatform.KUGOU;
-        boolean qishui = MusicServices.getCurrentPlatform() == MusicPlatform.QISHUI;
-        if (qishui && (!QishuiMusicService.isLoggedIn() || !QishuiBackend.isAvailable())) return;
-        if (!kuGou && !qishui && (CloudMusic.profile == null || CloudMusic.profile.getId() <= 0L)) return;
-        if (kuGou && !KuGouMusicService.isLoggedIn()) return;
-        if (!PREFETCHING.compareAndSet(false, true)) return;
-
-        MultiThreadingUtil.runAsync(() -> {
-            try {
-                final Music candidate = fetchRecommendations().get(0);
-                // 队列改动统一回主线程做：界面线程正在遍历同一个 ArrayList。
-                MultiThreadingUtil.runOnMainThread(() -> acceptPrefetchedTrack(expectedQueue, candidate));
-            } catch (Throwable throwable) {
-                // 预备失败不打扰用户：这首播完之后仍会走旧的 requestNextBatchAsync() 兜底路径。
-                System.err.println("[NCM/FM] 预备下一首失败：" + safeMessage(throwable));
-            } finally {
-                PREFETCHING.set(false);
-            }
-        });
+        if (!CloudMusic.isPersonalFmActive() || hasPrefetchedNext() || expectedQueue != CloudMusic.playList) return;
+        Load existing = ACTIVE.get();
+        if (existing != null && existing.current()) return;
+        Load load = new Load(expectedQueue, false);
+        if (batchOwner == null || !load.source.equals(batchOwner) || !isFmSource(load.source.platform())
+                || !ACTIVE.compareAndSet(existing, load)) return;
+        launch(load, null);
     }
 
-    /** 主线程：把预备好的曲目接到活队列尾部。接不上就当没预备过，旧兜底路径照旧生效。 */
+    static boolean isFmSource(MusicPlatform source) {
+        return source == MusicPlatform.NETEASE || source == MusicPlatform.QQ
+                || source == MusicPlatform.KUGOU || source == MusicPlatform.QISHUI;
+    }
+
     private static void acceptPrefetchedTrack(List<Music> expectedQueue, Music candidate) {
         if (candidate == null || !CloudMusic.appendPrefetchedPersonalFmTrack(expectedQueue, candidate)) {
             return;
@@ -607,12 +620,12 @@ public final class PersonalFmManager {
         if (song == null || !CloudMusic.isPersonalFmActive()) return;
 
         Music pending = prefetchedNext;
-        if (pending != null && pending.getId() == song.getId()) {
+        if (pending != null && pending.equals(song)) {
             prefetchedNext = null;
         }
 
         List<Music> shown = currentBatch;
-        if (shown.size() == 1 && shown.get(0) != null && shown.get(0).getId() == song.getId()) {
+        if (shown.size() == 1 && shown.get(0) != null && shown.get(0).equals(song)) {
             return;
         }
         retireToHistory();
@@ -629,6 +642,8 @@ public final class PersonalFmManager {
 
     /** 换歌单 / 退出 FM / 重开 FM 时调用：预备状态跟着旧的活队列一起作废。 */
     public static void clearPrefetchState() {
+        RecommendationIntent.invalidate();
+        ACTIVE.set(null);
         prefetchedNext = null;
     }
 
@@ -665,7 +680,6 @@ public final class PersonalFmManager {
         }
 
         List<Music> result = fresh.isEmpty() ? duplicates : fresh;
-        remember(result);
         return result;
     }
 

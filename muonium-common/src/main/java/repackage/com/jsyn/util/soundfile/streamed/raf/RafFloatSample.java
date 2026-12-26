@@ -177,6 +177,9 @@ public class RafFloatSample extends FloatSample {
             } catch (RuntimeException ignored) {
                 // 安全管理者不允许改优先级时按默认优先级跑，功能不受影响。
             }
+            // The file loader already owns the handle. Seed the sequential span before publishing
+            // the sample so that startup is independent of when the low-priority producer runs.
+            prepareAt(0, VALID_SPAN);
             worker.start();
         }
 
@@ -209,12 +212,16 @@ public class RafFloatSample extends FloatSample {
 
         /** 把播放起点及其前向启动余量发布到 ring；只用于尚未出声的 deck。 */
         boolean prepareAt(int interleavedIndex) {
-            if (interleavedIndex < 0) return false;
+            return prepareAt(interleavedIndex, PREPARED_STARTUP_SPAN);
+        }
+
+        private boolean prepareAt(int interleavedIndex, int span) {
+            if (interleavedIndex < 0 || !running) return false;
             int base = interleavedIndex & ~(WINDOW - 1);
             synchronized (SYNC) {
                 try {
                     long cursor = base;
-                    long preparedUntil = (long) interleavedIndex + PREPARED_STARTUP_SPAN;
+                    long preparedUntil = (long) interleavedIndex + span;
                     long end = written;
                     boolean containsCue = interleavedIndex >= contiguousStart && interleavedIndex < end
                             && interleavedIndex >= end - VALID_SPAN;

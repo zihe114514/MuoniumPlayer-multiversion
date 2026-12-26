@@ -264,6 +264,25 @@ class PlaybackResumeStoreTest {
     }
 
     @Test
+    void randomOrderRoundTripKeepsOriginalRanksBeyondTheWindow() throws Exception {
+        pointStoreAt(temp.resolve("random.json").toFile());
+        List<Music> songs = new ArrayList<>();
+        for (int id = 1; id <= 100; id++) songs.add(makeMusic("NETEASE", id, "track " + id));
+        var shuffled = new com.muoniumplayer.core.ncm.music.queue.PlaybackQueue(songs);
+        shuffled.shuffle(39, 0, null);
+        PlaybackResumeStore.requestSave(shuffled, 0, 85_000L, CloudMusic.PlayMode.Random, null, 0L);
+        PlaybackResumeStore.flushPending();
+        var window = PlaybackResumeStore.readWindow();
+        var full = PlaybackResumeStore.complete(window);
+        assertNotNull(full);
+        assertEquals(85_000L, full.positionMillis);
+        var restored = new com.muoniumplayer.core.ncm.music.queue.PlaybackQueue(full.queue);
+        restored.restoreOrder(full.order);
+        assertEquals(39, restored.sequential(0, 0));
+        assertEquals(songs, restored);
+    }
+
+    @Test
     void queuedWritesKeepTheLatestIntentAndClearWinsOverEarlierSaves() throws Exception {
         java.io.File file = temp.resolve("queued.json").toFile();
         pointStoreAt(file);

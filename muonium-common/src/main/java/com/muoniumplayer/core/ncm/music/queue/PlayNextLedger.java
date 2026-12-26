@@ -62,10 +62,27 @@ public final class PlayNextLedger {
     private int appendAnchor;
     private int appendCount;
 
+    /** Copies are prepared before taking the ledger. Commit the complete run in one shift. */
+    public synchronized int enqueueBatch(List<Music> queue, int current, List<Music> entries) {
+        if (entries.isEmpty() || current < 0 || current >= queue.size()) return 0;
+        int index = insertIndex(queue, current);
+        if (queue instanceof PlaybackQueue owned) owned.insertPending(current, index, entries);
+        else queue.addAll(index, entries);
+        queued.addAll(entries);
+        snapshot = null;
+        appendQueue = queue instanceof PlaybackQueue owned ? owned : null;
+        appendVersion = appendQueue == null ? -1 : appendQueue.version();
+        appendAnchor = current;
+        appendCount = index - current - 1 + entries.size();
+        return appendCount;
+    }
+
     public synchronized int enqueue(List<Music> queue, int current, Music song) {
         int index = insertIndex(queue, current);
         Music entry = song.queueIdentityCopy();
-        queue.add(index, entry);
+        if (queue instanceof PlaybackQueue owned && current >= 0 && current < queue.size())
+            owned.insertPending(current, index, List.of(entry));
+        else queue.add(index, entry);
         remember(entry);
         int rank = Math.max(1, index - Math.max(0, current));
         if (queue instanceof PlaybackQueue owned && current >= 0 && index > current) {
@@ -225,13 +242,21 @@ public final class PlayNextLedger {
             changed |= index != i;
         }
         if (!changed) return ReorderResult.UNCHANGED;
-        for (int i = 0; i < order.length; i++) queue.set(current + 1 + i, reordered[i]);
+        if (queue instanceof PlaybackQueue owned) {
+            for (int i = 0; i < order.length; i++) owned.replaceSlot(current + 1 + i, reordered[i]);
+        } else {
+            for (int i = 0; i < order.length; i++) queue.set(current + 1 + i, reordered[i]);
+        }
         return ReorderResult.CHANGED;
     }
 
     public synchronized boolean remove(List<Music> queue, int current, int offset) {
         if (offset < 0 || offset >= pendingRun(queue, current)) return false;
-        forget(queue.remove(current + 1 + offset));
+        int index = current + 1 + offset;
+        if (queue instanceof PlaybackQueue owned) {
+            forget(queue.get(index));
+            owned.removePending(index, index + 1, false);
+        } else forget(queue.remove(index));
         return true;
     }
 
@@ -243,7 +268,8 @@ public final class PlayNextLedger {
         appendQueue = null;
         int start = current + 1;
         for (int i = 0; i < run; i++) queued.remove(queue.get(start + i));
-        queue.subList(start, start + run).clear();
+        if (queue instanceof PlaybackQueue owned) owned.removePending(start, start + run, true);
+        else queue.subList(start, start + run).clear();
         return run;
     }
 

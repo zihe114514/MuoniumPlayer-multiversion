@@ -125,10 +125,8 @@ public final class TrackBatch {
     public void playNext(List<Music> all) {
         List<Music> chosen = this.selectedIn(all);
         if (chosen.isEmpty()) return;
-        for (Music music : chosen) CloudMusic.playNext(music);
+        CloudMusic.playNextBatch(chosen);
         this.exit();
-        DownloadDynamicIsland.showModelOperationResult("批量操作",
-                "已把 " + chosen.size() + " 首排到当前曲目之后", true);
     }
 
     /**
