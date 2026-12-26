@@ -130,7 +130,7 @@ class MusicCapsuleRowRenderTest extends MusicCardRenderFixture {
         music.setSource(MusicPlatform.QQ);
         music.setSourceId("capsule-sung-row");
         try (Surface surface = Surface.makeRasterN32Premul(960, 560);
-             Surface art = Surface.makeRasterN32Premul(40, 40); Bitmap bitmap = new Bitmap()) {
+             Surface art = Surface.makeRasterN32Premul(40, 40)) {
             canvasField.set(null, surface.getCanvas());
             frameField.set(null, true);
             field(CloudMusic.class, "lyricOffsetMillis").setLong(null, 0L);
@@ -151,6 +151,7 @@ class MusicCapsuleRowRenderTest extends MusicCardRenderFixture {
                     10_000L + line.duration + 160L, 100_000L};
             surface.getCanvas().clear(0xFF17242B);
             art.getCanvas().clear(0xFFCF97AC);
+            int[] tail = new int[480 * 78];
             try (Image cover = art.makeImageSnapshot()) {
                 for (int i = 0; i < positions.length; i++) {
                     field(MusicCapsuleCard.class, "frameSnapshot").set(null,
@@ -164,18 +165,34 @@ class MusicCapsuleRowRenderTest extends MusicCardRenderFixture {
                     } finally {
                         surface.getCanvas().restoreToCount(save);
                     }
+                    // Compare both clock positions at the same device coordinates. Preserve the
+                    // six-row preview separately so gradient rounding cannot masquerade as scrolling.
+                    if (i >= 4) {
+                        try (Surface probe = Surface.makeRasterN32Premul(960, 126)) {
+                            Canvas canvas = probe.getCanvas();
+                            canvasField.set(null, canvas);
+                            canvas.clear(0xFF17242B);
+                            canvas.scale(3f, 3f);
+                            MusicCapsuleCard.INSTANCE.drawSurface(80, 6, 160, MusicCapsuleCard.ROW_HEIGHT, 13, 1f);
+                            MusicCapsuleCard.INSTANCE.drawRow(80, 6, 160, MusicCapsuleCard.ROW_HEIGHT, 1f, cover);
+                            try (Bitmap pixels = new Bitmap()) {
+                                assertTrue(pixels.allocN32Pixels(960, 126, false));
+                                assertTrue(probe.readPixels(pixels, 0, 0));
+                                for (int y = 0; y < 78; y++) for (int x = 0; x < 480; x++) {
+                                    int color = pixels.getColor(x + 240, y + 18);
+                                    if (i == 4) tail[y * 480 + x] = color;
+                                    else assertEquals(tail[y * 480 + x], color, "tail does not wrap even after a long wait");
+                                }
+                            }
+                        } finally {
+                            canvasField.set(null, surface.getCanvas());
+                        }
+                    }
                     double offset = field(MusicCapsuleCard.class, "rowOffset").getDouble(null);
                     if (i <= 1) assertEquals(0.0, offset, 1e-8);
                     if (i == 2) assertTrue(offset > 0.0);
                     if (i >= 4) assertEquals(FontManager.pf20.getStringWidthD(text) - viewport, offset, 1e-8);
                 }
-            }
-            assertTrue(bitmap.allocN32Pixels(960, 560, false));
-            assertTrue(surface.readPixels(bitmap, 0, 0));
-            int lastY = 18 + 5 * 90, previousY = 18 + 4 * 90;
-            for (int y = 0; y < 78; y++) for (int x = 240; x < 720; x++) {
-                assertEquals(bitmap.getColor(x, previousY + y), bitmap.getColor(x, lastY + y),
-                        "tail does not wrap even after a long wait");
             }
             double baselineOffset = field(MusicCapsuleCard.class, "rowOffset").getDouble(null);
             field(CloudMusic.class, "lyricOffsetMillis").setLong(null, 80L);

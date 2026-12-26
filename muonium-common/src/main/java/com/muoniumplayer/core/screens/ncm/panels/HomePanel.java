@@ -55,6 +55,9 @@ public class HomePanel extends NCMPanel {
     private HomeRequests.Subscription retainedSource;
     private List<PlayList> pausedCards;
     private int pausedIndex;
+    private List<Music> pausedTracks;
+    private PlayList pausedTrackList;
+    private int pausedTrackIndex;
     private long firstResultStarted;
     private boolean prewarming;
     /** The host pumps even when it draws a cached page; onRender must not spend a second batch. */
@@ -314,11 +317,15 @@ public class HomePanel extends NCMPanel {
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
     public void onHostClosed() {
         this.hostClosed = true;
-        // 关屏会丢弃尚未构建的行，下一次必须重新补全，不能把半页当成完整缓存。
+        // Keep the cursor, never a rendered frame or an active UI callback.
         if (recommendations != null) retainedSource = recommendations;
         if (recommendations != null && this.pendingCards != null) {
             pausedCards = this.pendingCards;
             pausedIndex = this.pendingCardIndex;
+        } else if (recommendations != null && pendingHomeTracks != null) {
+            pausedTracks = pendingHomeTracks;
+            pausedTrackList = pendingHomeTrackPlaylist;
+            pausedTrackIndex = pendingHomeTrackIndex;
         } else if (this.pendingCards != null || this.pendingHomeTracks != null) {
             this.laidOutPlaylists = null;
         }
@@ -336,7 +343,9 @@ public class HomePanel extends NCMPanel {
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
         if (hostClosed && retainedSource != null) {
-            if (retainedSource.invalidated() || platform != MusicServices.getCurrentPlatform()) {
+            boolean changed = retainedSource.invalidated() || platform != MusicServices.getCurrentPlatform()
+                    || platform == MusicPlatform.BODIAN && !platformAccountId.equals(BodianMusicService.getAccountId());
+            if (changed) {
                 getChildren().clear();
                 laidOutPlaylists = null;
                 scrollPanel = cardsPanel = null;
@@ -346,7 +355,22 @@ public class HomePanel extends NCMPanel {
                 pendingCardIndex = pausedIndex;
                 pendingCardActions = fixedPlaylistActions;
             }
+            if (!changed && pausedTracks != null) {
+                pendingHomeTracks = pausedTracks;
+                pendingHomeTrackPlaylist = pausedTrackList;
+                pendingHomeTrackIndex = pausedTrackIndex;
+            }
             pausedCards = null;
+            pausedTracks = null;
+            pausedTrackList = null;
+            if (!changed && scrollPanel != null && retainedSource.ownsComplete(laidOutPlaylists)) {
+                requestTicket = pendingUi.begin(NCMScreen.getInstance().getContentHostGeneration());
+                layoutRequestGeneration = requestTicket.generation;
+                hostClosed = false;
+                recommendations = retainedSource;
+                if (dailyHero != null) DailyRecommendService.ensureLoaded(platform,
+                        () -> NCMScreen.getInstance().invalidateTransitionContent());
+            }
             retainedSource = null;
         }
         if (this.hostClosed) this.onInit();

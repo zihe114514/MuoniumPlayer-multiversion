@@ -384,10 +384,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             case 6: PlayerMotionPaint.prepare(PlayerMotionPaint::prepareSurface); break;
             case 7: PlayerMotionPaint.prepare(screen.playlistsPanel::prepareArtwork); break;
             case 8: PlayerMotionPaint.prepare(screen.controlsBar::prepareArtwork); break;
+            case 9: PlayerMotionPaint.prepare(PlayerMotionPaint::prepareHomeText); break;
+            case 10: PlayerMotionPaint.prepare(PlayerMotionPaint::prepareClockText); break;
             default: return;
         }
         ++prewarmStage;
-        layoutPrewarmed = prewarmStage >= 9;
+        layoutPrewarmed = prewarmStage >= 11;
     }
 
     public void checkDirty() {

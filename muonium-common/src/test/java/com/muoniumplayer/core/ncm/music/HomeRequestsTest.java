@@ -17,6 +17,17 @@ class HomeRequestsTest {
         return new Page(List.of(), title, complete, false, true);
     }
 
+    @Test void retainedViewRequiresTheSameCompletedSnapshotAndSource() {
+        Page result = page("ready", true);
+        var requests = new HomeRequests((platform, prior, progress) -> result, Runnable::run, 5000);
+        var view = requests.subscribe(QQ, Runnable::run, ignored -> {});
+        view.close();
+        for (int i = 0; i < 100; i++) assertTrue(view.ownsComplete(result.playlists()));
+        assertFalse(view.ownsComplete(new ArrayList<>(result.playlists())));
+        requests.invalidate(QQ);
+        assertFalse(view.ownsComplete(result.playlists()));
+    }
+
     @Test
     void twoLayoutsAndRepeatedOpensUseOneWorkerAndCloseDetachesOnlyOneView() {
         List<Runnable> jobs = new ArrayList<>();

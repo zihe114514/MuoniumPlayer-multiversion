@@ -39,11 +39,10 @@ public class Textures implements SharedConstants {
     public void processPendingUploads() {
         if (UPLOADS.pending() == 0) return;
         long started = System.nanoTime();
-        if (com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
-            UPLOADS.drain(500_000L, 2);
-        } else {
-            UPLOADS.drain(4_000_000L, 12);
-        }
+        // Interpolations.calcFrameDelta publishes units of ten milliseconds.
+        UPLOADS.drainFrame(com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget(),
+                com.muoniumplayer.render.skija.SkijaImages.usesRasterTextures(),
+                com.muoniumplayer.core.rendering.rendersystem.RenderSystem.getFrameDeltaTime() * 10.0);
         com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
                 com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.UPLOAD, started);
     }

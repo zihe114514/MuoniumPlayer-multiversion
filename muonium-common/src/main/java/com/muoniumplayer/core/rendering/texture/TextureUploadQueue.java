@@ -39,6 +39,15 @@ final class TextureUploadQueue {
         }
     }
 
+    /** Raster-backed textures can require another GPU transfer on first draw. */
+    int drainFrame(boolean motion, boolean raster, double frameMillis) {
+        if (motion) return drain(500_000L, 2);
+        if (frameMillis >= 25) return drain(750_000L, raster ? 2 : 3);
+        if (frameMillis >= 16) return drain(1_500_000L, raster ? 4 : 6);
+        if (raster) return drain(2_000_000L, 6);
+        return drain(4_000_000L, 12);
+    }
+
     /** A running upload cannot be preempted; stop before the next one when over budget. */
     int drain(long budgetNanos, int maxUploads) {
         if (budgetNanos <= 0 || maxUploads <= 0 || pending() == 0) {

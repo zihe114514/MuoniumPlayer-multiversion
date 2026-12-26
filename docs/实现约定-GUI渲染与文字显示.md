@@ -146,6 +146,11 @@ SPlayer 首页使用 `HomeRecommendations` 与 `HomeRequests`。每个推荐来�
 - `HomePanel` 对新到的批次先判断 `extendsGrid`：已布局的卡片按对象身份是新列表的前缀时，只把新增卡片排进分批队列，不重建网格。预览页和第一个线上批次不是同一批对象，此时正常整页布局一次。关屏时若推荐订阅仍在，保留已布局列表和未建完的卡片，重开后接着建；来源失效或平台变化时清空重排。见 `HomeGridExtensionTest`。
 - `HomePreview` 是可再生缓存 `ConfigPaths.HOME_PUBLIC_CACHE`（缓存根下的 `home-public-v1.json`）。只保存公开榜单的 id、名称、封面地址、曲目数与播放数，封面地址只接受网易云 CDN 且不带查询串；最多 24 张，24 小时过期；文件超过 128 KiB、损坏、时间超前或超龄都按空处理。纯内存存储模式不读不写。推荐歌单、账号标识和签名地址不落盘，删除该文件只会让冷开首页晚一点出现内容。见 `HomePreviewTest`。
 
+2026-12-26 补充（共享播放器重开与纹理调度）
+
+- HomePanel 关屏时关闭订阅，保留当前网格、未建完的卡片和曲目游标。仅 HomeRequests.Subscription.ownsComplete 确认来源仍有效、无在途请求且列表为同一份完整快照时，重开才跳过重复派发。平台变化或来源失效时重建。界面不跨关屏持有额外 GPU 表面。
+- NCMScreen 在空闲预热阶段使用临时绘制上下文准备首屏标签、时间数字与当前标题。Textures 在原有消费线程调用 TextureUploadQueue.drainFrame，按动画状态、上一帧耗时及纹理后端限制批次。预算只在两次上传之间检查，单张上传仍可能超时。资源释放、重载归属不变。回归见 HomeRequestsTest、TextureUploadQueueTest。
+
 ## 26.2 与 26.3 的双后端增量（2026-12-18）
 
 - 两树各自的 CineHudMixin 在 extractRenderState 尾部登记回调。Vulkan 由 SkijaHost.drawVulkanFrame 依次消费 HUD、主界面、灵动岛与电影转场／黑边。没有前两层也能仅凭覆盖层启动合成。电影帧不复用静止 HUD 的顶层快照，关闭、提交失败和每次帧末都清掉待执行任务。OpenGL 保持已有帧末消费路径。

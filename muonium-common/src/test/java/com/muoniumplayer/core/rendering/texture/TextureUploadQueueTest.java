@@ -39,6 +39,18 @@ class TextureUploadQueueTest {
         assertEquals(List.of(0, 1, 2, 3, 4, 5), completed);
     }
 
+    @Test void backendAndFramePressureBoundCheapWorkAndStillDrainTheQueue() {
+        var queue = new TextureUploadQueue(() -> 0L);
+        for (int i = 0; i < 32; i++) queue.submit(() -> {});
+        assertEquals(2, queue.drainFrame(true, true, 8));
+        assertEquals(2, queue.drainFrame(false, true, 32));
+        assertEquals(4, queue.drainFrame(false, true, 17));
+        assertEquals(6, queue.drainFrame(false, true, 8));
+        assertEquals(12, queue.drainFrame(false, false, 8));
+        assertEquals(6, queue.drainFrame(false, false, 17));
+        assertEquals(0, queue.pending());
+    }
+
     @Test void countBudgetCapsCheapUploadsToo() {
         TextureUploadQueue queue = new TextureUploadQueue(() -> 0);
         AtomicInteger done = new AtomicInteger();
