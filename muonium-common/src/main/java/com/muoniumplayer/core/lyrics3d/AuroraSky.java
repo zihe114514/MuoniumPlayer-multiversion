@@ -13,9 +13,37 @@ public final class AuroraSky {
     private static volatile boolean available;
     private static final Seed[] STARS = new Seed[680];
 
-    private record Seed(float x, float y, float z, float phase, float scale) {}
+    // 球面位置、切平面和基础色与播放进度无关。保留原乘除顺序，避免星点随时间漂移。
+    private static final class Seed {
+        final float x, y, z, phase, length, phaseXZ, alpha, size, xy, zy;
+        final double frequency;
+        final int rgb;
+
+        Seed(float x, float y, float z, float phase, float scale) {
+            this.x = x;
+            this.y = y;
+            this.z = z;
+            this.phase = phase;
+            length = (float) Math.hypot(x, z);
+            frequency = 1.3 + scale;
+            phaseXZ = 6 * x + 4 * z;
+            alpha = .06f + .94f * unit((1 - y) * 17 / (RING_SCALE * RING_SCALE) - .61f);
+            size = .006f + .023f * scale * scale;
+            rgb = mix(0x32ceff, 0xffffff, .45f + .5f * scale);
+            xy = x * y;
+            zy = z * y;
+        }
+    }
+
+    private static final double[] ANGLE = new double[SEGMENTS + 1];
+    private static final float[] RING_X = new float[SEGMENTS + 1], RING_Z = new float[SEGMENTS + 1];
 
     static {
+        for (int i = 0; i <= SEGMENTS; i++) {
+            double a = ANGLE[i] = i * TAU / SEGMENTS;
+            RING_X[i] = RADIUS * cos(a);
+            RING_Z[i] = RADIUS * sin(a);
+        }
         Random random = new Random(0x59_48_44L);
         for (int i = 0; i < STARS.length; i++) {
             double angle = random.nextDouble() * TAU;
@@ -67,20 +95,20 @@ public final class AuroraSky {
     /** 在星点所在球面的切平面展开，转头时星空仍固定在世界坐标。 */
     public void stars(Vertex out) {
         for (Seed s : STARS) {
-            float shimmer = .5f + .5f * sin(time * (1.3 + s.scale) + s.phase);
-            float accent = pulse * (.5f + .5f * sin(6 * s.x + 4 * s.z + 2 * time));
-            float alpha = (.34f + .54f * shimmer + .46f * accent) * light * 1.426f
-                    * (.06f + .94f * unit((1 - s.y) * 17 / (RING_SCALE * RING_SCALE) - .61f));
-            float size = (.006f + .023f * s.scale * s.scale) * (1 + .8f * accent);
-            float length = (float) Math.hypot(s.x, s.z);
+            float shimmer = .5f + .5f * sin(time * s.frequency + s.phase);
+            float accent = pulse == 0 ? 0 : pulse * (.5f + .5f * sin(s.phaseXZ + 2 * time));
+            float alpha = (.34f + .54f * shimmer + .46f * accent) * light * 1.426f * s.alpha;
+            float size = s.size * (1 + .8f * accent);
+            float length = s.length;
             if (length < 1e-5f) continue;
-            int color = argb(mix(0x32ceff, 0xffffff, .45f + .5f * s.scale), alpha);
-            for (int corner = 0; corner < 4; corner++) {
-                float u = corner < 2 ? -1 : 1, v = corner == 0 || corner == 3 ? -1 : 1;
-                float x = s.x + size * (s.z * u - s.x * s.y * v) / length;
-                float z = s.z - size * (s.x * u + s.z * s.y * v) / length;
-                out.put(x, s.y + size * length * v, z, 3 + u, v, color);
-            }
+            int color = argb(s.rgb, alpha);
+            float ax = size * (s.z - s.xy) / length, az = size * (s.x + s.zy) / length;
+            float bx = size * (s.z + s.xy) / length, bz = size * (s.x - s.zy) / length;
+            float dy = size * length;
+            out.put(s.x - ax, s.y - dy, s.z + az, 2, -1, color);
+            out.put(s.x - bx, s.y + dy, s.z + bz, 2, 1, color);
+            out.put(s.x + ax, s.y + dy, s.z - az, 4, 1, color);
+            out.put(s.x + bx, s.y - dy, s.z - bz, 4, -1, color);
         }
     }
 
@@ -110,8 +138,8 @@ public final class AuroraSky {
             boolean connected = false;
             float radius = RADIUS;
             for (int i = 0; i <= SEGMENTS; i++) {
-                double a = i * TAU / SEGMENTS;
-                float x = radius * cos(a), z = radius * sin(a);
+                double a = ANGLE[i];
+                float x = RING_X[i], z = RING_Z[i];
 
                 float fold = sin(3 * a + t + .8 * sin(5 * a - t));
                 float ripple = sin(7 * a - 1.4 * t + 1.2 * fold);

@@ -87,6 +87,10 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     @Override
     public boolean supportsInkTint() { return true; }
 
+    // writePagePixels 在返回前已写完独立的 NativeImage 和页镜像。
+    @Override
+    public boolean acceptsBorrowedPixels() { return true; }
+
     @Override
     public boolean supportsGpuGlow() {
         return GpuTextGlow.enabled() && RenderSystem.isOnRenderThread()

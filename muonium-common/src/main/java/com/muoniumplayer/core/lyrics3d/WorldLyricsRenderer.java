@@ -43,8 +43,10 @@ public final class WorldLyricsRenderer {
     public interface BlossomDraw {
         HuiguangTrailCanvas.InkBounds draw(io.github.humbleui.skija.Canvas canvas);
 
-        static void primeMasks(io.github.humbleui.skija.Surface surface) {
-            BlossomCanvas.MASKS.prime(surface);
+        /** 返回值归当前 GPU 行槽所有，随该槽的源表面关闭。 */
+        static io.github.humbleui.skija.Surface primeMasks(io.github.humbleui.skija.Surface surface,
+                                                           io.github.humbleui.skija.Surface scratch) {
+            return BlossomCanvas.MASKS.prime(surface, scratch);
         }
     }
 
@@ -61,6 +63,11 @@ public final class WorldLyricsRenderer {
     /** 只允许为尚未使用的行槽准备容量，不能提交几何或标记为可复用内容。 */
     public interface BlossomWarmup {
         void prepareBlossomCanvas(int width, int height, int slot);
+    }
+
+    /** 仅在当前公告牌矩阵有效时使用。宿主不能确认整个平面在画面外时必须返回 false。 */
+    public interface CanvasVisibility {
+        boolean outsideCanvas(float x, float y, float width, float height);
     }
 
     /** 各版本树的 WorldBillboard 实现此契约。 */
@@ -440,6 +447,7 @@ public final class WorldLyricsRenderer {
         var atlas = LyricGlyphAtlas.host();
         if (async && atlas != null && atlas.supportsGpuGlow()) GlGlyphWorker.tick();
         if (!settings.blossom || !settings.styleModern) BlossomCanvas.release();
+        LyricLine nextFlower = null;
         host.beginTrailBatch();
         try {
             // 商籁有独立的前导和收尾，即使没有活动行也必须先处理完整场景。
@@ -459,9 +467,7 @@ public final class WorldLyricsRenderer {
                     state.prepareUpcoming(upcoming, settings, host,
                             settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null);
                     if (flower) {
-                        String text = warmText(upcoming, settings);
-                        BlossomCanvas.prewarm(text, settings.translationEffects ? text.length() : upcoming.lyric.length(),
-                                nowNanos);
+                        nextFlower = upcoming;
                         if (!settings.huiguang && !settings.cadenza && host instanceof BlossomWarmup warmup) {
                             state.prepareBlossomCanvas(warmup, frame, upcoming.timestamp - snap.positionMs, nowNanos);
                         }
@@ -523,6 +529,12 @@ public final class WorldLyricsRenderer {
             }
         } finally {
             host.endTrailBatch();
+            // 当前句先交给 GPU，再为下一句提取字形。低帧率和短句按剩余时间增大批次。
+            if (nextFlower != null && host.supportsGpuTrailCanvas()) {
+                String text = warmText(nextFlower, settings);
+                BlossomCanvas.prewarm(text, settings.translationEffects ? text.length() : nextFlower.lyric.length(),
+                        nowNanos, nextFlower.timestamp - snap.positionMs);
+            }
         }
     }
 
@@ -633,10 +645,8 @@ public final class WorldLyricsRenderer {
             // 量宽必须与绘制通道同源：现代档的字形 advance 是烘焙字体的（一个汉字约
             // 10 设计像素），原版档是 MC 像素字体的（一个汉字 9px）。布局若固定用
             // MC 字体量、字却按烘焙 advance 画，相邻字形会叠在一起 —— 量宽跟着风格走。
-            WorldLyricsState.PixelWidthOf widthOf = smooth ? smoothMetrics(host) : host::pixelWidth;
-            if (smooth && LyricGlyphAtlas.isFunctional()) {
-                widthOf = WorldLyricsState.cachedTextMetrics(f, widthOf, host, LyricGlyphAtlas.fontGeneration());
-            }
+            WorldLyricsState.PixelWidthOf widthOf = !smooth ? host::pixelWidth
+                    : LyricGlyphAtlas.isFunctional() ? WorldLyricsState.smoothMetrics(f, host) : smoothMetrics(host);
             // 文字 PV 动效仅在现代化引擎生效。旧配置多开时按商籁 > 绘光 > 心象解析；
             // 设置界面是互斥单选，新写入不会出现冲突。
             boolean sonnet = settings.sonnet && smooth;
@@ -1093,6 +1103,8 @@ public final class WorldLyricsRenderer {
                 if (alpha <= 0.01f) continue;
                 attempted = true;
                 if (fitTrailCanvas(slot, glyphs, metrics)) {
+                    if (host instanceof CanvasVisibility view
+                            && view.outsideCanvas(slot.x, slot.y, slot.width, slot.height)) return;
                     trailCanvasUsed = true;
                     gpu = host.supportsGpuTrailCanvas() && HuiguangTrailCanvas.beginRecording(
                             slot.width, slot.height, slot.x, slot.y);

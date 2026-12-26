@@ -98,6 +98,16 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，或从花信、绘光的当前 Picture 取得范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
 
+花信首次采样用的 8×1 表面从本槽源图按需派生。OpenGL 随 SkijaTrailRenderer.Target，Vulkan 随 VulkanLyricCanvas 管理，关闭时先释放采样表面再释放源图。两端只在直绘前消费已就绪的遮罩键，调用 WorldLyricsRenderer.BlossomDraw.primeMasks(Surface, Surface) 后必须保存返回的 Surface，不能把跨上下文的临时表面放进共享字体缓存。空批次不新建表面。
+
+### 3D 歌词可见性与墨格交接（2026-12-26）
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的游戏字节码分别核对。GameRenderer.renderLevel() 调用 ProjectionMatrixBuffer.getBuffer(Matrix4f) 后进入 LevelRenderer.render，视图乘入模型视图栈后进入 submitFeatures。Fabric rendering-v1 27.0.14 的 LevelRendererMixin 在该方法返回时触发 COLLECT_SUBMITS，NeoForge 由该方法派发 SubmitCustomGeometryEvent。沿用现有投影捕获和收集入口，不新增注入。
+
+WorldBillboard 在 pushBillboard 后使用 PoseStack.last().pose() 的 Matrix4f。WorldLyricsHudDraw.outsideCanvas 使用 liveProjFresh、bobConjValid 和 CameraRenderState.viewRotationMatrix 校验本帧矩阵。普通世界姿态已经含防抖，最终合成采集则分别按有无防抖检查，任一可能可见时均绘制。光影启用且未走采集时不做此判断。JOML 1.10.9 的 Matrix4f.set(Matrix4fc)、mul(Matrix4fc) 返回 Matrix4f，get(float[]) 按列主序输出，isFinite() 返回 boolean。矩阵临时区仅限渲染线程同步借用。客户端合成探针不能代替真实世界转身、第三人称和光影包验证。
+
+LyricGlyphAtlasBridge 仅因 PageTexture.uploadSub 在返回前已将输入写入独立 NativeImage 和页镜像，才声明 acceptsBorrowedPixels()。若改成延迟读取数组，必须同时撤销该能力或在返回前复制。异步墨格任务不得接触 MC 纹理、页句柄或上传入口。
+
 ### 商籁文字平面验证（2026-12-19）
 
 商籁主体位于共享 `core/lyrics3d/Sonnet*`。正常渲染为透明 Skija Picture，经 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。

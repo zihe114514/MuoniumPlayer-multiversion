@@ -85,6 +85,34 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void detachedMaskMatchesTheFontAfterItsCacheHasClosed() throws Exception {
+        for (char c : "A春（・）\u0301".toCharArray()) {
+            try (Bitmap bitmap = new Bitmap(); Paint ink = new Paint().setAntiAlias(true).setColor(-1)) {
+                assertTrue(bitmap.allocPixels(ImageInfo.makeA8(96, 96)));
+                CFontRenderer.DetachedGlyph glyph;
+                byte[] expected;
+                try (CFontRenderer font = new CFontRenderer(latin, 25, cjk);
+                     Canvas canvas = new Canvas(bitmap)) {
+                    canvas.clear(0);
+                    assertTrue(font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 16, 18, ink));
+                    ink.setMode(PaintMode.STROKE).setStrokeWidth(1.12f);
+                    assertTrue(font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 16, 50, ink));
+                    expected = bitmap.readPixels();
+                    glyph = font.detachPlainGlyph(c);
+                    assertNotNull(glyph);
+                    assertNotSame(cache(font).get(String.valueOf(c)), glyph.blob());
+                }
+                try (glyph; Canvas canvas = new Canvas(bitmap)) {
+                    canvas.clear(0);
+                    canvas.drawTextBlob(glyph.blob(), 16, 16 + glyph.baseline(), ink.setMode(PaintMode.FILL));
+                    canvas.drawTextBlob(glyph.blob(), 16, 48 + glyph.baseline(), ink.setMode(PaintMode.STROKE));
+                    assertArrayEquals(expected, bitmap.readPixels(), "glyph " + c);
+                }
+                assertTrue(glyph.blob().isClosed());
+            }
+        }
+    }
+
     @Test void animationPositionTintAndGlowReuseTheSameNativeBlob() throws Exception {
         try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
             String text = "音乐 Animation";

@@ -1188,6 +1188,9 @@ public final class WorldLyricsState {
             long wallGap = Math.max(0L, nowNanos - lastFrameNanos) / 1_000_000L;
             seekResync = posDelta > SEEK_RESYNC_THRESHOLD_MS && posDelta > wallGap * 2;
         }
+        // 距离锁和回屏弹簧共享本帧采样。两次求解之间的排版、上传耗时不能改变积分步长。
+        double dt = lastFramePosMs == Long.MIN_VALUE ? 0.016
+                : Math.max(0.0, Math.min(0.1, (nowNanos - lastFrameNanos) / 1.0E9));
         lastFrameNanos = nowNanos;
         lastFramePosMs = snapshotPositionMs;
 
@@ -1231,11 +1234,11 @@ public final class WorldLyricsState {
 
         // 距离保持 / 回屏垂直跟随：把锚点随玩家位移整体平移（在回屏弹簧之前，
         // active 与 fading 都 follow —— 与上游同序）
-        applyAnchorFollow(camera, params);
+        applyAnchorFollow(camera, params, dt);
 
         // 回屏保持 / 不沉入地面（stayOnScreen / aboveGround）：
         // 在画之前把越界句拉回视野（fading 句也 follow —— 与上游同序）
-        clampIntoView(camera, params);
+        clampIntoView(camera, params, dt);
 
         // 按各句的淡出时长移除，交接来源句保留得更久。
         Iterator<SpawnedLine> it = fading.iterator();
@@ -1257,6 +1260,7 @@ public final class WorldLyricsState {
         // 的逐字点亮/闪点/光晕全被压灭，观感即「上一句没消失前新句不点亮、
         // 全是暗字」。余光句自带熄灭曲线，跳过保护也不会出现 P2-7 的
         // 「旧句比新句亮」颠倒（0.75 < 新句 1.0）。
+        if (active == null && fading.isEmpty()) return new Frame(List.of(), currentKey != null);
         List<Row> out = new ArrayList<>(1 + fading.size());
         float curH = active != null ? active.lines.size() * LINE_H : 0f;
         for (SpawnedLine f : fading) {
@@ -1270,7 +1274,7 @@ public final class WorldLyricsState {
                     float dim = protectDimBetween(f, active);
                     if (dim < 0.999f) a *= dim;
                 }
-                Row r = resolveFrozen(f, camera, params, a, false, lift);
+                float shift = 0;
                 // 旧句让位：交接来源句在淡出期间沿世界 Y 轴
                 // 滑开「两行厚度一半 + 间隙」的距离，确保与新句不重叠；
                 // 1.2s 内 easeOutSine 滑完。
@@ -1282,31 +1286,14 @@ public final class WorldLyricsState {
                             + LINGER_GAP_FONTS * LYRIC_SIZE;
                     float up = Math.min(1f, t / 1.2f);
                     up = (float) Math.sin(up * Math.PI / 2);
-                    boolean rowAboveCenter = r.pitchDeg < camera.pitchDeg();
-                    float dirY = rowAboveCenter ? -1f : 1f;
-                    r = new Row(r.floating, r.x, r.y + dirY * slide * up * r.scale, r.z,
-                            r.camX, r.camY, r.camZ, r.yawDeg, r.pitchDeg,
-                            r.scale, a, lift, r.active, r.protectDim);
+                    shift = slide * up;
                 }
-                out.add(r);
+                out.add(resolveInternal(f, camera, params, a, false, lift, false, shift, null));
             }
         }
         if (active != null) {
-            Row r = WorldLyricsState.resolve(active, camera, params,
-                    resumeFadeOf(active, nowNanos), true, 0f);
-            float dim = 1f;
-            for (SpawnedLine f : fading) {
-                // 余光句不压新句（见上方组帧注释）：整段 1.2s 交接窗口里
-                // 新句的逐字点亮必须全档进行
-                if (f.huiguangLinger) continue;
-                dim = Math.min(dim, protectDimBetween(f, active));
-            }
-            if (dim < 0.999f) {
-                r = new Row(r.floating, r.x, r.y, r.z,
-                        r.camX, r.camY, r.camZ, r.yawDeg, r.pitchDeg, r.scale,
-                        r.alpha * dim, r.lift, r.active, dim);
-            }
-            out.add(r);
+            out.add(resolveInternal(active, camera, params, resumeFadeOf(active, nowNanos),
+                    true, 0f, true, 0, fading));
         }
         return new Frame(out, currentKey != null);
     }
@@ -1408,8 +1395,6 @@ public final class WorldLyricsState {
 
     /** Above ground 的最低高度，平滑地跟着镜头走（NaN = 未启用）。 */
     private double groundFloor = Double.NaN;
-
-    private long keepNanos;
 
     /**
      * 距离保持/回屏垂直跟随的上一帧眼位（NaN = 首帧或刚失效，只记录不平移）。
@@ -1543,7 +1528,7 @@ public final class WorldLyricsState {
      * <p>眼位位移模长超过 {@code 16} 格（传送、或 renderGuarded 短路若干帧后恢复）
      * 视作非连续移动：跳过平移只重记录眼位，由 sanity/滑锁各自收敛。</p>
      */
-    private void applyAnchorFollow(WorldLyricsState.CameraView camera, Params params) {
+    private void applyAnchorFollow(WorldLyricsState.CameraView camera, Params params, double dtFrame) {
         boolean followAll = params.keepDistance();
         boolean followY = !followAll && params.stayOnScreen();
         if (Double.isNaN(followEyeX)) {
@@ -1567,9 +1552,6 @@ public final class WorldLyricsState {
         double dispSq = dx * dx + dy * dy + dz * dz;
         if (dispSq > 16.0 * 16.0) return; // 传送 / 断流恢复：不平移
 
-        // dt 供滑锁用（keepNanos 由 clampIntoView 每帧无条件刷新，语义即帧间隔）
-        double dtFrame = keepNanos == 0L ? 0.016 : Math.max(0.0, Math.min(0.1,
-                (System.nanoTime() - keepNanos) / 1.0E9));
         if (active != null) followAnchor(active, camera, params, dx, dy, dz, followAll, dtFrame);
         for (SpawnedLine f : fading) followAnchor(f, camera, params, dx, dy, dz, followAll, dtFrame);
     }
@@ -1644,10 +1626,7 @@ public final class WorldLyricsState {
      * 最低高度同样折算成边界交给同一个弹簧；地板高度用指数插值平滑跟镜头
      * （上慢 0.3s / 下快 0.15s，跳跃时不抽动）。
      */
-    private void clampIntoView(WorldLyricsState.CameraView camera, Params params) {
-        long now = System.nanoTime();
-        double dt = keepNanos == 0L ? 0.016 : Math.max(0.0, Math.min(0.1, (now - keepNanos) / 1.0E9));
-        keepNanos = now;
+    private void clampIntoView(WorldLyricsState.CameraView camera, Params params, double dt) {
         boolean stay = params.stayOnScreen();
         boolean ground = params.aboveGround();
         if (!stay) {
@@ -2389,8 +2368,10 @@ public final class WorldLyricsState {
      */
     private static float protectDimBetween(SpawnedLine a, SpawnedLine b) {
         double dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-        double d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (d >= 8.0) return 1f;
+        double square = dx * dx + dy * dy + dz * dz;
+        if (square >= 64.0) return 1f;
+        if (square <= 9.0) return 0.4f;
+        double d = Math.sqrt(square);
         float k = (float) Math.max(0.0, Math.min(1.0, (d - 3.0) / 5.0));
         return 0.4f + 0.6f * k;
     }
@@ -2410,18 +2391,18 @@ public final class WorldLyricsState {
      */
     static Row resolve(SpawnedLine f, CameraView camera, Params params,
                        float alpha, boolean isActive, float lift) {
-        return resolveInternal(f, camera, params, alpha, isActive, lift, true);
+        return resolveInternal(f, camera, params, alpha, isActive, lift, true, 0, null);
     }
 
     /** 淡出中的句子用：不推进 keepAway（冻结 spawn 位置，滑开让位不被污染）。 */
     static Row resolveFrozen(SpawnedLine f, CameraView camera, Params params,
                              float alpha, boolean isActive, float lift) {
-        return resolveInternal(f, camera, params, alpha, isActive, lift, false);
+        return resolveInternal(f, camera, params, alpha, isActive, lift, false, 0, null);
     }
 
     private static Row resolveInternal(SpawnedLine f, CameraView camera, Params params,
                                        float alpha, boolean isActive, float lift,
-                                       boolean allowKeepAway) {
+                                       boolean allowKeepAway, float shift, List<SpawnedLine> dimmers) {
         double rx = f.x - camera.eyeX();
         double ry = f.y - camera.eyeY();
         double rz = f.z - camera.eyeZ();
@@ -2455,9 +2436,20 @@ public final class WorldLyricsState {
         // 尺寸：0.03 × scale × (distance/6.5)
         float scale = (float) (PX_TO_WORLD * params.scale() * (len / DISTANCE_NORM));
 
-        return new Row(f, f.x, f.y + lift, f.z,
+        double y = f.y + lift;
+        if (shift != 0) y += (pitch < camera.pitchDeg() ? -shift : shift) * scale;
+        // 在避让后的实际位置上算保护压暗。先确定最终姿态，再构造一次不可变行快照。
+        float dim = 1f;
+        if (dimmers != null) {
+            for (int i = 0; i < dimmers.size(); i++) {
+                SpawnedLine other = dimmers.get(i);
+                if (!other.huiguangLinger) dim = Math.min(dim, protectDimBetween(other, f));
+            }
+            if (!(dim < .999f)) dim = 1f;
+        }
+        return new Row(f, f.x, y, f.z,
                 camera.eyeX(), camera.eyeY(), camera.eyeZ(),
-                yaw, pitch, scale, alpha, lift, isActive);
+                yaw, pitch, scale, alpha * dim, lift, isActive, dim);
     }
 
     // ==================== 逐字形布局（drawAnimated 的精化版） ====================
@@ -3368,6 +3360,13 @@ public final class WorldLyricsState {
         return line.textMetrics;
     }
 
+    static PixelWidthOf smoothMetrics(SpawnedLine line, WorldLyricsRenderer.Host host) {
+        int generation = LyricGlyphAtlas.fontGeneration();
+        if (line.textMetrics != null && line.textMetricsOwner == host && line.textMetricsGeneration == generation)
+            return line.textMetrics;
+        return cachedTextMetrics(line, WorldLyricsRenderer.smoothMetrics(host), host, generation);
+    }
+
     /** 宿主量像素宽的回调（MC 字体或纹理缓存的度量）。 */
     public interface PixelWidthOf {
         float widthOf(String s);
@@ -3613,6 +3612,7 @@ public final class WorldLyricsState {
         lastPlayingNanos = 0;
         wasPaused = false;
         lastFramePosMs = Long.MIN_VALUE;
+        groundFloor = Double.NaN;
         followEyeX = Double.NaN;
         cachedSplitLines = null;
         cachedSplitRevision = -1;

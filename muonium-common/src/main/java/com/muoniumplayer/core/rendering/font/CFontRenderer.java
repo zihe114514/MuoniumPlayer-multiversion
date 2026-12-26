@@ -759,6 +759,26 @@ public class CFontRenderer implements Closeable, SharedConstants {
         return true;
     }
 
+    /** 独占的一份单字几何，不借用 plainTextBlobs。可连同基线交给 CPU 栅格任务，由接收方关闭。 */
+    public record DetachedGlyph(TextBlob blob, float baseline) implements AutoCloseable {
+        @Override public void close() { blob.close(); }
+    }
+
+    /** 在渲染线程完成选字和整形。与 drawPlainTextWithPaintOn 共用同一套替换和基线规则。 */
+    public DetachedGlyph detachPlainGlyph(char c) {
+        if (skFonts.length == 0 || c == '\u00a7' || c == '\n' || Character.isSurrogate(c)) return null;
+        String text = String.valueOf(c);
+        if (needsUnicodeShaping(text)) {
+            TextBlob blob = buildPlainBlob(text);
+            return blob == null ? null : new DetachedGlyph(blob, baselineOffset);
+        }
+        GlyphRef ref = glyphRef(plainCharacter(c));
+        if (ref.fontIndex < 0) return null;
+        TextBlob blob = TextBlob.makeFromPosH(new short[]{ref.glyphId}, new float[]{0},
+                baselineOffset, skFonts[ref.fontIndex]);
+        return blob == null ? null : new DetachedGlyph(blob, 0);
+    }
+
     /** Builds transformed plain BMP graphemes into one blob; the caller owns the result. */
     public TextBlob buildTransformedPlainTextBlob(String[] graphemes, float[] x, float[] y,
                                                   float[] rotation, float[] anchorX, float[] anchorY) {
@@ -852,6 +872,10 @@ public class CFontRenderer implements Closeable, SharedConstants {
         return clusters.next() == text.length();
     }
 
+    private static char plainCharacter(char c) {
+        return c == '・' ? '·' : replaceForMeasurement(c);
+    }
+
     private TextBlob buildPlainBlob(String text) {
         if (needsUnicodeShaping(text)) {
             try (io.github.humbleui.skija.TextLine line = shapeUnicodeLine(text)) {
@@ -871,9 +895,7 @@ public class CFontRenderer implements Closeable, SharedConstants {
                     penX = 0.0;
                     continue;
                 }
-                if (c == '（') c = '(';
-                if (c == '）') c = ')';
-                if (c == '・') c = '·';
+                c = plainCharacter(c);
                 GlyphRef ref = glyphRef(c);
                 if (ref.fontIndex >= 0) {
                     runs.add(ref.fontIndex, ref.glyphId, (float) penX, (float) (lineY + baselineOffset));

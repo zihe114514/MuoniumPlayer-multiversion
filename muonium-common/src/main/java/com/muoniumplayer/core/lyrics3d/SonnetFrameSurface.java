@@ -28,6 +28,8 @@ final class SonnetFrameSurface implements AutoCloseable {
 
     boolean present(WorldLyricsRenderer.Host host, Picture picture, int width, int height,
                     float designWidth, float designHeight, float alpha) {
+        if (host instanceof WorldLyricsRenderer.CanvasVisibility view
+                && view.outsideCanvas(-designWidth / 2, -designHeight / 2, designWidth, designHeight)) return true;
         return host.drawSonnetCanvas(picture, width, height,
                 -designWidth / 2, -designHeight / 2, designWidth, designHeight, alpha);
     }

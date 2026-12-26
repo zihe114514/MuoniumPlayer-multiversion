@@ -86,7 +86,7 @@ import org.joml.Matrix4f;
  * {@code CustomFeatureRenderer.Submit} record，特征渲染器与顶点发射路径不变。</p>
  */
 public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyricsRenderer.BlossomHost,
-        WorldLyricsRenderer.BlossomWarmup {
+        WorldLyricsRenderer.BlossomWarmup, WorldLyricsRenderer.CanvasVisibility {
 
     /** 一次性诊断开关。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -294,6 +294,12 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
     public void popBillboard() {
         if (poseStack == null) return;
         poseStack.popPose();
+    }
+
+    @Override
+    public boolean outsideCanvas(float x, float y, float width, float height) {
+        if (poseStack == null || (!captureMode && ShaderPackProbe.isActive())) return false;
+        return WorldLyricsHudDraw.outsideCanvas(poseStack.last().pose(), captureMode, x, y, width, height);
     }
 
     // ==================== 行级光晕垫底 ====================

@@ -115,8 +115,13 @@ final class BlossomRenderer {
             BlossomTranslation.draw(host, line, widths, settings, inkRgb, plain, dark, elapsed, exit, exitTotalMs, centerY, down);
             return;
         }
-        for (WorldLyricsState.LyricGlyph g : glyphs) {
-            if (g.k < 0) translation(host, settings, g, inkRgb, plain, exit >= 0f ? rowAlpha : 1f, down);
+        host.subtitles(line, mains, inkRgb, plain, dark, exit >= 0f ? rowAlpha : 1f, down);
+    }
+
+    static void simpleTranslation(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, int first,
+                                  WorldLyricsSettings settings, int inkRgb, boolean plain, float alpha, float down) {
+        for (int i = first; i < line.glyphs.size(); i++) {
+            translation(host, settings, line.glyphs.get(i), inkRgb, plain, alpha, down);
         }
     }
 
@@ -397,13 +402,14 @@ final class BlossomRenderer {
         // Not yet sung: pale, like a word pressed into paper. It stays until the colour has covered it.
         float pale = alpha * (1f - BlossomMotion.smooth(BlossomMotion.clamp01((sung - 0.55f) / 0.45f)));
         if (pale > 0.02f) {
-            host.drawSmoothGlyph(g.c, gx, gy, SIZE, paper, pale * (0.42f + 0.16f * (1f - night)), rot, 0f, 0f, scale, 0f, false, 0, paper);
+            host.drawSmoothGlyph(g.c, gx, gy, SIZE, paper, pale * (0.42f + 0.16f * (1f - night)), rot, scale, 0f, false, 0, false);
             host.drawOutlineGlyph(g.c, gx, gy, mix(paper, WHITE, 0.5f * night), pale * 0.32f, rot, scale);
         }
         if (sung <= 0.001f) return;
         float body = BlossomMotion.smooth(BlossomMotion.clamp01((sung - 0.3f) / 0.7f));
         if (body > 0.02f) {
-            host.drawSmoothGlyph(g.c, gx, gy, SIZE, half, alpha * body * 0.6f, rot, 0f, 0f, scale, (0.40f + 0.50f * night) * (1f + 0.6f * lift), glow, glowRgb, half);
+            host.drawSmoothGlyph(g.c, gx, gy, SIZE, half, alpha * body * 0.6f, rot, scale,
+                    (0.40f + 0.50f * night) * (1f + 0.6f * lift), glow, glowRgb, false);
         }
         float top = TOP[i], bottom = BOTTOM[i];
         // 一次渐变着色代替把每个正在点亮的字切成 36 个小四边形。
@@ -661,8 +667,8 @@ final class BlossomRenderer {
         colors(g.gradient ? g.rgbOverride & 0xFFFFFF : plain ? -1 : inkRgb & 0xFFFFFF, night);
         int rgb = plain && !g.gradient ? half : g.gradient ? g.rgbOverride & 0xFFFFFF : inkRgb & 0xFFFFFF;
         boolean glow = settings.glowEnabled && settings.glowStrength > 0.02f;
-        host.drawSmoothGlyph(g.c, g.x, g.y + down, SIZE, rgb, g.alpha * alpha, g.rot, 0f, 0f, g.pop, 0.45f + 0.55f * night, glow,
-                glow ? plain && !g.gradient ? rose : WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, g.rgbOverride) : 0, rgb);
+        host.drawSmoothGlyph(g.c, g.x, g.y + down, SIZE, rgb, g.alpha * alpha, g.rot, g.pop, 0.45f + 0.55f * night, glow,
+                glow ? plain && !g.gradient ? rose : WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, g.rgbOverride) : 0, false);
     }
 
     static int argb(int rgb, float alpha) {

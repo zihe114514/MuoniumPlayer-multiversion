@@ -116,6 +116,9 @@ public final class LyricGlyphAtlas {
          *  UNSIGNED_INT_8_8_8_8_REV」的 ARGB int（与项目 DynamicTexture 同口径）。 */
         void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb);
 
+        /** 仅限在 uploadCell 返回前已完整复制输入、且不保留数组引用的宿主。 */
+        default boolean acceptsBorrowedPixels() { return false; }
+
         /** Only hosts applying inkVertexRgb at both submission sites may opt in. */
         default boolean supportsInkTint() { return false; }
 
@@ -134,6 +137,7 @@ public final class LyricGlyphAtlas {
     private static volatile CFontRenderer bakeFont;
 
     private static final Object LOCK = new Object();
+    private static final InkPrewarm INK_PREWARM = new InkPrewarm();
     private static final List<Page> PAGES = new ArrayList<>();
     /** 已提交的世界几何可能延迟消费，解绑的页要等到下一帧才能删除。 */
     private static final List<RetiredPage> RETIRED_PAGES = new ArrayList<>();
@@ -513,7 +517,9 @@ public final class LyricGlyphAtlas {
             if (font == null || font.fontHeight <= 0) return null;
 
             boolean outline = strokeKey > 0;
-            CellKey key = outline ? outlineKey(ch, strokeKey) : tintKey(ch);
+            // 白色墨格可直接用于色散层。只共用一个键，避免同一物理位置被两次回收。
+            CellKey key = outline ? outlineKey(ch, strokeKey)
+                    : h.supportsInkTint() && Character.isLetterOrDigit(ch) ? inkKey(ch, 0xffffff) : tintKey(ch);
             GlyphCell cell = CELLS.get(key);
             if (cell != null) {
                 cell.touch();
@@ -531,6 +537,7 @@ public final class LyricGlyphAtlas {
                     : bakeInkLocked(h, font, ch, 0xFFFFFF);
             decorBakeNanosThisFrame += System.nanoTime() - start;
             if (made == null) return null;
+            made.key = key;
             made.owner.characters.set(ch);
             CELLS.put(key, made);
             return made;
@@ -679,6 +686,7 @@ public final class LyricGlyphAtlas {
     private static void resetFontLocked() {
         clearHotCells();
         cancelPrewarm();
+        INK_PREWARM.reset();
         BLOOM_FIELDS.clear();
         bloomFieldFloats = 0;
         ADVANCE_CACHE.clear();
@@ -724,7 +732,7 @@ public final class LyricGlyphAtlas {
             if (inkPrepared || upcoming != null) return;
             ensureBakeFontLocked();
             if (bakeFont == null) return;
-            inkPrepared = rasterInk(bakeFont, 'A', 0xffffff, 8, 96, 96) != null;
+            inkPrepared = rasterInk(bakeFont, 'A', 0xffffff, 8, 96, 96, null) != null;
         }
     }
 
@@ -897,12 +905,18 @@ public final class LyricGlyphAtlas {
         Page page = PAGES.get(at[2]);
         int cellX = at[0], cellY = at[1];
 
-        int[] pixelsArgb = rasterInk(font, ch, inkRgb, pad, cellW, cellH);
-        if (pixelsArgb == null) return null;
+        boolean borrow = h.acceptsBorrowedPixels();
+        int[] pixelsArgb = borrow && inkRgb == 0xffffff ? INK_PREWARM.take(ch, cellW, cellH, pad) : null;
         try {
+            if (pixelsArgb == null) {
+                pixelsArgb = borrow ? INK_PREWARM.acquire(cellW, cellH) : new int[cellW * cellH];
+                if (rasterInk(font, ch, inkRgb, pad, cellW, cellH, pixelsArgb) == null) return null;
+            }
             h.uploadCell(page.handle, cellX, cellY, cellW, cellH, pixelsArgb);
         } catch (Throwable t) {
             return null;
+        } finally {
+            if (borrow) INK_PREWARM.recycle(pixelsArgb);
         }
         page.commit(cellX, cellY, cellW, cellH);
         page.touch();
@@ -910,7 +924,7 @@ public final class LyricGlyphAtlas {
                 pad, pad, advanceBake, inkH, bakeScale);
     }
 
-    private static int[] rasterInk(CFontRenderer font, char ch, int inkRgb, int pad, int cellW, int cellH) {
+    private static int[] rasterInk(CFontRenderer font, char ch, int inkRgb, int pad, int cellW, int cellH, int[] out) {
         try (Bitmap bitmap = new Bitmap()) {
             ImageInfo info = ImageInfo.makeN32Premul(cellW, cellH);
             if (!bitmap.allocPixels(info)) return null;
@@ -924,7 +938,7 @@ public final class LyricGlyphAtlas {
             } finally {
                 canvas.close();
             }
-            return readPixelsArgb(bitmap, cellW, cellH);
+            return out == null ? readPixelsArgb(bitmap, cellW, cellH) : LyricBitmap.atlas(bitmap, cellW, cellH, out);
         } catch (Throwable t) {
             return null;
         }
@@ -1257,6 +1271,7 @@ public final class LyricGlyphAtlas {
     private static Upcoming upcomingLocked(String text) {
         if (upcoming == null || !text.equals(upcoming.text)) {
             BLOOM_PREWARM.cancel();
+            INK_PREWARM.cancel();
             if (upcoming != null) upcoming.cancelTicket();
             upcoming = new Upcoming(text);
         }
@@ -1266,6 +1281,7 @@ public final class LyricGlyphAtlas {
     static void cancelPrewarm() {
         synchronized (LOCK) {
             BLOOM_PREWARM.cancel();
+            INK_PREWARM.cancel();
             if (upcoming != null) upcoming.cancelTicket();
             upcoming = null;
         }
@@ -1329,6 +1345,9 @@ public final class LyricGlyphAtlas {
             if (!plan.prepareVariants(settings)) return;
             WarmCell[] cells = plan.variants;
             int count = cells == null ? plan.characters.length() : cells.length;
+            if (leadMs > 40 && plan.inkIndex < count && host.acceptsBorrowedPixels() && host.supportsInkTint()) {
+                queueInkLocked(plan, count);
+            }
             // 有余量时分开安排墨格上传和后台结果复制。以每秒 30 帧、每字两步估算，
             // 另留两帧交接余量。短句、回拖和预热启动较晚时才让两条游标并进。
             boolean overlap = leadMs <= (plan.variantStride * 2L + 2L) * 1000L / 30L;
@@ -1416,6 +1435,24 @@ public final class LyricGlyphAtlas {
                 }
                 return;
             }
+        }
+    }
+
+    /** 不预占页和烘焙额度。跳过本帧即将同步处理的首个缺字，每帧最多另交接两个字。 */
+    private static void queueInkLocked(Upcoming plan, int count) {
+        if (!INK_PREWARM.hasRoom()) return;
+        int end = Math.min(plan.inkIndex + 16, count);
+        boolean first = true;
+        int queued = 0;
+        for (int i = plan.inkIndex; i < end; i++) {
+            if (plan.variants != null && plan.variants[i] == null) continue;
+            char c = plan.variants == null ? plan.characters.charAt(i) : plan.variants[i].ch;
+            if (!Character.isLetterOrDigit(c) || CELLS.containsKey(inkKey(c, 0xffffff))) continue;
+            if (first) {
+                first = false;
+                continue;
+            }
+            if (INK_PREWARM.offer(bakeFont, c, minPadBake()) && (++queued == 2 || !INK_PREWARM.hasRoom())) return;
         }
     }
 

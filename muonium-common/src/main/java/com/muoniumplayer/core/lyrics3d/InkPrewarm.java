@@ -1,0 +1,176 @@
+package com.muoniumplayer.core.lyrics3d;
+
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.utils.logging.LogManager;
+import io.github.humbleui.skija.Bitmap;
+import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Paint;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+
+/** 白色墨格的 CPU 预备队列。除 Job.run 外均在图集锁下使用，任务不访问宿主、字体或图集。 */
+final class InkPrewarm {
+    private static final int LIMIT = 6;
+    private static final int MAX_AREA = 256 * 256;
+    private final Job[] jobs = new Job[LIMIT];
+    private final int[][] spare = new int[LIMIT][];
+    private int replace;
+    private boolean failed;
+
+    private static final ThreadPoolExecutor RASTER = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(LIMIT), task -> {
+                Thread thread = new Thread(task, "Muonium-LyricInk");
+                thread.setDaemon(true);
+                thread.setPriority(Thread.MIN_PRIORITY);
+                return thread;
+            });
+    static { RASTER.allowCoreThreadTimeOut(true); }
+
+    private static final class Job implements Runnable {
+        final char ch;
+        final int width, height, pad;
+        final CFontRenderer.DetachedGlyph glyph;
+        final int[] pixels;
+        volatile boolean cancelled, done;
+        boolean success;
+        Throwable failure;
+
+        Job(char ch, int width, int height, int pad, CFontRenderer.DetachedGlyph glyph, int[] pixels) {
+            this.ch = ch;
+            this.width = width;
+            this.height = height;
+            this.pad = pad;
+            this.glyph = glyph;
+            this.pixels = pixels;
+        }
+
+        @Override public void run() {
+            try (glyph) {
+                if (cancelled) return;
+                try (Bitmap bitmap = new Bitmap()) {
+                    if (!bitmap.allocPixels(ImageInfo.makeN32Premul(width, height))) return;
+                    try (Canvas canvas = new Canvas(bitmap); Paint paint = new Paint().setAntiAlias(true).setColor(-1)) {
+                        canvas.clear(0);
+                        canvas.drawTextBlob(glyph.blob(), pad, pad + glyph.baseline(), paint);
+                    }
+                    if (cancelled) return;
+                    LyricBitmap.atlas(bitmap, width, height, pixels);
+                    success = true;
+                }
+            } catch (RuntimeException | LinkageError error) {
+                failure = error;
+            } finally {
+                done = true;
+            }
+        }
+    }
+
+    int[] acquire(int w, int h) {
+        for (int i = 0; i < spare.length; i++) {
+            int[] pixels = spare[i];
+            if (pixels != null && pixels.length == w * h) {
+                spare[i] = null;
+                return pixels;
+            }
+        }
+        return new int[w * h];
+    }
+
+    void recycle(int[] pixels) {
+        if (pixels == null || pixels.length > MAX_AREA) return;
+        for (int i = 0; i < spare.length; i++) {
+            if (spare[i] == null) {
+                spare[i] = pixels;
+                return;
+            }
+        }
+        spare[replace] = pixels;
+        replace = (replace + 1) % LIMIT;
+    }
+
+    boolean hasRoom() {
+        if (failed) return false;
+        for (Job job : jobs) if (job == null) return true;
+        return false;
+    }
+
+    boolean offer(CFontRenderer font, char ch, int pad) {
+        int index = -1;
+        for (int i = 0; i < jobs.length; i++) {
+            if (jobs[i] == null) index = i;
+            else if (jobs[i].ch == ch) return false;
+        }
+        if (index < 0 || failed) return false;
+        try {
+            return start(font, ch, pad, index);
+        } catch (RuntimeException | LinkageError error) {
+            disable(error);
+            return false;
+        }
+    }
+
+    private boolean start(CFontRenderer font, char ch, int pad, int index) {
+        int width = (int) Math.ceil((float) font.getStringWidthD(String.valueOf(ch))) + 2 * pad;
+        int height = Math.max(1, font.lineBox()) + 2 * pad;
+        if (width <= 2 * pad || width > 256 || height > 256) return false;
+        var glyph = font.detachPlainGlyph(ch);
+        if (glyph == null) return false;
+        try {
+            Job job = new Job(ch, width, height, pad, glyph, acquire(width, height));
+            RASTER.execute(job);
+            jobs[index] = job;
+            return true;
+        } catch (RejectedExecutionException busy) {
+            return false;
+        } finally {
+            if (jobs[index] == null) glyph.close();
+        }
+    }
+
+    private void disable(Throwable error) {
+        if (failed) return;
+        failed = true;
+        LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("墨格预热失败，改为按需生成", error);
+    }
+
+    /** 只取已完成且尺寸相符的结果。未完成的数组仍归任务独占，不能提前放回池中。 */
+    int[] take(char ch, int width, int height, int pad) {
+        for (int i = 0; i < jobs.length; i++) {
+            Job job = jobs[i];
+            if (job == null || job.ch != ch) continue;
+            jobs[i] = null;
+            if (!job.done) {
+                job.cancelled = true;
+                return null;
+            }
+            if (job.failure != null) {
+                disable(job.failure);
+            } else if (job.success && job.width == width && job.height == height && job.pad == pad) {
+                return job.pixels;
+            }
+            recycle(job.pixels);
+            return null;
+        }
+        return null;
+    }
+
+    void cancel() {
+        for (int i = 0; i < jobs.length; i++) {
+            Job job = jobs[i];
+            if (job == null) continue;
+            jobs[i] = null;
+            if (job.done) recycle(job.pixels);
+            else job.cancelled = true;
+        }
+    }
+
+    void reset() {
+        cancel();
+        java.util.Arrays.fill(spare, null);
+        failed = false;
+    }
+}

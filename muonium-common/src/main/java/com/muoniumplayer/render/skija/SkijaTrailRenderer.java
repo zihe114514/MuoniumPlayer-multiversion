@@ -84,8 +84,11 @@ public final class SkijaTrailRenderer {
         int checkedTexture;
         BackendRenderTarget backend;
         Surface surface;
+        Surface blossomScratch;
 
         void close() {
+            if (blossomScratch != null) blossomScratch.close();
+            blossomScratch = null;
             if (surface != null) surface.close();
             if (backend != null) backend.close();
             if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
@@ -133,7 +136,6 @@ public final class SkijaTrailRenderer {
 
     /** Both devices keep the original pixel grid. Never let a glyph transform escape the row. */
     public static HuiguangTrailCanvas.InkBounds drawBlossom(Surface surface, BlossomDraw draw, int width, int height) {
-        BlossomDraw.primeMasks(surface);
         Canvas canvas = surface.getCanvas();
         int save = canvas.save();
         try {
@@ -388,6 +390,7 @@ public final class SkijaTrailRenderer {
                 ? HuiguangTrailCanvas.inkBounds(picture, width, height) : null;
         long phaseStart = phaseNanos == null ? 0 : System.nanoTime();
         if (blossom != null) {
+            target.blossomScratch = BlossomDraw.primeMasks(target.surface, target.blossomScratch);
             target.ink = drawBlossom(target.surface, blossom, width, height);
         } else if (glow != null) {
             glow.drawGl(context, target.surface);

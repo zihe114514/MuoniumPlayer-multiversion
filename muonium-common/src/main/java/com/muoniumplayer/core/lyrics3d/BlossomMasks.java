@@ -13,7 +13,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
-/** 渲染线程拥有字体和 LRU。工作线程只消费封口的单字指令，在独占的 CPU 位图上栅格化。 */
+/** 渲染线程拥有字体和 LRU。工作线程只消费独占的单字几何，在 CPU 位图上栅格化。 */
 final class BlossomMasks {
     private static final ThreadPoolExecutor RASTER = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(1), task -> {
@@ -30,6 +30,7 @@ final class BlossomMasks {
     private Batch pending;
     private String upcoming;
     private int cursor, warmOutlined;
+    private long lastLeadMs;
     private boolean workerFailed, uploadFailed;
     private final Integer[] uploads = new Integer[8];
     private int uploadCount;
@@ -95,21 +96,39 @@ final class BlossomMasks {
         return mask;
     }
 
-    private record Job(Integer key, Shape shape, Picture picture) {}
+    private record Job(Integer key, Shape shape, CFontRenderer.DetachedGlyph glyph, boolean outline) {}
 
     private static final class Batch implements Runnable {
         final Job[] jobs = new Job[8];
         final Mask[] ready = new Mask[jobs.length];
         final CompletableFuture<Mask[]> result = new CompletableFuture<>();
+        final float strokeWidth;
         int count;
+
+        Batch(float bake) { strokeWidth = .16f * bake; }
 
         boolean contains(Integer key) {
             for (int i = 0; i < count; i++) if (jobs[i].key.equals(key)) return true;
             return false;
         }
 
-        void closePictures() {
-            for (int i = 0; i < count; i++) jobs[i].picture.close();
+        void add(CFontRenderer font, char c, boolean outline, Integer key, float bake) {
+            // 填充、描边在游标中相邻，可能因预算跨批。不同批次绝不共享原生对象。
+            Job previous = count == 0 ? null : jobs[count - 1];
+            if (outline && previous != null && previous.key == (int) c) {
+                jobs[count++] = new Job(key, previous.shape, previous.glyph, true);
+                return;
+            }
+            Shape shape = Shape.of(font, String.valueOf(c), bake);
+            if (shape == null) return;
+            var glyph = font.detachPlainGlyph(c);
+            if (glyph != null) jobs[count++] = new Job(key, shape, glyph, outline);
+        }
+
+        void closeGlyphs() {
+            for (int i = 0; i < count; i++) {
+                if (i == 0 || jobs[i].glyph != jobs[i - 1].glyph) jobs[i].glyph.close();
+            }
         }
 
         void closeMasks() {
@@ -118,11 +137,15 @@ final class BlossomMasks {
 
         @Override public void run() {
             boolean delivered = false;
-            try {
+            try (Paint fill = new Paint().setColor(-1).setAntiAlias(true);
+                 Paint stroke = new Paint().setColor(-1).setAntiAlias(true)
+                         .setMode(PaintMode.STROKE).setStrokeWidth(strokeWidth)) {
                 for (int i = 0; i < count && !result.isCancelled(); i++) {
                     Job job = jobs[i];
                     ready[i] = job.shape.raster(canvas -> {
-                        canvas.drawPicture(job.picture);
+                        int pad = job.shape.pad;
+                        canvas.drawTextBlob(job.glyph.blob(), pad, pad + job.glyph.baseline(),
+                                job.outline ? stroke : fill);
                         return true;
                     });
                 }
@@ -131,7 +154,7 @@ final class BlossomMasks {
                 result.completeExceptionally(error);
             } finally {
                 if (!delivered) closeMasks();
-                closePictures();
+                closeGlyphs();
             }
         }
     }
@@ -154,14 +177,15 @@ final class BlossomMasks {
     }
 
     /** 借当前设备的微型表面触发 A8 首次采样，随正常批次提交。只排键，失效后不碰旧图。 */
-    void prime(Surface target) {
+    Surface prime(Surface target, Surface scratch) {
         int count = uploadCount;
-        if (count == 0) return;
+        if (count == 0) return scratch;
         uploadCount = 0;
-        try (Surface scratch = target.makeSurface(uploads.length, 1)) {
+        try {
+            if (scratch == null) scratch = target.makeSurface(uploads.length, 1);
             if (scratch == null) {
                 uploadFailed = true;
-                return;
+                return null;
             }
             Canvas canvas = scratch.getCanvas();
             canvas.clear(0);
@@ -173,23 +197,35 @@ final class BlossomMasks {
             uploadFailed = true;
             LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("花信字形上传预热失败，改为绘制时上传", error);
         }
+        return scratch;
     }
 
-    void prewarm(CFontRenderer font, String text, int outlined) {
+    // 最后 120 ms 留给后台栅格和 GPU 首次采样。常规预算按整对分摊，跳播或来不及时恢复满批。
+    static int quota(int remaining, long leadMs, long previousMs) {
+        long step = previousMs == 0 ? 20 : previousMs - leadMs;
+        if (leadMs <= 120 || step > 100 || step < 0) return 8;
+        long frames = Math.max(1, (leadMs - 120) / Math.max(8, step));
+        return 2 * (int) Math.min(4, 1 + (remaining - 1) / (2 * frames));
+    }
+
+    void prewarm(CFontRenderer font, String text, int outlined, long leadMs) {
         collect();
         if (pending != null || workerFailed) return;
         if (text != upcoming || outlined != warmOutlined) {
             upcoming = text;
             warmOutlined = outlined;
             cursor = 0;
+            lastLeadMs = 0;
         }
         if (cursor >= text.length() + outlined) return;
+        int limit = quota(text.length() + outlined - cursor, leadMs, lastLeadMs);
+        lastLeadMs = leadMs;
         long start = System.nanoTime();
         int first = cursor;
         float bake = LyricGlyphAtlas.bakeScale();
-        Batch batch = new Batch();
+        Batch batch = new Batch(bake);
         try {
-            while (cursor < text.length() + outlined && cursor - first < 32 && batch.count < batch.jobs.length) {
+            while (cursor < text.length() + outlined && cursor - first < 32 && batch.count < limit) {
                 if (cursor != first && System.nanoTime() - start >= 250_000L) break;
                 int index = cursor++;
                 char c = text.charAt(index < 2 * outlined ? index / 2 : index - outlined);
@@ -199,15 +235,7 @@ final class BlossomMasks {
                 // 命中也要刷新访问顺序，避免同批后续新字将下一句所需的旧字挤出缓存。
                 if (masks.get(key) != null || batch.contains(key)) continue;
                 if (!outline) LyricGlyphAtlas.designAdvance(c);
-                String glyph = String.valueOf(c);
-                Shape shape = Shape.of(font, glyph, bake);
-                if (shape == null) continue;
-                try (PictureRecorder recorder = new PictureRecorder()) {
-                    Canvas canvas = recorder.beginRecording(Rect.makeWH(shape.width, shape.height));
-                    if (!shape.draw(canvas, font, glyph, outline, bake)) continue;
-                    Picture picture = recorder.finishRecordingAsPicture();
-                    batch.jobs[batch.count++] = new Job(key, shape, picture);
-                }
+                batch.add(font, c, outline, key, bake);
             }
             if (batch.count == 0) return;
             RASTER.execute(batch);
@@ -215,7 +243,7 @@ final class BlossomMasks {
         } catch (RejectedExecutionException busy) {
             cursor = first;
         } finally {
-            if (pending != batch) batch.closePictures();
+            if (pending != batch) batch.closeGlyphs();
         }
     }
 

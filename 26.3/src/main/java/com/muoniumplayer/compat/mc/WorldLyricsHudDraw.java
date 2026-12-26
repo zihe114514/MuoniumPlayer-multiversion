@@ -119,6 +119,23 @@ public final class WorldLyricsHudDraw {
     /** 关卡投影捕获（ProjectionMatrixBufferMixin 写、worldRenderDraw 读后清）。 */
     private static final Matrix4f liveProj = new Matrix4f();
     private static boolean liveProjFresh;
+    private static final Matrix4f canvasClip = new Matrix4f();
+    private static final float[] clipElements = new float[16];
+
+    /** 收集阶段只借当前关卡投影。没有捕获到、窗口过期或眼前交叉时一律照常绘制。 */
+    static boolean outsideCanvas(Matrix4f pose, boolean capture, float x, float y, float w, float h) {
+        if (!liveProjFresh || !bobConjValid()) return false;
+        Matrix4f view = extractViewRot();
+        if (view == null) return false;
+        canvasClip.set(liveProj).mul(view).mul(pose);
+        if (!canvasClip.isFinite() || !com.muoniumplayer.core.lyrics3d.LyricSegmentBatch.outsidePlane(
+                canvasClip.get(clipElements), x, y, w, h)) return false;
+        if (!capture) return true; // 普通世界路径的 pose 已包含防抖矩阵。
+        // 采集路径到 present 才决定是否应用防抖。两种投影都在画面外才可跳过。
+        canvasClip.set(liveProj).mul(view).mul(bobConj).mul(pose);
+        return canvasClip.isFinite() && com.muoniumplayer.core.lyrics3d.LyricSegmentBatch.outsidePlane(
+                canvasClip.get(clipElements), x, y, w, h);
+    }
     /** level 实例缓存（惰性取一次；取不到 = mixin 环境异常，恒走 crs 兜底）。 */
     private static Object levelBufferInstance;
     private static boolean levelBufferSearched;

@@ -47,6 +47,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     private GpuTextureView input;
     private BackendRenderTarget target;
     private Surface surface;
+    private Surface blossomScratch;
     private Picture lastPicture, pendingPicture;
     private int lastWidth, lastHeight;
     private long lastFrame = -1;
@@ -183,6 +184,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         lastFrame = owner.frame();
         pendingInk = null;
         if (blossom != null) {
+            blossomScratch = BlossomDraw.primeMasks(surface, blossomScratch);
             pendingInk = SkijaTrailRenderer.drawBlossom(surface, blossom, width, height);
         } else if (glow == null) {
             SkijaTrailRenderer.replay(surface, picture, width, height);
@@ -225,6 +227,8 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     public void close() {
         if (queued) owner.lyricBatch.drain();
         lastPicture = null;
+        if (blossomScratch != null) blossomScratch.close();
+        blossomScratch = null;
         if (surface != null) surface.close();
         if (target != null) target.close();
         if (input != null) input.close();

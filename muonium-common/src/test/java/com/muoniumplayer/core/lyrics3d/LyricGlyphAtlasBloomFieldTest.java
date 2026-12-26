@@ -50,12 +50,15 @@ class LyricGlyphAtlasBloomFieldTest {
         final List<Object> deleted = new ArrayList<>();
         boolean reject;
         boolean tint;
+        boolean borrow;
+        int[] lastInput;
         boolean gpu;
         boolean rejectGpu;
         int gpuJobs;
         com.muoniumplayer.core.rendering.font.GpuTextGlow job;
 
         @Override public boolean supportsInkTint() { return tint; }
+        @Override public boolean acceptsBorrowedPixels() { return borrow; }
         @Override public boolean supportsGpuGlow() { return gpu; }
         @Override public boolean drawGpuGlow(Object page, int x, int y,
                                               com.muoniumplayer.core.rendering.font.GpuTextGlow glow) {
@@ -74,6 +77,7 @@ class LyricGlyphAtlasBloomFieldTest {
             uploads.add(Thread.currentThread());
             if (reject) throw new IllegalStateException("Rejected upload");
             assertEquals(w * h, pixelsArgb.length);
+            if (borrow) lastInput = pixelsArgb;
             pixels.add(pixelsArgb.clone());
         }
 
@@ -297,6 +301,87 @@ class LyricGlyphAtlasBloomFieldTest {
         } finally {
             RowGlowSprite.close();
         }
+    }
+
+    @Test
+    void whiteInkAndTintShareOneCellInEitherOrderButNotColoredSymbols() {
+        host.tint = true;
+        LyricGlyphAtlas.beginFrame();
+        var ink = LyricGlyphAtlas.getInkCell('A', 0x123456);
+        assertNotNull(ink);
+        assertSame(ink, LyricGlyphAtlas.getTintCell('A'));
+        LyricGlyphAtlas.beginFrame();
+        var tint = LyricGlyphAtlas.getTintCell('B');
+        assertNotNull(tint);
+        assertSame(tint, LyricGlyphAtlas.getInkCell('B', 0xabcd00));
+        assertEquals(2, host.pixels.size());
+        LyricGlyphAtlas.beginFrame();
+        assertNotSame(LyricGlyphAtlas.getInkCell('!', 0x8030ff), LyricGlyphAtlas.getTintCell('!'));
+    }
+
+    @Test
+    void upcomingWhiteInkUsesTheSamePixelsAndOnlyUploadsOnTheCallingThread() throws Exception {
+        host.tint = true;
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getInkCell('B', 0x432115));
+        int[] expected = host.pixels.get(0);
+        LyricGlyphAtlas.invalidateAll();
+        host.borrow = true;
+        LyricGlyphAtlas.beginFrame();
+        LyricGlyphAtlas.prewarmUpcomingCells("ABC", 0x432115, false, 0, .5f, 0, 0,
+                null, null, 0, null, 0, 800);
+        var executor = InkPrewarm.class.getDeclaredField("RASTER");
+        executor.setAccessible(true);
+        ((java.util.concurrent.ExecutorService) executor.get(null)).submit(() -> {}).get(5, TimeUnit.SECONDS);
+        assertEquals(2, host.pixels.size(), "后台不能分配图集格或执行上传");
+        var queue = (InkPrewarm) field("INK_PREWARM").get(null);
+        int[] ready = queuedInk(queue, 'B');
+        assertNotNull(ready);
+        assertNotNull(queuedInk(queue, 'C'));
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getInkCell('B', 0xabcdef));
+        assertSame(ready, host.lastInput);
+        assertArrayEquals(expected, host.pixels.get(2));
+        assertTrue(host.uploads.stream().allMatch(thread -> thread == Thread.currentThread()));
+        LyricGlyphAtlas.onFontChanged();
+        assertNull(queuedInk(queue, 'C'));
+        assertTrue(queue.hasRoom());
+    }
+
+    private static int[] queuedInk(InkPrewarm queue, char c) throws Exception {
+        var jobs = InkPrewarm.class.getDeclaredField("jobs");
+        jobs.setAccessible(true);
+        for (Object job : (Object[]) jobs.get(queue)) {
+            if (job == null) continue;
+            var ch = job.getClass().getDeclaredField("ch");
+            var pixels = job.getClass().getDeclaredField("pixels");
+            ch.setAccessible(true);
+            pixels.setAccessible(true);
+            if (ch.getChar(job) == c) return (int[]) pixels.get(job);
+        }
+        return null;
+    }
+
+    @Test
+    void inkStagingBuffersAreOnlyReusedAfterUploadAndClearedAtGenerationChange() {
+        host.borrow = host.tint = true;
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0x123456));
+        int[] first = host.lastInput;
+        int[] saved = first.clone();
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xabcdef));
+        assertArrayEquals(saved, first);
+        var pool = new InkPrewarm();
+        pool.recycle(first);
+        assertSame(first, pool.acquire(first.length, 1));
+        pool.recycle(first);
+        pool.reset();
+        assertNotSame(first, pool.acquire(first.length, 1));
+        LyricGlyphAtlas.invalidateAll();
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getInkCell('A', 0x123456));
+        assertNotSame(first, host.lastInput);
+        assertArrayEquals(saved, host.lastInput);
     }
 
     @Test
@@ -642,6 +727,26 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void blossomSpreadsPairsAcrossAvailableFramesAndCatchesUpAfterASeek() {
+        assertEquals(2, BlossomMasks.quota(64, 680, 690));
+        assertEquals(4, BlossomMasks.quota(64, 680, 700));
+        assertEquals(6, BlossomMasks.quota(64, 680, 720));
+        assertEquals(8, BlossomMasks.quota(64, 680, 760));
+        assertEquals(8, BlossomMasks.quota(12, 320, 1000));
+        assertEquals(8, BlossomMasks.quota(12, 800, 450));
+        assertEquals(8, BlossomMasks.quota(12, 100, 116));
+        for (int step : new int[]{8, 16, 20, 33, 40, 50, 60}) {
+            int remaining = 64;
+            for (int lead = 680; lead >= 120 && remaining > 0; lead -= step) {
+                int quota = BlossomMasks.quota(remaining, lead, lead + step);
+                assertTrue(quota >= 2 && quota <= 8 && quota % 2 == 0);
+                remaining -= quota;
+            }
+            assertTrue(remaining <= 0, "step " + step);
+        }
+    }
+
+    @Test
     void flowerPrewarmsExactCoverageAndDoesNotPublishCancelledOrDuplicateMasks() throws Exception {
         LyricGlyphAtlas.beginFrame();
         var font = LyricGlyphAtlas.canvasFont();
@@ -653,14 +758,14 @@ class LyricGlyphAtlasBloomFieldTest {
         field.setAccessible(true);
         var ready = (Map<?, ?>) field.get(warm);
         try {
-            warm.prewarm(font, "XYZ", 3);
+            warm.prewarm(font, "XYZ", 3, 500);
             warm.clear();
             assertTrue(warm.isEmpty());
-            warm.prewarm(font, "AAB", 2);
+            warm.prewarm(font, "AAB", 2, 500);
             var visible = warm.get(font, 'A', false, bake);
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (ready.size() < 3 && System.nanoTime() < deadline) {
-                warm.prewarm(font, "AAB", 2);
+                warm.prewarm(font, "AAB", 2, 450);
                 Thread.sleep(1);
             }
             assertEquals(3, ready.size(), "正文重复字只做一套遮罩，普通译文只做填充");
@@ -670,8 +775,11 @@ class LyricGlyphAtlasBloomFieldTest {
                 surface.getCanvas().clear(0xff123456);
                 assertTrue(surface.readPixels(bitmap, 0, 0));
                 byte[] before = bitmap.readPixels();
-                warm.prime(surface);
-                warm.prime(surface);
+                try (var scratch = warm.prime(surface, null)) {
+                    assertNotNull(scratch);
+                    assertNotSame(surface, scratch);
+                    assertSame(scratch, warm.prime(surface, scratch), "空批保留已有表面，不重复分配");
+                }
                 assertTrue(surface.readPixels(bitmap, 0, 0));
                 assertArrayEquals(before, bitmap.readPixels(), "预热只能采样到独立的临时表面");
             }
@@ -741,6 +849,38 @@ class LyricGlyphAtlasBloomFieldTest {
                 if (pass == 0) LyricGlyphAtlas.onFontChanged();
             }
             assertEquals(List.of(1, 1), calls);
+        }
+    }
+
+    @Test
+    void aHiddenRowDoesNotPublishAFrameAndCanReenterAtTheSameTime() {
+        boolean[] hidden = {true};
+        int[] draws = {0}, reuse = {0};
+        var presenter = (WorldLyricsRenderer.Host) java.lang.reflect.Proxy.newProxyInstance(
+                WorldLyricsRenderer.Host.class.getClassLoader(),
+                new Class<?>[]{WorldLyricsRenderer.Host.class, WorldLyricsRenderer.CanvasVisibility.class},
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "supportsGpuTrailCanvas" -> true;
+                    case "outsideCanvas" -> hidden[0];
+                    case "reuseTrailCanvas" -> { reuse[0]++; yield false; }
+                    case "drawGpuTrailCanvas" -> { draws[0]++; yield true; }
+                    default -> throw new AssertionError(method.getName());
+                });
+        var line = new WorldLyricsState.SpawnedLine(List.of("AB"), 0, 600, 0, 0, 0, 0, 0, null);
+        var settings = WorldLyricsSettings.defaults();
+        settings.blossom = true;
+        var widths = WorldLyricsState.cachedTextMetrics(line, s -> 10f * s.length(), presenter,
+                LyricGlyphAtlas.fontGeneration());
+        var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, true);
+        try {
+            assertTrue(BlossomCanvas.render(presenter, row, widths, settings, 0xff1234, null, 1, 440, 1, 0));
+            assertEquals(0, draws[0]);
+            hidden[0] = false;
+            assertTrue(BlossomCanvas.render(presenter, row, widths, settings, 0xff1234, null, 1, 440, 2, 0));
+            assertEquals(1, draws[0]);
+            assertEquals(0, reuse[0]);
+        } finally {
+            BlossomCanvas.release();
         }
     }
 

@@ -34,10 +34,17 @@ final class BlossomCanvas {
     private static final Matrix33 TRANSFORM = new Matrix33(AFFINE);
     private static boolean haveGradients;
     private static final ActiveCanvas ACTIVE = new ActiveCanvas();
+    private static final Subtitles[] SUBTITLES = new Subtitles[4];
+    private static int nextSubtitle;
     private static int generation = -1;
     private static long lastUse;
 
     private static void clearMasks() {
+        for (int i = 0; i < SUBTITLES.length; i++) {
+            if (SUBTITLES[i] != null) SUBTITLES[i].close();
+            SUBTITLES[i] = null;
+        }
+        nextSubtitle = 0;
         MASKS.clear();
         for (int i = 0; i < REVEALS.length; i++) {
             if (REVEALS[i] != null) REVEALS[i].shader.close();
@@ -66,7 +73,7 @@ final class BlossomCanvas {
     }
 
     /** 普通译文只用填充。正文和特效译文还要描边，按显示次序分帧准备。 */
-    static void prewarm(String text, int outlined, long now) {
+    static void prewarm(String text, int outlined, long now, long leadMs) {
         if (failed || text == null || text.length() > 512) return;
         lastUse = now;
         checkFont();
@@ -77,7 +84,7 @@ final class BlossomCanvas {
                 prepareAtlas();
                 return;
             }
-            MASKS.prewarm(font, text, outlined);
+            MASKS.prewarm(font, text, outlined, leadMs);
         } catch (RuntimeException | LinkageError error) {
             disable(error);
         }
@@ -90,7 +97,7 @@ final class BlossomCanvas {
     }
 
     static void releaseIdle(long now) {
-        if ((atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null)
+        if ((atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null || SUBTITLES[0] != null)
                 && now - lastUse > 30_000_000_000L) release();
     }
     private final Canvas canvas;
@@ -101,6 +108,8 @@ final class BlossomCanvas {
     private final WorldLyricsSettings settings;
     private final boolean fading;
     private boolean glyphOpen, scaled;
+    private float rotatedX, rotatedY;
+    private boolean maskIncluded;
     private char currentChar;
     private float currentX, currentY, currentAngle, currentScale;
     private float left = Float.POSITIVE_INFINITY, top = Float.POSITIVE_INFINITY;
@@ -144,13 +153,97 @@ final class BlossomCanvas {
     }
 
     static void release() {
-        if (atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null) clearMasks();
+        if (atlas != null || !MASKS.isEmpty() || haveGradients || ACTIVE.host != null || SUBTITLES[0] != null) clearMasks();
         if (texture != null) texture.close();
         if (atlas != null) atlas.close();
         texture = null;
         atlas = null;
         directFailed = false;
         failed = false;
+    }
+
+    /** 普通译文的字位、光晕和色调不随正文进度改变。保留指令和覆盖范围，仍按原顺序逐层合成。 */
+    private static final class Subtitles {
+        final WorldLyricsState.LyricGlyphs layout;
+        final int ink, glowMode, glowRgb;
+        final boolean plain, glow;
+        final float night, opacity, down, strength, spread;
+        Picture picture;
+        float left, top, right, bottom;
+
+        Subtitles(WorldLyricsState.LyricGlyphs layout, WorldLyricsSettings settings,
+                  int ink, boolean plain, float night, float opacity, float down) {
+            this.layout = layout;
+            this.ink = ink;
+            this.plain = plain;
+            this.night = night;
+            this.opacity = opacity;
+            this.down = down;
+            glow = settings.glowEnabled;
+            glowMode = settings.glowColorMode;
+            glowRgb = settings.glowColorRgb;
+            strength = settings.glowStrength;
+            spread = settings.glowSpread;
+        }
+
+        boolean matches(WorldLyricsSettings settings, int ink, boolean plain, float night, float opacity, float down) {
+            return this.ink == ink && this.plain == plain && this.night == night && this.opacity == opacity
+                    && this.down == down && glow == settings.glowEnabled && glowMode == settings.glowColorMode
+                    && glowRgb == settings.glowColorRgb && strength == settings.glowStrength && spread == settings.glowSpread;
+        }
+
+        void close() {
+            if (picture != null) picture.close();
+            picture = null;
+        }
+    }
+
+    void subtitles(WorldLyricsState.LyricGlyphs layout, int first, int ink, boolean plain,
+                   float night, float opacity, float down) {
+        if (layout.glyphs.size() - first > 64) {
+            BlossomRenderer.simpleTranslation(this, layout, first, settings, ink, plain, opacity, down);
+            return;
+        }
+        int slot = 0;
+        while (slot < SUBTITLES.length && SUBTITLES[slot] != null && SUBTITLES[slot].layout != layout) slot++;
+        if (slot == SUBTITLES.length || SUBTITLES[slot] == null) slot = nextSubtitle++ & 3;
+        Subtitles layer = SUBTITLES[slot];
+        if (layer == null || layer.layout != layout || !layer.matches(settings, ink, plain, night, opacity, down)) {
+            if (layer != null) layer.close();
+            SUBTITLES[slot] = new Subtitles(layout, settings, ink, plain, night, opacity, down);
+            // 换句首帧和连续调色时直接画，确认稳定后才录制。
+            BlossomRenderer.simpleTranslation(this, layout, first, settings, ink, plain, opacity, down);
+            return;
+        }
+        flush();
+        if (layer.picture == null) {
+            Size size = layout.blossomSize;
+            try (PictureRecorder recorder = new PictureRecorder(); Paint local = new Paint().setAntiAlias(true)) {
+                Canvas target = recorder.beginRecording(Rect.makeLTRB(-size.x, -size.y, size.x, size.planeHeight - size.y));
+                BlossomCanvas painter = new BlossomCanvas(target, font, widths, bake, local, settings, fading);
+                BlossomRenderer.simpleTranslation(painter, layout, first, settings, ink, plain, opacity, down);
+                painter.flush();
+                layer.left = painter.left;
+                layer.top = painter.top;
+                layer.right = painter.right;
+                layer.bottom = painter.bottom;
+                layer.picture = recorder.finishRecordingAsPicture();
+                if (painter.unbounded) {
+                    unbounded = true;
+                    try {
+                        canvas.drawPicture(layer.picture);
+                    } finally {
+                        layer.close();
+                    }
+                    return;
+                }
+            }
+        }
+        if (layer.left < layer.right) {
+            include(layer.left, layer.top);
+            include(layer.right, layer.bottom);
+        }
+        canvas.drawPicture(layer.picture);
     }
 
     /** Repeat submissions at exactly the same song position may borrow the host texture.
@@ -226,6 +319,9 @@ final class BlossomCanvas {
         glyphs.huiguangElapsedMs = position - line.startMs - (long) Math.max(0, exit);
         Size size = glyphs.blossomSize;
         int x = size.x, y = size.y, height = size.planeHeight, scale = size.scale;
+        // 遮挡判断不改变动画时间，也不把本次跳过的纹理标记为已提交。
+        if (host instanceof WorldLyricsRenderer.CanvasVisibility view
+                && view.outsideCanvas(-x, -y, x * 2, height)) return true;
         int w = size.width(), h = size.height();
         boolean plain = palette == null && settings.coverPalette() == null && !settings.colorCustom;
         int flags = (plain ? 1 : 0) | (settings.glowEnabled ? 2 : 0) | (settings.translationEffects ? 4 : 0)
@@ -396,11 +492,18 @@ final class BlossomCanvas {
     }
 
     void drawStrip(float[] xs, float[] ys, int[] colors, int n, float width) {
-        prepareAtlas();
         if (n < 2) return;
+        // 两端 alpha 都为零的段不会覆盖任何像素。保留紧邻有色段的透明端点和原本的法线。
+        int first = 0, last = n - 1;
+        while (first < last && (colors[first] >>> 24) == 0) first++;
+        if (first == last && (colors[first] >>> 24) == 0) return;
+        while ((colors[last] >>> 24) == 0) last--;
+        if (first > 0) first--;
+        if (last < n - 1) last++;
+        prepareAtlas();
         // 一条藤最多 160 个采样点。相邻段共用截面的两个顶点，保持原三角形绕序与插值。
-        if (vertices + n * 2 > MAX_VERTICES) flush();
-        for (int i = 0; i < n; i++) {
+        if (vertices + (last - first + 1) * 2 > MAX_VERTICES) flush();
+        for (int i = first; i <= last; i++) {
             int next = Math.min(n - 1, i + 1), prev = Math.max(0, i - 1);
             float dx = xs[next] - xs[prev], dy = ys[next] - ys[prev];
             float scale = width * .5f / Math.max(.0001f, (float) Math.sqrt(dx * dx + dy * dy));
@@ -412,7 +515,7 @@ final class BlossomCanvas {
             vertices += 2;
             FULL.vertex(j, lx, ly, 2, 2, colors[i]);
             FULL.vertex(j + 1, rx, ry, 2, 2, colors[i]);
-            if (i > 0) connect(j - 2, j, j + 1, j - 1);
+            if (i > first) connect(j - 2, j, j + 1, j - 1);
         }
     }
 
@@ -459,6 +562,11 @@ final class BlossomCanvas {
 
     private void glyph(char c, float x, float y, float rot, float scale, int color, Shader shader,
                        boolean outline, Rect clip) {
+        glyph(c, x, y, rot, scale, color, shader, outline, clip, false);
+    }
+
+    private void glyph(char c, float x, float y, float rot, float scale, int color, Shader shader,
+                       boolean outline, Rect clip, boolean bandsFollow) {
         if ((color >>> 24) == 0) return;
         float half = widths.charWidth(c) * .5f, mid = WorldLyricsState.LYRIC_SIZE * .5f;
         // 相邻的填充、点亮和描边常用同一个变换。装饰插入时必须先结束当前字。
@@ -473,14 +581,19 @@ final class BlossomCanvas {
             currentScale = scale;
             canvas.save();
             place(x + half, y + mid, rot);
+            rotatedX = Math.abs(AFFINE[0] * scale);
+            rotatedY = Math.abs(AFFINE[3] * scale);
+            maskIncluded = false;
             if (scale != 1f) zoom(scale);
             place(-half, -mid, 0);
             glyphOpen = true;
             scaled = false;
         }
-        if (clip != null) {
+        // 译文底色后还有两层设计坐标裁剪。只撤回烘焙缩放，保留原始字形矩阵。
+        boolean local = clip != null || (bandsFollow && !scaled);
+        if (local) {
             canvas.save();
-            canvas.clipRect(clip);
+            if (clip != null) canvas.clipRect(clip);
             zoom(1 / bake);
         } else if (!scaled) {
             zoom(1 / bake);
@@ -491,12 +604,15 @@ final class BlossomCanvas {
             if (shader != null) paint.setShader(shader);
             var mask = MASKS.get(font, c, outline, bake);
             if (mask != null) {
-                // The rotated A8 rectangle stays inside the circle through its furthest corner.
-                float dx = Math.max(half + mask.pad() / bake, (mask.width() - mask.pad()) / bake - half);
-                float dy = Math.max(mid + mask.pad() / bake, (mask.height() - mask.pad()) / bake - mid);
-                float radius = (float) Math.sqrt(dx * dx + dy * dy) * Math.abs(scale);
-                include(x + half - radius, y + mid - radius);
-                include(x + half + radius, y + mid + radius);
+                // 填充和描边尺寸相同。只投影一次完整 A8 矩形，含透明留白，转换范围仍外扩两像素。
+                if (!maskIncluded) {
+                    float dx = Math.max(half + mask.pad() / bake, (mask.width() - mask.pad()) / bake - half);
+                    float dy = Math.max(mid + mask.pad() / bake, (mask.height() - mask.pad()) / bake - mid);
+                    float ex = dx * rotatedX + dy * rotatedY, ey = dy * rotatedX + dx * rotatedY;
+                    include(x + half - ex, y + mid - ey);
+                    include(x + half + ex, y + mid + ey);
+                    maskIncluded = true;
+                }
                 // Each mask occupies the entire A8 image, including its transparent padding.
                 canvas.drawImageRect(mask.image(), mask.source(), mask.target(), SamplingMode.LINEAR, paint, false);
             } else {
@@ -510,15 +626,15 @@ final class BlossomCanvas {
             }
         } finally {
             if (shader != null) paint.setShader(null);
-            if (clip != null) canvas.restore();
+            if (local) canvas.restore();
         }
     }
 
-    void drawSmoothGlyph(char c, float x, float y, float size, int rgb, float alpha, float rot, float dx, float dy,
-                         float scale, float boost, boolean glow, int glowRgb, int ink) {
+    void drawSmoothGlyph(char c, float x, float y, float size, int rgb, float alpha, float rot,
+                         float scale, float boost, boolean glow, int glowRgb, boolean bandsFollow) {
         if (glow) drawHalo(x + widths.charWidth(c) * .5f, y + size * .5f, size * (1 + settings.glowSpread),
                 BlossomRenderer.argb(glowRgb, alpha * boost * settings.glowStrength));
-        glyph(c, x, y, rot, scale, BlossomRenderer.argb(rgb, alpha), null, false, null);
+        glyph(c, x, y, rot, scale, BlossomRenderer.argb(rgb, alpha), null, false, null, bandsFollow);
     }
 
     void drawOutlineGlyph(char c, float x, float y, int rgb, float alpha, float rot, float scale) {

@@ -220,11 +220,12 @@ final class BlossomTranslation {
         BlossomRenderer.colors(colorOf(g, inkRgb, plainLine), night);
         boolean glow = settings.glowEnabled && settings.glowStrength > 0.02f;
         int paper = BlossomRenderer.mix(0x8B6F86, 0xD9C6DA, night);
-        if (p < 0.999f) host.drawSmoothGlyph(g.c, gx, gy, size, paper, alpha * (0.40f + 0.16f * (1f - night)) * (1f - p), rot, 0f, 0f, g.pop, 0f, false, 0, paper);
+        if (p < 0.999f) host.drawSmoothGlyph(g.c, gx, gy, size, paper,
+                alpha * (0.40f + 0.16f * (1f - night)) * (1f - p), rot, g.pop, 0f, false, 0, p > 0.01f);
         if (p > 0.01f) {
             int half = BlossomRenderer.half;
-            host.drawSmoothGlyph(g.c, gx, gy, size, half, alpha * p, rot, 0f, 0f, g.pop, (0.32f + 0.42f * night) * (1f + 0.6f * flash), glow,
-                    glow ? plain ? BlossomRenderer.rose : WorldLyricsRenderer.resolveGlowColor(settings, half, 0, g.rgbOverride) : 0, half);
+            host.drawSmoothGlyph(g.c, gx, gy, size, half, alpha * p, rot, g.pop, (0.32f + 0.42f * night) * (1f + 0.6f * flash), glow,
+                    glow ? plain ? BlossomRenderer.rose : WorldLyricsRenderer.resolveGlowColor(settings, half, 0, g.rgbOverride) : 0, true);
             host.drawGlyphPart(g.c, gx, gy, BlossomRenderer.argb(BlossomRenderer.high, alpha * p), BlossomRenderer.argb(half, alpha * p * 0.2f), rot, g.pop, -1f, centerY - size * 0.5f, width + 1f, centerY);
             host.drawGlyphPart(g.c, gx, gy, BlossomRenderer.argb(BlossomRenderer.low, 0f), BlossomRenderer.argb(BlossomRenderer.low, alpha * p * 0.85f), rot, g.pop, -1f, centerY, width + 1f, centerY + size * 0.5f);
             float edge = alpha * p * (1f - night) * 0.65f;
