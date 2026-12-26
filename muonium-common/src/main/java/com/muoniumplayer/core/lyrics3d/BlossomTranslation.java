@@ -132,7 +132,7 @@ final class BlossomTranslation {
             float away = gone(x);
             if (away >= 1f) continue;
             colorsAt(x, glyphs, from, to, inkRgb, plain);
-            BlossomRenderer.leaf(host, x + 12f * away * away, swag(x) - 5.5f * away * away, (0.78f + 0.3f * BlossomMotion.random(k * 3.3f)) * BlossomMotion.unfold(age / 600f),
+            BlossomRenderer.leaf(host, x + 12f * away * away, swag(x) - 5.5f * away * away, (0.78f + 0.3f * BlossomRenderer.random(k * 3.3f)) * BlossomMotion.unfold(age / 600f),
                     90f + (k % 2 == 0 ? -52f : 46f) + 8f * BlossomRenderer.breeze(x, k) + 200f * away, (float) Math.exp(-age * 0.001f),
                     shown * (1f - BlossomMotion.smooth(away)));
         }
@@ -235,7 +235,7 @@ final class BlossomTranslation {
             // A pinch of pollen as each letter takes its colour.
             float a = age / 900f;
             for (int k = 0; k < 2; k++) {
-                float r = BlossomMotion.random(order * 3.1f + k * 7.3f);
+                float r = BlossomRenderer.random(order * 3.1f + k * 7.3f);
                 host.drawHalo(x + (r - 0.5f) * 2.8f, rowY - 0.4f - 3.4f * (1f - (1f - a) * (1f - a)) * (0.5f + r), 0.95f,
                         BlossomRenderer.argb(BlossomRenderer.mix(0xFFFFFF, BlossomRenderer.GOLD, 0.6f), alpha * 0.85f * (1f - a)));
             }

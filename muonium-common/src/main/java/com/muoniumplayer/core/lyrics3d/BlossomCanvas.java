@@ -12,19 +12,26 @@ final class BlossomCanvas {
     private static final int HALO = BlossomSprites.COUNT;
     private static Image atlas;
     private static Shader texture;
-    private static final int BATCH_QUADS = 256;
-    private static final Mesh FULL = new Mesh(BATCH_QUADS);
-    private static final Mesh[] TAILS = new Mesh[BATCH_QUADS];
+    private static final int MAX_VERTICES = 2048;
+    private static final int MAX_QUADS = MAX_VERTICES / 2;
+    private static final Mesh FULL = new Mesh(MAX_VERTICES);
+    private static final short[] INDICES = new short[MAX_QUADS * 6];
+    private static final Mesh[] VERTEX_TAILS = new Mesh[MAX_VERTICES + 1];
+    private static final short[][] INDEX_TAILS = new short[MAX_QUADS + 1][];
     private static final float[][] CORNERS = new float[HALO + 1][4];
-    private static final float[] WHITE = {2, 2, 2, 2};
-    private int used;
+    private int used, vertices;
     private static boolean failed, directFailed;
     // 旋转和逐字缩放时靠仅含覆盖率的字形图复用描边，渐变、亮度和透明度仍逐帧计算。
-    private static final BlossomMasks MASKS = new BlossomMasks();
+    static final BlossomMasks MASKS = new BlossomMasks();
     private record Gradient(int high, int middle, int low, Shader shader) {}
     private static final Gradient[] GRADIENTS = new Gradient[128];
+    private record Reveal(Gradient color, float center, float radius, Shader shader) {}
+    private static final Reveal[] REVEALS = new Reveal[128];
     private record Band(int top, int bottom, float y0, float y1, Shader shader) {}
     private static final Band[] BANDS = new Band[256];
+    // 花信仅在渲染线程同步绘制，concat 调用即消费矩阵。避免每次变换创建 Matrix33 和 float[9]。
+    private static final float[] AFFINE = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    private static final Matrix33 TRANSFORM = new Matrix33(AFFINE);
     private static boolean haveGradients;
     private static final ActiveCanvas ACTIVE = new ActiveCanvas();
     private static int generation = -1;
@@ -32,6 +39,10 @@ final class BlossomCanvas {
 
     private static void clearMasks() {
         MASKS.clear();
+        for (int i = 0; i < REVEALS.length; i++) {
+            if (REVEALS[i] != null) REVEALS[i].shader.close();
+            REVEALS[i] = null;
+        }
         for (int i = 0; i < BANDS.length; i++) {
             if (BANDS[i] != null) BANDS[i].shader.close();
             BANDS[i] = null;
@@ -88,6 +99,7 @@ final class BlossomCanvas {
     private final float bake;
     private final Paint paint;
     private final WorldLyricsSettings settings;
+    private final boolean fading;
     private boolean glyphOpen, scaled;
     private char currentChar;
     private float currentX, currentY, currentAngle, currentScale;
@@ -121,13 +133,14 @@ final class BlossomCanvas {
     }
 
     BlossomCanvas(Canvas canvas, CFontRenderer font, WorldLyricsState.PixelWidthOf widths,
-                  float bake, Paint paint, WorldLyricsSettings settings) {
+                  float bake, Paint paint, WorldLyricsSettings settings, boolean fading) {
         this.canvas = canvas;
         this.font = font;
         this.widths = widths;
         this.bake = bake;
         this.paint = paint;
         this.settings = settings;
+        this.fading = fading;
     }
 
     static void release() {
@@ -177,21 +190,14 @@ final class BlossomCanvas {
         }
     }
 
-    static boolean render(WorldLyricsRenderer.Host host, WorldLyricsState.Row row, WorldLyricsState.PixelWidthOf widths,
-                          WorldLyricsSettings settings, int rgb, int[] palette, float night,
-                          long position, long now, int slot) {
-        if (failed || slot >= 4 || !host.supportsGpuTrailCanvas()) return false;
-        lastUse = now;
-        checkFont();
-        MASKS.collect();
-        var line = row.floating;
-        var glyphs = WorldLyricsState.blossomLayout(line, widths, palette);
-        if (glyphs == null || glyphs.glyphs.isEmpty() || line.lines.size() > 16) return false;
-        for (String text : line.lines) if (text.length() > 160) return false;
-        var font = LyricGlyphAtlas.canvasFont();
-        if (font == null) return false;
-        float exit = row.active ? -1 : Math.max(0f, (now - line.fadeStartNanos) / 1_000_000f);
-        glyphs.huiguangElapsedMs = position - line.startMs - (long) Math.max(0, exit);
+    record Size(int x, int y, int planeHeight, int scale) {
+        int width() { return 2 * x * scale; }
+        int height() { return planeHeight * scale; }
+    }
+
+    static Size size(WorldLyricsState.SpawnedLine line, WorldLyricsState.PixelWidthOf widths) {
+        if (line.lines.size() > 16) return null;
+        for (String text : line.lines) if (text.length() > 160) return null;
         float halfWidth = 0;
         for (String text : line.lines) halfWidth = Math.max(halfWidth, widths.widthOf(text) * .5f);
         if (line.translationLines != null) {
@@ -201,8 +207,26 @@ final class BlossomCanvas {
         int y = line.lines.size() * 10 + 26;
         int height = 2 * y + (line.translationLines == null ? 0 : 24 + 12 * line.translationLines.size());
         int scale = Math.min(LyricGlyphAtlas.bakeScale(), Math.min(2048 / (2 * x), 1024 / height));
-        if (scale < 1) return false;
-        int w = x * 2 * scale, h = height * scale;
+        return scale < 1 ? null : new Size(x, y, height, scale);
+    }
+
+    static boolean render(WorldLyricsRenderer.Host host, WorldLyricsState.Row row, WorldLyricsState.PixelWidthOf widths,
+                          WorldLyricsSettings settings, int rgb, int[] palette, float night,
+                          long position, long now, int slot) {
+        if (failed || slot >= 4 || !host.supportsGpuTrailCanvas()) return false;
+        lastUse = now;
+        checkFont();
+        MASKS.collect();
+        var line = row.floating;
+        var glyphs = WorldLyricsState.blossomLayout(line, widths, palette);
+        if (glyphs == null || glyphs.glyphs.isEmpty() || glyphs.blossomSize == null) return false;
+        var font = LyricGlyphAtlas.canvasFont();
+        if (font == null) return false;
+        float exit = row.active ? -1 : Math.max(0f, (now - line.fadeStartNanos) / 1_000_000f);
+        glyphs.huiguangElapsedMs = position - line.startMs - (long) Math.max(0, exit);
+        Size size = glyphs.blossomSize;
+        int x = size.x, y = size.y, height = size.planeHeight, scale = size.scale;
+        int w = size.width(), h = size.height();
         boolean plain = palette == null && settings.coverPalette() == null && !settings.colorCustom;
         int flags = (plain ? 1 : 0) | (settings.glowEnabled ? 2 : 0) | (settings.translationEffects ? 4 : 0)
                 | (HudConfig.worldLyricsBlossomPetals ? 8 : 0) | (HudConfig.worldLyricsBlossomButterfly ? 16 : 0);
@@ -214,7 +238,7 @@ final class BlossomCanvas {
                 canvas.scale(scale, scale);
                 canvas.translate(x, y);
                 try (Paint paint = new Paint().setAntiAlias(true)) {
-                    BlossomCanvas painter = new BlossomCanvas(canvas, font, widths, LyricGlyphAtlas.bakeScale(), paint, settings);
+                    BlossomCanvas painter = new BlossomCanvas(canvas, font, widths, LyricGlyphAtlas.bakeScale(), paint, settings, !row.active);
                     BlossomRenderer.draw(painter, glyphs, widths, settings, rgb, plain, night, 1f, exit,
                             line.huiguangLinger ? BlossomMotion.EXIT_MS : BlossomMotion.EXIT_QUICK_MS);
                     painter.flush();
@@ -291,20 +315,10 @@ final class BlossomCanvas {
     private static final class Mesh {
         final float[] xy, uv;
         final int[] colors;
-        final short[] indices;
-
-        Mesh(int quads) {
-            xy = new float[quads * 8];
-            uv = new float[quads * 8];
-            colors = new int[quads * 4];
-            indices = new short[quads * 6];
-            for (int i = 0; i < quads; i++) {
-                int offset = i * 6, vertex = i * 4;
-                indices[offset] = indices[offset + 3] = (short) vertex;
-                indices[offset + 1] = (short) (vertex + 1);
-                indices[offset + 2] = indices[offset + 4] = (short) (vertex + 2);
-                indices[offset + 5] = (short) (vertex + 3);
-            }
+        Mesh(int count) {
+            xy = new float[count * 2];
+            uv = new float[count * 2];
+            colors = new int[count];
         }
 
         void vertex(int i, float x, float y, float u, float v, int color) {
@@ -315,47 +329,59 @@ final class BlossomCanvas {
             colors[i] = color;
         }
 
-        void copyFrom(Mesh src, int offset) {
-            System.arraycopy(src.xy, offset * 8, xy, 0, xy.length);
-            System.arraycopy(src.uv, offset * 8, uv, 0, uv.length);
-            System.arraycopy(src.colors, offset * 4, colors, 0, colors.length);
+        void copyPrefix(int count) {
+            System.arraycopy(FULL.xy, 0, xy, 0, count * 2);
+            System.arraycopy(FULL.uv, 0, uv, 0, count * 2);
+            System.arraycopy(FULL.colors, 0, colors, 0, count);
+            // 未索引的尾部顶点也会影响 Skia 的几何边界，不留下上一行的坐标。
+            for (int i = count * 2; i < xy.length; i++) xy[i] = xy[i & 1];
         }
     }
 
-    // 遇到文字时先发出之前的装饰，保持遮挡顺序。
     private void flush() {
         if (glyphOpen) {
             canvas.restore();
             glyphOpen = false;
         }
         if (used == 0) return;
-        paint.setColor(-1).setShader(texture);
-        // 大尾批次只保留 64 的倍数，零头最多再提交一次。含索引合计不超过 245 KiB。
-        for (int offset = 0; offset < used;) {
-            int count = used - offset;
-            if (count > 64) count &= ~63;
-            Mesh mesh = FULL;
-            if (count < BATCH_QUADS) {
-                if (TAILS[count] == null) TAILS[count] = new Mesh(count);
-                mesh = TAILS[count];
-                mesh.copyFrom(FULL, offset);
-            }
-            Canvas._nDrawVertices(canvas._ptr, 0, mesh.xy, mesh.colors, mesh.uv, mesh.indices,
-                    BlendMode.MODULATE.ordinal(), paint._ptr);
-            offset += count;
+        // 小批次一般只有一个光晕。大批次将顶点和索引独立分桶，尾部只填零面积三角形。
+        int v = vertices <= 32 ? vertices : (vertices + 127) & ~127;
+        Mesh mesh = FULL;
+        if (v != MAX_VERTICES) {
+            mesh = VERTEX_TAILS[v];
+            if (mesh == null) VERTEX_TAILS[v] = mesh = new Mesh(v);
+            mesh.copyPrefix(vertices);
         }
+        int q = used <= 16 ? used : (used + 31) & ~31;
+        short[] indices = INDEX_TAILS[q];
+        if (indices == null) INDEX_TAILS[q] = indices = new short[q * 6];
+        System.arraycopy(INDICES, 0, indices, 0, used * 6);
+        java.util.Arrays.fill(indices, used * 6, indices.length, (short) 0);
+        paint.setColor(-1).setShader(texture);
+        Canvas._nDrawVertices(canvas._ptr, 0, mesh.xy, mesh.colors, mesh.uv, indices,
+                BlendMode.MODULATE.ordinal(), paint._ptr);
         paint.setShader(null);
-        used = 0;
+        used = vertices = 0;
+    }
+
+    private void connect(int a, int b, int c, int d) {
+        int at = used++ * 6;
+        INDICES[at] = INDICES[at + 3] = (short) a;
+        INDICES[at + 1] = (short) b;
+        INDICES[at + 2] = INDICES[at + 4] = (short) c;
+        INDICES[at + 5] = (short) d;
     }
 
     private void quad(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
                       float[] uv, int top, int bottom) {
-        if (used == BATCH_QUADS) flush();
-        int i = used++ * 4;
+        if (vertices + 4 > MAX_VERTICES) flush();
+        int i = vertices;
+        vertices += 4;
         FULL.vertex(i,     ax, ay, uv[0], uv[1], top);
         FULL.vertex(i + 1, bx, by, uv[0], uv[3], bottom);
         FULL.vertex(i + 2, cx, cy, uv[2], uv[3], bottom);
         FULL.vertex(i + 3, dx, dy, uv[2], uv[1], top);
+        connect(i, i + 1, i + 2, i + 3);
     }
 
     void sprite(int id, float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
@@ -371,7 +397,9 @@ final class BlossomCanvas {
 
     void drawStrip(float[] xs, float[] ys, int[] colors, int n, float width) {
         prepareAtlas();
-        float ax = 0, ay = 0, bx = 0, by = 0;
+        if (n < 2) return;
+        // 一条藤最多 160 个采样点。相邻段共用截面的两个顶点，保持原三角形绕序与插值。
+        if (vertices + n * 2 > MAX_VERTICES) flush();
         for (int i = 0; i < n; i++) {
             int next = Math.min(n - 1, i + 1), prev = Math.max(0, i - 1);
             float dx = xs[next] - xs[prev], dy = ys[next] - ys[prev];
@@ -380,11 +408,11 @@ final class BlossomCanvas {
             float rx = xs[i] + dy * scale, ry = ys[i] - dx * scale;
             include(lx, ly);
             include(rx, ry);
-            if (i > 0) quad(ax, ay, lx, ly, rx, ry, bx, by, WHITE, colors[i - 1], colors[i]);
-            ax = lx;
-            ay = ly;
-            bx = rx;
-            by = ry;
+            int j = vertices;
+            vertices += 2;
+            FULL.vertex(j, lx, ly, 2, 2, colors[i]);
+            FULL.vertex(j + 1, rx, ry, 2, 2, colors[i]);
+            if (i > 0) connect(j - 2, j, j + 1, j - 1);
         }
     }
 
@@ -399,16 +427,39 @@ final class BlossomCanvas {
         include(x + radius, y + radius);
         flush();
         canvas.save();
-        canvas.translate(x, y);
-        canvas.rotate(angle);
+        place(x, y, angle);
         paint.setColor(color).setStrokeWidth(.26f);
         canvas.drawLine(-size / 2, 0, size / 2, 0, paint);
         canvas.drawLine(0, -size / 2, 0, size / 2, paint);
         canvas.restore();
     }
 
+    private void place(float x, float y, float angle) {
+        float sin = 0, cos = 1;
+        if (angle != 0) {
+            double radians = Math.toRadians(angle);
+            double s = Math.sin(radians), c = Math.cos(radians);
+            // 和 Skija Matrix33.makeRotate 的轴向吸附阈值保持一致。
+            sin = Math.abs(s) <= 1.0 / 4096 ? 0 : (float) s;
+            cos = Math.abs(c) <= 1.0 / 4096 ? 0 : (float) c;
+        }
+        AFFINE[0] = AFFINE[4] = cos;
+        AFFINE[1] = -sin;
+        AFFINE[3] = sin;
+        AFFINE[2] = x;
+        AFFINE[5] = y;
+        canvas.concat(TRANSFORM);
+    }
+
+    private void zoom(float factor) {
+        AFFINE[0] = AFFINE[4] = factor;
+        AFFINE[1] = AFFINE[2] = AFFINE[3] = AFFINE[5] = 0;
+        canvas.concat(TRANSFORM);
+    }
+
     private void glyph(char c, float x, float y, float rot, float scale, int color, Shader shader,
                        boolean outline, Rect clip) {
+        if ((color >>> 24) == 0) return;
         float half = widths.charWidth(c) * .5f, mid = WorldLyricsState.LYRIC_SIZE * .5f;
         // 相邻的填充、点亮和描边常用同一个变换。装饰插入时必须先结束当前字。
         // 裁剪框按设计坐标计算，不能挪到烘焙像素变换之后。
@@ -421,19 +472,18 @@ final class BlossomCanvas {
             currentAngle = rot;
             currentScale = scale;
             canvas.save();
-            canvas.translate(x + half, y + mid);
-            if (rot != 0) canvas.rotate(rot);
-            if (scale != 1f) canvas.scale(scale, scale);
-            canvas.translate(-half, -mid);
+            place(x + half, y + mid, rot);
+            if (scale != 1f) zoom(scale);
+            place(-half, -mid, 0);
             glyphOpen = true;
             scaled = false;
         }
         if (clip != null) {
             canvas.save();
             canvas.clipRect(clip);
-            canvas.scale(1 / bake, 1 / bake);
+            zoom(1 / bake);
         } else if (!scaled) {
-            canvas.scale(1 / bake, 1 / bake);
+            zoom(1 / bake);
             scaled = true;
         }
         try {
@@ -506,11 +556,33 @@ final class BlossomCanvas {
             GRADIENTS[index] = gradient = new Gradient(high, half, low, shader);
             haveGradients = true;
         }
-        Shader color = gradient.shader;
-        try (Shader mask = progress >= .999f ? null : Shader.makeRadialGradient(widths.charWidth(c) * bake * .5f,
-                     size * .55f, radius, new int[]{-1,-1,0x00ffffff}, new float[]{0, .66f, 1});
-             Shader bloom = mask == null ? null : Shader.makeBlend(BlendMode.MODULATE, color, mask)) {
-            glyph(c, x, y, rot, scale, BlossomRenderer.argb(0xffffff, alpha), bloom == null ? color : bloom, false, null);
+        int tint = BlossomRenderer.argb(0xffffff, alpha);
+        if (progress >= .999f) {
+            glyph(c, x, y, rot, scale, tint, gradient.shader, false, null);
+            return;
+        }
+        float center = widths.charWidth(c) * bake * .5f;
+        if (fading) {
+            // 退场时唱词时间通常冻结，位移、旋转和透明度仍逐帧改变。只借用完全相同的局部着色器。
+            int slot = ((hash * 31 + Float.floatToIntBits(radius)) * 0x9E3779B9) >>> 25;
+            Reveal entry = REVEALS[slot];
+            if (entry == null || entry.color != gradient || entry.center != center || entry.radius != radius) {
+                Shader shader = reveal(gradient.shader, center, size, radius);
+                if (entry != null) entry.shader.close();
+                REVEALS[slot] = entry = new Reveal(gradient, center, radius, shader);
+            }
+            glyph(c, x, y, rot, scale, tint, entry.shader, false, null);
+        } else {
+            try (Shader bloom = reveal(gradient.shader, center, size, radius)) {
+                glyph(c, x, y, rot, scale, tint, bloom, false, null);
+            }
+        }
+    }
+
+    private static Shader reveal(Shader color, float center, float size, float radius) {
+        try (Shader mask = Shader.makeRadialGradient(center, size * .55f, radius,
+                new int[]{-1,-1,0x00ffffff}, new float[]{0, .66f, 1})) {
+            return Shader.makeBlend(BlendMode.MODULATE, color, mask);
         }
     }
 }

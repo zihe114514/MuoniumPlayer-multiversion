@@ -183,6 +183,18 @@ final class BlossomRenderer {
 
     // ------------------------------------------------------------------ the vine
 
+    // 同一根枝、同一枚花瓣的种子逐帧重用。只在渲染线程访问，按完整 float 位匹配。
+    private static final float[] SEEDS = new float[4096], RANDOM = new float[4096];
+
+    static float random(float seed) {
+        int slot = (Float.floatToRawIntBits(seed) * 0x9E3779B9) >>> 20;
+        if (SEEDS[slot] != seed || seed == 0) {
+            SEEDS[slot] = seed;
+            RANDOM[slot] = BlossomMotion.random(seed);
+        }
+        return RANDOM[slot];
+    }
+
     private static float stem(float x) {
         return home + VINE + 0.85f * (float) Math.sin(x * 0.126f + phase) + 0.36f * (float) Math.sin(x * 0.338f + phase * 1.7f)
                 + 0.18f * (float) Math.sin(x * 0.086f - seconds * 2.3f);
@@ -222,8 +234,8 @@ final class BlossomRenderer {
             float pitch = 13.4f / density;
             int n = (int) ((right - left) / pitch);
             for (int k = 0; k <= n; k++) {
-                float x = left + 5.5f + k * pitch + 3f * (BlossomMotion.random(k * 3.1f + phase) - 0.5f);
-                if (x < right - 2f) tendril(host, x, k % 2 == 0 ? -1f : 1f, 2.6f + 1.1f * BlossomMotion.random(k * 7.7f + phase), shown, k);
+                float x = left + 5.5f + k * pitch + 3f * (random(k * 3.1f + phase) - 0.5f);
+                if (x < right - 2f) tendril(host, x, k % 2 == 0 ? -1f : 1f, 2.6f + 1.1f * random(k * 7.7f + phase), shown, k);
             }
         }
         tendril(host, right - 1.1f, -1f, 3.7f, shown, 40);
@@ -281,30 +293,30 @@ final class BlossomRenderer {
             float pitch = 2.9f / density;
             int n = (int) ((right - left) / pitch);
             for (int k = 0; k < n; k++) {
-                float x = left + 1.9f + k * pitch + 1.2f * (BlossomMotion.random(k * 2.3f + phase) - 0.5f);
-                float age = since(x) - 60f - 120f * BlossomMotion.random(k * 4.7f);
+                float x = left + 1.9f + k * pitch + 1.2f * (random(k * 2.3f + phase) - 0.5f);
+                float age = since(x) - 60f - 120f * random(k * 4.7f);
                 if (age <= 0f) continue;
                 float away = gone(x);
                 if (away >= 1f) continue;
                 float side = k % 2 == 0 ? -1f : 1f, p = BlossomMotion.unfold(age / 750f) * near(x);
                 colorsAt(x);
-                float turn = 90f + side * (38f + 26f * BlossomMotion.random(k * 8.1f)) * (0.35f + 0.65f * p) + 7f * breeze(x, k) + 260f * away * (BlossomMotion.random(k * 2.2f) - 0.3f);
-                leaf(host, x + away * away * (17f + 12f * BlossomMotion.random(k)), stem(x) + side * 0.2f - away * (4f + 10f * BlossomMotion.random(k * 1.3f)) * (0.3f + away),
-                        (1.5f + 1.25f * BlossomMotion.random(k * 5.9f + phase)) * p, turn, (float) Math.exp(-age * 0.0015f),
+                float turn = 90f + side * (38f + 26f * random(k * 8.1f)) * (0.35f + 0.65f * p) + 7f * breeze(x, k) + 260f * away * (random(k * 2.2f) - 0.3f);
+                leaf(host, x + away * away * (17f + 12f * random(k)), stem(x) + side * 0.2f - away * (4f + 10f * random(k * 1.3f)) * (0.3f + away),
+                        (1.5f + 1.25f * random(k * 5.9f + phase)) * p, turn, (float) Math.exp(-age * 0.0015f),
                         shown * (1f - BlossomMotion.smooth(BlossomMotion.clamp01((away - 0.35f) / 0.65f))));
             }
             pitch = 10.3f / density;
             n = (int) ((right - left) / pitch);
             for (int k = 0; k <= n; k++) {
-                float x = left + 4.2f + k * pitch + 3.3f * (BlossomMotion.random(k * 6.1f + phase) - 0.5f);
+                float x = left + 4.2f + k * pitch + 3.3f * (random(k * 6.1f + phase) - 0.5f);
                 float age = since(x) - 320f;
                 if (age <= 0f || x > right - 2.2f) continue;
                 float away = gone(x);
                 if (away >= 1f) continue;
-                float up = (1.25f + 0.55f * BlossomMotion.random(k * 3.9f)) * BlossomMotion.settle(BlossomMotion.clamp01(age / 500f));
+                float up = (1.25f + 0.55f * random(k * 3.9f)) * BlossomMotion.settle(BlossomMotion.clamp01(age / 500f));
                 float sway = 0.2f * breeze(x, k * 2f), alpha = shown * (1f - BlossomMotion.smooth(away));
                 colorsAt(x);
-                flower(host, x + sway + 8f * away * away, stem(x) + up - 5.5f * away * away, 1.2f + 0.42f * BlossomMotion.random(k * 1.9f), age - 120f,
+                flower(host, x + sway + 8f * away * away, stem(x) + up - 5.5f * away * away, 1.2f + 0.42f * random(k * 1.9f), age - 120f,
                         k * 33f + 4f * breeze(x, k) + 120f * away, alpha, k % 3 == 1);
             }
         }
@@ -312,9 +324,9 @@ final class BlossomRenderer {
         // Pollen rising from the part that has just grown.
         int grains = Math.min(70, (int) ((right - left) / 1.8f));
         for (int k = 0; k < grains; k++) {
-            float x = left + (right - left) * BlossomMotion.random(k * 1.37f + phase), age = since(x) - 100f * BlossomMotion.random(k * 2.9f);
+            float x = left + (right - left) * random(k * 1.37f + phase), age = since(x) - 100f * random(k * 2.9f);
             if (age <= 0f || age >= 1900f) continue;
-            float a = age / 1900f, r = BlossomMotion.random(k * 5.3f);
+            float a = age / 1900f, r = random(k * 5.3f);
             host.drawHalo(x + 1.6f * (float) Math.sin(a * 5.9f + k) + 2.2f * a, stem(x) - 0.8f - (4f + 9.5f * r) * (1f - (1f - a) * (1f - a)), 1.1f + 0.7f * r,
                     argb(mix(WHITE, GOLD, 0.4f + 0.6f * a), shown * 0.95f * (float) Math.sin(Math.PI * Math.sqrt(a))));
         }
@@ -412,7 +424,7 @@ final class BlossomRenderer {
     private static void shoulderAt(int i) {
         PLACE[0] = CX[i] + WIDE[i] * 0.5f - 0.3f;
         float down = wide(i) ? i % 2 == 0 ? 0.3f : 1.8f : -1f;
-        PLACE[1] = home - centerY + TOP[i] + down + 0.7f * BlossomMotion.random(i * 3.3f + phase);
+        PLACE[1] = home - centerY + TOP[i] + down + 0.7f * random(i * 3.3f + phase);
     }
 
     private static float branchAge(int i) {
@@ -421,9 +433,13 @@ final class BlossomRenderer {
     }
 
     // All samples of a branch use the same animated control points, including its leaves.
-    private static final BranchCurve CURVE = new BranchCurve();
+    private static final BranchCurve[] CURVES = new BranchCurve[MAX_ROW];
+    static {
+        for (int i = 0; i < CURVES.length; i++) CURVES[i] = new BranchCurve();
+    }
     private static final class BranchCurve {
-        float x0, y0, x1, y1, x2, y2, x3, y3;
+        float x0, y0, x1, y1, x2, y2, x3, y3, age, away, alpha;
+        boolean ready;
 
         void prepare(int i) {
             x0 = CX[i] - WIDE[i] * 0.16f;
@@ -447,13 +463,18 @@ final class BlossomRenderer {
 
     /** Climbs from the vine to the shoulder of a word. */
     private static void branch(BlossomCanvas host, int i) {
-        float p = BlossomMotion.smooth(BlossomMotion.clamp01(branchAge(i) / 620f));
-        float alpha = opacity * (1f - BlossomMotion.smooth(gone(CX[i])));
+        BranchCurve curve = CURVES[i];
+        curve.ready = false;
+        curve.age = branchAge(i);
+        curve.away = gone(CX[i]);
+        float p = BlossomMotion.smooth(BlossomMotion.clamp01(curve.age / 620f));
+        float alpha = curve.alpha = opacity * (1f - BlossomMotion.smooth(curve.away));
         if (p <= 0.01f || alpha <= 0.02f) return;
         colors(RGB[i], night);
-        CURVE.prepare(i);
+        curve.prepare(i);
+        curve.ready = true;
         for (int k = 0; k < BRANCH; k++) {
-            CURVE.sample(p * k / (BRANCH - 1f));
+            curve.sample(p * k / (BRANCH - 1f));
             XS[k] = PLACE[0];
             YS[k] = PLACE[1];
             INK[k] = argb(stemDark, alpha * 0.7f);
@@ -465,16 +486,17 @@ final class BlossomRenderer {
 
     /** Leaves along the branch, the flowers at its end, and petals that come loose. */
     private static void shoulder(BlossomCanvas host, int i, int order, float density) {
-        float age = branchAge(i), away = gone(CX[i]), alpha = opacity * (1f - BlossomMotion.smooth(away));
+        BranchCurve curve = CURVES[i];
+        float age = curve.age, away = curve.away, alpha = curve.alpha;
         if (age <= 0f || alpha <= 0.02f) return;
         colors(RGB[i], night);
         int leaves = density <= 0.02f ? 0 : wide(i) ? 4 : 2;
-        if (leaves > 0) CURVE.prepare(i);
+        if (leaves > 0 && !curve.ready) curve.prepare(i);
         for (int k = 0; k < leaves; k++) {
             float u = 0.28f + k * (wide(i) ? 0.19f : 0.34f), p = BlossomMotion.unfold((age - 620f * u - 50f) / 550f);
             if (p <= 0.01f) continue;
-            CURVE.sample(u);
-            leaf(host, PLACE[0] + 11f * away * away, PLACE[1] - 5.5f * away * away, (1f + 0.55f * BlossomMotion.random(order + k * 2.1f)) * p,
+            curve.sample(u);
+            leaf(host, PLACE[0] + 11f * away * away, PLACE[1] - 5.5f * away * away, (1f + 0.55f * random(order + k * 2.1f)) * p,
                     (k % 2 == 0 ? 98f : 28f) + 6f * breeze(CX[i], k) + 150f * away, (float) Math.exp(-age * 0.0013f), alpha);
         }
         float open = age - 420f;
@@ -482,7 +504,7 @@ final class BlossomRenderer {
         shoulderAt(i);
         boolean wide = wide(i);
         float x = PLACE[0] + 0.22f * breeze(CX[i], i) + 12f * away * away, y = PLACE[1] - 0.4f - 7f * away * away;
-        float r = (wide ? 1.6f : 1.2f) + 0.35f * BlossomMotion.random(order * 4.4f + phase), turn = order * 41f + 5f * breeze(CX[i], i) + 160f * away;
+        float r = (wide ? 1.6f : 1.2f) + 0.35f * random(order * 4.4f + phase), turn = order * 41f + 5f * breeze(CX[i], i) + 160f * away;
         if (wide) flower(host, x - 1.7f, y + 1.1f, r * 0.62f, open - 180f, order * 73f - 5f * breeze(CX[i], i) + 160f * away, alpha, order % 3 != 2);
         flower(host, x, y, r, open, turn, alpha, order % 3 == 2);
         if (exitMs >= 0f) return;
@@ -492,7 +514,7 @@ final class BlossomRenderer {
         }
         if (!HudConfig.worldLyricsBlossomPetals) return;
         for (int k = 0; k < 2; k++) {
-            float a = (open - 500f - k * 1100f - 600f * BlossomMotion.random(order * 2.7f + k)) / 1700f;
+            float a = (open - 500f - k * 1100f - 600f * random(order * 2.7f + k)) / 1700f;
             if (a <= 0f || a >= 1f) continue;
             flying(host, x + 8.3f * a * a + 1.4f * (float) Math.sin(a * 7f + order), y + 1.4f + 10f * a, 0.8f, a * 420f + order * 50f, a * 9f + k,
                     alpha * 0.95f * (float) Math.sin(Math.PI * Math.pow(a, 0.6)));
@@ -509,10 +531,10 @@ final class BlossomRenderer {
         colors(RGB[i], night);
         int petals = wide(i) ? 16 : 5;
         for (int n = 0; n < petals; n++) {
-            float r = BlossomMotion.random(order * 3.7f + n * 1.9f + phase), r2 = BlossomMotion.random(order * 7.1f + n * 5.3f);
+            float r = random(order * 3.7f + n * 1.9f + phase), r2 = random(order * 7.1f + n * 5.3f);
             float a = (since - 0.12f * r) / (0.5f + 0.14f * r2);
             if (a <= 0f || a >= 1f) continue;
-            float r3 = BlossomMotion.random(order * 1.3f + n * 8.9f);
+            float r3 = random(order * 1.3f + n * 8.9f);
             float px = WIDE[i] * r2, py = TOP[i] + (BOTTOM[i] - TOP[i]) * r;
 
             float x = LEFT[i] + px + (9f + 24f * r2) * a * a + 9f * a * r3 + 2f * (float) Math.sin(a * 6f + n);
@@ -526,7 +548,7 @@ final class BlossomRenderer {
     private static void drift(BlossomCanvas host, float shown) {
         if (exitMs >= 0f) return;
         for (int n = 0; n < 8; n++) {
-            float r = BlossomMotion.random(n * 2.9f + phase), r2 = BlossomMotion.random(n * 6.7f + phase), a = frac(seconds / (6.5f + 3f * r) + r2);
+            float r = random(n * 2.9f + phase), r2 = random(n * 6.7f + phase), a = frac(seconds / (6.5f + 3f * r) + r2);
             float x = left - 8f + (right - left + 16f) * a;
             colorsAt(x);
             flying(host, x, home - 14f + 24f * r + 8f * a + 2.4f * (float) Math.sin(a * 13f + n), 0.5f + 0.3f * r2, a * 720f * (n % 2 == 0 ? 1f : -1f) + n * 60f, a * 25f,
@@ -568,7 +590,7 @@ final class BlossomRenderer {
         host.drawStrip(XS, YS, INK, 2, 0.22f);
         if (!HudConfig.worldLyricsBlossomPetals) return;
         for (int k = 0; k < 9; k++) {
-            float a = frac(s / 1.1f + BlossomMotion.random(k * 3.3f));
+            float a = frac(s / 1.1f + random(k * 3.3f));
             host.drawHalo(x - 6.4f * a - 0.7f + 1.1f * (float) Math.sin(k * 2.4f), y + 1.1f + 3.6f * a + 0.8f * (float) Math.sin(s * 5f + k), 0.9f, argb(upper, 0.8f * on * (1f - a)));
         }
     }

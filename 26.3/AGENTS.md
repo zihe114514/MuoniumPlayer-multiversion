@@ -94,6 +94,8 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 花信由 WorldBillboard 在当前渲染线程同步调用 BlossomDraw，借用 OpenGL 或 Vulkan 的 Skia 表面。两端分别核对了 AbstractTexture.getTexture() 返回 GpuTexture、GlTexture.glId() 返回 int、VulkanCommandEncoder.submit() 返回 void。沿用原纹理所有者、批末提交和同帧覆盖前的提交顺序。直绘前清除该槽的 Picture 命中与就绪标记，拒绝或在提交世界几何前报告 DrawFailed 时当帧回到录制路径。DX12 仍走 Picture。
 
+花信预订只复用 WorldBillboard.ensureTrailTarget 的容量分配，与可见绘制共享纹理注册及退役队列。VulkanLyricCanvas.prepareSource 只对新源图执行一次初始化和提交，不更新内容命中或最后绘制帧。同帧再次覆盖仍要提交前次读取。批内共用 CommandEncoder、CompiledRenderPipeline 和最近点采样器，不跨批缓存，资源重载后重新取得。两加载器实际游戏 JAR 均核对了 TextureManager.register(Identifier, AbstractTexture) 返回 void、FrontendGpuDevice.createCommandEncoder() 返回已有的 CommandEncoder、RenderSystem.getCompiledPipeline(RenderPipeline) 返回 CompiledRenderPipeline、SamplerCache.getClampToEdge(FilterMode) 返回 GpuSampler。直通转换在透明和不透明处原值写回，半透明像素沿用整数反预乘。直绘预热依赖 Skija 0.143.17 的 Surface.makeSurface(int, int) 及 Canvas.drawImage(Image, float, float)，不得借用宿主可见区域当临时画布。
+
 VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，或从花信、绘光的当前 Picture 取得范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
 
 ### 商籁文字平面验证（2026-12-19）

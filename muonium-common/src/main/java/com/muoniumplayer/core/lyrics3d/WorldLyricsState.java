@@ -87,11 +87,11 @@ public final class WorldLyricsState {
 
     long upcomingEndMs() { return upcomingEndMs; }
 
-    /** 新旧行正交接时让首帧独占预算。短句和间奏不缩短下一句的预热窗口。 */
-    boolean deferNextWarmup(long positionMs, long nextStartMs) {
-        if (active == null || fading.isEmpty() || nextStartMs - positionMs < 1000) return false;
+    /** 已有余光句时，花信优先让入场帧完成。短句、间奏和跳播后剩余时间不足时立即准备。 */
+    boolean deferNextWarmup(long positionMs, long nextStartMs, boolean blossom) {
+        if (active == null || fading.isEmpty() || nextStartMs - positionMs < (blossom ? 600 : 1000)) return false;
         long age = positionMs - active.startMs;
-        return age >= 0 && age < 120;
+        return age >= 0 && age < (blossom ? 160 : 120);
     }
 
     /** Only offer the actual active timeline entry during its first second. */
@@ -162,6 +162,24 @@ public final class WorldLyricsState {
 
     void discardPreparedLine() {
         prepared = null;
+    }
+
+    // 先等下一句排版完成。只在交接前、且当前余光句届时仍占槽时，借用末尾的空槽。
+    void prepareBlossomCanvas(WorldLyricsRenderer.BlossomWarmup host, Frame frame, long leadMs, long now) {
+        if (prepared == null || leadMs < 120 || leadMs > 650) return;
+        TextMetrics metrics = prepared.line.textMetrics;
+        if (metrics == null || metrics.geometry == null || metrics.geometry.flower == null) return;
+        LyricGlyphs glyphs = metrics.geometry.flower;
+        if (glyphs.canvasPrepared || glyphs.blossomSize == null) return;
+        int slot = frame == null ? 0 : frame.rows.size();
+        if (slot >= 4) return;
+        for (int i = 0; i < slot; i++) {
+            Row row = frame.rows.get(i);
+            if (row.alpha <= .01f || (!row.active && fadeAlphaOf(row.floating, now + leadMs * 1_000_000L) <= .01f))
+                return;
+        }
+        glyphs.canvasPrepared = true;
+        host.prepareBlossomCanvas(glyphs.blossomSize.width(), glyphs.blossomSize.height(), slot);
     }
 
     /** 每帧只推进一个阶段。预排的度量仍受正式绘制的宿主和字体代际校验。 */
@@ -998,6 +1016,8 @@ public final class WorldLyricsState {
 
     /** 一句歌词的全部字形布局（相对平面原点，单位：文字像素）。 */
     public static final class LyricGlyphs {
+        BlossomCanvas.Size blossomSize;
+        private boolean canvasPrepared;
         public final List<LyricGlyph> glyphs = new ArrayList<>();
         /** 与 glyphs 一一对应的入场相位（歌曲内 ms）——出场级联按它排「先唱先走」。 */
         public final List<Float> appearAts = new ArrayList<>();
@@ -3282,6 +3302,7 @@ public final class WorldLyricsState {
             }
         }
         layout.flowerPalette = palette;
+        out.blossomSize = BlossomCanvas.size(line, metrics);
         return layout.flower = out;
     }
 

@@ -2,10 +2,13 @@ package com.muoniumplayer.compat.vulkan;
 
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.commands.CommandEncoder;
+import com.mojang.renderpearl.api.pipeline.CompiledRenderPipeline;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.mojang.renderpearl.backend.vulkan.VulkanConst;
@@ -47,6 +50,7 @@ public final class VulkanLyricCanvas extends AbstractTexture {
     private Picture lastPicture, pendingPicture;
     private int lastWidth, lastHeight;
     private long lastFrame = -1;
+    private boolean sourcePrepared;
 
     public VulkanLyricCanvas(int width, int height) {
         owner = SkijaVulkanLayer.current();
@@ -75,6 +79,15 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         return owner == SkijaVulkanLayer.current() && surface != null;
     }
 
+    /** 仅初始化新建源图。首次绘制和预热共用这条路径，不发布内容或占用当帧批次。 */
+    public void prepareSource() {
+        if (sourcePrepared || !currentWindow()) return;
+        var encoder = owner.encoder();
+        SkijaVulkanLayer.initializeCanvas(encoder, source);
+        encoder.submit();
+        sourcePrepared = true;
+    }
+
     // One batch per window. Replay pictures immediately (their owners can close them
     // before endTrailBatch). Delay only submission, conversion and the optional atlas copy.
     static final class Batch {
@@ -98,7 +111,10 @@ public final class VulkanLyricCanvas extends AbstractTexture {
                 for (int i = 0; i < size; i++) sources[i] = pending[i].source;
                 SkijaVulkanLayer.transitionCanvases(encoder, sources, size, false);
                 try {
-                    for (int i = 0; i < size; i++) pending[i].resolve();
+                    var commands = RenderSystem.getDevice().createCommandEncoder();
+                    var pipeline = RenderSystem.getCompiledPipeline(STRAIGHT);
+                    var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+                    for (int i = 0; i < size; i++) pending[i].resolve(commands, pipeline, nearest);
                 } finally {
                     SkijaVulkanLayer.transitionCanvases(encoder, sources, size, true);
                 }
@@ -162,11 +178,8 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         if (queued || batch.count == batch.pending.length) batch.drain();
         lastPicture = null;
         // Same-frame reuse needs the preceding MC read and copy submitted before overwriting.
-        if (lastFrame < 0 || lastFrame == owner.frame()) {
-            var encoder = owner.encoder();
-            if (lastFrame < 0) SkijaVulkanLayer.initializeCanvas(encoder, source);
-            encoder.submit();
-        }
+        if (!sourcePrepared) prepareSource();
+        else if (lastFrame == owner.frame()) owner.encoder().submit();
         lastFrame = owner.frame();
         pendingInk = null;
         if (blossom != null) {
@@ -187,10 +200,8 @@ public final class VulkanLyricCanvas extends AbstractTexture {
         return true;
     }
 
-    private void resolve() {
+    private void resolve(CommandEncoder commands, CompiledRenderPipeline pipeline, GpuSampler nearest) {
         int width = pendingWidth, height = pendingHeight;
-        var commands = RenderSystem.getDevice().createCommandEncoder();
-        var pipeline = RenderSystem.getCompiledPipeline(STRAIGHT);
         // Linear filtering can read a texel beyond the active rectangle.
         // A moving crop must also erase last frame's pixels outside the new scissor.
         boolean clearEdges = pendingInk != null || lastWidth == 0 || width < lastWidth || height < lastHeight;
@@ -199,12 +210,11 @@ public final class VulkanLyricCanvas extends AbstractTexture {
             pass.setPipeline(pipeline);
             if (pendingInk == null) pass.enableScissor(0, 0, width, height);
             else pass.enableScissor(pendingInk.x(), pendingInk.y(), pendingInk.width(), pendingInk.height());
-            pass.setUniform("InSampler", input, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            pass.setUniform("InSampler", input, nearest);
             pass.draw(3, 1, 0, 0);
         }
         if (destination != null) {
-            RenderSystem.getDevice().createCommandEncoder().copyTextureToTexture(
-                    texture, destination, 0, dstX, dstY, 0, 0, width, height);
+            commands.copyTextureToTexture(texture, destination, 0, dstX, dstY, 0, 0, width, height);
         }
         lastPicture = pendingPicture;
         lastWidth = width;

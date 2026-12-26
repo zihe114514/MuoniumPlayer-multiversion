@@ -85,7 +85,8 @@ import org.joml.Matrix4f;
  * 且执行前清深度（远平面 = 无深度测试），歌词永远可见。submit 节点仍用原版
  * {@code CustomFeatureRenderer.Submit} record，特征渲染器与顶点发射路径不变。</p>
  */
-public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyricsRenderer.BlossomHost {
+public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyricsRenderer.BlossomHost,
+        WorldLyricsRenderer.BlossomWarmup {
 
     /** 一次性诊断开关。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -1109,6 +1110,57 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         return drawTrailCanvas(px, null, w, h, planeX, planeY, planeW, planeH, alpha, slot, null);
     }
 
+    @Override
+    public void prepareBlossomCanvas(int width, int height, int slot) {
+        if (slot < 0 || slot >= com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT
+                || trailCanvasError || !supportsGpuTrailCanvas()) return;
+        boolean vk = SkijaImages.usesRasterTextures();
+        if (!vk && com.muoniumplayer.render.skija.DxSession.active()) return;
+        try {
+            ensureTrailTarget(width, height, slot, vk);
+            if (trailCanvasTex[slot] instanceof VulkanLyricCanvas canvas) canvas.prepareSource();
+        } catch (RuntimeException | LinkageError error) {
+            // 只预订一次。失败仍由真正可见的行按需申请，不关闭其他画布。
+            System.err.println("[MuoniumPlayer/WorldLyrics] Blossom canvas warmup failed: " + error);
+        }
+    }
+
+    private static void ensureTrailTarget(int w, int h, int slot, boolean vk) {
+        Identifier rl = trailCanvasRl[slot];
+        AbstractTexture tex = trailCanvasTex[slot];
+        // 同 drawGlowBackdrop：按容量分配 —— 径迹画布尺寸随句长变化，
+        // 逐帧 release+重建会让已提交 quad 读死纹理（黑紫方块闪帧）。
+        if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h
+                || vk != (tex instanceof VulkanLyricCanvas)
+                || (tex instanceof VulkanLyricCanvas existing && !existing.currentWindow())) {
+            int capW, capH;
+            if (vk) {
+                // Two RGBA targets per slot. Grow each axis independently in 64-pixel blocks.
+                boolean reuseSize = tex instanceof VulkanLyricCanvas old && old.currentWindow();
+                capW = Math.max(reuseSize ? trailCanvasW[slot] : 0, (w + 63) & ~63);
+                capH = Math.max(reuseSize ? trailCanvasH[slot] : 0, (h + 63) & ~63);
+                tex = new VulkanLyricCanvas(capW, capH);
+                vulkanCanvases = true;
+            } else {
+                capW = nextPow2(w);
+                capH = nextPow2(h);
+                NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
+                tex = new TrailTexture(img);
+            }
+            Identifier previous = rl;
+            rl = Identifier.fromNamespaceAndPath("muoniumplayer",
+                    "dynamic/worldlyrics_trailcanvas_" + (rlCounter++));
+            Minecraft.getInstance().getTextureManager().register(rl, tex);
+            if (previous != null) retiredTextures.add(previous);
+            trailCanvasPictureCache[slot].invalidate();
+            canvasReady[slot] = false;
+            trailCanvasRl[slot] = rl;
+            trailCanvasTex[slot] = tex;
+            trailCanvasW[slot] = capW;
+            trailCanvasH[slot] = capH;
+        }
+    }
+
     private boolean drawTrailCanvas(int[] px, io.github.humbleui.skija.Picture picture, int w, int h,
                                     float planeX, float planeY, float planeW, float planeH,
                                     float alpha, int slot, WorldLyricsRenderer.BlossomDraw blossom) {
@@ -1118,43 +1170,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         if (poseStack == null || collector == null || (!sonnet && trailCanvasError)
                 || (px == null && picture == null && blossom == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
-        Identifier rl = trailCanvasRl[slot];
-        AbstractTexture tex = trailCanvasTex[slot];
+        Identifier rl;
         try {
-            // 同 drawGlowBackdrop：按容量分配 —— 径迹画布尺寸随句长变化，
-            // 逐帧 release+重建会让已提交 quad 读死纹理（黑紫方块闪帧）。
-            if (tex == null || trailCanvasW[slot] < w || trailCanvasH[slot] < h
-                    || vk != (tex instanceof VulkanLyricCanvas)
-                    || (tex instanceof VulkanLyricCanvas existing && !existing.currentWindow())) {
-                trailCanvasPictureCache[slot].invalidate();
-                if (rl != null) {
-                    retiredTextures.add(rl);
-                    trailCanvasRl[slot] = null;
-                    trailCanvasTex[slot] = null;
-                }
-                int capW, capH;
-                if (vk) {
-                    // Two RGBA targets per slot. Grow each axis independently in 64-pixel blocks.
-                    boolean reuseSize = tex instanceof VulkanLyricCanvas old && old.currentWindow();
-                    capW = Math.max(reuseSize ? trailCanvasW[slot] : 0, (w + 63) & ~63);
-                    capH = Math.max(reuseSize ? trailCanvasH[slot] : 0, (h + 63) & ~63);
-                    tex = new VulkanLyricCanvas(capW, capH);
-                    vulkanCanvases = true;
-                } else {
-                    capW = nextPow2(w);
-                    capH = nextPow2(h);
-                    NativeImage img = new NativeImage(NativeImage.Format.RGBA, capW, capH, false);
-                    tex = new TrailTexture(img);
-                }
-                rl = Identifier.fromNamespaceAndPath("muoniumplayer",
-                        "dynamic/worldlyrics_trailcanvas_" + (rlCounter++));
-                Minecraft.getInstance().getTextureManager().register(rl, tex);
-                canvasReady[slot] = false;
-                trailCanvasRl[slot] = rl;
-                trailCanvasTex[slot] = tex;
-                trailCanvasW[slot] = capW;
-                trailCanvasH[slot] = capH;
-            }
+            ensureTrailTarget(w, h, slot, vk);
+            rl = trailCanvasRl[slot];
+            AbstractTexture tex = trailCanvasTex[slot];
             if (blossom != null) {
                 trailCanvasPictureCache[slot].invalidate();
                 canvasReady[slot] = false;

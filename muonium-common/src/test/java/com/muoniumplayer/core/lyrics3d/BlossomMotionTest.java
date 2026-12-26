@@ -75,6 +75,16 @@ class BlossomMotionTest {
     }
 
     @Test
+    void petalSeedsKeepTheirExactValuesAfterCacheCollisions() {
+        for (int pass = 0; pass < 2; pass++) {
+            for (int i = -5000; i <= 5000; i++) {
+                float seed = i * 1.9f + pass * 3.7f;
+                assertEquals(BlossomMotion.random(seed), BlossomRenderer.random(seed));
+            }
+        }
+    }
+
+    @Test
     void flowerKeepsUnlitCharactersAndTranslationAcrossSeeks() {
         var line = new WorldLyricsState.SpawnedLine(List.of("春 风", "AB"), List.of("C D"),
                 new long[]{0, 500}, true, 0, 1400, 0, 0, 0, 0, 0, 0, new long[]{0, 420, 600, 900});

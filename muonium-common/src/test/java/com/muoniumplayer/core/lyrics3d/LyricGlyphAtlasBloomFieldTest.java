@@ -665,6 +665,16 @@ class LyricGlyphAtlasBloomFieldTest {
             }
             assertEquals(3, ready.size(), "正文重复字只做一套遮罩，普通译文只做填充");
             assertSame(visible, warm.get(font, 'A', false, bake));
+            try (var surface = Surface.makeRasterN32Premul(16, 4); var bitmap = new Bitmap()) {
+                assertTrue(bitmap.allocPixels(ImageInfo.makeN32Premul(16, 4)));
+                surface.getCanvas().clear(0xff123456);
+                assertTrue(surface.readPixels(bitmap, 0, 0));
+                byte[] before = bitmap.readPixels();
+                warm.prime(surface);
+                warm.prime(surface);
+                assertTrue(surface.readPixels(bitmap, 0, 0));
+                assertArrayEquals(before, bitmap.readPixels(), "预热只能采样到独立的临时表面");
+            }
             for (var outline : new boolean[]{false, true}) {
                 char c = outline ? 'A' : 'B';
                 try (var expected = Bitmap.makeFromImage(cold.get(font, c, outline, bake).image());
@@ -676,6 +686,61 @@ class LyricGlyphAtlasBloomFieldTest {
         } finally {
             warm.clear();
             cold.clear();
+        }
+    }
+
+    @Test
+    void blossomLeavesTheEntryFramesFreeOnlyWhenThereIsEnoughLead() throws Exception {
+        try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB\n[00:01.840]CD\n[00:02.680]EF")) {
+            var state = WorldLyricsState.get();
+            var settings = run.settings;
+            settings.sonnet = settings.cadenza = settings.huiguang = false;
+            settings.blossom = true;
+            state.update(run.camera, settings, 1_000_000_000L, true, 1000);
+            assertFalse(state.deferNextWarmup(1000, 1840, true), "首句没有余光行");
+            for (long ms = 1100; ms <= 1800; ms += 100) {
+                state.update(run.camera, settings, ms * 1_000_000L, true, ms);
+            }
+            state.update(run.camera, settings, 1_840_000_000L, true, 1840);
+            assertTrue(state.deferNextWarmup(1840, 2680, true));
+            assertTrue(state.deferNextWarmup(1999, 2680, true));
+            assertFalse(state.deferNextWarmup(2000, 2680, true));
+            assertFalse(state.deferNextWarmup(1840, 2400, true), "快句不能饿死预热");
+            assertFalse(state.deferNextWarmup(1840, 2680, false), "其他样式沿用原来的提前量");
+        }
+    }
+
+    @Test
+    void blossomReservesOnlyTheFreeSlotOnceAndRechecksFontGeneration() throws Exception {
+        try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB CD")) {
+            var state = WorldLyricsState.get();
+            var settings = run.settings;
+            settings.sonnet = settings.cadenza = settings.huiguang = false;
+            settings.blossom = true;
+            state.resetForTest();
+            state.update(run.camera, settings, 0, true, 0);
+            var old = new WorldLyricsState.SpawnedLine(List.of("A"), 0, 600, 0, 0, 0, 0, 0, null);
+            var fading = new WorldLyricsState.Row(old, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, false);
+            var live = new WorldLyricsState.Row(old, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, true);
+            var busy = new WorldLyricsState.Frame(List.of(fading, live), true);
+            var one = new WorldLyricsState.Frame(List.of(live), true);
+            var calls = new ArrayList<Integer>();
+            WorldLyricsRenderer.BlossomWarmup target = (width, height, slot) -> {
+                assertTrue(width > 0 && width <= 2048 && height > 0 && height <= 1024);
+                calls.add(slot);
+            };
+            for (int pass = 0; pass < 2; pass++) {
+                for (int i = 0; i < 12; i++) state.prepareUpcoming(state.upcomingLyric(), settings, run.host, null);
+                state.prepareBlossomCanvas(target, one, 900, 100_000_000L);
+                state.prepareBlossomCanvas(target, one, 30, 970_000_000L);
+                state.prepareBlossomCanvas(target, busy, 400, 600_000_000L);
+                assertEquals(pass, calls.size(), "有行将在交接前退场时必须等它让出槽位");
+                state.prepareBlossomCanvas(target, one, 400, 600_000_000L);
+                state.prepareBlossomCanvas(target, one, 360, 640_000_000L);
+                assertEquals(pass + 1, calls.size());
+                if (pass == 0) LyricGlyphAtlas.onFontChanged();
+            }
+            assertEquals(List.of(1, 1), calls);
         }
     }
 

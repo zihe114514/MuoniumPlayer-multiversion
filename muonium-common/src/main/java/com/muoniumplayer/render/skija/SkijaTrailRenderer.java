@@ -133,6 +133,7 @@ public final class SkijaTrailRenderer {
 
     /** Both devices keep the original pixel grid. Never let a glyph transform escape the row. */
     public static HuiguangTrailCanvas.InkBounds drawBlossom(Surface surface, BlossomDraw draw, int width, int height) {
+        BlossomDraw.primeMasks(surface);
         Canvas canvas = surface.getCanvas();
         int save = canvas.save();
         try {

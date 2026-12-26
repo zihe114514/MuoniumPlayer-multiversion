@@ -30,7 +30,9 @@ final class BlossomMasks {
     private Batch pending;
     private String upcoming;
     private int cursor, warmOutlined;
-    private boolean workerFailed;
+    private boolean workerFailed, uploadFailed;
+    private final Integer[] uploads = new Integer[8];
+    private int uploadCount;
 
     private Integer key(char c, boolean outline) {
         int key = c + (outline ? 65536 : 0);
@@ -70,10 +72,14 @@ final class BlossomMasks {
         }
     }
 
-    private void remember(Integer key, Mask mask) {
-        if (mask == null) return;
-        if (masks.putIfAbsent(key, mask) != null) mask.image.close();
+    private boolean remember(Integer key, Mask mask) {
+        if (mask == null) return false;
+        if (masks.putIfAbsent(key, mask) != null) {
+            mask.image.close();
+            return false;
+        }
         if (masks.size() > 256) masks.remove(masks.keySet().iterator().next()).image.close();
+        return true;
     }
 
     Mask get(CFontRenderer font, char c, boolean outline, float bake) {
@@ -136,10 +142,36 @@ final class BlossomMasks {
         pending = null;
         try {
             Mask[] ready = batch.result.getNow(null);
-            for (int i = 0; i < batch.count; i++) remember(batch.jobs[i].key, ready[i]);
+            for (int i = 0; i < batch.count; i++) {
+                Integer key = batch.jobs[i].key;
+                if (remember(key, ready[i]) && !uploadFailed && uploadCount < uploads.length)
+                    uploads[uploadCount++] = key;
+            }
         } catch (java.util.concurrent.CompletionException error) {
             workerFailed = true;
             LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("花信字形预热失败，改为显示时生成", error);
+        }
+    }
+
+    /** 借当前设备的微型表面触发 A8 首次采样，随正常批次提交。只排键，失效后不碰旧图。 */
+    void prime(Surface target) {
+        int count = uploadCount;
+        if (count == 0) return;
+        uploadCount = 0;
+        try (Surface scratch = target.makeSurface(uploads.length, 1)) {
+            if (scratch == null) {
+                uploadFailed = true;
+                return;
+            }
+            Canvas canvas = scratch.getCanvas();
+            canvas.clear(0);
+            for (int i = 0; i < count; i++) {
+                Mask mask = masks.get(uploads[i]);
+                if (mask != null) canvas.drawImage(mask.image, i - mask.width / 2, -mask.height / 2);
+            }
+        } catch (RuntimeException | LinkageError error) {
+            uploadFailed = true;
+            LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("花信字形上传预热失败，改为绘制时上传", error);
         }
     }
 
@@ -197,6 +229,9 @@ final class BlossomMasks {
         }
         for (Mask mask : masks.values()) mask.image.close();
         masks.clear();
+        java.util.Arrays.fill(uploads, null);
+        uploadCount = 0;
+        uploadFailed = false;
         upcoming = null;
         cursor = 0;
         workerFailed = false;

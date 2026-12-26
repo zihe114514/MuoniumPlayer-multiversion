@@ -42,6 +42,10 @@ public final class WorldLyricsRenderer {
     @FunctionalInterface
     public interface BlossomDraw {
         HuiguangTrailCanvas.InkBounds draw(io.github.humbleui.skija.Canvas canvas);
+
+        static void primeMasks(io.github.humbleui.skija.Surface surface) {
+            BlossomCanvas.MASKS.prime(surface);
+        }
     }
 
     /** 在原线程立即执行绘制。只有尚未提交世界几何时才能返回 false 或抛出 DrawFailed，允许当帧改用 Picture。 */
@@ -52,6 +56,11 @@ public final class WorldLyricsRenderer {
 
         boolean drawBlossomCanvas(BlossomDraw draw, int w, int h, float planeX, float planeY,
                                   float planeW, float planeH, float alpha, int slot);
+    }
+
+    /** 只允许为尚未使用的行槽准备容量，不能提交几何或标记为可复用内容。 */
+    public interface BlossomWarmup {
+        void prepareBlossomCanvas(int width, int height, int slot);
     }
 
     /** 各版本树的 WorldBillboard 实现此契约。 */
@@ -446,13 +455,16 @@ public final class WorldLyricsRenderer {
             boolean early = snap.playing && !settings.sonnet && upcoming != null
                     && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
             if (early && (flower || settings.huiguang || settings.cadenza)) {
-                if (!state.deferNextWarmup(snap.positionMs, upcoming.timestamp)) {
+                if (!state.deferNextWarmup(snap.positionMs, upcoming.timestamp, flower)) {
                     state.prepareUpcoming(upcoming, settings, host,
                             settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null);
                     if (flower) {
                         String text = warmText(upcoming, settings);
                         BlossomCanvas.prewarm(text, settings.translationEffects ? text.length() : upcoming.lyric.length(),
                                 nowNanos);
+                        if (!settings.huiguang && !settings.cadenza && host instanceof BlossomWarmup warmup) {
+                            state.prepareBlossomCanvas(warmup, frame, upcoming.timestamp - snap.positionMs, nowNanos);
+                        }
                     }
                 }
             } else state.discardPreparedLine();
@@ -495,7 +507,7 @@ public final class WorldLyricsRenderer {
             // No intro or a seek can leave the current line only partially warm. Visible draws
             // have first claim on the frame budget. Never steal the next line's short lead.
             boolean deferNext = anyDrawn && upcoming != null
-                    && state.deferNextWarmup(snap.positionMs, upcoming.timestamp);
+                    && state.deferNextWarmup(snap.positionMs, upcoming.timestamp, false);
             if (deferNext) {
                 if (live != null) LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings, inkRgb, night, coverLut);
             } else if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,
