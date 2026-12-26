@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -25,6 +26,22 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ol>
  */
 class SkijaGlRedirectorStaticTest {
+
+    @Test
+    void simpleFpeWrapperQueriesItsOwnResolverOnlyForMissingGlImports() {
+        String wrapper = "/data/app/lib/arm64/libSimpleFPEWrapper.so";
+        var calls = new java.util.ArrayList<String>();
+        java.util.function.ToLongFunction<String> lookup = name -> {
+            calls.add(name);
+            return name.equals("glClearColor") ? 1234L : 0L;
+        };
+        assertEquals(1234L, SkijaGlRedirector.wrapperAddress(wrapper, "glClearColor", lookup));
+        assertEquals(0L, SkijaGlRedirector.wrapperAddress("libSimpleFPEWrapper.so", "glGenTextures", lookup));
+        assertEquals(0L, SkijaGlRedirector.wrapperAddress(wrapper, "eglGetProcAddress", lookup));
+        assertEquals(0L, SkijaGlRedirector.wrapperAddress("libMobileGL.so", "glClearColor", lookup));
+        assertEquals(0L, SkijaGlRedirector.wrapperAddress("otherlibSimpleFPEWrapper.so", "glClearColor", lookup));
+        assertEquals(java.util.List.of("glClearColor", "glGenTextures"), calls);
+    }
 
     @Test
     void adoptWiresRedirectImmediatelyAfterLoadSuccess() throws Exception {
