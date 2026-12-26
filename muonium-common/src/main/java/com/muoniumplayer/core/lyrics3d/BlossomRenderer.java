@@ -19,6 +19,13 @@ final class BlossomRenderer {
 
     static final float[] XS = new float[MAX_POINTS], YS = new float[MAX_POINTS];
     static final int[] INK = new int[MAX_POINTS];
+    private static final int[] VINE_MIDDLE = new int[MAX_POINTS], VINE_LIGHT = new int[MAX_POINTS];
+    private static final float[] CURL_ANGLE = new float[CURL];
+    static {
+        for (int i = 1; i < CURL; i++) {
+            CURL_ANGLE[i] = (float) (1.25 - 10.2 * Math.pow(i / (CURL - 1f), 1.55));
+        }
+    }
     private static final float[] LEFT = new float[MAX_ROW], WIDE = new float[MAX_ROW], CX = new float[MAX_ROW], START = new float[MAX_ROW], ROW_Y = new float[16];
     private static final float[] TOP = new float[MAX_ROW], BOTTOM = new float[MAX_ROW], PLACE = new float[3];
     private static final int[] ROW = new int[MAX_ROW], RGB = new int[MAX_ROW];
@@ -130,7 +137,13 @@ final class BlossomRenderer {
 
     // ------------------------------------------------------------------ colours
 
+    private static int lastRgb;
+    private static float lastNight = Float.NaN;
+
     static void colors(int rgb, float night) {
+        if (lastRgb == rgb && lastNight == night) return;
+        lastRgb = rgb;
+        lastNight = night;
         boolean plain = rgb < 0;
         float day = 1f - night;
         if (plain) {
@@ -216,21 +229,23 @@ final class BlossomRenderer {
         tendril(host, right - 1.1f, -1f, 3.7f, shown, 40);
         tendril(host, left + 0.6f, 1f, 3f, shown, 41);
         int n = Math.max(2, Math.min(MAX_POINTS, (int) ((tip - left) / 1.3f) + 2));
-        for (int pass = 0; pass < 3; pass++) {
-            for (int i = 0; i < n; i++) {
-                float x = left + (tip - left) * i / (n - 1f), away = gone(x);
-                colorsAt(x);
-                float body = 0.35f + 0.65f * BlossomMotion.smooth(BlossomMotion.clamp01((tip - x) / 18f));
-                float fresh = (float) Math.exp(-(tip - x) / 14f) * (exitMs >= 0f ? 0f : 1f);
-                float end = BlossomMotion.clamp01((x - left) / 4f);
-                XS[i] = x;
-                YS[i] = stem(x) - 2f * away * away - (pass == 2 ? 0.11f : 0f);
-                int rgb = pass == 0 ? stemDark : pass == 1 ? mix(stem, GOLD, 0.55f * fresh) : mix(stemLight, WHITE, fresh);
-                float strength = pass == 0 ? 0.8f * body : pass == 1 ? 0.45f + 0.55f * body : 0.7f;
-                INK[i] = argb(rgb, shown * end * strength * (1f - BlossomMotion.smooth(away)));
-            }
-            host.drawStrip(XS, YS, INK, n, pass == 0 ? 0.50f : pass == 1 ? 0.34f : 0.12f);
+        for (int i = 0; i < n; i++) {
+            float x = left + (tip - left) * i / (n - 1f), away = gone(x);
+            colorsAt(x);
+            float body = 0.35f + 0.65f * BlossomMotion.smooth(BlossomMotion.clamp01((tip - x) / 18f));
+            float fresh = exitMs >= 0f ? 0f : (float) Math.exp(-(tip - x) / 14f);
+            float start = shown * BlossomMotion.clamp01((x - left) / 4f);
+            float fade = 1f - BlossomMotion.smooth(away);
+            XS[i] = x;
+            YS[i] = stem(x) - 2f * away * away;
+            INK[i] = argb(stemDark, start * (0.8f * body) * fade);
+            VINE_MIDDLE[i] = argb(mix(stem, GOLD, 0.55f * fresh), start * (0.45f + 0.55f * body) * fade);
+            VINE_LIGHT[i] = argb(mix(stemLight, WHITE, fresh), start * 0.7f * fade);
         }
+        host.drawStrip(XS, YS, INK, n, 0.50f);
+        host.drawStrip(XS, YS, VINE_MIDDLE, n, 0.34f);
+        for (int i = 0; i < n; i++) YS[i] -= 0.11f;
+        host.drawStrip(XS, YS, VINE_LIGHT, n, 0.12f);
     }
 
     /** A stalk that closes into a spiral. */
@@ -246,7 +261,7 @@ final class BlossomRenderer {
         for (int i = 0; i < n; i++) {
             float u = i / (CURL - 1f);
             if (i > 0) {
-                float angle = (float) (1.25 - 10.2 * Math.pow(u, 1.55)) + 0.05f * sway, step = size * 0.21f * (1.15f - 0.95f * u);
+                float angle = CURL_ANGLE[i] + 0.05f * sway, step = size * 0.21f * (1.15f - 0.95f * u);
                 px += (float) Math.cos(angle) * step;
                 py += side * (float) Math.sin(angle) * step;
             }

@@ -289,6 +289,7 @@ public final class WorldLyricsRenderer {
     /** 渲染线程在退出世界、禁用歌词或关闭 Skija 前释放资源。 */
     public static void releaseResources() {
         clearBrokenLatch();
+        WorldLyricsState.get().discardPreparedLine();
         BlossomCanvas.release();
         warmMain = warmSecondary = warmCombined = null;
         releaseTrails();
@@ -389,6 +390,7 @@ public final class WorldLyricsRenderer {
     private static void renderGuarded(WorldLyricsState state, WorldLyricsState.CameraView camera,
                                       WorldLyricsSettings settings, Host host, long nowNanos) {
         if (broken || !settings.enabled || !WorldLyricsState.hasLyrics() || camera == null || host == null) {
+            state.discardPreparedLine();
             LyricGlyphAtlas.cancelPrewarm();
             SonnetCanvasRenderer.release();
             return;
@@ -417,21 +419,31 @@ public final class WorldLyricsRenderer {
         try {
             // 商籁有独立的前导和收尾，即使没有活动行也必须先处理完整场景。
             if (renderSonnetCanvas(frame, camera, settings, host, snap, nowNanos)) {
+                state.discardPreparedLine();
                 LyricGlyphAtlas.cancelPrewarm();
                 releaseTrails();
                 return;
             }
             LyricLine upcoming = settings.styleModern ? state.upcomingLyric() : null;
-            if (settings.styleModern && settings.blossom && host.supportsGpuTrailCanvas()) {
-                if (snap.playing && upcoming != null && upcoming.timestamp - snap.positionMs <= 1800
-                        && !state.deferNextWarmup(snap.positionMs, upcoming.timestamp)) {
-                    BlossomCanvas.prewarm(warmText(upcoming, settings), nowNanos);
-                }
-                upcoming = null;
-            }
+            boolean flower = settings.styleModern && settings.blossom && host.supportsGpuTrailCanvas();
             // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
             boolean early = snap.playing && !settings.sonnet && upcoming != null
                     && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
+            if (early && (flower || settings.huiguang || settings.cadenza)) {
+                if (!state.deferNextWarmup(snap.positionMs, upcoming.timestamp)) {
+                    state.prepareUpcoming(upcoming, settings, host,
+                            settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null);
+                    if (flower) {
+                        String text = warmText(upcoming, settings);
+                        BlossomCanvas.prewarm(text, settings.translationEffects ? text.length() : upcoming.lyric.length(),
+                                nowNanos);
+                    }
+                }
+            } else state.discardPreparedLine();
+            if (flower) {
+                upcoming = null;
+                early = false;
+            }
             if (frame == null || frame.rows.isEmpty()) {
                 if (early) prewarmNextLine(upcoming, settings, inkColor(settings), nightLevel(host),
                         upcoming.timestamp - snap.positionMs, state.upcomingEndMs());
@@ -447,6 +459,9 @@ public final class WorldLyricsRenderer {
             // 亮度来自相机而非公告牌。各行及预热用同一套环境和配色，避免换行时重复查世界。
             int inkRgb = inkColor(settings);
             int[] coverLut = settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null;
+            if (settings.styleModern && (settings.huiguang || settings.cadenza)) {
+                LyricGlyphAtlas.protectLines(frame, upcoming, settings);
+            }
             LyricLine live = async && GlGlyphWorker.available() ? state.justStarted(snap.positionMs) : null;
             float night = 0f;
             int canvasSlot = 0;
@@ -471,7 +486,7 @@ public final class WorldLyricsRenderer {
                     inkRgb, night, coverLut)) {
                 prewarmNextLine(anyDrawn || early ? upcoming : null,
                         settings, inkRgb, !anyDrawn && early ? nightLevel(host) : night,
-                        early && !anyDrawn ? upcoming.timestamp - snap.positionMs : 0, state.upcomingEndMs());
+                        upcoming != null && snap.playing ? upcoming.timestamp - snap.positionMs : 0, state.upcomingEndMs());
             }
             if (!anyDrawn || !settings.styleModern || !settings.huiguang || settings.sonnet) {
                 releaseTrails();
@@ -561,6 +576,17 @@ public final class WorldLyricsRenderer {
         }
     }
 
+    static WorldLyricsState.PixelWidthOf smoothMetrics(Host host) {
+        return s -> {
+            float total = 0f;
+            for (int i = 0; i < s.length(); i++) {
+                float w = host.smoothCharWidth(s.charAt(i), WorldLyricsState.LYRIC_SIZE);
+                total += w > 0f ? w : host.pixelWidth(String.valueOf(s.charAt(i)));
+            }
+            return total;
+        };
+    }
+
     /** 画一句（帧布局 + 逐字形布局的精化版）。canvasSlot 是拖尾画布槽位。 */
     private static void drawRow(WorldLyricsState.Row row, WorldLyricsSettings settings,
                                 Host host, long songNowMs, long nowNanos, int canvasSlot,
@@ -579,16 +605,7 @@ public final class WorldLyricsRenderer {
             // 量宽必须与绘制通道同源：现代档的字形 advance 是烘焙字体的（一个汉字约
             // 10 设计像素），原版档是 MC 像素字体的（一个汉字 9px）。布局若固定用
             // MC 字体量、字却按烘焙 advance 画，相邻字形会叠在一起 —— 量宽跟着风格走。
-            WorldLyricsState.PixelWidthOf widthOf = smooth
-                    ? s -> {
-                        float total = 0f;
-                        for (int i = 0; i < s.length(); i++) {
-                            float w = host.smoothCharWidth(s.charAt(i), WorldLyricsState.LYRIC_SIZE);
-                            total += w > 0f ? w : host.pixelWidth(String.valueOf(s.charAt(i)));
-                        }
-                        return total;
-                    }
-                    : host::pixelWidth;
+            WorldLyricsState.PixelWidthOf widthOf = smooth ? smoothMetrics(host) : host::pixelWidth;
             if (smooth && LyricGlyphAtlas.isFunctional()) {
                 widthOf = WorldLyricsState.cachedTextMetrics(f, widthOf, host, LyricGlyphAtlas.fontGeneration());
             }

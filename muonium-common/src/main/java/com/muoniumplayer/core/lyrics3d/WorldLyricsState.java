@@ -82,6 +82,8 @@ public final class WorldLyricsState {
     /** Timeline the last {@code update} indexed (render thread); only read for cache prewarming. */
     private List<LyricLine> lastTimelineLines;
     private long upcomingEndMs;
+    private int upcomingIndex;
+    private PreparedLine prepared;
 
     long upcomingEndMs() { return upcomingEndMs; }
 
@@ -113,11 +115,98 @@ public final class WorldLyricsState {
         for (int i = Math.max(0, lastIndex + 1); i < end; i++) {
             LyricLine line = lines.get(i);
             if (line != null && !line.isBreakLine && line.lyric != null && !line.lyric.isEmpty()) {
+                upcomingIndex = i;
                 upcomingEndMs = nextLineStartMs(lines, i);
                 return line;
             }
         }
         return null;
+    }
+
+    /** 只持有下一句的文字部分。换句时才消耗随机数，采集相机、落点和两块公告牌的投影。 */
+    private static final class PreparedLine {
+        final LyricLine source;
+        final long revision, end;
+        final int translation;
+        final boolean effects;
+        final String text, secondary;
+        final LyricLine.Word[] words;
+        final SpawnedLine line;
+        int measured;
+
+        PreparedLine(LyricLine source, int index, long end, Params params, String secondary) {
+            this.source = source;
+            this.end = end;
+            revision = CloudMusic.lyricsRevision;
+            translation = params.translationMode();
+            effects = params.translationEffects();
+            text = source.lyric;
+            this.secondary = secondary;
+            words = source.words.toArray(LyricLine.Word[]::new);
+            line = prepareText(source, index, end, params, secondary);
+        }
+
+        boolean matches(LyricLine next, int index, long nextEnd, Params params) {
+            return next == source && index == line.lineIndex && revision == CloudMusic.lyricsRevision
+                    && line.startMs == next.timestamp && nextEnd == end && text == next.lyric
+                    && translation == params.translationMode() && effects == params.translationEffects()
+                    && words.length == next.words.size();
+        }
+
+        boolean stillCurrent() {
+            // 译文/罗马音选项可在两帧之间修改，逐字词对象的时间字段只读。
+            return (translation == TRANSLATION_OFF || java.util.Objects.equals(secondary, secondaryText(source)))
+                    && (words.length == 0 || Arrays.equals(words, source.words.toArray(LyricLine.Word[]::new)));
+        }
+    }
+
+    void discardPreparedLine() {
+        prepared = null;
+    }
+
+    /** 每帧只推进一个阶段。预排的度量仍受正式绘制的宿主和字体代际校验。 */
+    void prepareUpcoming(LyricLine next, WorldLyricsSettings settings, WorldLyricsRenderer.Host host, int[] palette) {
+        if (next == null || next.lyric == null || next.lyric.length() > 512 || next.words.size() > 512) {
+            prepared = null;
+            return;
+        }
+        PreparedLine plan = prepared;
+        if (plan == null || !plan.matches(next, upcomingIndex, upcomingEndMs, settings)) {
+            String secondary = settings.translation == TRANSLATION_OFF ? null : secondaryText(next);
+            prepared = secondary != null && secondary.length() + next.lyric.length() > 512 ? null
+                    : new PreparedLine(next, upcomingIndex, upcomingEndMs, settings, secondary);
+            return;
+        }
+        SpawnedLine line = plan.line;
+        int generation = LyricGlyphAtlas.fontGeneration();
+        if (line.textMetricsOwner != host || line.textMetricsGeneration != generation) {
+            if (!LyricGlyphAtlas.isFunctional()) return;
+            cachedTextMetrics(line, WorldLyricsRenderer.smoothMetrics(host), host, generation);
+            plan.measured = 0;
+        }
+        int main = plan.text.length();
+        int length = main + (plan.secondary == null ? 0 : plan.secondary.length());
+        TextMetrics metrics = line.textMetrics;
+        if (plan.measured < length) {
+            int limit = Math.min(length, plan.measured + 4);
+            while (plan.measured < limit) {
+                int i = plan.measured++;
+                metrics.charWidth(i < main ? plan.text.charAt(i) : plan.secondary.charAt(i - main));
+            }
+            return;
+        }
+        if (metrics.geometry == null) {
+            metrics.geometry(line);
+            line.widestMainLine();
+        } else if (settings.huiguang) {
+            if (line.huiguangLayoutCache == null) {
+                prepareHuiguangLayout(line, metrics, metrics.geometry.seed, metrics.geometry.totalWidth);
+            }
+        } else if (settings.cadenza) {
+            prepareCadenza(line, metrics, metrics.geometry.totalWidth);
+        } else if (settings.blossom) {
+            blossomLayout(line, metrics, palette);
+        }
     }
     /** 当前 active 句对应的行下标：同句恢复判定用（去抖窗口内换行才重 spawn）。 */
     private int lastSpawnedIdx = -1;
@@ -1216,7 +1305,14 @@ public final class WorldLyricsState {
             if (index < 0 || index >= lines.size()) return;
             LyricLine line = lines.get(index);
             if (line == null || line.isBreakLine || line.lyric == null || line.lyric.isEmpty()) return;
-            active = spawn(line, lines, index, camera, params, random, lastSpawnDistance);
+            PreparedLine plan = prepared;
+            prepared = null;
+            if (plan != null && plan.matches(line, index, nextLineStartMs(lines, index), params)
+                    && plan.stillCurrent()) {
+                active = spawn(plan.line, camera, params, random, lastSpawnDistance);
+            } else {
+                active = spawn(line, lines, index, camera, params, random, lastSpawnDistance);
+            }
             lastSpawnDistance = active.spawnDistance;
         }
         // 恢复播放时保留已有飞行。跨过间奏时，上一个仍在淡出的句子也可作为来源。
@@ -1772,8 +1868,13 @@ public final class WorldLyricsState {
      */
     static SpawnedLine spawn(LyricLine line, List<LyricLine> lines, int lineIndex, CameraView camera,
                           Params params, Random random, double previousDistance) {
+        String secondary = params.translationMode() == TRANSLATION_OFF ? null : secondaryText(line);
+        SpawnedLine f = prepareText(line, lineIndex, nextLineStartMs(lines, lineIndex), params, secondary);
+        return spawn(f, camera, params, random, previousDistance);
+    }
+
+    private static SpawnedLine prepareText(LyricLine line, int lineIndex, long nextMs, Params params, String secondary) {
         List<String> wrapped = wrap(line.lyric, WRAP_WIDTH);
-        long nextMs = nextLineStartMs(lines, lineIndex);
         long[] charTimes = charTimesOf(line, nextMs);
 
         long chars = 0;
@@ -1783,6 +1884,19 @@ public final class WorldLyricsState {
                 Math.max(REVEAL_MIN_MS, chars * REVEAL_PER_CHAR_MS),
                 lineDur * REVEAL_LINE_RATIO);
 
+        List<String> transLines = secondary == null || secondary.trim().isEmpty() ? null : wrap(secondary, WRAP_WIDTH);
+        boolean karaoke = transLines != null && params.translationMode() == TRANSLATION_KARAOKE;
+        SpawnedLine f = new SpawnedLine(wrapped, transLines,
+                karaoke ? translationCharTimesOf(line, wrapped, transLines, charTimes, nextMs) : null,
+                karaoke && params.translationEffects(), line.timestamp, reveal, lineIndex, 0, 0, 0, 0, 0, charTimes);
+        int nonWs = 0;
+        for (String row : wrapped) nonWs += visibleChars(row);
+        f.huiguangBursts = HuiguangMotion.planBursts(lineIndex, charTimes, nonWs, line.lyric.hashCode(), 0.32f, 2);
+        return f;
+    }
+
+    private static SpawnedLine spawn(SpawnedLine f, CameraView camera, Params params, Random random,
+                                     double previousDistance) {
         double d = params.distance();
         double spawnDistance = Double.NaN;
         // 随机距离（issue #45）：开启时这一句的距离在区间内均匀抽一次并记在句上。
@@ -1812,10 +1926,9 @@ public final class WorldLyricsState {
         // 翻译副行要提前算：它排在主块下方、字号 0.72 但仍按整行 advance 排版，
         // 落点必须把「更宽的副行」和「向下多出来的高度」一起算进去，否则左右角会
         // 裁掉副行、底角会把副行压出画面下沿。
-        List<String> transLines = translationLinesOf(line, params);
         double sPx = PX_TO_WORLD * params.scale() * (d / DISTANCE_NORM);
         // {半宽, 向上半高, 向下半高}（度）：主块居中，副行只往下长，所以上下不对称
-        double[] extent = blockExtentDeg(wrapped, transLines, (float) sPx, d);
+        double[] extent = blockExtentDeg(f.lines, f.translationLines, (float) sPx, d);
         double halfW = extent[0];
         // 散开角再乘一道「等视觉散布」钳制：spreadDeg 是为默认 10.5 格标定的观感
         //（横向 ±5.25 格），距离拉远后同样的角度会散出 ±24 格 —— 在宽屏上就是
@@ -1853,27 +1966,11 @@ public final class WorldLyricsState {
             pitch = (float) Math.min(pitch, maxPitchFor(d));
             dir = yawPitchDirectionStatic(yaw, pitch);
         }
-        // 逐字点亮分支的定格：仅 KARAOKE 档算轴；FADE 档轴置 null（整行淡入
-        // 路径接管）—— 三档语义自此真正生效。
-        boolean transKaraoke = transLines != null
-                && params.translationMode() == TRANSLATION_KARAOKE;
-        SpawnedLine f = new SpawnedLine(wrapped, transLines,
-                transKaraoke
-                        ? translationCharTimesOf(line, wrapped, transLines, charTimes, nextMs)
-                        : null,
-                transKaraoke && params.translationEffects(),
-                line.timestamp, reveal, lineIndex,
-                camera.eyeX() + dir[0] * d, camera.eyeY() + dir[1] * d, camera.eyeZ() + dir[2] * d,
-                yaw, pitch, charTimes);
-        // 十字爆闪规划（folia planBursts sung 模式的 3D 版）：spawn 时按种子定格
-        int nonWs = 0;
-        for (String w : wrapped) {
-            for (int i = 0; i < w.length(); i++) {
-                if (!Character.isWhitespace(w.charAt(i))) nonWs++;
-            }
-        }
-        f.huiguangBursts = HuiguangMotion.planBursts(lineIndex, charTimes, nonWs,
-                line.lyric != null ? line.lyric.hashCode() : lineIndex, 0.32f, 2);
+        f.x = camera.eyeX() + dir[0] * d;
+        f.y = camera.eyeY() + dir[1] * d;
+        f.z = camera.eyeZ() + dir[2] * d;
+        f.spawnYawDeg = yaw;
+        f.spawnPitchDeg = pitch;
         f.spawnDistance = spawnDistance;
         return f;
     }
@@ -1884,13 +1981,6 @@ public final class WorldLyricsState {
      * 主文本流（charTimes/爆闪/关键词/心象分块都只数主文本）。档位关闭或无
      * 翻译返回 null（句身零开销）。
      */
-    private static List<String> translationLinesOf(LyricLine line, Params params) {
-        if (params.translationMode() == TRANSLATION_OFF) return null;
-        String sec = secondaryText(line);
-        if (sec == null || sec.trim().isEmpty()) return null;
-        return wrap(sec, WRAP_WIDTH);
-    }
-
     static String secondaryText(LyricLine line) {
         try {
             return CloudMusic.getSecondaryLyrics(line);
@@ -2500,15 +2590,7 @@ public final class WorldLyricsState {
             for (String line : lines) layoutWidth += pixelWidthOf.widthOf(line);
         }
         if (cadenza) {
-            if (f.cadenzaTokens == null || Math.abs(f.cadenzaLayoutWidth - layoutWidth) > 1.0f) {
-                List<CadenzaMotion.Token> tokens = buildLineTokens(lines, f.charTimes);
-                CadenzaMotion.PixelMetrics metrics = c -> pixelWidthOf.charWidth(c);
-                f.cadenzaTokens = tokens;
-                f.cadenzaHero = heroIndexOf(tokens);
-                f.cadenzaStage = CadenzaMotion.layout(tokens, metrics, LINE_H,
-                        Math.max(layoutWidth, 1.0));
-                f.cadenzaLayoutWidth = layoutWidth;
-            }
+            prepareCadenza(f, pixelWidthOf, layoutWidth);
             cadenzaTokens = f.cadenzaTokens;
         }
         SonnetMotion.Layout sonnetLayout = null;
@@ -2750,23 +2832,33 @@ public final class WorldLyricsState {
         return out;
     }
 
-    /** 只在首次布局、交接或字体度量变化时生成飞行路径。 */
+    private static void prepareCadenza(SpawnedLine f, PixelWidthOf widths, float layoutWidth) {
+        if (f.cadenzaTokens != null && Math.abs(f.cadenzaLayoutWidth - layoutWidth) <= 1f) return;
+        List<CadenzaMotion.Token> tokens = buildLineTokens(f.lines, f.charTimes);
+        f.cadenzaHero = heroIndexOf(tokens);
+        f.cadenzaStage = CadenzaMotion.layout(tokens, widths::charWidth, LINE_H, Math.max(layoutWidth, 1.0));
+        f.cadenzaTokens = tokens;
+        f.cadenzaLayoutWidth = layoutWidth;
+    }
+
+    private static void prepareHuiguangLayout(SpawnedLine f, PixelWidthOf widths, int seed, float layoutWidth) {
+        if (f.huiguangLayoutCache != null && Math.abs(f.huiguangEntryLayoutWidth - layoutWidth) <= 1f) return;
+        f.huiguangLayoutCache = huiguangLayoutChars(f.lines, widths, seed);
+        f.huiguangLayoutScalesCache = new float[f.huiguangLayoutCache.length / 4];
+        for (int i = 0; i < f.huiguangLayoutScalesCache.length; i++) {
+            f.huiguangLayoutScalesCache[i] = f.huiguangLayoutCache[i * 4 + 3];
+        }
+        f.huiguangEntryLayoutWidth = layoutWidth;
+        f.huiguangEntry = null;
+    }
+
+    /** 只有飞行起点需要等到交接时采集，两个终点布局都可以复用。 */
     private static void prepareFlights(SpawnedLine f, PixelWidthOf pixelWidthOf, int seed, int total,
                                        float layoutWidth) {
         List<String> lines = f.lines;
-        // 本句排版（含词级字号差异）：飞行终点与落位都用它。
-        // 缓存随 entry 同一守卫 —— 每帧 O(n) 次量宽回调是 D11 的热点。
-        boolean layoutStale = f.huiguangLayoutCache == null
-                || Math.abs(f.huiguangEntryLayoutWidth - layoutWidth) > 1.0f;
-        if (layoutStale) {
-            f.huiguangLayoutCache = huiguangLayoutChars(lines, pixelWidthOf, seed);
-            f.huiguangLayoutScalesCache = new float[f.huiguangLayoutCache.length / 4];
-            for (int i = 0; i < f.huiguangLayoutScalesCache.length; i++) {
-                f.huiguangLayoutScalesCache[i] = f.huiguangLayoutCache[i * 4 + 3];
-            }
-        }
+        prepareHuiguangLayout(f, pixelWidthOf, seed, layoutWidth);
         float[] huiguangLayout = f.huiguangLayoutCache;
-        if (f.huiguangEntry == null || layoutStale) {
+        if (f.huiguangEntry == null) {
             // layout 缓存已在上文按同一守卫刷新，直接用
             // 每句必有飞行：有交接几何 → 从上一句对应字的位置飞来（重排）；
             // 无几何（首句/seek）或投影退化 → 从四周散点聚合飞入（folia gather
@@ -2775,11 +2867,16 @@ public final class WorldLyricsState {
             HuiguangMotion.Flight[] flights = new HuiguangMotion.Flight[cap];
             int kk = 0, textIndex = 0;
             // 上一句只排一次，随后按非空白字符序投影起飞点。
-            float[] prevLayout = (f.huiguangPrev != null && f.huiguangOwnGeo != null
-                    && Math.abs(f.huiguangOwnGeo.scale) >= 1e-5f && f.huiguangPrevGeo != null)
-                    ? huiguangLayoutChars(f.huiguangPrev.lines, pixelWidthOf,
-                            f.huiguangPrev.lines.hashCode()) : null;
-            char[] prevChars = prevLayout == null ? null : nonWsChars(f.huiguangPrev.lines);
+            SpawnedLine prev = f.huiguangPrev;
+            float[] prevLayout = null;
+            if (prev != null && f.huiguangOwnGeo != null
+                    && Math.abs(f.huiguangOwnGeo.scale) >= 1e-5f && f.huiguangPrevGeo != null) {
+                boolean sameMetrics = pixelWidthOf == f.textMetrics && f.textMetricsOwner != null
+                        && prev.textMetricsOwner == f.textMetricsOwner && prev.textMetricsGeneration == f.textMetricsGeneration;
+                prevLayout = sameMetrics && prev.huiguangLayoutCache != null ? prev.huiguangLayoutCache
+                        : huiguangLayoutChars(prev.lines, pixelWidthOf, prev.lines.hashCode());
+            }
+            char[] prevChars = prevLayout == null ? null : nonWsChars(prev.lines);
             float[] point = prevLayout == null ? null : new float[2];
             for (String line : lines) {
                 for (int i = 0; i < line.length(); i++, textIndex++) {
@@ -2812,7 +2909,6 @@ public final class WorldLyricsState {
                 }
             }
             f.huiguangEntry = flights;
-            f.huiguangEntryLayoutWidth = layoutWidth;
         }
     }
 
@@ -3484,6 +3580,8 @@ public final class WorldLyricsState {
 
     /** 供测试：重置全部帧间状态。 */
     void resetForTest() {
+        prepared = null;
+        lastTimelineLines = null;
         active = null;
         fading.clear();
         currentKey = null;

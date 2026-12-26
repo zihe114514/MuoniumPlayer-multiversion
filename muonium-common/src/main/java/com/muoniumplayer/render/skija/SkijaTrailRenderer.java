@@ -321,7 +321,7 @@ public final class SkijaTrailRenderer {
                                      int texture, int textureWidth, int textureHeight, int slot,
                                      int x, int y, long[] phaseNanos, Object textureOwner) {
         if (context == null || (picture == null && glow == null) || texture <= 0 || slot < 0 || slot > SONNET_SLOT
-                || width <= 0 || height <= 0 || width > (glow == null ? 1600 : 2048) || height > 1600
+                || width <= 0 || height <= 0 || width > 2048 || height > 1600
                 || x < 0 || y < 0 || textureWidth < width + x || textureHeight < height + y
                 || phaseNanos != null && phaseNanos.length < 3) {
             throw new IllegalArgumentException("Invalid GPU trail target");
@@ -330,7 +330,10 @@ public final class SkijaTrailRenderer {
         bindContext(context);
         cancelWindowPreparation();
         ensureProgram();
-        if (queued > 0 && (queued == group.length || width > 1024 || height > 512 || phaseNanos != null)) {
+        // 花信交接时两行各有一张画布。允许第二个槽同时容纳大图，避免在两行之间
+        // 强制刷新、转换和重置上下文。字形、计时探针和后续槽沿用原有上限。
+        boolean pair = queued == 1 && picture != null && slot < SONNET_SLOT && !group[0].glyph && height <= 1024;
+        if (queued > 0 && (queued == group.length || (!pair && (width > 1024 || height > 512)) || phaseNanos != null)) {
             submitGroup();
             context.resetAll();
         }
@@ -454,8 +457,8 @@ public final class SkijaTrailRenderer {
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
 
-    // Only deferred 26.2/26.3 world renderers opt in. Small jobs share one submission,
-    // larger jobs use the original grow-only target. At most 3 extra 1024x512 RGBA8 textures.
+    // Deferred batches share one submission. Beyond the primary surface the grow-only
+    // RGBA8 targets are bounded by one 2048x1024 and two 1024x512 surfaces.
     private static final Target[] group = {TARGET, new Target(), new Target(), new Target()};
     private static boolean batching;
     private static int queued;

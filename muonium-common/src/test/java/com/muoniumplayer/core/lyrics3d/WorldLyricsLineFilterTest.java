@@ -454,8 +454,11 @@ class WorldLyricsLineFilterTest {
     private static void installOpenApiStub() {
         // 不能只看 getInstance() != null 就跳过：别的探针可能先装了一个只够自己用的桩，
         // 这里要的是带真 ValueManager 的那一个（副行开关就在里面）。每次覆盖并记住旧值。
-        previousApi = com.muoniumplayer.api.OpenAPI.getInstance();
-        com.muoniumplayer.api.OpenAPI stub = new com.muoniumplayer.api.OpenAPI() {
+        previousApi = ApiHost.install(lyricApi());
+    }
+
+    static com.muoniumplayer.api.OpenAPI lyricApi() {
+        return new com.muoniumplayer.api.OpenAPI() {
             @Override public void registerEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void unregisterEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void registerFeature(Object feature) { }
@@ -469,7 +472,6 @@ class WorldLyricsLineFilterTest {
             @Override public com.muoniumplayer.api.interfaces.render.FontUtil getFontUtil() { return null; }
             @Override public com.muoniumplayer.api.interfaces.render.RenderUtil getRenderUtil() { return null; }
         };
-        ApiHost.install(stub);
     }
 
     @Test

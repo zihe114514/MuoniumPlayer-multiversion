@@ -1,12 +1,14 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
+import com.muoniumplayer.testsupport.ApiHost;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -543,6 +545,123 @@ class LyricGlyphAtlasBloomFieldTest {
         assertEquals(6, host.pixels.size());
         assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFFFFFF));
         assertEquals(6, host.pixels.size());
+    }
+
+    @Test
+    void gradientTranslationWarmsTheSamePositionsAsLiveHuiguangWithoutReusingMainColors() {
+        var previous = ApiHost.install(WorldLyricsLineFilterTest.lyricApi());
+        boolean oldTrans = CloudMusic.hasTransLyrics;
+        try {
+            CloudMusic.hasTransLyrics = true;
+            host.gpu = true;
+            var settings = WorldLyricsSettings.defaults();
+            settings.huiguang = true;
+            settings.glowColorMode = 0;
+            int[] lut = {0x116688, 0x660011, 0x880055, 0x009911};
+            var source = new LyricLine(1000, "XY");
+            source.translationText = "AB A";
+            for (boolean effects : new boolean[]{false, true}) {
+                settings.translation = effects ? WorldLyricsState.TRANSLATION_KARAOKE : WorldLyricsState.TRANSLATION_FADE;
+                settings.translationEffects = effects;
+                for (int i = 0; i < 36; i++) {
+                    LyricGlyphAtlas.beginFrame();
+                    LyricGlyphAtlas.prewarmUpcomingCells(source.lyric, 0xffffff, true, settings.glowStrength,
+                            settings.glowSpread, 0xffffff, settings.glowTier, lut, settings, 1f, source, 6000, 0);
+                }
+                int inks = host.pixels.size(), glows = host.gpuJobs;
+                var line = WorldLyricsState.spawn(source, List.of(source), 0,
+                        SonnetLivePipelineTest.CAMERA, settings, new java.util.Random(1));
+                assertNotNull(line.translationLines);
+                var glyphs = WorldLyricsState.buildGlyphsForRender(line, 5200, 1f, true, false,
+                        s -> (float) s.chars().mapToDouble(c -> LyricGlyphAtlas.designAdvance((char) c)).sum(),
+                        false, true, null, lut);
+                int translations = 0;
+                for (var g : glyphs.glyphs) {
+                    if (g.k >= 0) continue;
+                    translations++;
+                    int rgb = g.ink(0xffffff);
+                    int light = WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, g.rgbOverride);
+                    int dim = effects ? WorldLyricsRenderer.huiguangUnlitInk(rgb, 1f)
+                            : WorldLyricsRenderer.translationInk(rgb, 1f);
+                    LyricGlyphAtlas.beginFrame();
+                    assertNotNull(LyricGlyphAtlas.getInkCell(g.c, dim));
+                    assertNotNull(LyricGlyphAtlas.getGlowCell(g.c, settings.glowStrength * .06f,
+                            settings.glowSpread, light, dim, settings.glowTier));
+                    if (effects) {
+                        assertNotNull(LyricGlyphAtlas.getInkCell(g.c, rgb));
+                        assertNotNull(LyricGlyphAtlas.getGlowCell(g.c, settings.glowStrength,
+                                settings.glowSpread, light, rgb, settings.glowTier));
+                    }
+                }
+                assertEquals(3, translations);
+                assertEquals(inks, host.pixels.size(), "副行不得在绘制中补烘墨格");
+                assertEquals(glows, host.gpuJobs, "副行不得在绘制中补烘晕格");
+            }
+        } finally {
+            CloudMusic.hasTransLyrics = oldTrans;
+            ApiHost.restore(previous);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void temporaryPagePressureRetriesTheSameInkAndGlowWithoutEvictingVisiblePages() throws Exception {
+        host.gpu = true;
+        var pages = (List<LyricGlyphAtlas.Page>) field("PAGES").get(null);
+        LyricGlyphAtlas.beginFrame();
+        for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+            var page = new LyricGlyphAtlas.Page(i, 128, 128);
+            page.commit(0, 0, 126, 126);
+            page.touch();
+            pages.add(page);
+        }
+        var settings = WorldLyricsSettings.defaults();
+        settings.cadenza = true;
+        var next = new LyricLine(0, "A");
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0xffffff, 1, 0, 5000);
+        assertTrue(host.pixels.isEmpty());
+        LyricGlyphAtlas.beginFrame();
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0xffffff, 1, 0, 5000);
+        assertEquals(1, host.pixels.size());
+        LyricGlyphAtlas.beginFrame();
+        for (var page : pages) {
+            page.commit(0, 0, page.width - 2, page.height - 2);
+            page.touch();
+        }
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0xffffff, 1, 0, 5000);
+        assertEquals(0, host.gpuJobs);
+        pages.get(0).lastUseNanos -= 2_000_000_000L;
+        LyricGlyphAtlas.beginFrame();
+        WorldLyricsRenderer.prewarmNextLine(next, settings, 0xffffff, 1, 0, 5000);
+        assertEquals(1, host.gpuJobs);
+    }
+
+    @Test
+    void stagedGeometryIsReadyAtHandoffAndDiscardedWhenTimingsChange() throws Exception {
+        for (boolean paint : new boolean[]{false, true}) {
+            try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB CD")) {
+                var state = WorldLyricsState.get();
+                var settings = run.settings;
+                settings.sonnet = settings.splitLines = false;
+                settings.huiguang = paint;
+                settings.cadenza = !paint;
+                var source = CloudMusic.lyrics.get(0);
+                source.words.add(new LyricLine.Word("AB CD", 1000, 800));
+                for (boolean edit : new boolean[]{false, true}) {
+                    state.resetForTest();
+                    state.update(run.camera, settings, 0, true, 0);
+                    for (int i = 0; i < 12; i++) {
+                        state.prepareUpcoming(state.upcomingLyric(), settings, run.host, null);
+                    }
+                    if (edit) source.words.set(0, new LyricLine.Word("AB CD", 1300, 500));
+                    var frame = state.update(run.camera, settings, 1_000_000_000L, true, 1000);
+                    var live = frame.rows.get(0).floating;
+                    assertEquals(edit ? 300 : 0, live.charTimes[0]);
+                    assertEquals(!edit, paint ? live.huiguangLayoutCache != null : live.cadenzaTokens != null);
+                    assertNull(live.huiguangEntry, "预排不能提前生成相机相关的飞行轨迹");
+                }
+            }
+        }
     }
 
     @Test
