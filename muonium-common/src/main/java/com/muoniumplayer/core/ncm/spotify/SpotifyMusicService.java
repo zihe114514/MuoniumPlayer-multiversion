@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.spotify;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -179,6 +180,7 @@ public final class SpotifyMusicService {
                     Math.max(1, max));
             return playlistTracksInternal(id, Math.max(1, max));
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException throwable) {
+            PlaylistPages.interrupted();
             logFailure("取歌单曲目", throwable);
             return Collections.emptyList();
         }
@@ -573,6 +575,7 @@ public final class SpotifyMusicService {
             int page = readTracksInto(out, payload.getAsJsonArray("items"));
             if (page < requested) break; // 短页即末页，别多打一次空请求。
             offset += page;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
             if (offset >= 2000) break; // 安全阀：JSON 分页异常时别无限拉。
         }
         return out;
@@ -600,6 +603,7 @@ public final class SpotifyMusicService {
             int page = readTracksInto(out, payload.getAsJsonArray("items"));
             if (page < requested) break; // 短页即末页。
             offset += page;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
             if (offset >= 2000) break;
         }
         return out;
@@ -617,6 +621,7 @@ public final class SpotifyMusicService {
             int page = readAlbumTracksInto(out, payload, albumId, max - out.size());
             if (page < requested) break; // 短页即末页。
             offset += page;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
             if (offset >= 2000) break;
         }
         return out;

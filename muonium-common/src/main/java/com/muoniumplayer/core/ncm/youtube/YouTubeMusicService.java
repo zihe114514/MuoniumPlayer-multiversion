@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.youtube;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.Quality;
 
@@ -786,8 +787,10 @@ public final class YouTubeMusicService {
 
                 continuation = findContinuationToken(response);
                 if (continuation == null || continuation.isEmpty()) break;
+                PlaylistPages.preview(tracks, com.muoniumplayer.core.ncm.music.dto.Music::fromYouTubeMusicTrack);
             }
         } catch (Throwable throwable) {
+            PlaylistPages.interrupted();
             System.err.println("[Music/YouTube] Playlist failed for " + id + ": " + describe(throwable));
         }
         return new Playlist(id, name, cover, declared, tracks);

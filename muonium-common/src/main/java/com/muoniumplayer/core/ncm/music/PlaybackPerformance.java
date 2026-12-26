@@ -11,7 +11,8 @@ public final class PlaybackPerformance {
 
     public enum Metric {
         START, SWITCH, GAP, CACHE, URL, DOWNLOAD, DECODE, STREAM, PREPARE, ARM, COVER, LYRICS, FRAME,
-        SERVICES, RESTORE, OPEN, REOPEN, INTERACTIVE, HOME, PAGE, UPLOAD;
+        SERVICES, RESTORE, OPEN, REOPEN, INTERACTIVE, HOME, PAGE, UPLOAD,
+        SEARCH, PLAYLIST_FIRST, PLAYLIST_FULL, LIBRARY_EDIT, LIBRARY_SAVE, LIST_LAYOUT;
 
         private final AtomicLongArray nanos = new AtomicLongArray(128);
         private final AtomicLong cursor = new AtomicLong();
@@ -43,9 +44,9 @@ public final class PlaybackPerformance {
 
     public enum Count {
         CACHE_HIT, CACHE_PROBE, PREPARED, REUSED, JOINED, CANCELLED, FAILED, REBUFFER, DIRECT, MERGED,
-        RECONNECT, RECOVERED, RANGE_READY, RANGE_FALLBACK, REFRESHED;
+        RECONNECT, RECOVERED, RANGE_READY, RANGE_FALLBACK, REFRESHED, SEARCH_PROBE, SEARCH_HIT, SEARCH_JOIN, LIST_PROBE, LIST_HIT, LIST_JOIN;
         private final LongAdder value = new LongAdder();
-        void mark() { value.increment(); }
+        public void mark() { value.increment(); }
         public long total() { return value.sum(); }
     }
 

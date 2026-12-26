@@ -20,7 +20,12 @@ public final class PlaybackQueue extends AbstractList<Music> implements RandomAc
         tracks = new ArrayList<>(songs);
     }
 
-    long version() { return version; }
+    public long version() { return version; }
+
+    /** Called under the queue ledger lock. A changed slot invalidates the entire preview. */
+    public boolean extendPreview(long expectedVersion, int prefixSize, List<Music> tail) {
+        return version == expectedVersion && tracks.size() == prefixSize && !tail.isEmpty() && addAll(tail);
+    }
     @Override public int size() { return tracks.size(); }
     @Override public Music get(int index) { return tracks.get(index); }
 

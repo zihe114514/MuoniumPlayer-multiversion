@@ -31,6 +31,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 同步什么：队列怎么动，读数自己就跟着变。不启动 Minecraft、不联网，纯数据结构层面的事。</p>
  */
 class PlayNextLedgerTest {
+    @Test void previewTailCannotOverwriteAUserEditOrAppendTwice() {
+        Music first = song(811L);
+        Music next = song(812L);
+        PlaybackQueue queue = new PlaybackQueue(List.of(first, first));
+        long version = queue.version();
+        assertTrue(queue.extendPreview(version, 2, List.of(first, next)));
+        assertEquals(List.of(first, first, first, next), queue);
+        assertFalse(queue.extendPreview(version, 2, List.of(first, next)));
+        long beforeEdit = queue.version();
+        queue.set(1, song(813L));
+        assertFalse(queue.extendPreview(beforeEdit, 4, List.of(next)));
+        assertEquals(4, queue.size());
+    }
+
 
     @Test
     @DisplayName("待播数只数紧跟当前曲目的连续段，点击顺序就是将要播放的顺序")

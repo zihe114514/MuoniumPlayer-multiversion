@@ -5,6 +5,7 @@ import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.function.BiConsumer;
+import java.util.function.BooleanSupplier;
 
 /** 单次查询的不可变输入。工作线程不读取控件，成功和失败都在主线程发布。 */
 record SearchQuery(MusicPlatform platform, UnifiedMusicSearchService.Category category,
@@ -16,8 +17,10 @@ record SearchQuery(MusicPlatform platform, UnifiedMusicSearchService.Category ca
                 && UnifiedMusicSearchService.supportsPlaylistSearch(platform);
     }
 
-    void execute(BiConsumer<UnifiedMusicSearchService.Page, String> publish) {
+    void execute(BooleanSupplier current, BiConsumer<UnifiedMusicSearchService.Page, String> publish) {
+        long start = System.nanoTime();
         MultiThreadingUtil.runAsync(() -> {
+            if (!current.getAsBoolean()) return;
             UnifiedMusicSearchService.Page page = null;
             String failure = null;
             try {
@@ -32,7 +35,12 @@ record SearchQuery(MusicPlatform platform, UnifiedMusicSearchService.Category ca
             }
             UnifiedMusicSearchService.Page result = page;
             String error = failure;
-            MultiThreadingUtil.runOnMainThread(() -> publish.accept(result, error));
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (UnifiedMusicSearchService.supports(platform))
+                    com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
+                            com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.SEARCH, start);
+                publish.accept(result, error);
+            });
         });
     }
 }

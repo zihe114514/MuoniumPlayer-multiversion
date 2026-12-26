@@ -520,7 +520,7 @@ public class LxSourceProtocolStaticTest {
                 "music", "MusicServices.java").toString());
         int body = serviceSource.indexOf("public static List<Music> search(String keyword, int limit)");
         assertTrue(body > 0, "找不到 search(String, int)");
-        int lxCall = serviceSource.indexOf("searchViaLxSource(keyword, limit)", body);
+        int lxCall = serviceSource.indexOf("searchViaLxSource(keyword, limit, source)", body);
         assertTrue(lxCall > body, "搜索链路没有问自定义源");
         // 必须排在内置分发之前（与取流同一口径：用户启用脚本就是为了用它）。
         assertTrue(lxCall < serviceSource.indexOf("KuGouMusicService.search(keyword, limit)", body),

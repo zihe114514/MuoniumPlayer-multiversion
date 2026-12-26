@@ -152,7 +152,7 @@ public final class TrackMenu {
         } else if (playlist.isSearchResultList()) {
             CloudMusic.playFromSearchSelection(music, playlist.getMusics(), index);
         } else {
-            CloudMusic.play(playlist.getMusics(), index);
+            CloudMusic.playPlaylist(playlist, index);
         }
     }
 
@@ -163,11 +163,8 @@ public final class TrackMenu {
     private static void removeFromPlaylist(Music music, PlayList playlist) {
         NCMScreen screen = NCMScreen.getInstance();
         if (playlist.isLocalPlaylist()) {
-            if (!LocalPlaylistStore.removeTrack(playlist, music)) return;
-            screen.markDirty();
-            DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                    "已从「" + playlist.getName() + "」移除《" + music.getName() + "》", true);
-            screen.reloadCurrentPanel();
+            LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTrack(playlist, music),
+                    (removed, failure) -> TrackBatch.removed(playlist, music, Boolean.TRUE.equals(removed)));
             return;
         }
         MultiThreadingUtil.runAsync(() -> {

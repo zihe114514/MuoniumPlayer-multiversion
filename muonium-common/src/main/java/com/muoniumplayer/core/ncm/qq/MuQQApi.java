@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.qq;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.muoniumplayer.core.music.source.AudioQuality;
 import com.muoniumplayer.core.music.source.JsonExt;
 import com.muoniumplayer.core.music.source.Lyric;
@@ -775,6 +776,8 @@ public final class MuQQApi {
                 out.add(parseTrack(element.getAsJsonObject()));
             } catch (Exception ignored) {
             }
+            if (out.size() == 50 && list.size() > 100)
+                PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromMuSourceTrack);
         }
         return out;
     }

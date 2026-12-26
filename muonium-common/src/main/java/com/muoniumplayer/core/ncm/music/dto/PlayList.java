@@ -8,6 +8,9 @@ import com.muoniumplayer.core.ncm.music.library.PlaylistService;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -47,7 +50,7 @@ public class PlayList {
     private final long createTime;
 
     // 特有字段
-    public transient List<Music> musics;
+    public transient volatile List<Music> musics;
     private transient boolean searchMode = false;
     /**
      * 真正来自搜索框的结果列表。
@@ -122,18 +125,46 @@ public class PlayList {
      * 错过加载结果。
      */
     public void loadMusicsWithCallback(MusicsLoadedCallback callback) {
+        loadMusicsWithCallback(callback, null);
+    }
+
+    // Room and batch consumers subscribe only to completion. UI may opt into an early prefix.
+    private transient List<MusicsLoadedCallback> previewCallbacks;
+    private transient volatile List<Music> prefix;
+    private transient MusicSourceIdentity loadedSource;
+    private transient long readStarted;
+
+    public List<Music> playableTracks() {
+        List<Music> early = prefix;
+        if (early != null && !loadedSource.invalidated()) return early;
+        List<Music> current = musics;
+        return current == null ? List.of() : current;
+    }
+
+    public boolean hasPreview() { return prefix != null && !loadedSource.invalidated(); }
+
+    public void loadMusicsWithCallback(MusicsLoadedCallback callback, MusicsLoadedCallback preview) {
         if (callback == null) {
             return;
         }
 
         boolean startQuery = false;
+        boolean online = !localPlaylist && !searchMode;
+        if (online) PlaybackPerformance.Count.LIST_PROBE.mark();
         List<Music> alreadyLoaded = null;
+        List<Music> early = null;
         synchronized (this) {
             ensureMusicsList();
             if (localPlaylist || this.musicsLoaded || (searchMode && !this.musics.isEmpty())) {
                 alreadyLoaded = this.musics;
+                if (online) PlaybackPerformance.Count.LIST_HIT.mark();
             } else {
                 getMusicLoadCallbacks().add(callback);
+                if (preview != null) {
+                    if (previewCallbacks == null) previewCallbacks = new ArrayList<>();
+                    previewCallbacks.add(preview);
+                    early = prefix;
+                }
                 if (!localPlaylist && !this.musicsQueried && !searchMode) {
                     this.musicsQueried = true;
                     startQuery = true;
@@ -141,6 +172,7 @@ public class PlayList {
             }
         }
 
+        if (early != null) preview.onMusicsLoaded(early);
         if (alreadyLoaded != null) {
             callback.onMusicsLoaded(alreadyLoaded);
         } else if (startQuery) {
@@ -151,6 +183,12 @@ public class PlayList {
     private transient List<MusicsLoadedCallback> musicLoadCallbacks;
 
     private void ensureMusicsList() {
+        if (loadedSource != null && loadedSource.invalidated() && !localPlaylist && !searchMode && (musicsLoaded || !musicsQueried)) {
+            prefix = null;
+            musicsLoaded = musicsQueried = false;
+            musics = null;
+            loadedSource = null;
+        }
         if (this.musics == null) {
             this.musics = new CopyOnWriteArrayList<>();
         }
@@ -164,52 +202,42 @@ public class PlayList {
     }
 
     private void startMusicQuery() {
-        MultiThreadingUtil.runAsync(() -> {
-            queryMusics();
-            notifyMusicLoadCallbacks();
-        });
+        readStarted = System.nanoTime();
+        loadedSource = MusicSourceIdentity.capture(getPlatform());
+        PlaylistPages.request(this, () -> PlaylistService.loadTracks(this), this::receive);
     }
 
-    private void notifyMusicLoadCallbacks() {
-        final List<MusicsLoadedCallback> callbacks;
-        final List<Music> result;
+    private void receive(List<Music> tracks, boolean complete) {
+        List<MusicsLoadedCallback> callbacks;
+        List<Music> result;
         synchronized (this) {
-            callbacks = new ArrayList<>(getMusicLoadCallbacks());
-            getMusicLoadCallbacks().clear();
-            result = this.musics;
-        }
-
-        if (callbacks.isEmpty()) {
-            return;
-        }
-
-        // UI 面板会在这些回调中创建控件，因此要把它们派发到
-        // Minecraft 主线程上执行，而不是后台 HTTP 工作线程。
-        MultiThreadingUtil.runOnMainThread(() -> {
-            for (MusicsLoadedCallback callback : callbacks) {
-                try {
-                    callback.onMusicsLoaded(result);
-                } catch (Throwable ignored) {
+            if (!complete) {
+                if (prefix != null || loadedSource.invalidated()) return;
+                prefix = tracks;
+                result = tracks;
+                callbacks = previewCallbacks == null ? List.of() : List.copyOf(previewCallbacks);
+            } else {
+                if (tracks != null && !loadedSource.invalidated()) {
+                    musics.clear();
+                    musics.addAll(tracks);
+                    musicsLoaded = true;
+                } else {
+                    musicsQueried = musicsLoaded = false;
                 }
+                result = musics;
+                callbacks = List.copyOf(getMusicLoadCallbacks());
+                getMusicLoadCallbacks().clear();
+                previewCallbacks = null;
+                if (musicsLoaded || loadedSource.invalidated()) prefix = null;
             }
-        });
-    }
-
-    private void queryMusics() {
-        try {
-            List<Music> loadedMusics = PlaylistService.loadTracks(this);
-            synchronized (this) {
-                ensureMusicsList();
-                this.musics.clear();
-                this.musics.addAll(loadedMusics);
-                this.musicsLoaded = true;
+            if (readStarted != 0 && tracks != null && !tracks.isEmpty()) {
+                PlaybackPerformance.elapsed(PlaybackPerformance.Metric.PLAYLIST_FIRST, readStarted);
+                readStarted = 0;
             }
-        } catch (Exception e) {
-            synchronized (this) {
-                this.musicsQueried = false;
-                this.musicsLoaded = false;
-            }
-            e.printStackTrace();
+        }
+        for (MusicsLoadedCallback callback : callbacks) {
+            try { callback.onMusicsLoaded(result); }
+            catch (RuntimeException failure) { MultiThreadingUtil.LOGGER.catching(failure); }
         }
     }
 

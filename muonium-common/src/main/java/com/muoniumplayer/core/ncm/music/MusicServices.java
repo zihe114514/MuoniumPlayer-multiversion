@@ -98,46 +98,51 @@ public final class MusicServices {
     }
 
     public static List<Music> search(String keyword, int limit) {
-        if (isBlank(keyword)) {
-            return Collections.emptyList();
-        }
+        return searchSelected(MusicSourceIdentity.current(), keyword, limit);
+    }
+
+    static List<Music> searchSelected(MusicSourceIdentity source, String keyword, int limit) {
+        if (isBlank(keyword) || source.invalidated()) return Collections.emptyList();
+        MusicPlatform selected = source.platform();
         // 自定义源（LX 脚本）先答一次。没搜到就安静地落回下面的内置链路，而且连
         // initialize() 都不必跑 —— 脚本能答上时不需要网易云会话。
-        List<Music> fromScript = searchViaLxSource(keyword, limit);
+        List<Music> fromScript = source.equals(MusicSourceIdentity.current())
+                ? searchViaLxSource(keyword, limit, source)
+                : Collections.emptyList();
         if (!fromScript.isEmpty()) return fromScript;
         initialize(OptionsUtil.getCookie());
-        if (currentPlatform == MusicPlatform.GD) {
-            return searchGd(keyword, limit);
+        if (selected == MusicPlatform.GD) {
+            return searchGd(keyword, limit, source.subSource());
         }
-        if (currentPlatform == MusicPlatform.KUGOU) {
+        if (selected == MusicPlatform.KUGOU) {
             return KuGouMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.YOUTUBE) {
+        if (selected == MusicPlatform.YOUTUBE) {
             return searchYouTube(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.BILIBILI) {
+        if (selected == MusicPlatform.BILIBILI) {
             return searchBilibili(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.QISHUI) {
+        if (selected == MusicPlatform.QISHUI) {
             return searchQishui(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.KUWO) {
+        if (selected == MusicPlatform.KUWO) {
             return KuwoMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.MIGU) {
+        if (selected == MusicPlatform.MIGU) {
             return MiguMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.SPOTIFY) {
+        if (selected == MusicPlatform.SPOTIFY) {
             return searchSpotify(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.APPLE) {
+        if (selected == MusicPlatform.APPLE) {
             return searchApple(keyword, limit);
         }
         try {
-            List<Track> tracks = SERVICE.search(currentPlatform.toMuSource(), keyword.trim(), Math.max(1, limit));
+            List<Track> tracks = SERVICE.search(selected.toMuSource(), keyword.trim(), Math.max(1, limit));
             return adaptTracks(tracks);
         } catch (Throwable throwable) {
-            System.err.println("[Music/Netease] Search failed for " + currentPlatform + ": " + throwable.getMessage());
+            System.err.println("[Music/Netease] Search failed for " + selected + ": " + throwable.getMessage());
             return Collections.emptyList();
         }
     }
@@ -176,12 +181,12 @@ public final class MusicServices {
      * <p>与取流一致，这里失败一律返回空列表让调用方继续走内置链路 —— 一份坏脚本
      * 不该让人搜不到东西。</p>
      */
-    private static List<Music> searchViaLxSource(String keyword, int limit) {
+    private static List<Music> searchViaLxSource(String keyword, int limit, MusicSourceIdentity source) {
         if (!com.muoniumplayer.core.ncm.lxsource.LxSourceService.isEnabled()) {
             return Collections.emptyList();
         }
         String sourceKey = com.muoniumplayer.core.ncm.lxsource.LxSourceService
-                .sourceKeyFor(currentPlatform.name(), GdStudioSourceSettings.getPlatform());
+                .sourceKeyFor(source.platform().name(), source.subSource());
         if (sourceKey == null) return Collections.emptyList();
         // 只接能反查回本播放器的源（wy / tx / kg / kw / mg）：kw 与 mg 的曲目取流只认
         // 自定义源，脚本自己能搜自己就能播，闭环成立；反查不回来的 key（local 等）丢掉。
@@ -204,8 +209,7 @@ public final class MusicServices {
         return out;
     }
 
-    private static List<Music> searchGd(String keyword, int limit) {
-        String platform = GdStudioSourceSettings.getPlatform();
+    private static List<Music> searchGd(String keyword, int limit, String platform) {
         if (platform.isEmpty()) return Collections.emptyList();
         // GD API 文档默认每页 20 条；保持在该范围内可避免过大的载荷。
         // searchWithFallback 总是先试选中的源，仅在该源真正失败时才把查询

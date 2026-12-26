@@ -99,8 +99,20 @@ public class PlaylistPanel extends NCMPanel {
         final long generation = ++this.asyncLoadGeneration;
         final long hostGeneration = screen.getContentHostGeneration();
         final long ticket = screen.beginContentRequest();
+        var identity = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(targetPlatform);
         MultiThreadingUtil.runAsync(() -> {
-            List<Music> search = CloudMusic.search(query);
+            List<Music> search;
+            try {
+                search = CloudMusic.search(identity, query);
+            } catch (RuntimeException failure) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (generation != asyncLoadGeneration || hostGeneration != screen.getContentHostGeneration()
+                            || !screen.isContentPanelActive(this) || !screen.isContentRequestCurrent(ticket)) return;
+                    musicsLoading = false;
+                    contentSlot.showSearchError("搜索失败，请重试", this::reloadSearchForCurrentSource);
+                });
+                return;
+            }
             MultiThreadingUtil.runOnMainThread(() -> {
                 if (generation != this.asyncLoadGeneration
                         || hostGeneration != screen.getContentHostGeneration()
@@ -112,6 +124,10 @@ public class PlaylistPanel extends NCMPanel {
                             if (generation == this.asyncLoadGeneration) reloadSearchForCurrentSource();
                         });
                     }
+                    return;
+                }
+                if (identity.invalidated()) {
+                    reloadSearchForCurrentSource();
                     return;
                 }
                 this.playList.musics.clear();
@@ -371,7 +387,10 @@ public class PlaylistPanel extends NCMPanel {
         this.menu = new DropdownMenu();
         this.trackBatch = new TrackBatch(this.playList);
 
-        if (this.asyncPlaylistLoader != null) {
+        if (isSearchResultsPage() && !playList.isMusicsLoaded()) {
+            this.contentSlot.showLoading(null);
+            reloadSearchForCurrentSource();
+        } else if (this.asyncPlaylistLoader != null) {
             this.contentSlot.showLoading(null);
             this.startAsyncPlaylistLoad();
         } else {
@@ -452,9 +471,50 @@ public class PlaylistPanel extends NCMPanel {
                         bindTracks(source, false, generation);
                     }
                 });
-                case APPLY -> this.deliverLoadedTracks(musics, snapImmediately);
+                case APPLY -> {
+                    if (!source.isMusicsLoaded() && !source.isSearchMode() && !source.isLocalPlaylist()) {
+                        musicsLoading = false;
+                        if (source.hasPreview()) {
+                            contentSlot.showContent();
+                            DownloadDynamicIsland.showModelOperationResult("歌单",
+                                    "其余曲目加载中断，可在更多菜单中重试", false);
+                            return;
+                        }
+                        contentSlot.showError("歌单加载中断，请重试", () -> {
+                            contentSlot.showLoading(null);
+                            musicsLoading = true;
+                            bindTracks(source, false, ++asyncLoadGeneration);
+                        });
+                    } else if (pendingMusicBuild != null && !pendingMusicBuild.isEmpty()
+                            && musics.size() >= pendingMusicBuild.size() && musicsPanel != null) {
+                        finishPreview(musics);
+                    } else this.deliverLoadedTracks(musics, snapImmediately);
+                }
+            }
+        }, preview -> {
+            if (source == playList && request.action(asyncLoadGeneration, screen.getContentHostGeneration(),
+                    screen.isContentPanelActive(this)) == PageRequest.Action.APPLY) {
+                if (pendingMusicBuild == null) deliverLoadedTracks(preview, false);
             }
         });
+    }
+
+    private void finishPreview(List<Music> musics) {
+        List<Music> next = new ArrayList<>(musics);
+        int initial = pendingMusicBuild.size();
+        for (int i = 0; i < initial; i++) {
+            Music previous = pendingMusicBuild.get(i);
+            if (!java.util.Objects.equals(previous.getStableKey(), next.get(i).getStableKey())) {
+                deliverLoadedTracks(musics, false);
+                return;
+            }
+            next.set(i, previous);
+        }
+        pendingMusicBuild = next;
+        playingRowMusicCount = -1;
+        musicsPanel.extend(next, sortOrder, musicFilterText);
+        musicsLoading = false;
+        contentSlot.showContent();
     }
 
     public void refreshTracks() {
@@ -539,10 +599,10 @@ public class PlaylistPanel extends NCMPanel {
         header.action(btnPlay);
         btnPlay.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0) {
-                this.playList.loadMusicsWithCallback(musics -> {
-                    CloudMusic.currentPlaylistContext = this.playList.isSearchMode() ? null : this.playList;
-                    CloudMusic.play(musics, 0);
-                });
+                PlayList selected = this.playList;
+                CloudMusic.currentPlaylistContext = selected.isSearchMode() ? null : selected;
+                if (selected.hasPreview()) CloudMusic.playPlaylist(selected, 0);
+                else selected.loadMusicsWithCallback(musics -> CloudMusic.play(musics, 0));
             }
             return true;
         });
@@ -598,9 +658,6 @@ public class PlaylistPanel extends NCMPanel {
         search.setTextChangedCallback(text -> {
             this.musicFilterText = text == null ? "" : text;
             this.applyMusicFilter();
-            if (trackBatch != null && trackBatch.isActive() && !trackBatch.isEmpty()) {
-                trackBatch.retainVisible(musicsPanel.visibleSongs());
-            }
         });
         this.setOnKeyTypedCallback((character, keyCode) -> {
             if (KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_G)) {
@@ -618,6 +675,10 @@ public class PlaylistPanel extends NCMPanel {
      */
     private List<DropdownMenu.Item> moreMenuItems() {
         List<DropdownMenu.Item> items = new ArrayList<>();
+        if (playList.hasPreview() && !playList.musicsQueried) {
+            items.add(DropdownMenu.Item.item(SPlayerIcons.REFRESH, "重试加载其余曲目",
+                    () -> bindTracks(playList, false, ++asyncLoadGeneration)));
+        }
         // SPlayer 的「批量管理」：进入后行首变成复选框，列表上方长出一条操作栏。
         items.add(DropdownMenu.Item.item(SPlayerIcons.CHECK_SQUARE, "批量管理", () -> {
             this.trackBatch.enter();
@@ -638,7 +699,7 @@ public class PlaylistPanel extends NCMPanel {
                         order.label, () -> {
                             if (sortOrder == order) return;
                             sortOrder = order;
-                            musicsPanel.sort(order, musicFilterText);
+                            musicsPanel.query(order, musicFilterText, true, () -> {});
                         });
             }
             items.add(DropdownMenu.Item.submenu(SPlayerIcons.LIST_MUSIC, "显示排序", options));
@@ -890,7 +951,7 @@ public class PlaylistPanel extends NCMPanel {
 
     /** 这张单此刻手上有几首歌。曲目还没到手上就是 0（SPlayer：{@code tracks.length}）。 */
     private int songCount() {
-        List<Music> musics = this.playList == null ? null : this.playList.getMusics();
+        List<Music> musics = this.playList == null ? null : this.playList.playableTracks();
         return musics == null ? 0 : musics.size();
     }
 
@@ -907,12 +968,18 @@ public class PlaylistPanel extends NCMPanel {
         if (musicsPanel == null || pendingMusicBuild == null) return;
         musicsPanel.replace(playList, pendingMusicBuild);
         int total = pendingMusicBuild.size();
-        if (total == 0 && (playList.isLocalPlaylist() || asyncPlaylistLoader != null)) {
+        if (total == 0 && isSearchResultsPage()) {
+            emptyMusicMessageAdded = true;
+            contentSlot.showSearchEmpty();
+        } else if (total == 0 && (playList.isLocalPlaylist() || asyncPlaylistLoader != null)) {
             addEmptyMusicMessage();
         } else if (total > 0) {
             addListTailSpacer();
-            if (sortOrder != PlaylistSearchIndex.Sort.ORIGINAL) musicsPanel.sort(sortOrder, musicFilterText);
+            if (sortOrder != PlaylistSearchIndex.Sort.ORIGINAL) musicsPanel.query(sortOrder, musicFilterText, true, () -> {});
             else applyMusicFilter();
+        } else {
+            emptyMusicMessageAdded = true;
+            contentSlot.showEmpty(SPlayerIcons.MUSIC, "这张歌单暂时没有可用曲目");
         }
     }
 
@@ -942,7 +1009,11 @@ public class PlaylistPanel extends NCMPanel {
     }
 
     private void applyMusicFilter() {
-        if (musicsPanel != null) musicsPanel.filter(musicFilterText);
+        PlaylistViewport viewport = musicsPanel;
+        if (viewport != null) viewport.query(sortOrder, musicFilterText, false, () -> {
+            if (viewport == musicsPanel && trackBatch != null && trackBatch.isActive() && !trackBatch.isEmpty())
+                trackBatch.retainVisible(viewport.visibleSongs());
+        });
     }
 
     static boolean matchesMusicFilter(Music music, String filter) {
@@ -1090,7 +1161,7 @@ public class PlaylistPanel extends NCMPanel {
         PlaybackPresentation presentation = CloudMusic.playbackPresentation();
         String displayKey = presentation.displayKey();
         String peerKey = presentation.displayTrack == null ? "" : presentation.displayTrack.getCrossSourcePeerKey();
-        List<Music> musics = playList.getMusics();
+        List<Music> musics = playList.playableTracks();
         int count = musics == null ? 0 : musics.size();
         boolean unchanged = this.playingRowMusics == musics && this.playingRowMusicCount == count
                 && this.playingRowDisplayKey.equals(displayKey) && this.playingRowPeerKey.equals(peerKey);

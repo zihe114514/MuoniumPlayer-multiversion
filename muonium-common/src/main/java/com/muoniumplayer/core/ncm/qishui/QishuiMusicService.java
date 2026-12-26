@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.qishui;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -1872,8 +1873,10 @@ public final class QishuiMusicService {
                 if (!truthy(response, "has_more")) break;
                 String next = string(response, "next_cursor");
                 if (next.isEmpty() || next.equals(cursor) || !cursors.add(next)) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = next;
             } catch (Throwable error) {
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Account playlist detail failed for "
                         + playlistId + ": " + describe(error));
                 if (looksLikeAuthRejection(error)) handleAuthRejection();
@@ -1912,9 +1915,11 @@ public final class QishuiMusicService {
                 String nextSession = string(response, "session_id");
                 if (nextCursor.isEmpty()
                         || (nextCursor.equals(cursor) && nextSession.equals(sessionId))) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = nextCursor;
                 sessionId = nextSession;
             } catch (Throwable error) {
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Playlist detail failed for " + id + ": " + describe(error));
                 break;
             }
@@ -2070,8 +2075,10 @@ public final class QishuiMusicService {
                 collectFeedTracks(array(response, "items"), unique, target);
                 String nextCursor = firstNonBlank(string(response, "next_cursor"), string(response, "cursor"));
                 if (nextCursor.isEmpty() || nextCursor.equals(cursor)) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = nextCursor;
             } catch (Throwable error) {
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Radio tracks failed for " + id + ": " + describe(error));
                 break;
             }

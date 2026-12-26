@@ -19,6 +19,56 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlaylistViewportTest {
+    @Test void searchRowsKeepOriginalIndicesAcrossFilterAppendAndEndFooter() {
+        var list = fixture(10_000);
+        var built = new AtomicInteger();
+        var panel = new SongResultsWindow();
+        java.util.function.IntFunction<MusicWidget> create = index -> {
+            built.incrementAndGet();
+            return new MusicWidget(list.musics.get(index), list, index, MusicWidget.RowLayout.COMPACT);
+        };
+        panel.setSpacing(0);
+        panel.setBounds(800, 480);
+        panel.songs(list, create, "");
+        panel.alignChildren();
+        assertEquals(18, panel.getChildren().size());
+        var second = panel.getChildren().get(1);
+        panel.scrollToOffsetImmediately(60);
+        panel.alignChildren();
+        assertSame(second, panel.getChildren().get(0));
+        for (int i = 0; i < 100; i++) {
+            panel.scrollToOffsetImmediately(i * 2717);
+            panel.alignChildren();
+            assertTrue(panel.getChildren().size() <= 21);
+            for (var child : panel.getChildren()) {
+                var row = (MusicWidget) child;
+                assertSame(list.musics.get(row.sourceIndex()), row.music);
+            }
+        }
+        assertTrue(built.get() <= 21, "same-style jumps reuse the whole previous window");
+        list.musics.add(list.musics.get(4123));
+        panel.songs(list, create, "song 4123");
+        var footer = new com.muoniumplayer.core.rendering.ui.container.Panel();
+        panel.footer(footer, 44, 72);
+        panel.scrollToOffsetImmediately(0);
+        panel.alignChildren();
+        assertEquals(4123, ((MusicWidget) panel.getChildren().get(0)).sourceIndex());
+        assertEquals(10000, ((MusicWidget) panel.getChildren().get(1)).sourceIndex());
+        assertSame(footer, panel.getChildren().get(2));
+    }
+
+    @Test void backgroundIndexDoesNotMutateDisplayedOrder() {
+        var list = fixture(5000);
+        var prior = new PlaylistSearchIndex(list.musics);
+        var reverse = prior.derive(PlaylistSearchIndex.Sort.ORIGINAL, PlaylistSearchIndex.Sort.REVERSE, "song 42");
+        var narrowed = reverse.derive(PlaylistSearchIndex.Sort.REVERSE, PlaylistSearchIndex.Sort.REVERSE, "song 420");
+        assertEquals(5000, prior.size());
+        assertEquals(0, prior.original(0));
+        assertEquals(4299, reverse.original(0));
+        assertEquals(4209, narrowed.original(0));
+        assertEquals(420, narrowed.original(narrowed.size()-1));
+    }
+
     @Test
     void filteredBatchNeverIncludesHiddenTracks() {
         var list = fixture(100);

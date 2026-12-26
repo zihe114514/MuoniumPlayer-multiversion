@@ -358,7 +358,10 @@ public final class PlaylistCreateSheet extends NcmSheet {
         }
     }
 
+    private boolean savingLocal;
+
     private void submit() {
+        if (savingLocal) return;
         final String name = input.getText() == null ? "" : input.getText().trim();
         // 简介模式单独走：它允许留空（留空 = 清除简介），不能套「名字不能为空」那一条。
         if (describing && renaming != null) {
@@ -390,20 +393,32 @@ public final class PlaylistCreateSheet extends NcmSheet {
             createBodian(name);
             return;
         }
-        final PlayList created;
-        try {
-            created = LocalPlaylistStore.create(name);
-        } catch (Throwable failure) {
-            statusText = "建单失败：" + (failure.getMessage() == null || failure.getMessage().trim().isEmpty()
-                    ? "本机写入出错" : failure.getMessage().trim());
-            failed = true;
-            return;
-        }
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单", "已新建「" + name + "」", true);
-        dispose();
-        // 建完直接进这张单：空列表配一句提示，比让用户回到侧栏再找它一次要顺。
-        NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
+        saveLocal(() -> LocalPlaylistStore.create(name), "已新建",
+                created -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created)));
+    }
+
+    private void saveLocal(java.util.function.Supplier<PlayList> edit, String action,
+                           java.util.function.Consumer<PlayList> open) {
+        savingLocal = true;
+        statusText = "正在保存…";
+        failed = false;
+        NCMScreen screen = NCMScreen.getInstance();
+        var origin = screen.getCurrentPanel();
+        long generation = screen.getContentHostGeneration();
+        LocalPlaylistStore.edit(edit, (result, failure) -> {
+            savingLocal = false;
+            if (failure == null) screen.markDirty();
+            if (closing || screen.getContentHostGeneration() != generation || screen.getCurrentPanel() != origin) return;
+            if (failure != null) {
+                statusText = "保存失败，请检查磁盘后重试";
+                failed = true;
+                return;
+            }
+            DownloadDynamicIsland.showModelOperationResult("本地歌单",
+                    action + "「" + result.getName() + "」", true);
+            dispose();
+            open.accept(result);
+        });
     }
 
     /**
@@ -551,20 +566,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
             dispose();
             return;
         }
-        final PlayList renamed;
-        try {
-            renamed = LocalPlaylistStore.rename(renaming, name);
-        } catch (Throwable failure) {
-            statusText = "改名失败：" + (failure.getMessage() == null || failure.getMessage().trim().isEmpty()
-                    ? "本机写入出错" : failure.getMessage().trim());
-            failed = true;
-            return;
-        }
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                "已改名为「" + renamed.getName() + "」", true);
-        dispose();
-        // 用替换而不是压栈：用户是从这张详情页进来改名的，回去不该在历史里多出一页旧名字的。
-        NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed));
+        saveLocal(() -> LocalPlaylistStore.rename(renaming, name), "已改名为",
+                renamed -> NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed)));
     }
 }

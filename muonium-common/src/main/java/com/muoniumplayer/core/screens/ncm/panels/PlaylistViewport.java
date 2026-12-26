@@ -39,7 +39,65 @@ final class PlaylistViewport extends ScrollPanel {
         this.factory = factory;
     }
 
+    private static final int ASYNC_SIZE = 2000;
+    private record Query(List<Music> data, PlaylistSearchIndex.Sort sort, String text,
+                         boolean reset, Runnable applied) {}
+    private PlaylistSearchIndex.Sort order = PlaylistSearchIndex.Sort.ORIGINAL;
+    private Query queued;
+    private boolean running;
+
+    /** Keep the visible order intact during a sort. At most one running and one newest query. */
+    void query(PlaylistSearchIndex.Sort requested, String text, boolean reset, Runnable applied) {
+        if (songs.size() < ASYNC_SIZE || (requested == PlaylistSearchIndex.Sort.ORIGINAL && text.isBlank())) {
+            queued = null;
+            if (reset || order != requested) sort(requested, text);
+            else filter(text);
+            applied.run();
+            return;
+        }
+        queued = new Query(songs, requested, text, reset || queued != null && queued.reset, applied);
+        if (!running) compute();
+    }
+
+    private void compute() {
+        Query request = queued;
+        PlaylistSearchIndex previous = search;
+        PlaylistSearchIndex.Sort prior = order;
+        running = true;
+        com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
+            PlaylistSearchIndex next;
+            try {
+                next = previous.derive(prior, request.sort, request.text);
+            } catch (RuntimeException failure) {
+                com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.LOGGER.catching(failure);
+                next = null;
+            }
+            PlaylistSearchIndex result = next;
+            com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
+                running = false;
+                if (queued != request) {
+                    if (queued != null) compute();
+                    return;
+                }
+                queued = null;
+                if (songs != request.data || result == null) return;
+                search = result;
+                order = request.sort;
+                shifts.clear();
+                if (request.reset) unfilteredOffset = 0;
+                else if (!filtering) unfilteredOffset = actualScrollOffset;
+                filtering = !request.text.isBlank();
+                firstRow = previewRow = -1;
+                scrollToOffsetImmediately(filtering || request.reset ? 0 : unfilteredOffset);
+                for (AbstractWidget<?> child : getChildren()) child.clearViewportHover();
+                request.applied.run();
+            });
+        });
+    }
+
     void replace(PlayList playlist, List<Music> songs) {
+        queued = null;
+        order = PlaylistSearchIndex.Sort.ORIGINAL;
         shifts.clear();
         for (AbstractWidget<?> child : getChildren()) child.clearViewportHover();
         getChildren().clear();
@@ -57,9 +115,20 @@ final class PlaylistViewport extends ScrollPanel {
         tail = false;
     }
 
+    void extend(List<Music> next, PlaylistSearchIndex.Sort order, String text) {
+        songs = next;
+        if (opacity != null) opacity = java.util.Arrays.copyOf(opacity, next.size());
+        firstRow = previewRow = -1;
+        search = new PlaylistSearchIndex(next);
+        queued = null;
+        this.order = PlaylistSearchIndex.Sort.ORIGINAL;
+        if (order != PlaylistSearchIndex.Sort.ORIGINAL || !text.isBlank()) query(order, text, true, () -> {});
+        invalidateLayout();
+    }
+
     void reserveTail() { tail = true; }
 
-    void prepareSearch() { search.prepare(128); }
+    void prepareSearch() { if (songs.size() < ASYNC_SIZE) search.prepare(128); }
 
     void filter(String text) {
         if (search.filter(text)) {
@@ -77,6 +146,7 @@ final class PlaylistViewport extends ScrollPanel {
     int rowOf(int source) { return search.rowOf(source); }
 
     void sort(PlaylistSearchIndex.Sort sort, String text) {
+        order = sort;
         shifts.clear();
         search = new PlaylistSearchIndex(songs);
         search.sort(sort);
@@ -104,8 +174,15 @@ final class PlaylistViewport extends ScrollPanel {
         }
         songs = next;
         search = new PlaylistSearchIndex(next);
-        search.sort(sort);
-        search.filter(filter);
+        queued = null;
+        order = PlaylistSearchIndex.Sort.ORIGINAL;
+        if (next.size() >= ASYNC_SIZE && (sort != order || !filter.isBlank())) {
+            query(sort, filter, true, () -> {});
+        } else {
+            order = sort;
+            search.sort(sort);
+            search.filter(filter);
+        }
         entered.clear();
         opacity = null;
         firstRow = previewRow = -1;
@@ -197,6 +274,7 @@ final class PlaylistViewport extends ScrollPanel {
         int from = Math.min(first, search.size());
         int to = Math.min(end, search.size());
         if (firstRow == from && getChildren().size() == to - from) return first;
+        long start = System.nanoTime();
         window.clear();
         for (int i = from; i < to; i++) window.add(null);
 
@@ -232,6 +310,8 @@ final class PlaylistViewport extends ScrollPanel {
         getChildren().clear();
         getChildren().addAll(window);
         firstRow = from;
+        com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
+                com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.LIST_LAYOUT, start);
         return first;
     }
 

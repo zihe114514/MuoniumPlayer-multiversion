@@ -238,12 +238,17 @@ public class MusicWidget extends RoundedRectWidget {
                 return true;
             }
             if (i == 0) {
+                var tracks = playList.playableTracks();
+                if (playList.isLocalPlaylist() && (index < 0 || index >= tracks.size()
+                        || tracks.get(index) != music)) return true;
                 CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
                 if (playList.isPersonalFm()) {
                     CloudMusic.playFm(playList.getMusics(), index);
                 } else if (playList.isSearchResultList()) {
                     // 搜索结果不顺着搜索排序往下播，改为接用户的"最近播放"。
                     CloudMusic.playFromSearchSelection(this.music, playList.getMusics(), index);
+                } else if (playList.hasPreview()) {
+                    CloudMusic.playPlaylist(playList, index);
                 } else {
                     CloudMusic.play(playList.getMusics(), index);
                 }
@@ -504,11 +509,9 @@ public class MusicWidget extends RoundedRectWidget {
             btnRemoveFromList.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 if (playList.isLocalPlaylist()) {
-                    if (!LocalPlaylistStore.removeTrack(playList, music)) return true;
-                    NCMScreen.getInstance().markDirty();
-                    DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                            "已从「" + playList.getName() + "」移除《" + music.getName() + "》", true);
-                    NCMScreen.getInstance().reloadCurrentPanel();
+                    Music target = music;
+                    LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTrack(playList, target),
+                            (removed, failure) -> TrackBatch.removed(playList, target, Boolean.TRUE.equals(removed)));
                     return true;
                 }
                 Music removal = this.music;

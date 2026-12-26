@@ -349,10 +349,14 @@ final class SidebarSections {
      * {@link PlayList} 对象本身，曲目列表挂在对象上，不在这张表里也照样能放完。
      */
     private void removeLocalPlaylist(PlayList playlist) {
-        LocalPlaylistStore.remove(playlist);
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                "已删除「" + playlist.getName() + "」及其 "
-                        + (playlist.getMusics() == null ? 0 : playlist.getMusics().size()) + " 首曲目", true);
+        LocalPlaylistStore.edit(() -> {
+            LocalPlaylistStore.remove(playlist);
+            return true;
+        }, (ok, failure) -> {
+            if (failure == null) NCMScreen.getInstance().markDirty();
+            DownloadDynamicIsland.showModelOperationResult("本地歌单", failure == null
+                    ? "已删除「" + playlist.getName() + "」及其 " + playlist.getMusics().size() + " 首曲目"
+                    : "删除失败，请检查磁盘后重试", failure == null);
+        });
     }
 }

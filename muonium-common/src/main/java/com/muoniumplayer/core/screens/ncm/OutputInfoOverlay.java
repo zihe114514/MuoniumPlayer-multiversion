@@ -84,6 +84,13 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 timing("冷开首帧", Metric.OPEN), timing("重开首帧", Metric.REOPEN),
                 timing("交互就绪", Metric.INTERACTIVE), timing("首页首批", Metric.HOME),
                 timing("换页完成", Metric.PAGE), timing("纹理上传批次", Metric.UPLOAD))),
+                new Section("搜索与曲库 · 中位数 / P95 · 毫秒", List.of(
+                timing("搜索返回", Metric.SEARCH), timing("列表布局", Metric.LIST_LAYOUT),
+                timing("歌单首批", Metric.PLAYLIST_FIRST), timing("完整歌单", Metric.PLAYLIST_FULL),
+                timing("本地编辑提交", Metric.LIBRARY_EDIT), timing("本地写入", Metric.LIBRARY_SAVE),
+                new Field("分页搜索命中 / 查询", Count.SEARCH_HIT.total() + " / " + Count.SEARCH_PROBE.total()),
+                new Field("在线歌单命中 / 查询", Count.LIST_HIT.total() + " / " + Count.LIST_PROBE.total()),
+                new Field("请求合并 · 搜索 / 歌单", Count.SEARCH_JOIN.total() + " / " + Count.LIST_JOIN.total()))),
                 new Section("本次运行 · 次数", List.of(
                 new Field("缓存命中 / 探测", Count.CACHE_HIT.total() + " / " + Count.CACHE_PROBE.total()),
                 new Field("预备 / 直连", Count.PREPARED.total() + " / " + Count.DIRECT.total()),

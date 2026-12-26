@@ -303,6 +303,17 @@ public class PlayQueuePanel extends NCMPanel {
         for (int slot = 0; slot < rowCount; slot++) {
             QueueRow row = this.rows.get(slot);
             row.slot = slot;
+            // Hidden rows outside the guard band have no visible spring or hover to update.
+            double targetY = slot * SLOT_HEIGHT;
+            double viewportY = targetY - list.scrollActual;
+            if (row != draggingRow && row.isHidden() && row.lift < .001
+                    && (viewportY < -2 * SLOT_HEIGHT || viewportY > list.getHeight() + SLOT_HEIGHT)) {
+                if (row.animation.getCurrentPosition() != targetY) {
+                    row.animation.setTargetPosition(targetY);
+                    row.animation.setPosition(targetY);
+                }
+                continue;
+            }
 
             if (row == this.draggingRow) {
                 // 拖动中的行 1:1 跟着鼠标，松手后弹簧从当前位置接着走，不会跳。

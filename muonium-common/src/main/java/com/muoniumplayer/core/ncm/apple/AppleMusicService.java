@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.apple;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -649,6 +650,7 @@ public final class AppleMusicService {
         readTracksInto(out, tracksData.getAsJsonArray());
         String next = text(tracksRelationship, "next");
         while (!next.isEmpty() && out.size() < max) {
+            PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             JsonObject page = AppleApiClient.getCatalog(next.startsWith("/") ? next : "/" + next);
             JsonArray pageData = page.getAsJsonArray("data");
             if (pageData == null || pageData.size() == 0) break;
@@ -678,6 +680,7 @@ public final class AppleMusicService {
             // 按「过滤后增量」推进 offset 会在中途截断后续页 —— 歌单越靠后越缺歌。
             offset += data.size();
             if (data.size() < limit) break;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             if (offset >= 2000) break; // 安全阀：JSON 分页异常时别无限拉。
         }
         return out;
@@ -698,6 +701,7 @@ public final class AppleMusicService {
             readTracksInto(out, data);
             offset += data.size();
             if (data.size() < limit) break;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             if (offset >= 2000) break;
         }
         return out;

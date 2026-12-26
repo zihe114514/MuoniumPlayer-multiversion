@@ -81,7 +81,12 @@ public final class PlaylistService {
     }
 
     private static List<Music> neteaseTracks(long id) {
-        JsonObject response = CloudMusicApi.playlistTrackAll(id, 8).toJsonObject();
+        var answer = CloudMusicApi.playlistTrackAll(id, 8,
+                batch -> PlaylistPages.preview(() -> neteaseSongs(batch)));
+        return neteaseSongs(answer.getBody() instanceof JsonObject body ? body : answer.toJsonObject());
+    }
+
+    private static List<Music> neteaseSongs(JsonObject response) {
         JsonArray songs = response == null ? null : response.getAsJsonArray("songs");
         JsonArray privileges = response == null ? null : response.getAsJsonArray("privileges");
         if (songs == null) throw new IllegalStateException("playlist song detail response does not contain songs");

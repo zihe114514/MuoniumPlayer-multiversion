@@ -1251,6 +1251,36 @@ public class CloudMusic implements SharedConstants {
      * @param startIdx 第一首播放的索引
      */
     @SneakyThrows
+    /** The preview is a private copy. Only its own untouched playback queue can accept the tail. */
+    public static void playPlaylist(PlayList source, int index) {
+        List<Music> start = source.playableTracks();
+        if (!source.hasPreview()) {
+            play(start, index);
+            return;
+        }
+        List<Music> previous = selectedPlaybackQueue();
+        play(start, index);
+        List<Music> target = selectedPlaybackQueue();
+        if (previous == target || !(target instanceof PlaybackQueue owned) || target.size() != start.size()) return;
+        long version = owned.version();
+        boolean random = playMode == PlayMode.Random;
+        source.loadMusicsWithCallback(complete -> {
+            if (!source.isMusicsLoaded() || complete.size() <= start.size()) return;
+            for (int i = 0; i < start.size(); i++) {
+                if (!java.util.Objects.equals(start.get(i).getStableKey(), complete.get(i).getStableKey())) return;
+            }
+            List<Music> tail = new ArrayList<>(complete.subList(start.size(), complete.size()));
+            if (random) Collections.shuffle(tail);
+            synchronized (PLAYER_STATE_LOCK) {
+                synchronized (playNextLedger) {
+                    if (selectedPlaybackQueue() != owned || currentPlaylistContext != source
+                            || MpPartyClient.inRoom()) return;
+                    if (owned.extendPreview(version, start.size(), tail)) queueRevision++;
+                }
+            }
+        });
+    }
+
     public static void play(List<Music> songs, int startIdx) {
         exitPersonalFmSession();
         exitHeartMode();
@@ -5564,8 +5594,22 @@ public class CloudMusic implements SharedConstants {
     }
 
     public static List<Music> search(String keyWord) {
-        List<Music> muResults = MusicServices.search(keyWord, 50);
-        MusicPlatform platform = MusicServices.getCurrentPlatform();
+        return search(MusicSourceIdentity.current(), keyWord);
+    }
+
+    public static List<Music> search(MusicSourceIdentity source, String keyWord) {
+        if (keyWord == null || keyWord.isBlank() || source.invalidated()) return List.of();
+        long start = System.nanoTime();
+        try {
+            return UnifiedMusicSearchService.songs(source, keyWord.trim(), () -> searchSelected(source, keyWord));
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.SEARCH, start);
+        }
+    }
+
+    private static List<Music> searchSelected(MusicSourceIdentity source, String keyWord) {
+        List<Music> muResults = MusicServices.searchSelected(source, keyWord, 50);
+        MusicPlatform platform = source.platform();
         // 只有网易云才有"原 API 兜底"这条退路。这里按"不是网易云就直接返回"来判定，而不是把非网易云的
         // 平台一个个列出来 —— 漏掉一个（酷狗就差点漏掉）就会让该平台的空搜索结果偷偷落到网易云搜索上。
         if (!muResults.isEmpty() || platform != MusicPlatform.NETEASE) {

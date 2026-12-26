@@ -11,6 +11,10 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
+import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
+import java.util.function.Supplier;
+import java.util.function.BiConsumer;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -37,7 +41,55 @@ public final class LocalPlaylistStore {
     private static final Object LOCK = new Object();
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
 
-    private static boolean loaded;
+    private static volatile boolean loaded;
+    private static volatile List<PlayList> published = List.of();
+    // Only the writer accesses the draft map. Readers keep the last committed track lists.
+    private static final java.util.Map<Long, List<Music>> changes = new java.util.HashMap<>();
+    private static boolean inBatch;
+    private static boolean dirty;
+    private static final LibraryWriter writer = new LibraryWriter(LocalPlaylistStore::transaction);
+
+    public static <T> void edit(Supplier<T> operation, BiConsumer<T, Throwable> done) {
+        long start = System.nanoTime();
+        submit(operation).whenComplete((result, failure) ->
+                MultiThreadingUtil.runOnMainThread(() -> done.accept(result, failure)));
+        PlaybackPerformance.elapsed(PlaybackPerformance.Metric.LIBRARY_EDIT, start);
+    }
+
+    static <T> java.util.concurrent.CompletableFuture<T> submit(Supplier<T> operation) {
+        return writer.submit(operation);
+    }
+
+    private static void transaction(Runnable edits) {
+        load();
+        synchronized (LOCK) {
+            inBatch = true;
+            try {
+                edits.run();
+                if (dirty) commit();
+            } catch (RuntimeException | Error failure) {
+                rollback();
+                throw failure;
+            } finally {
+                inBatch = false;
+            }
+        }
+    }
+
+    private static void rollback() {
+        PLAYLISTS.clear();
+        for (PlayList previous : published) PLAYLISTS.put(previous.getId(), previous);
+        changes.clear();
+        dirty = false;
+    }
+
+    private static List<Music> tracks(PlayList stored) {
+        return changes.getOrDefault(stored.getId(), stored.musics);
+    }
+
+    private static List<Music> draft(PlayList stored) {
+        return changes.computeIfAbsent(stored.getId(), ignored -> new ArrayList<>(stored.musics));
+    }
     private static final LinkedHashMap<Long, PlayList> PLAYLISTS = new LinkedHashMap<>();
 
     private LocalPlaylistStore() {
@@ -56,12 +108,7 @@ public final class LocalPlaylistStore {
         synchronized (LOCK) {
             PlayList playlist = localPlaylist(nextId(), title, System.currentTimeMillis(), unique);
             PLAYLISTS.put(playlist.getId(), playlist);
-            try {
-                writePlaylists();
-            } catch (java.io.IOException | RuntimeException failure) {
-                PLAYLISTS.remove(playlist.getId());
-                throw new IllegalStateException("本地歌单保存失败", failure);
-            }
+            save();
             return playlist;
         }
     }
@@ -97,7 +144,8 @@ public final class LocalPlaylistStore {
         long id = playlist.getId();
         PlayList renamed;
         synchronized (LOCK) {
-            if (!PLAYLISTS.containsKey(id)) return playlist;
+            if (!PLAYLISTS.containsKey(id)) throw new IllegalStateException("本地歌单已删除");
+            playlist = PLAYLISTS.get(id);
             renamed = new PlayList(id, title, playlist.getCoverUrl(), playlist.getCount(),
                     playlist.getPlayCount(), playlist.getCreator(), playlist.getDescription(),
                     playlist.getCreateTime());
@@ -126,9 +174,7 @@ public final class LocalPlaylistStore {
     /** 全部本地歌单的快照，按创建顺序。 */
     public static List<PlayList> list() {
         load();
-        synchronized (LOCK) {
-            return new ArrayList<>(PLAYLISTS.values());
-        }
+        return new ArrayList<>(published);
     }
 
     public static boolean isLocal(PlayList playlist) {
@@ -143,9 +189,7 @@ public final class LocalPlaylistStore {
      */
     public static boolean hasAny() {
         load();
-        synchronized (LOCK) {
-            return !PLAYLISTS.isEmpty();
-        }
+        return !published.isEmpty();
     }
 
     /**
@@ -158,8 +202,8 @@ public final class LocalPlaylistStore {
         load();
         synchronized (LOCK) {
             PlayList stored = PLAYLISTS.get(playlist.getId());
-            if (stored == null || indexOf(stored.musics, music) >= 0) return false;
-            stored.musics.add(music);
+            if (stored == null || indexOf(tracks(stored), music) >= 0) return false;
+            draft(stored).add(music);
             save();
             return true;
         }
@@ -176,7 +220,9 @@ public final class LocalPlaylistStore {
         synchronized (LOCK) {
             PlayList stored = PLAYLISTS.get(playlist.getId());
             if (stored == null) return 0;
-            int removed = removeSelected(stored.musics, selected);
+            boolean existing = changes.containsKey(stored.getId());
+            int removed = removeSelected(draft(stored), selected);
+            if (!existing && removed == 0) changes.remove(stored.getId());
             if (removed > 0) save();
             return removed;
         }
@@ -239,9 +285,9 @@ public final class LocalPlaylistStore {
     // ════════════════════════════ 持久化 ════════════════════════════
 
     private static void load() {
+        if (loaded) return;
         synchronized (LOCK) {
             if (loaded) return;
-            loaded = true;
             PLAYLISTS.clear();
             try {
                 JsonObject root = JsonConfigStorage.readObject(ConfigPaths.LOCAL_PLAYLISTS, GSON);
@@ -256,22 +302,41 @@ public final class LocalPlaylistStore {
             } catch (Throwable ignored) {
                 // 读坏了就当本地没有自建歌单，不能因此把播放器启动卡住。
                 PLAYLISTS.clear();
+            } finally {
+                published = List.copyOf(PLAYLISTS.values());
+                loaded = true;
             }
         }
     }
 
     private static void save() {
+        dirty = true;
+        if (!inBatch) commit();
+    }
+
+    private static void commit() {
+        long start = System.nanoTime();
         try {
             writePlaylists();
+            changes.forEach((id, tracks) -> {
+                PlayList target = PLAYLISTS.get(id);
+                if (target != null) target.musics = new CopyOnWriteArrayList<>(tracks);
+            });
+            published = List.copyOf(PLAYLISTS.values());
+            changes.clear();
+            dirty = false;
         } catch (java.io.IOException | RuntimeException failure) {
-            System.err.println("[Music/Library] 本地歌单变更未写入磁盘: " + failure);
+            rollback();
+            throw new IllegalStateException("本地歌单保存失败", failure);
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.LIBRARY_SAVE, start);
         }
     }
 
     private static void writePlaylists() throws java.io.IOException {
         JsonArray items = new JsonArray();
         for (PlayList playlist : PLAYLISTS.values()) {
-            items.add(serializePlaylist(playlist));
+            items.add(serializePlaylist(playlist, tracks(playlist)));
         }
         JsonObject root = new JsonObject();
         root.add("playlists", items);
@@ -279,12 +344,15 @@ public final class LocalPlaylistStore {
     }
 
     static JsonObject serializePlaylist(PlayList playlist) {
+        return serializePlaylist(playlist, playlist.getMusics());
+    }
+
+    private static JsonObject serializePlaylist(PlayList playlist, List<Music> musics) {
         JsonObject item = new JsonObject();
         item.addProperty("id", playlist.getId());
         item.addProperty("name", playlist.getName());
         item.addProperty("createTime", playlist.getCreateTime());
         JsonArray tracks = new JsonArray();
-        List<Music> musics = playlist.getMusics();
         if (musics != null) {
             for (Music music : musics) {
                 if (music != null) tracks.add(LibraryTrackJson.serializeTrack(music));

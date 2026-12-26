@@ -467,10 +467,13 @@ public final class ListeningStats {
         }
     }
 
+    private static volatile long saveRevision;
+
     private static void scheduleSaveLocked() {
         trimLocked();
         final JsonObject snapshot = snapshotLocked();
-        MultiThreadingUtil.runAsync(() -> writeSnapshot(snapshot));
+        long revision = ++saveRevision;
+        MultiThreadingUtil.runAsync(() -> writeSnapshot(snapshot, revision));
     }
 
     /** 退出钩子使用：把当前播放会话和最后一份快照同步写完，避免退出时丢最后一笔。 */
@@ -479,12 +482,13 @@ public final class ListeningStats {
             if (!loaded) return;
             finishLocked(null, false);
             trimLocked();
-            writeSnapshot(snapshotLocked());
+            writeSnapshot(snapshotLocked(), ++saveRevision);
         }
     }
 
-    private static void writeSnapshot(JsonObject snapshot) {
+    private static void writeSnapshot(JsonObject snapshot, long revision) {
         synchronized (FILE) {
+            if (revision != saveRevision) return;
             try {
                 JsonConfigStorage.writeObject(FILE, GSON, snapshot);
             } catch (Exception failure) {

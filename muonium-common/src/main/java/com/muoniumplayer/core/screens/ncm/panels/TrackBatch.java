@@ -144,16 +144,34 @@ public final class TrackBatch {
                 && this.playlist.getCreator().getId() == CloudMusic.profile.getId();
     }
 
+    static void removed(PlayList playlist, Music music, boolean ok) {
+        com.muoniumplayer.core.rendering.DownloadDynamicIsland.showModelOperationResult("本地歌单",
+                ok ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
+                        : "移除失败，请刷新后重试", ok);
+        if (ok) refreshLocal(playlist);
+    }
+
+    static void refreshLocal(PlayList playlist) {
+        NCMScreen screen = NCMScreen.getInstance();
+        screen.markDirty();
+        if (screen.getCurrentPanel() instanceof PlaylistPanel page && page.playList == playlist)
+            page.refreshTracks();
+    }
+
     /** 从所在歌单移除选中的歌。本地单即时生效；网易云等上游逐首确认。 */
     public void remove(List<Music> all, Done done) {
         final List<Music> chosen = this.selectedIn(all);
         if (chosen.isEmpty() || this.playlist == null) return;
         if (this.playlist.isLocalPlaylist()) {
-            int removed = LocalPlaylistStore.removeTracks(this.playlist, chosen);
-            this.exit();
-            NCMScreen.getInstance().markDirty();
-            NCMScreen.getInstance().reloadCurrentPanel();
-            done.done("已从「" + this.playlist.getName() + "」移除 " + removed + " 首", removed > 0);
+            PlayList target = this.playlist;
+            LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTracks(target, chosen), (removed, failure) -> {
+                boolean ok = failure == null && removed > 0;
+                if (ok) {
+                    if (this.playlist == target) this.exit();
+                    refreshLocal(target);
+                }
+                done.done(ok ? "已从「" + target.getName() + "」移除 " + removed + " 首" : "移除失败，请重试", ok);
+            });
             return;
         }
         final long playlistId = this.playlist.getId();

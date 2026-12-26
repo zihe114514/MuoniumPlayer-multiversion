@@ -529,15 +529,22 @@ public class AddToPlaylistOverlay extends NCMPanel {
     /** 本地布尔返回值不能区分重复和失效目标；不把所有 false 都伪装成已存在。 */
     private void submitToLocal(PlayList playlist, String playlistName) {
         closeAfterMillis = -1L;
-        if (LocalPlaylistStore.addTrack(playlist, music)) {
-            showStatus("已添加到本地歌单「" + playlistName + "」", FeedbackState.SUCCESS);
-            DownloadDynamicIsland.showPlaylistTrackAddSuccess(playlistName);
-        } else {
-            showStatus("未添加：歌曲可能已存在，或这张本地歌单已不可用。", FeedbackState.ERROR);
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, "可能已存在或歌单不可用");
-        }
-        NCMScreen.getInstance().markDirty();
-        // 本地操作立即给出真实结果，不人为制造联网等待。
+        submitting = true;
+        long operation = ++requestSequence;
+        showStatus("正在保存到本地歌单…", FeedbackState.PROCESSING);
+        LocalPlaylistStore.edit(() -> LocalPlaylistStore.addTrack(playlist, music), (added, failure) -> {
+            if (Boolean.TRUE.equals(added)) NCMScreen.getInstance().markDirty();
+            if (operation != requestSequence || playlist != selectedPlaylist) return;
+            submitting = false;
+            if (Boolean.TRUE.equals(added)) {
+                if (canPresentResult()) showStatus("已添加到本地歌单「" + playlistName + "」", FeedbackState.SUCCESS);
+                DownloadDynamicIsland.showPlaylistTrackAddSuccess(playlistName);
+            } else {
+                String error = failure == null ? "歌曲可能已存在，或这张本地歌单已不可用。" : "本地保存失败，请检查磁盘后重试。";
+                if (canPresentResult()) showStatus(error, FeedbackState.ERROR);
+                DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, error);
+            }
+        });
     }
 
     /**

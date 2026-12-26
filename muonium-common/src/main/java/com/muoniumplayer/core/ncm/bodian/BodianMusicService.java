@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.bodian;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -428,6 +429,7 @@ public final class BodianMusicService {
             int before = result.size();
             result.addAll(tracksFrom(rows));
             if (rows.size() < 100 || result.size() == before) break;
+            if (result.size() < maximum) PlaylistPages.preview(() -> result);
         }
         return result.size() <= maximum ? result : new ArrayList<>(result.subList(0, maximum));
     }

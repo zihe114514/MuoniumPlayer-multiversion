@@ -66,7 +66,8 @@ public final class ArtistPanel extends NCMPanel {
     private SPlayerSearchField search;
     private Panel listHost;
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
-    private ScrollPanel list;
+    private SongResultsWindow list;
+    private long songDuration;
     private FloatingListActions floating;
     private PanelStateWidget state;
     private FooterRow footer;
@@ -97,6 +98,7 @@ public final class ArtistPanel extends NCMPanel {
         if (this.requestedArtist == null) return;
         this.getChildren().clear();
         this.page = null;
+        songDuration = 0;
         this.songList = null;
         this.filterText = "";
         this.showAlbums = false;
@@ -168,7 +170,7 @@ public final class ArtistPanel extends NCMPanel {
             this.floating.setHidden(this.state.isVisible());
         });
 
-        this.list = new ScrollPanel();
+        this.list = new SongResultsWindow();
         this.listHost.addChild(this.list);
         this.list.setAlignment(ScrollPanel.Alignment.VERTICAL);
         this.list.setSpacing(SONG_GAP);
@@ -242,10 +244,7 @@ public final class ArtistPanel extends NCMPanel {
                 cursor = fact(cursor, centerY, SPlayerIcons.DISC,
                         "共 " + artist().albumCount + " 张专辑", font, color, limit);
             }
-            long total = 0L;
-            if (ArtistPanel.this.page != null) {
-                for (Music music : ArtistPanel.this.page.songs) total += music.getDuration();
-            }
+            long total = songDuration;
             if (total > 0L) {
                 fact(cursor, centerY, SPlayerIcons.HOURGLASS, "约 " + formatClock(total), font, color, limit);
             }
@@ -311,6 +310,7 @@ public final class ArtistPanel extends NCMPanel {
 
     private void renderList() {
         this.revealQueue.restart();
+        this.list.resetRows();
         this.list.getChildren().clear();
         this.footer = null;
         this.tailSpacer = null;
@@ -322,9 +322,7 @@ public final class ArtistPanel extends NCMPanel {
             this.list.setSpacing(SONG_GAP);
             this.songList = playlistForSongs(this.page.artist, this.page.songs, this.page.artist.name,
                     this.page.artist.cover);
-            for (int index = 0; index < this.page.songs.size(); index++) {
-                this.list.addChild(this.row(index));
-            }
+            this.list.songs(songList, this::row, filterText);
             this.addFooter();
         }
         this.list.invalidateLayout();
@@ -351,9 +349,7 @@ public final class ArtistPanel extends NCMPanel {
                     : more ? FooterRow.NONE : FooterRow.NO_MORE;
             this.footer.setHidden(this.footer.mode == FooterRow.NONE);
         });
-        this.list.addChild(this.footer);
-        this.tailSpacer = tailSpacer(TAIL_PADDING);
-        this.list.addChild(this.tailSpacer);
+        this.list.footer(footer, FooterRow.HEIGHT, TAIL_PADDING);
     }
 
     /**
@@ -394,6 +390,7 @@ public final class ArtistPanel extends NCMPanel {
         if (viewport <= 1.0 || viewport == this.gridViewport) return;
         this.gridViewport = viewport;
         List<ArtistAlbum> albums = this.page.albums;
+        this.list.resetRows();
         this.list.getChildren().clear();
         this.footer = null;
         int columns = Math.max(1, (int) Math.floor((viewport + GRID_GAP) / (GRID_MIN_CARD + GRID_GAP)));
@@ -421,12 +418,7 @@ public final class ArtistPanel extends NCMPanel {
 
     private void applyFilter() {
         playingKey = "";
-        for (AbstractWidget<?> child : this.list.getChildren()) {
-            if (child instanceof MusicWidget) {
-                MusicWidget row = (MusicWidget) child;
-                row.setHidden(!PlaylistPanel.matchesMusicFilter(row.music, this.filterText));
-            }
-        }
+        if (!showAlbums && songList != null) list.songs(songList, this::row, filterText);
     }
 
     // ------------------------------------------------------------------
@@ -504,6 +496,9 @@ public final class ArtistPanel extends NCMPanel {
                     next = new ArtistPage(next.artist, merged, next.albums, next.moreSongs);
                 }
                 boolean appended = !replace && this.page != null;
+                if (!appended) songDuration = 0;
+                for (int i = appended ? start : 0; i < next.songs.size(); i++)
+                    songDuration += next.songs.get(i).getDuration();
                 this.page = next;
                 playingKey = "";
                 if (appended && !this.showAlbums) {
@@ -520,12 +515,8 @@ public final class ArtistPanel extends NCMPanel {
     /** 往后接一页：只追加新的行，不整表重建 —— 否则滚动位置会被弹回顶部。 */
     private void appendSongs(int fromIndex) {
         this.revealQueue.restart();
-        if (this.footer != null) this.list.getChildren().remove(this.footer);
-        if (this.tailSpacer != null) this.list.getChildren().remove(this.tailSpacer);
-        this.songList.setMusics(new CopyOnWriteArrayList<>(this.page.songs));
-        for (int index = fromIndex; index < this.page.songs.size(); index++) {
-            this.list.addChild(this.row(index));
-        }
+        this.songList.musics.addAll(page.songs.subList(fromIndex, page.songs.size()));
+        this.list.songs(songList, this::row, filterText);
         this.addFooter();
         this.list.invalidateLayout();
     }

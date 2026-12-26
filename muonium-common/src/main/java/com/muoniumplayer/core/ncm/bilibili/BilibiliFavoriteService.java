@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.bilibili;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -271,9 +272,11 @@ public final class BilibiliFavoriteService {
                 }
                 if (!"true".equals(BilibiliMusicService.string(data, "has_more"))
                         || medias == null || medias.size() == 0) break;
+                PlaylistPages.preview(() -> tracks);
             }
             return anyPage ? tracks : null;
         } catch (Throwable throwable) {
+            PlaylistPages.interrupted();
             System.err.println("[Music/Bilibili] Favorite tracks failed for " + mlid + ": "
                     + BilibiliMusicService.describe(throwable));
             // 翻到后面才失败的话，把已经拿到的部分交回去比整单作废有用。

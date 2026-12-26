@@ -151,7 +151,9 @@ class PanelStateCoverageStaticTest {
         assertTrue(append.contains("removeIf(child -> child instanceof FooterRow)"));
         // 歌曲行的序号是它在共用歌单里的位置，不是在 items 里的下标。
         String add = body(search, "private void addRow(UnifiedMusicSearchService.Item item)");
-        assertTrue(add.contains("int songIndex = this.songList.musics.size() - 1;"), "歌曲行序号应取自共用歌单");
+        assertTrue(add.contains("if (item.song == null) return;") && add.contains("this.songList.musics.add(item.song);")
+                && search.contains("this.songList.musics.get(songIndex), this.songList, songIndex")
+                && search.contains("results.songs(songList, this::songRow"), "虚拟行序号必须取自剔除空行后的共用歌单");
         assertFalse(add.contains(", index,"), "歌曲行不应再拿 items 的下标当序号");
         // 往后翻失败不清掉已有结果，只换页脚。
         assertTrue(search.contains("this.loadMoreFailed = true;"));
