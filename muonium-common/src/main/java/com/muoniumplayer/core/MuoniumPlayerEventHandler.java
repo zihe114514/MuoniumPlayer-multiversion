@@ -99,7 +99,8 @@ public class MuoniumPlayerEventHandler implements EventHandler {
 
     @Override
     public void onRender2D(EventRender2D event) {
-        Interpolations.calcFrameDelta();
+        // The cached host already installed elapsed time for this layer.
+        if (!com.muoniumplayer.render.skija.HudFrameClock.active()) Interpolations.calcFrameDelta();
         com.muoniumplayer.core.ncm.music.PlaybackPerformance.frame(com.muoniumplayer.core.ncm.music.CloudMusic.player != null);
         PlayerWarmup.prepareHud();
 

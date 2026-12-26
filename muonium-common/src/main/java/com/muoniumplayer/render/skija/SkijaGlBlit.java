@@ -47,6 +47,7 @@ public final class SkijaGlBlit {
     private static boolean samplersSupported;
     private static final int[] PREV_COLOR_MASK = new int[4];
     private static final int[] PREV_VIEWPORT = new int[4];
+    private static final int[] PREV_SCISSOR = new int[4];
 
     private SkijaGlBlit() {
     }
@@ -61,6 +62,11 @@ public final class SkijaGlBlit {
      * is unavailable so the caller can fall back to Skia compositing.
      */
     public static boolean blitPremul(int textureId, int targetFbo, int width, int height) {
+        return blitPremul(textureId, targetFbo, width, height, null);
+    }
+
+    /** The full viewport keeps the UVs identical. Save state once for all disjoint draws. */
+    public static boolean blitPremul(int textureId, int targetFbo, int width, int height, HudRegions regions) {
         if (unavailable || textureId <= 0 || width <= 0 || height <= 0) {
             return false;
         }
@@ -92,6 +98,8 @@ public final class SkijaGlBlit {
         boolean prevDepthTest = GL11.glIsEnabled(GL11.GL_DEPTH_TEST);
         boolean prevDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
+        int rectangles = regions == null ? 0 : regions.size(width, height);
+        if (rectangles != 0) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, PREV_SCISSOR);
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
 
         int[] prevColorMask = PREV_COLOR_MASK;
@@ -99,17 +107,22 @@ public final class SkijaGlBlit {
         int[] prevViewport = PREV_VIEWPORT;
         GL11.glGetIntegerv(GL11.GL_VIEWPORT, prevViewport);
         int prevDrawFbo = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+        boolean changeViewport = prevViewport[0] != 0 || prevViewport[1] != 0
+                || prevViewport[2] != width || prevViewport[3] != height;
+        boolean changeMask = prevColorMask[0] == 0 || prevColorMask[1] == 0
+                || prevColorMask[2] == 0 || prevColorMask[3] == 0;
 
         try {
             ensureResources();
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, targetFbo);
-            GL11.glViewport(0, 0, width, height);
-            GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            GL11.glDisable(GL11.GL_DEPTH_TEST);
-            GL11.glDepthMask(false);
-            GL11.glDisable(GL11.GL_CULL_FACE);
-            GL30.glColorMaski(0, true, true, true, true);
-            GL30.glEnablei(GL11.GL_BLEND, 0);
+            if (prevDrawFbo != targetFbo) GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, targetFbo);
+            if (changeViewport) GL11.glViewport(0, 0, width, height);
+            if (rectangles == 0) GL11.glDisable(GL11.GL_SCISSOR_TEST);
+            else GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            if (prevDepthTest) GL11.glDisable(GL11.GL_DEPTH_TEST);
+            if (prevDepthMask) GL11.glDepthMask(false);
+            if (prevCull) GL11.glDisable(GL11.GL_CULL_FACE);
+            if (changeMask) GL30.glColorMaski(0, true, true, true, true);
+            if (!prevBlend) GL30.glEnablei(GL11.GL_BLEND, 0);
             GL14.glBlendFuncSeparate(
                     GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA,
                     GL11.GL_ONE, GL11.GL_ONE_MINUS_SRC_ALPHA);
@@ -120,7 +133,14 @@ public final class SkijaGlBlit {
                 GL33.glBindSampler(0, 0);
             }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureId);
-            GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            if (rectangles == 0) {
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+            } else {
+                for (int i = 0; i < rectangles; i++) {
+                    GL11.glScissor(regions.x(i), regions.bottomUpY(i), regions.width(i), regions.height(i));
+                    GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                }
+            }
             return true;
         } catch (Throwable t) {
             unavailable = true;
@@ -137,38 +157,29 @@ public final class SkijaGlBlit {
             }
             if (prevActiveTex != GL13.GL_TEXTURE0) GL13.glActiveTexture(prevActiveTex);
 
-            if (prevBlend) {
-                GL30.glEnablei(GL11.GL_BLEND, 0);
-            } else {
-                GL30.glDisablei(GL11.GL_BLEND, 0);
-            }
+            if (!prevBlend) GL30.glDisablei(GL11.GL_BLEND, 0);
             GL14.glBlendFuncSeparate(prevSrcRgb, prevDstRgb, prevSrcAlpha, prevDstAlpha);
 
-            if (prevDepthTest) {
-                GL11.glEnable(GL11.GL_DEPTH_TEST);
-            } else {
-                GL11.glDisable(GL11.GL_DEPTH_TEST);
-            }
-            GL11.glDepthMask(prevDepthMask);
+            if (prevDepthTest) GL11.glEnable(GL11.GL_DEPTH_TEST);
+            if (prevDepthMask) GL11.glDepthMask(prevDepthMask);
 
+            if (rectangles != 0) {
+                GL11.glScissor(PREV_SCISSOR[0], PREV_SCISSOR[1], PREV_SCISSOR[2], PREV_SCISSOR[3]);
+            }
             if (prevScissor) {
                 GL11.glEnable(GL11.GL_SCISSOR_TEST);
             } else {
                 GL11.glDisable(GL11.GL_SCISSOR_TEST);
             }
-            if (prevCull) {
-                GL11.glEnable(GL11.GL_CULL_FACE);
-            } else {
-                GL11.glDisable(GL11.GL_CULL_FACE);
-            }
-            GL30.glColorMaski(0,
+            if (prevCull) GL11.glEnable(GL11.GL_CULL_FACE);
+            if (changeMask) GL30.glColorMaski(0,
                     prevColorMask[0] != 0, prevColorMask[1] != 0,
                     prevColorMask[2] != 0, prevColorMask[3] != 0);
 
-            GL11.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+            if (changeViewport) GL11.glViewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
             GL20.glUseProgram(prevProgram);
             GL30.glBindVertexArray(prevVao);
-            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+            if (prevDrawFbo != targetFbo) GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
         }
     }
 

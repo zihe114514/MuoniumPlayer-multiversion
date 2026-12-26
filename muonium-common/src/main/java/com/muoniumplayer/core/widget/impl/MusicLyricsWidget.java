@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.api.enums.EnumChatColor;
 import com.muoniumplayer.api.enums.EnumModuleCategory;
 import com.muoniumplayer.api.features.ExtensionModule;
@@ -195,7 +197,10 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             api.getGLStateManager().translate(hudX, hudY, 0);
             api.getGLStateManager().scale(hudScale, hudScale, 1);
             api.getGLStateManager().translate(-hudX, -hudY, 0);
+            // Includes the two extra layout units of the classic clip and the Blossom rim.
+            if (!ClientSettings.DEBUG_MODE) HudRegions.item(hudX - 4, hudY - 4, baseW + 8, baseH + 8, 4);
             renderContents();
+            HudRegions.endItem();
         } finally {
             api.getGLStateManager().popMatrix();
             if (needCorrection) api.getGLStateManager().popMatrix();
@@ -212,7 +217,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     private void renderContents() {
         scrollingLines = false;
         // 镜像态下没有内部引擎：进度取快照，否则这一行先 NPE，桌面歌词也永远出不来。
-        float songProgress = (float) CloudMusic.positionMsNow();
+        float songProgress = (float) HudFrameClock.positionMillis(CloudMusic::positionMsNow);
 
         boolean shouldNotDisplayOtherLyrics = this.singleLine.getValue();
 

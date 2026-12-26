@@ -115,23 +115,24 @@ public final class SkijaHudCache {
 
     static boolean shouldRedrawAt(boolean bypassThrottle, boolean idle, int width, int height,
                                   boolean hasSurface, long nowNanos) {
-        if (HUD_INTERVAL_NANOS <= 0L) {
-            return true;
-        }
+        return shouldRedrawAt(bypassThrottle, idle, width, height, hasSurface, nowNanos, null);
+    }
+
+    static boolean shouldRedrawAt(boolean bypassThrottle, boolean idle, int width, int height,
+                                  boolean hasSurface, long nowNanos, HudFrameClock clock) {
         if (!idle) {
             idleSinceNanos = 0L;
         } else if (idleSinceNanos == 0L) {
             idleSinceNanos = nowNanos;
         }
-        if (bypassThrottle || !valid || dirty || !hasSurface
-                || width != cachedWidth || height != cachedHeight) {
-            return true;
-        }
+        boolean forced = HUD_INTERVAL_NANOS <= 0L || bypassThrottle || !valid || dirty || !hasSurface
+                || width != cachedWidth || height != cachedHeight;
         long interval = HUD_INTERVAL_NANOS;
         if (idle && idleSinceNanos != 0L && (nowNanos - idleSinceNanos) >= IDLE_HOLD_NANOS) {
             interval = Math.max(interval, IDLE_INTERVAL_NANOS);
         }
-        return (nowNanos - lastDrawNanos) >= interval;
+        if (clock != null) return clock.baseDue(nowNanos, interval, forced);
+        return forced || (nowNanos - lastDrawNanos) >= interval;
     }
 
     /**

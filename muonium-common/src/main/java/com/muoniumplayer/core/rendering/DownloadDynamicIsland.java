@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 
 import com.muoniumplayer.core.rendering.BounceNoticeStack.BounceRow;
@@ -516,7 +518,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** Renders the in-game island and transition ring inside a post-composite pass. */
     public static void renderPostCompositeHudIsland() {
-        maintainMusicCardContext();
+        // The host already sampled playback before deciding whether either layer is due.
+        // Screen visibility must still be checked at the time of composition.
+        if (!HudFrameClock.active()) maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
             if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
@@ -528,7 +532,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (hudOverlayDeferred) {
             return;
         }
-        maintainMusicCardContext();
+        if (!HudFrameClock.active()) maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
             if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
@@ -1596,7 +1600,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
 
         boolean enabled = HudConfig.dynamicIslandEnabled;
-        long animationNanos = System.nanoTime();
+        long animationNanos = HudFrameClock.nanoTime();
         if (LANDING.active()) {
             if (enabled && !scene.playerListVisible) LANDING.advance(animationNanos);
             else LANDING.cancel();
@@ -1882,6 +1886,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
                         renderedCompletionCapsuleRow, allowCapsuleRow, frameMillis);
+                HudRegions.endItem();
                 if (scene.playerListVisible) {
                     pauseNoticeClock();
                     completionVisibleClock.pause();
@@ -2364,7 +2369,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (anchorFrame != null) {
             cardFrame = MusicCardMotion.frame(cardTransition, centerX, anchorOriginY, cardBaseWidth, cardBaseHeight,
                     compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
-            cardMotion = musicCardMotionBlur.advance(cardFrame, System.nanoTime());
+            cardMotion = musicCardMotionBlur.advance(cardFrame, HudFrameClock.nanoTime());
             if (cardFrame.contentReveal() > .08 && alpha > .75f) {
                 MusicCapsuleCard.tickTrackTransition((float) frameMillis);
             }
@@ -2415,6 +2420,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
         // 阴影保持在灵动岛自身的圆角轮廓上。之前的扩展、
         // 左移矩形看起来像一个独立的深色背景画布。
+        // The free-standing bubble, expanding card, stacked bounce rows and motion
+        // trails can extend outside the current pill. Their writes force a full composite.
+        if (!preview && !cardTransitionActive && !completionBubble && !bounce && !musicCapsule
+                && mixFrame == null && !motionBlurEligible && !LANDING.active()) {
+            HudRegions.item(x - 48, y - 36, width + 96, height + 72, 8);
+        }
         float shadowAlpha = alpha * (liquidGlass ? .15f : .19f);
         if (!bounce) {
             roundedRect(x + 1.0, y + 1.8, width, height, radius,
@@ -2841,7 +2852,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
     private void drawMotionBlur(double centerX, double y, double width, double height, double radius,
                                 float alpha) {
-        long nowNanos = System.nanoTime();
+        long nowNanos = HudFrameClock.nanoTime();
         double dt = .016;
         double dx = 0.0;
         double dy = 0.0;
@@ -3972,7 +3983,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 本帧的秒级帧间隔。弹簧与底色渐变共用同一个值，所以一帧只能推进一次时间戳。 */
     private double bounceFrameSeconds() {
-        long nowNanos = System.nanoTime();
+        long nowNanos = HudFrameClock.nanoTime();
         bounceFrameDelta = BounceIslandMath.frameSeconds(nowNanos, bounceLastFrameNanos);
         bounceLastFrameNanos = nowNanos;
         return bounceFrameDelta;

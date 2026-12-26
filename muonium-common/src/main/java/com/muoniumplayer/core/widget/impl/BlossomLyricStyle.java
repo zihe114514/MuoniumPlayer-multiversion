@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
@@ -229,7 +230,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         final double corner = Math.min(CORNER_MAX, Math.max(CORNER_MIN, bh * CORNER_RATIO));
         drawPanel(rx, ry, bw, bh, corner, highRgb);
 
-        long posMs = CloudMusic.positionMsNow();
+        long posMs = HudFrameClock.positionMillis(CloudMusic::positionMsNow);
         double px = bw * PAD_X_RATIO;
         double wrapW = Math.max(1.0, (bw - px * 2.0) * WRAP_RATIO);
         double mainStep = glyphH * MAIN_STEP_RATIO;
@@ -304,7 +305,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
      * 攻击时间常数比释放小一个数量级，鼓点因此「一亮一收」而不是抖动。</p>
      */
     private void updateBeatPulse() {
-        long now = System.nanoTime();
+        long now = HudFrameClock.nanoTime();
         double dt = beatLastNs == 0L ? .016 : (now - beatLastNs) / 1_000_000_000.0;
         beatLastNs = now;
         if (dt < 0) {
@@ -359,7 +360,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         double restOffset = centerY - (layout.top(activeIdx) + layout.row(activeIdx).mainCenter);
         ensureSprings(n);
 
-        long nowNs = System.nanoTime();
+        long nowNs = HudFrameClock.nanoTime();
         double springDt = springLastNs == 0L ? 0.0 : (nowNs - springLastNs) / 1_000_000_000.0;
         springLastNs = nowNs;
         if (springDt < 0) {
@@ -548,7 +549,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
             singleScaleSpring.setTargetPosition(target);
             singleScaleTarget = target;
         }
-        long nowNs = System.nanoTime();
+        long nowNs = HudFrameClock.nanoTime();
         double dt = singleScaleLastNs == 0L ? 0.0 : (nowNs - singleScaleLastNs) / 1_000_000_000.0;
         singleScaleLastNs = nowNs;
         if (dt > 0) {
