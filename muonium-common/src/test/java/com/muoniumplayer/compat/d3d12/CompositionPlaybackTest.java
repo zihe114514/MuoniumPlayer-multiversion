@@ -56,6 +56,35 @@ class CompositionPlaybackTest {
         assertTrue(SkijaNatives.ensureLoaded(), SkijaNatives.failure());
     }
 
+    @Test void immediateHostLayersAreReportedUntilTheFrameEnds() {
+        requireNative();
+        try (DxCapture capture = new DxCapture(true);
+             Surface out = Surface.makeRasterN32Premul(32, 16);
+             Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(32, 16));
+            capture.begin(out.getCanvas(), 32, 16, false, true).clear(GREEN);
+            assertTrue(capture.finish());
+            assertFalse(capture.drewOnHost());
+            assertEquals(DxCapture.MAIN, capture.available(DxCapture.MAIN));
+            capture.begin(out.getCanvas(), 32, 16, false, false);
+            assertFalse(capture.finish());
+            assertTrue(capture.drewOnHost());
+            assertEquals(0, capture.available(DxCapture.MAIN));
+            assertTrue(out.readPixels(pixels, 0, 0));
+            assertEquals(GREEN, pixels.getColor(4, 4));
+            capture.endPresent();
+            assertFalse(capture.drewOnHost());
+            capture.begin(out.getCanvas(), 32, 16, true, true).clear(RED);
+            capture.pinToGl();
+            assertFalse(capture.finish());
+            assertTrue(capture.drewOnHost());
+            assertTrue(out.readPixels(pixels, 0, 0));
+            assertEquals(RED, pixels.getColor(4, 4));
+            capture.endPresent();
+            assertFalse(capture.drewOnHost());
+        }
+    }
+
     @Test void emptyDrawsAndRedrawsRetainTheRightLayer() {
         requireNative();
         try (DxCapture capture = new DxCapture(true);

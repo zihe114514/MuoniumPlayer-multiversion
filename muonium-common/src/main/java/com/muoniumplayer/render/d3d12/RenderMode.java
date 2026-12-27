@@ -93,8 +93,8 @@ public final class RenderMode {
     public static void composition(int width, int height, boolean fallback, String gpu) {
         outputGpu = gpu;
         active = true;
-        status = fallback ? host + " · 当前帧由游戏合成" : "DirectComposition · " + width + " × " + height + " · " + selected.label;
-        detail = fallback ? "当前画面依赖游戏纹理或顶层叠加，恢复普通界面后自动切回。"
+        status = fallback ? host + " · 本帧含游戏合成图层" : "DirectComposition · " + width + " × " + height + " · " + selected.label;
+        detail = fallback ? "依赖游戏纹理或顶层叠加的图层由游戏合成，恢复普通界面后自动切回。"
                 : selected.label + " 独立线程 · DXGI 三缓冲 · 独立 Present。播放进度与逐字高亮可在游戏帧间更新。";
     }
     public static void liveComposition(int width, int height) {

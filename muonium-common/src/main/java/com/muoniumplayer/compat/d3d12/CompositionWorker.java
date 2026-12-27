@@ -87,7 +87,7 @@ public final class CompositionWorker implements AutoCloseable {
     public boolean submit(DxCapture capture, int layers, boolean blocked, OverlaySnapshot cine) {
         if (!ready()) return false;
         boolean compatible = !blocked && layers != 0 && capture != null && capture.canSubmit(layers);
-        boolean useHost = layers != 0 && !compatible;
+        boolean useHost = (layers != 0 && !compatible) || (capture != null && capture.drewOnHost());
         if (fallback != useHost || visibleLayers == LIVE) {
             fallback = useHost;
             RenderMode.composition(width, height, fallback, gpu);

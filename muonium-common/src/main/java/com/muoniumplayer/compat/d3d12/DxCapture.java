@@ -21,6 +21,7 @@ public final class DxCapture implements AutoCloseable {
     private Picture hud, main;
     private Canvas original;
     private boolean recordingHud, pinned, mainOnGl, hudDirty, hudOnGl, needsInput;
+    private boolean hostLayer;
     private int width, height;
 
     public DxCapture() { this(false); }
@@ -38,6 +39,7 @@ public final class DxCapture implements AutoCloseable {
             height = h;
         }
         if (!eligible || (!isHud && mainOnGl)) {
+            hostLayer = true;
             if (!isHud) {
                 if (timedMain != null) {
                     destination.clear(0);
@@ -71,8 +73,14 @@ public final class DxCapture implements AutoCloseable {
     }
 
     public void pinToGl() {
-        if (original != null) pinned = needsInput = true;
+        if (original != null) {
+            pinned = needsInput = true;
+            hostLayer = true;
+        }
     }
+
+    // Immediate hosts have already composited these pixels by the time they submit.
+    boolean drewOnHost() { return hostLayer; }
 
     public boolean needsInput() { return needsInput; }
 
@@ -184,6 +192,7 @@ public final class DxCapture implements AutoCloseable {
         if (timedMain != null) timedMain.close();
         timedMain = null;
         needsInput = false;
+        hostLayer = false;
         mainOnGl = false;
         if (main != null) main.close();
         main = null;
