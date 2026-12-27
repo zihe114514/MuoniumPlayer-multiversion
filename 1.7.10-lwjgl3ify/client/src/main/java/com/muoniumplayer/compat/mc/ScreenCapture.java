@@ -57,11 +57,20 @@ public final class ScreenCapture {
             ByteBuffer buf = BufferUtils.createByteBuffer(width * height * 4);
             int prevAlign = RawGl.glGetInteger(GL11.GL_PACK_ALIGNMENT);
             int prevRowLen = RawGl.glGetInteger(GL11.GL_PACK_ROW_LENGTH);
-            RawGl.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
-            RawGl.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+            int prevRows = RawGl.glGetInteger(GL11.GL_PACK_SKIP_ROWS);
+            int prevPixels = RawGl.glGetInteger(GL11.GL_PACK_SKIP_PIXELS);
+            int prevBuffer = RawGl.glGetInteger(org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER_BINDING);
             try {
+                RawGl.glBindBuffer(org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER, 0);
+                RawGl.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, 0);
+                RawGl.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, 0);
+                RawGl.glPixelStorei(GL11.GL_PACK_ALIGNMENT, 1);
+                RawGl.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
                 RawGl.glReadPixels(0, 0, width, height, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
             } finally {
+                RawGl.glBindBuffer(org.lwjgl.opengl.GL21.GL_PIXEL_PACK_BUFFER, prevBuffer);
+                RawGl.glPixelStorei(GL11.GL_PACK_SKIP_ROWS, prevRows);
+                RawGl.glPixelStorei(GL11.GL_PACK_SKIP_PIXELS, prevPixels);
                 RawGl.glPixelStorei(GL11.GL_PACK_ALIGNMENT, prevAlign);
                 RawGl.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, prevRowLen);
             }

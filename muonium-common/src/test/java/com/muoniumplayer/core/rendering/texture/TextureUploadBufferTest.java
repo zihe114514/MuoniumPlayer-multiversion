@@ -5,6 +5,8 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL12;
+import org.lwjgl.opengl.GL15;
+import org.lwjgl.opengl.GL21;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -82,13 +84,28 @@ class TextureUploadBufferTest {
             GL.createCapabilities();
             texture = GL11.glGenTextures();
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, texture);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 3, 2, 0,
-                    GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, (IntBuffer) null);
             int[] source = {0x00123456, 0x7F102030, 0xFFABCDEF, 0x80010203, 0xFFFFFFFF, 0x1000FF00};
-            TextureUploadBuffer buffer = new TextureUploadBuffer();
-            for (int row = 0; row < 2; row++) {
-                GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, row, 3, 1,
-                        GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, buffer.pack(source, row * 3, 3));
+            int pbo = GL15.glGenBuffers();
+            try {
+                GL15.glBindBuffer(GL21.GL_PIXEL_UNPACK_BUFFER, pbo);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 13);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_PIXELS, 2);
+                GL11.glPixelStorei(GL11.GL_UNPACK_SKIP_ROWS, 1);
+                GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 8);
+                com.muoniumplayer.compat.gl.GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, 3, 2, 0,
+                        GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, (IntBuffer) null);
+                TextureUploadBuffer buffer = new TextureUploadBuffer();
+                for (int row = 0; row < 2; row++) {
+                    com.muoniumplayer.compat.gl.GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, row, 3, 1,
+                            GL12.GL_BGRA, GL12.GL_UNSIGNED_INT_8_8_8_8_REV, buffer.pack(source, row * 3, 3));
+                    assertEquals(pbo, GL11.glGetInteger(GL21.GL_PIXEL_UNPACK_BUFFER_BINDING));
+                    assertEquals(13, GL11.glGetInteger(GL11.GL_UNPACK_ROW_LENGTH));
+                    assertEquals(2, GL11.glGetInteger(GL11.GL_UNPACK_SKIP_PIXELS));
+                    assertEquals(1, GL11.glGetInteger(GL11.GL_UNPACK_SKIP_ROWS));
+                    assertEquals(8, GL11.glGetInteger(GL11.GL_UNPACK_ALIGNMENT));
+                }
+            } finally {
+                GL15.glDeleteBuffers(pbo);
             }
             ByteBuffer rgba = ByteBuffer.allocateDirect(source.length * 4);
             GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, rgba);

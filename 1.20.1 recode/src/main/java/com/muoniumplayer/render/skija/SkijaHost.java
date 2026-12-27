@@ -338,6 +338,7 @@ public final class SkijaHost {
      * <p>只清跨距与跳过量，并把 {@code GL_UNPACK_ALIGNMENT} 恢复成 GL 默认值 4。
      */
     private static void resetPixelUnpackLayout() {
+        GlPixelTransfer.prepareClientMemory();
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
@@ -395,6 +396,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -793,6 +796,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
@@ -963,6 +968,7 @@ public final class SkijaHost {
         private int unpackSkipPixels;
         private int unpackSkipRows;
         private int unpackAlignment;
+        private final GlPixelTransfer pixels = new GlPixelTransfer();
 
         void capture() {
             valid = false;
@@ -1062,6 +1068,7 @@ public final class SkijaHost {
             unpackAlignment = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT);
 
+            pixels.capture();
             valid = true;
         }
 
@@ -1069,6 +1076,7 @@ public final class SkijaHost {
             if (!valid) {
                 return;
             }
+            pixels.restore();
             org.lwjgl.opengl.GL20.glUseProgram(program);
             // Restoring the VAO restores its EBO without rebinding a retired buffer name.
             org.lwjgl.opengl.GL30.glBindVertexArray(vertexArray);
@@ -1077,11 +1085,16 @@ public final class SkijaHost {
 
             // 纹理单元：这一项刻意走 GlStateManager，让它的缓存与真实状态一起回到快照值。
             for (int unit = 0; unit < UNITS; unit++) {
-                GlStateManager._activeTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0 + unit);
+                // Skia bypasses the game cache. A cache hit must still update the driver.
+                int target = org.lwjgl.opengl.GL13.GL_TEXTURE0 + unit;
+                GlStateManager._activeTexture(target);
+                org.lwjgl.opengl.GL13.glActiveTexture(target);
                 writeSampler(unit, boundSamplers[unit]);
                 GlStateManager._bindTexture(boundTextures[unit]);
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, boundTextures[unit]);
             }
             GlStateManager._activeTexture(activeTexture);
+            org.lwjgl.opengl.GL13.glActiveTexture(activeTexture);
 
             setEnabled(org.lwjgl.opengl.GL11.GL_BLEND, blend);
             org.lwjgl.opengl.GL14.glBlendFuncSeparate(

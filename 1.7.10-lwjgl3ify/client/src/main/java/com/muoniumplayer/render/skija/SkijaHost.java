@@ -250,6 +250,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = RawGl.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            RawGl.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             RawGl.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -611,6 +613,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = RawGl.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            RawGl.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             RawGl.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             RawGl.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
