@@ -24,13 +24,21 @@ public final class D3DDevice implements AutoCloseable {
     private boolean drained, closed;
 
     public D3DDevice(Path dll, long luid, int width, int height) {
-        if (width < 1 || height < 1 || width > 16384 || height > 16384 || luid == 0)
-            throw new IllegalArgumentException("Invalid D3D12 dimensions or adapter");
+        this(dll, luid, width, height, false);
+    }
+
+    public static D3DDevice composition(Path dll, long hwnd, int width, int height) {
+        return new D3DDevice(dll, hwnd, width, height, true);
+    }
+
+    private D3DDevice(Path dll, long source, int width, int height, boolean compose) {
+        if (width < 1 || height < 1 || width > 16384 || height > 16384 || source == 0)
+            throw new IllegalArgumentException("Invalid D3D12 dimensions, adapter or window");
         if (!dll.isAbsolute()) throw new IllegalArgumentException("Use an absolute path to the DX12 DLL");
         System.load(dll.toString());
         if (abiVersion() != 2) throw new IllegalStateException("DX12 native ABI mismatch");
-        pointers = create(luid, width, height);
-        exports = new Exports(pointers[5], pointers[6], pointers[8], pointers[10], pointers[12]);
+        pointers = compose ? createComposition(source, width, height) : create(source, width, height);
+        exports = compose ? null : new Exports(pointers[5], pointers[6], pointers[8], pointers[10], pointers[12]);
     }
 
     private long handle() {
@@ -46,25 +54,38 @@ public final class D3DDevice implements AutoCloseable {
         handle();
         return pointers[7 + 2 * java.util.Objects.checkIndex(index, FrameRing.SIZE)];
     }
-    public Exports exports() { return exports; }
+    public Exports exports() {
+        if (exports == null) throw new IllegalStateException("Composition buffers cannot be shared");
+        return exports;
+    }
+    private long compositionHandle() {
+        if (exports != null) throw new IllegalStateException("No swap chain");
+        return handle();
+    }
+    public int nextBuffer() { return nextBuffer(compositionHandle()); }
+    public void present(int index) { presentBuffer(compositionHandle(), index); }
     public long written() { return completed(handle(), false); }
-    public long returned() { return completed(handle(), true); }
-    public void acquire(FrameRing.Slot slot) { begin(handle(), slot.index(), slot.returnValue()); }
-    public long signal(FrameRing.Slot slot) { return end(handle(), slot.index()); }
+    private long sharedHandle() {
+        exports();
+        return handle();
+    }
+    public long returned() { return completed(sharedHandle(), true); }
+    public void acquire(FrameRing.Slot slot) { begin(sharedHandle(), slot.index(), slot.returnValue()); }
+    public long signal(FrameRing.Slot slot) { return end(sharedHandle(), slot.index()); }
     public record Input(int slot, long resource, long shared) {}
     public Input createInput(int index, int w, int h) {
         int slot = FrameRing.SIZE + java.util.Objects.checkIndex(index, 16);
-        long[] pair = input(handle(), slot, w, h);
+        long[] pair = input(sharedHandle(), slot, w, h);
         return new Input(slot, pair[0], pair[1]);
     }
-    public void acquire(Input image, long returned) { begin(handle(), image.slot, returned); }
-    public long signal(Input image) { return end(handle(), image.slot); }
-    public void releaseInput(Input image) { input(handle(), image.slot, 0, 0); }
+    public void acquire(Input image, long returned) { begin(sharedHandle(), image.slot, returned); }
+    public long signal(Input image) { return end(sharedHandle(), image.slot); }
+    public void releaseInput(Input image) { input(sharedHandle(), image.slot, 0, 0); }
     /** Drain while Skija still owns the wrapped targets. Only called by the retiring owner. */
     public void retire(long lastReturn) {
         long pointer = handle();
         drained = true;
-        drain(pointer, lastReturn);
+        drain(pointer, exports == null ? 0 : lastReturn);
     }
 
     @Override public void close() {
@@ -79,6 +100,9 @@ public final class D3DDevice implements AutoCloseable {
     }
 
     private static native int abiVersion();
+    private static native long[] createComposition(long hwnd, int w, int h);
+    private static native int nextBuffer(long pointer);
+    private static native void presentBuffer(long pointer, int slot);
     private static native long[] input(long pointer, int slot, int width, int height);
     private static native long[] create(long luid, int width, int height);
     private static native long completed(long pointer, boolean gl);

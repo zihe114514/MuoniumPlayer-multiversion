@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <d3d12.h>
 #include <dxgi1_4.h>
+#include <dcomp.h>
 #include <wrl/client.h>
 #include <jni.h>
 #include <cstdio>
@@ -47,6 +48,12 @@ struct Device {
     ComPtr<ID3D12Device> gpu;
     ComPtr<ID3D12CommandQueue> queue;
     Timeline produced, consumed;
+    ComPtr<IDXGISwapChain3> chain;
+    Handle latency;
+    ComPtr<IDCompositionDevice> composition;
+    ComPtr<IDCompositionTarget> target;
+    ComPtr<IDCompositionVisual> visual;
+    HWND window = nullptr;
     Slot slots[capacity];
     UINT64 sequence = 0;
 
@@ -77,6 +84,53 @@ struct Device {
         b.Transition = {s.image.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, before, after};
         list->ResourceBarrier(1, &b);
         return ok(env, list->Close(), "Close barrier list");
+    }
+
+    // This path owns its swap chain. No shared textures, GL adapter query or GL fences.
+    bool compose(JNIEnv* env, HWND hwnd, int w, int h) {
+        DWORD pid = 0;
+        GetWindowThreadProcessId(hwnd, &pid);
+        if (!ok(env, pid == GetCurrentProcessId() ? S_OK : E_INVALIDARG, "Composition HWND")) return false;
+        window = hwnd;
+        ComPtr<IDXGIFactory4> factory;
+        D3D12_COMMAND_QUEUE_DESC q{};
+        q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        if (!ok(env, CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Composition factory")
+            || !ok(env, D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&gpu)), "Composition GPU")
+            || !ok(env, factory->EnumAdapterByLuid(gpu->GetAdapterLuid(), IID_PPV_ARGS(&adapter)), "Composition adapter")
+            || !ok(env, gpu->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Composition queue")
+            || !ok(env, gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&produced.fence)), "Composition fence"))
+            return false;
+        DXGI_SWAP_CHAIN_DESC1 desc{};
+        desc.Width = w;
+        desc.Height = h;
+        desc.Format = format;
+        desc.SampleDesc.Count = 1;
+        desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc.BufferCount = count;
+        desc.Scaling = DXGI_SCALING_STRETCH;
+        desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+        desc.Flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        ComPtr<IDXGISwapChain1> swap;
+        if (!ok(env, factory->CreateSwapChainForComposition(queue.Get(), &desc, nullptr, &swap), "Composition swap chain")
+            || !ok(env, swap.As(&chain), "SwapChain3")
+            || !ok(env, chain->SetMaximumFrameLatency(1), "Composition frame latency")) return false;
+        latency.value = chain->GetFrameLatencyWaitableObject();
+        if (!ok(env, latency.value ? S_OK : E_FAIL, "Frame latency handle")) return false;
+        for (UINT i = 0; i < count; ++i) {
+            auto& s = slots[i];
+            if (!ok(env, chain->GetBuffer(i, IID_PPV_ARGS(&s.image)), "Composition buffer")
+                || !ok(env, gpu->CreateCommandAllocator(q.Type, IID_PPV_ARGS(&s.commands)), "Composition allocator")
+                || !barrier(env, s, s.acquire, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_RENDER_TARGET)
+                || !barrier(env, s, s.release, D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_PRESENT))
+                return false;
+        }
+        // Attach only after the first initialized frame has been presented.
+        return ok(env, DCompositionCreateDevice(nullptr, IID_PPV_ARGS(&composition)), "DCompositionCreateDevice")
+            && ok(env, composition->CreateTargetForHwnd(hwnd, TRUE, &target), "CreateTargetForHwnd")
+            && ok(env, composition->CreateVisual(&visual), "CreateVisual")
+            && ok(env, visual->SetContent(chain.Get()), "Visual content");
     }
 
     bool init(JNIEnv* env, jlong adapterId, int width, int height) {
@@ -145,6 +199,51 @@ template<class T> jlong ptr(T* p) { return reinterpret_cast<jlong>(p); }
 #define ENTRY(name) JNICALL Java_com_muoniumplayer_render_d3d12_D3DDevice_##name
 
 extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 2; }
+
+extern "C" JNIEXPORT jlongArray ENTRY(createComposition)(JNIEnv* env, jclass, jlong hwnd, jint w, jint h) {
+    std::unique_ptr<Device> d(new (std::nothrow) Device());
+    if (!d) {
+        env->ThrowNew(env->FindClass("java/lang/OutOfMemoryError"), "Composition device");
+        return nullptr;
+    }
+    if (!d->compose(env, reinterpret_cast<HWND>(hwnd), w, h)) return nullptr;
+    jlong values[7 + 2 * count] = {ptr(d.get()), ptr(d->adapter.Get()), ptr(d->gpu.Get()), ptr(d->queue.Get()), format};
+    for (int i = 0; i < count; ++i) values[7 + i * 2] = ptr(d->slots[i].image.Get());
+    auto array = env->NewLongArray(7 + 2 * count);
+    if (!array) return nullptr;
+    env->SetLongArrayRegion(array, 0, 7 + 2 * count, values);
+    if (!env->ExceptionCheck()) d.release();
+    return array;
+}
+
+extern "C" JNIEXPORT jint ENTRY(nextBuffer)(JNIEnv* env, jclass, jlong p) {
+    auto d = device(p);
+    if (!d->ok(env, IsWindow(d->window) ? S_OK : E_HANDLE, "Window closed")) return -1;
+    if (IsIconic(d->window)) return -2;
+    DWORD result = WaitForSingleObject(d->latency.value, 50);
+    if (result == WAIT_TIMEOUT) {
+        d->ok(env, d->gpu->GetDeviceRemovedReason(), "Frame wait");
+        return -1;
+    }
+    if (!d->ok(env, result == WAIT_OBJECT_0 ? S_OK : E_FAIL, "Frame wait")) return -1;
+    UINT index = d->chain->GetCurrentBackBufferIndex();
+    auto& s = d->slots[index];
+    if (!d->drain(env, d->produced, s.lastWrite)) return -1;
+    if (s.lastWrite) d->execute(s.acquire.Get());
+    return (jint)index;
+}
+
+extern "C" JNIEXPORT void ENTRY(presentBuffer)(JNIEnv* env, jclass, jlong p, jint slot) {
+    auto d = device(p);
+    if (!d->ok(env, (UINT)slot == d->chain->GetCurrentBackBufferIndex() ? S_OK : E_INVALIDARG, "Back buffer")) return;
+    auto& s = d->slots[slot];
+    d->execute(s.release.Get());
+    if (!d->ok(env, d->chain->Present(1, 0), "Composition Present")
+        || !d->ok(env, d->queue->Signal(d->produced.fence.Get(), ++d->sequence), "Composition signal")) return;
+    s.lastWrite = d->sequence;
+    if (d->sequence == 1 && d->ok(env, d->target->SetRoot(d->visual.Get()), "SetRoot"))
+        d->ok(env, d->composition->Commit(), "Composition commit");
+}
 
 extern "C" JNIEXPORT jlongArray ENTRY(input)(JNIEnv* env, jclass, jlong p, jint slot, jint w, jint h) {
     auto d = device(p);
@@ -227,5 +326,10 @@ extern "C" JNIEXPORT void ENTRY(drain)(JNIEnv* env, jclass, jlong p, jlong relea
 }
 
 extern "C" JNIEXPORT void ENTRY(destroy)(JNIEnv*, jclass, jlong p) {
+    auto d = device(p);
+    if (d->target) {
+        d->target->SetRoot(nullptr);
+        d->composition->Commit();
+    }
     delete device(p);
 }
