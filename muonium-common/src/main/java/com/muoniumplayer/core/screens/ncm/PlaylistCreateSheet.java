@@ -5,7 +5,7 @@ import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.screens.ncm.panels.LibraryPanel;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -21,7 +21,7 @@ import com.muoniumplayer.party.ui.PartyIcons;
 /**
  * 新建一张本地歌单：只要一个名字。
  *
- * <p>它同时是侧栏「＋」的落点，所以底部留了一颗「从链接导入」 —— 建单和导入是同一件事的两个入口
+ * <p>它同时是资料库「新建歌单」的落点，所以底部留了一颗「从链接导入」 —— 建单和导入是同一件事的两个入口
  * （「我要往这张单子里放歌」），把它们分成两处会让人找不到导入去哪了。点它先把自己回收，
  * 免得两层浮层叠在一起。</p>
  *
@@ -29,7 +29,7 @@ import com.muoniumplayer.party.ui.PartyIcons;
  * （{@link LocalPlaylistStore#rename} 换对象，因为 {@code PlayList.name} 是 final）。为这件事再开一份
  * 近乎抄一遍的表单元页不值当。</p>
  *
- * <p>建出来的是一张<b>空</b>单。空单在侧栏和详情页都要能正常活着：它没有封面、没有曲目，
+ * <p>建出来的是一张<b>空</b>单。空单在资料库和详情页都要能正常活着：它没有封面、没有曲目，
  * 但表头、播放按钮、右键移除这些都得照常画出来而不是崩成空白页。</p>
  */
 public final class PlaylistCreateSheet extends NcmSheet {
@@ -56,8 +56,6 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private boolean failed;
     /** 网易云改名请求在途：防连点发出两次写请求。 */
     private boolean neteaseRenameInFlight;
-    /** 「导入本地文件夹」的选择器在打开中；同一张建单页同一时刻只许一枚系统对话框。 */
-    private boolean folderImportInFlight;
 
     private boolean isQQCloudMode() {
         return MusicServices.getCurrentPlatform() == MusicPlatform.QQ
@@ -119,7 +117,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         final Panel dialog = NcmExpressive.shell(this, 660, () -> renaming == null ? 686 : 472,
                 () -> presentation, this::dismiss);
         NcmExpressive.header(dialog, renaming == null ? PartyIcons.ALBUM : PartyIcons.TEXT_FORMAT,
-                () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "Mu 本地歌单",
+                () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "资料库歌单",
                 () -> renaming == null
                         ? (isQQCloudMode() ? "新建 QQ 音乐歌单" : isBodianCloudMode() ? "新建波点音乐歌单" : "新建本地歌单")
                         : describing ? "编辑歌单简介"
@@ -247,7 +245,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                 () -> INSET, () -> 22, () -> entries.getWidth() - INSET * 2,
                 () -> NcmExpressivePalette.live().text());
         buildImportEntry(entries, 50, PartyIcons.LINK, "从链接导入", "保存歌单引用，不下载全部歌曲", this::openImport);
-        buildImportEntry(entries, 136, PartyIcons.FOLDER_OPEN, "导入本地文件夹", "系统选择器 · 只扫描这一层，不递归", this::openLocalFolderImport);
+        buildImportEntry(entries, 136, PartyIcons.FOLDER_OPEN, "导入本地文件夹", "加入资料库 · 包含子目录", this::openLocalFolderImport);
     }
 
     private void buildImportEntry(Panel host, double top, String glyph, String title,
@@ -295,70 +293,16 @@ public final class PlaylistCreateSheet extends NcmSheet {
         NCMScreen.getInstance().openPlaylistImport();
     }
 
-    /**
-     * 「导入本地文件夹」：系统目录选择器挑一个磁盘目录，扫描其中的音频文件灌成一张新歌单。
-     *
-     * <p>目录选择器在主线程打开。选定后由曲库后台扫描并建单，页面只负责显示结果。
-     * 用户已经切走时，已导入的歌单仍保留在侧栏。</p>
-     *
-     * <p>防重入：选择器开着时按钮还能被点到（系统对话框吞不到我们的鼠标事件），加一扇闸。</p>
-     */
     private void openLocalFolderImport() {
         openLocalFolderImport(this::dispose);
     }
 
-    /** 链接/文件夹导入页复用同一条选择与扫描路径；有效选择后才关闭调用方浮层。 */
     void openLocalFolderImport(Runnable onAccepted) {
-        if (folderImportInFlight) return;
-        folderImportInFlight = true;
-        try {
-            var directories = LocalMusicLibrary.directories();
-            String initial = directories.isEmpty() ? new java.io.File("").getAbsolutePath() : directories.get(0);
-            javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(initial);
-            chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
-            chooser.setDialogTitle("选择音乐文件夹");
-            chooser.setApproveButtonText("导入这个文件夹");
-            // 点击回调本身就跑在主线程上（addScheduledTask 有同线程 fast path，直接执行不排队）。
-            // 必须经 withHeadful：原版 Main 的静态初始化把 java.awt.headless 写死成 true，
-            // 直接 showOpenDialog 会抛 HeadlessException，表现就是「点了没反应」。
-            Boolean approved = com.muoniumplayer.core.utils.SwingDialogs.withHeadful(
-                    () -> chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION,
-                    Boolean.FALSE);
-            if (!approved) {
-                return;
-            }
-            final java.io.File picked = chooser.getSelectedFile();
-            if (picked == null || !picked.isDirectory()) {
-                return;
-            }
-            final String directory = picked.getAbsolutePath();
-            NCMScreen screen = NCMScreen.getInstance();
-            NCMPanel origin = screen.getCurrentPanel();
-            long ticket = screen.beginContentRequest();
-            onAccepted.run();
-            MultiThreadingUtil.runAsync(() -> {
-                final PlayList created;
-                try {
-                    created = LocalMusicLibrary.importDirectory(directory);
-                } catch (RuntimeException failure) {
-                    MultiThreadingUtil.runOnMainThread(() -> {
-                        if (screen.isContentRequestCurrent(ticket) && screen.isContentPanelActive(origin)) {
-                            DownloadDynamicIsland.showModelOperationResult("本地音乐", "导入失败：" + failure.getMessage(), false);
-                        }
-                    });
-                    return;
-                }
-                MultiThreadingUtil.runOnMainThread(() -> {
-                    screen.markDirty();
-                    if (!screen.isContentRequestCurrent(ticket) || !screen.isContentPanelActive(origin)) return;
-                    DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                            "已导入 " + created.getMusics().size() + " 首 → 「" + created.getName() + "」", true);
-                    screen.setCurrentPanel(new PlaylistPanel(created));
-                });
-            });
-        } finally {
-            folderImportInFlight = false;
-        }
+        NCMScreen screen = NCMScreen.getInstance();
+        NCMPanel origin = screen.getCurrentPanel();
+        if (!LibraryPicker.choose(false, true)) return;
+        onAccepted.run();
+        if (screen.isContentPanelActive(origin)) screen.setCurrentPanel(new LibraryPanel());
     }
 
     private boolean savingLocal;

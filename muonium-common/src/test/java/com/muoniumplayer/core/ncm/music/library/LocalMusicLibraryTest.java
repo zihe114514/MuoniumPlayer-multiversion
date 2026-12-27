@@ -37,13 +37,17 @@ class LocalMusicLibraryTest {
 
     // ────────────────────────── 身份 ╱ stableKey ──────────────────────────
 
+    private static List<Music> scan(Path path) {
+        return LibraryIndex.scan(new LibraryIndex.Snapshot(List.of(), List.of()),
+                List.of(new LibraryIndex.Source(path, false, false)), () -> {}, ignored -> {})
+                .tracks().stream().map(LibraryIndex.Track::music).toList();
+    }
+
     @Test
     void missingOrEmptyFolderCannotCreateAnEmptyPlaylist() throws IOException {
         Path empty = java.nio.file.Files.createDirectory(temp.resolve("empty"));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> LocalMusicLibrary.importDirectory(empty.toString()));
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
-                () -> LocalMusicLibrary.importDirectory(temp.resolve("missing").toString()));
+        assertTrue(scan(empty).isEmpty());
+        assertTrue(scan(temp.resolve("missing")).isEmpty());
     }
 
     @Test
@@ -111,7 +115,7 @@ class LocalMusicLibraryTest {
         assertTrue(new File(temp.toFile(), "README.txt").createNewFile());
         assertTrue(new File(temp.toFile(), "无损.flac").createNewFile());
 
-        List<Music> scanned = LocalMusicLibrary.scanDirectory(temp.toString());
+        List<Music> scanned = scan(temp);
         assertEquals(5, scanned.size(), "新增 native 格式进入扫描，文本文件仍不入列");
         for (Music music : scanned) {
             assertEquals(MusicPlatform.LOCAL, music.getSource());
@@ -125,11 +129,10 @@ class LocalMusicLibraryTest {
     @Test
     @DisplayName("目录不存在/是文件时扫描安全失败返回空列表")
     void scanSurvivesMissingDirectory() throws IOException {
-        assertTrue(LocalMusicLibrary.scanDirectory(
-                new File(temp.toFile(), "不存在").getAbsolutePath()).isEmpty());
+        assertTrue(scan(temp.resolve("不存在")).isEmpty());
         File plainFile = new File(temp.toFile(), "不是目录.txt");
         assertTrue(plainFile.createNewFile());
-        assertTrue(LocalMusicLibrary.scanDirectory(plainFile.getAbsolutePath()).isEmpty());
+        assertTrue(scan(plainFile.toPath()).isEmpty());
     }
 
     // ────────────────────────── 平台闸口 ──────────────────────────

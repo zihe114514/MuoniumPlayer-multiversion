@@ -143,7 +143,7 @@ final class SidebarLayoutMotion {
 
     /** 主页/统计/固定栏目/本地歌单/账号歌单标题跨音源不变；发现、平台歌单、状态行归当前内容源。 */
     static String rowKey(String key, String source) {
-        if (key.equals("nav:home") || key.equals("nav:stats")
+        if (key.equals("nav:home") || key.equals("nav:stats") || key.equals("nav:library")
                 || key.equals("nav:liked") || key.equals("nav:favorites")
                 || key.equals("section:account")
                 || key.startsWith("local:") || key.startsWith("imported:")

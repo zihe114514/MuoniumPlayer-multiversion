@@ -14,6 +14,8 @@ import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.ncm.music.library.LibraryAssets;
+import com.muoniumplayer.core.ncm.music.library.LibraryAttachments;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 
 import java.io.File;
@@ -115,6 +117,16 @@ final class LyricLoadService {
 
     private static LyricLoadResult resolveCached(Music music, long songId, long profileId, File embeddedLyricFile,
             java.util.function.BooleanSupplier current, String trackKey, String cacheKey) {
+        // Read the actual file before any online cache. A local sidecar can change
+        // independently of both the audio tag and the last online match.
+        if (music.isLocal() && embeddedLyricFile != null && firstReadablePin(music, trackKey) == null) {
+            int fixed = LyricSourceMemory.read(trackKey);
+            if (fixed == LyricSourceMemory.AUTO || fixed == LyricSourceMemory.PLATFORM) {
+                LyricLoadResult local = localLyrics(embeddedLyricFile, trackKey, music.getSourceId());
+                if (local != null) return current.getAsBoolean() ? local : LyricLoadResult.empty();
+                embeddedLyricFile = null;
+            }
+        }
         LyricCacheStore.CachedLyrics cached = LyricCacheStore.loadEntry(cacheKey);
         if (cached != null && !cached.lines.isEmpty()) {
             System.out.println("[Music/Cache] Loaded lyrics from disk cache for " + trackKey);
@@ -327,7 +339,7 @@ final class LyricLoadService {
 
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
         PlatformLyrics platform = nativeLyrics(music, songId, profileId, embeddedLyricFile);
-        if (platform != null && (fixed == LyricSourceMemory.PLATFORM ||
+        if (platform != null && (music.isLocal() || fixed == LyricSourceMemory.PLATFORM ||
                 LyricParser.hasWordByWordTiming(platform.lines))) {
             return served(key, platform.rawJson, platform.lines, LyricSourceMemory.PLATFORM,
                     Confidence.EXACT, "native identifier");
@@ -368,6 +380,40 @@ final class LyricLoadService {
         return LyricLoadResult.empty();
     }
 
+    static LyricLoadResult localLyrics(File file, String key, String identity) {
+        var path = file.toPath();
+        String trans = LibraryAssets.auxiliary(path, ".trans.lrc");
+        String roma = LibraryAssets.auxiliary(path, ".roma.lrc");
+        String assigned = LibraryAttachments.selected(identity, false);
+        if (assigned != null) {
+            String content = LibraryAssets.text(java.nio.file.Path.of(assigned));
+            PlatformLyrics chosen = tryNative(key, "chosen file", () -> localText(content, trans, roma));
+            if (chosen != null) return served(key, chosen.rawJson, chosen.lines,
+                    LyricSourceMemory.PLATFORM, Confidence.EXACT, "chosen file");
+        }
+        PlatformLyrics embedded = tryNative(key, "local tag", () -> {
+            String content = EmbeddedLyricsReader.read(file);
+            return content.isBlank() ? null : localText(content, trans, roma);
+        });
+        if (embedded != null) return served(key, embedded.rawJson, embedded.lines,
+                LyricSourceMemory.PLATFORM, Confidence.EXACT, "embedded");
+        for (var sidecar : LibraryAssets.lyrics(path)) {
+            String content = LibraryAssets.text(sidecar);
+            if (content.isBlank()) continue;
+            PlatformLyrics match = tryNative(key, "local file", () -> localText(content, trans, roma));
+            if (match != null) return served(key, match.rawJson, match.lines,
+                    LyricSourceMemory.PLATFORM, Confidence.EXACT, "local file");
+        }
+        return null;
+    }
+
+    private static PlatformLyrics localText(String content, String trans, String roma) {
+        List<LyricLine> lines = new ArrayList<>();
+        if (content.stripLeading().startsWith("<")) LyricParser.parseTtml(content, lines);
+        else lines = LyricParser.parseLyricText(content, trans, roma);
+        return platform(createEmbeddedLyricJson(content), lines);
+    }
+
     private static PlatformLyrics nativeLyrics(Music music, long songId, long profileId, File embedded) {
         final String key = music.getStableKey();
         // A cloud-drive recording or an embedded lyric is tied to the actual playing file, not its title.
@@ -378,6 +424,10 @@ final class LyricLoadService {
                 return platform(json, LyricParser.parse(json));
             });
             if (found != null) return found;
+        }
+        if (music.isLocal()) {
+            LyricLoadResult local = embedded == null ? null : localLyrics(embedded, key, music.getSourceId());
+            return local == null ? null : platform(local.rawJson, local.lines);
         }
         if (embedded != null) {
             PlatformLyrics found = tryNative(key, "embedded", () -> {

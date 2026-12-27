@@ -22,6 +22,7 @@ public final class PlayerWarmup {
         started = true;
         LOCAL.loading = MultiThreadingUtil.runAsync(() -> {
             OnboardingState.isCompleted();
+            com.muoniumplayer.core.ncm.music.library.MusicLibrary.instance();
             LocalPlaylistStore.list();
             ImportedPlaylistStore.list();
         }).exceptionally(error -> {

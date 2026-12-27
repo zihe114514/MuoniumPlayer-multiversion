@@ -99,7 +99,7 @@ public final class LocalPlaylistStore {
         return create(name, List.of());
     }
 
-    /** 文件夹导入在后台调用。先按曲目身份去重并保留扫描顺序，再一次性建单、落盘。 */
+    /** 建单时按曲目身份去重，并保留原始顺序。 */
     static PlayList create(String name, List<Music> tracks) {
         String title = name == null ? "" : name.trim();
         if (title.isEmpty()) throw new IllegalArgumentException("歌单名不能为空");
@@ -197,6 +197,27 @@ public final class LocalPlaylistStore {
      *
      * @return 真的加进去了返回 true；这一首本来就在、或目标不是本地单，返回 false
      */
+    /** Call inside edit() so a whole selection is persisted in a single transaction. */
+    public static int addTracks(PlayList playlist, List<Music> selected) {
+        if (!isLocal(playlist) || selected.isEmpty()) return 0;
+        load();
+        synchronized (LOCK) {
+            PlayList stored = PLAYLISTS.get(playlist.getId());
+            if (stored == null) return 0;
+            var identities = new java.util.HashSet<String>();
+            for (Music song : tracks(stored)) identities.add(identityOf(song));
+            List<Music> added = new ArrayList<>();
+            for (Music song : selected) {
+                if (song != null && identities.add(identityOf(song))) added.add(song);
+            }
+            if (!added.isEmpty()) {
+                draft(stored).addAll(added);
+                save();
+            }
+            return added.size();
+        }
+    }
+
     public static boolean addTrack(PlayList playlist, Music music) {
         if (!isLocal(playlist) || music == null) return false;
         load();

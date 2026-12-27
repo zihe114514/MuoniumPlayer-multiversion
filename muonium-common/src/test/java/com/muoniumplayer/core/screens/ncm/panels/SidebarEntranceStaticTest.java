@@ -88,10 +88,14 @@ class SidebarEntranceStaticTest {
                 "签名里没有当前音源：网易云和酷狗撞同一个数字 id 时换音源就演不出来");
         assertFalse(key.contains("playlist.getPlatform()") && !key.contains("local"),
                 "用的是 playlist 自己那个 transient 平台字段，各家服务填得不一定齐");
-        // 账号歌单、本地单、导入引用、收藏四类都要各归各的 kind，撞名才会互相顶掉签名。
-        for (String kind : new String[]{"\"local\"", "\"imported\"", "\"account\"", "\"subscribed\""}) {
-            assertTrue(read(NAVIGATE.resolveSibling("SidebarSections.java")).contains("playlistRowKey(" + kind), "少了一类歌单的签名：" + kind);
+        String sections = read(NAVIGATE.resolveSibling("SidebarSections.java"));
+        for (String kind : new String[]{"\"account\"", "\"subscribed\""}) {
+            assertTrue(sections.contains("playlistRowKey(" + kind), "少了一类歌单的签名：" + kind);
         }
+        assertTrue(sections.contains("addSidebarRow(\"nav:library\""));
+        assertFalse(sections.contains("playlistRowKey(\"local\""));
+        assertFalse(sections.contains("playlistRowKey(\"imported\""));
+        assertTrue(read(NAVIGATE.resolveSibling("SidebarLayoutMotion.java")).contains("key.equals(\"nav:library\")"));
     }
 
     @Test

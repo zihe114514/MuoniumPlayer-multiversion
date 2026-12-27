@@ -52,6 +52,15 @@ public final class SPlayerSearchField extends Panel {
     private boolean pointerDown;
     private boolean enabled = true;
 
+    private String hint = PLACEHOLDER;
+    private String symbol = SPlayerIcons.SEARCH;
+
+    SPlayerSearchField hint(String text, String icon) {
+        hint = text;
+        symbol = icon;
+        return this;
+    }
+
     public SPlayerSearchField() {
         this.setClickable(true);
         this.setShouldOverrideMouseCursor(true);
@@ -168,12 +177,12 @@ public final class SPlayerSearchField extends Panel {
                 SPlayerStyle.a(borderColor, borderAlpha, alpha));
 
         double centerY = y + h * .5;
-        SPlayerIcons.draw(SPlayerIcons.SEARCH, x + PADDING_X + ICON * .5, centerY, ICON,
+        SPlayerIcons.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON,
                 SPlayerStyle.a(onSurfaceVariant, .40, alpha));
         // 占位符：没有内容且未聚焦时才出现；垂直公式与 TextField.getRenderOffsetY 相同。
         if (!focused && this.field.getText().isEmpty() && this.field.isEnabled()) {
             CFontRenderer font = SPlayerStyle.textSm(false);
-            font.drawString(PLACEHOLDER, x + PADDING_X + ICON + GAP,
+            font.drawString(hint, x + PADDING_X + ICON + GAP,
                     y + h * .5 - font.getFontHeight() * .5,
                     SPlayerStyle.a(onSurfaceVariant, .40, alpha));
         }

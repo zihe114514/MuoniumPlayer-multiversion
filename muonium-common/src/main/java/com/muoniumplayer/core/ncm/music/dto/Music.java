@@ -1072,6 +1072,7 @@ public class Music {
 
     private RecentKey artwork() {
         String key = getStableKey();
+        if (isLocal()) key = com.muoniumplayer.core.ncm.music.library.LibraryLocations.artwork(getSourceId(), key);
         RecentKey last = RECENT_KEY.get();
         if (!key.equals(last.coverKey)) {
             last.coverKey = key;

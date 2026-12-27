@@ -320,6 +320,10 @@ public final class ListeningStats {
                 if (record == null) record = new TrackRecord(song, 0, 0L);
                 record.count++;
                 record.lastPlayed = ended;
+                if (song.isLocal()) {
+                    com.muoniumplayer.core.ncm.music.library.MusicLibrary.instance().rules()
+                            .listened(song.getSourceId(), record.count, ended);
+                }
                 // 重新插到末尾：LinkedHashMap 的顺序就是「最近一次播放」的顺序，截断时用得上。
                 TRACKS.put(key, record);
             }

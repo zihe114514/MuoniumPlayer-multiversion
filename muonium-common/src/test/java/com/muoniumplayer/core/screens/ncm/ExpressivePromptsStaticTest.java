@@ -261,9 +261,9 @@ class ExpressivePromptsStaticTest {
         assertFalse(compact(publish).contains("ImportedPlaylistStore.add("), "Persist imports on the worker");
         assertTrue(compact(publish).contains("markDirty()") && compact(publish).contains("screen.playlistImportOverlay!=this"));
         String folder = compact(created.type);
-        assertTrue(folder.contains("LocalMusicLibrary.importDirectory(directory)"));
-        assertFalse(folder.contains("LocalPlaylistStore.addTrack("), "Import the whole folder in one write");
-        assertTrue(folder.contains("!screen.isContentRequestCurrent(ticket)||!screen.isContentPanelActive(origin)"));
+        assertTrue(folder.contains("LibraryPicker.choose(false,true)"));
+        assertFalse(folder.contains("LocalPlaylistStore.addTrack("), "Folder import must not mutate playlists");
+        assertTrue(folder.contains("screen.isContentPanelActive(origin)"));
         assertTrue(compact(imported.method("openFolder")).contains("folderImporter.openLocalFolderImport"),
                 "Link/folder mode must reuse the actual local folder importer");
         assertTrue(compact(created.method("submit")).contains("LocalPlaylistStore.create(name)"));

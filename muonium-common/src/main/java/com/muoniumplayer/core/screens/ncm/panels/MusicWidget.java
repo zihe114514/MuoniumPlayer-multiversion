@@ -270,7 +270,7 @@ public class MusicWidget extends RoundedRectWidget {
             return true;
         });
 
-        coverLocation = music.getSmallCoverLocation();
+        coverLocation = LibraryCovers.location(music);
         cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
         this.addChild(cover);
         cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
@@ -280,7 +280,7 @@ public class MusicWidget extends RoundedRectWidget {
             cover.setBounds(24, 24);
             cover.centerVertically();
             cover.setPosition(this.coverLeftInset, cover.getRelativeY());
-            if (this.playList != null && this.playList.isSearchResultList() && cover.getWidgetAlpha() < .99f) {
+            if ((this.music.isLocal() || this.playList != null && this.playList.isSearchResultList()) && cover.getWidgetAlpha() < .99f) {
                 SPlayerStyle.fill(cover.getX(), cover.getY(), 24, 24, SPlayerStyle.RADIUS_MD,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .07, getAlpha()));
                 SPlayerIcons.draw(SPlayerIcons.MUSIC, cover.getX() + 12, cover.getY() + 12, 11,
@@ -569,7 +569,7 @@ public class MusicWidget extends RoundedRectWidget {
         resetForReuse();
         music = song;
         index = sourceIndex;
-        coverLocation = song.getSmallCoverLocation();
+        coverLocation = LibraryCovers.location(song);
         coverLoaded = false;
         cover.fadeIn();
         updateIndexLabel();
@@ -765,10 +765,11 @@ public class MusicWidget extends RoundedRectWidget {
 
     private boolean loadCover() {
         TextureManager textureManager = TextureManager.getInstance();
-        Location coverLoc = this.music.getSmallCoverLocation();
+        Location coverLoc = coverLocation;
         if (textureManager.getTexture(coverLoc) != null)
             return true;
 
+        if (music.isLocal()) return LibraryCovers.request(music, coverLoc);
         String url = music.getCoverUrl(64);
         if (url == null || url.trim().isEmpty()) {
             // GD 封面仍在异步预取中：返回 false，下一帧重新尝试，避免对空串发起无效下载。
