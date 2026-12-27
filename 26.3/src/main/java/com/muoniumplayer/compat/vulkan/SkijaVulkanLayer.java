@@ -81,7 +81,10 @@ public final class SkijaVulkanLayer implements AutoCloseable {
     DirectContext context() { return context; }
     VulkanCommandEncoder encoder() { return device.createCommandEncoder(); }
     long frame() { return presented; }
-    public void afterPresent() { presented++; }
+    public void afterPresent() {
+        presented++;
+        com.muoniumplayer.render.skija.DxSession.afterSwap();
+    }
 
     /** The first swapchain blit still owns attachment. Count one slot per real frame. */
     public static void beforeGeneration(GpuTextureView color) {
@@ -156,6 +159,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             }
             if (glowFrame >= 0 && presented - glowFrame > 600) releaseGlow();
             com.muoniumplayer.compat.mc.WorldBillboard.releaseIdleVulkanCanvases();
+            SkijaHost.offerIndependentVulkan(color.getWidth(0), color.getHeight(0));
             if (!SkijaHost.hasVulkanFrame()) {
                 composedHud = 0;
                 // A glass-only HUD can request its first backdrop without producing any pixels yet.

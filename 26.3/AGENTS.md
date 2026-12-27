@@ -60,21 +60,23 @@
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。
 
 
-### Windows DX12 独立界面层（2026-12-27）
+### Windows 独立界面层（2026-12-28）
 
-仅 Fabric 在 MuoniumPlayerMod.onInitializeClient 登记 Display::getHwnd。选择 DX12 后默认由 DxPresentation 管理本窗口的 DirectComposition 代，`-Dmuonium.dx12.composition=false` 恢复共享纹理模式。保留 GlSurfaceMixin 的 GgtuFrame.handled() 守卫以及 IRC 依赖的 compositeFrame(int)、composeLayers(int)。真实帧在宿主交接，合成线程独立 Present，合成线程不读 SDL 或游戏对象。世界歌词不启用 DxGpu。普通截屏与其他指定目标 FBO、依赖游戏纹理或岛屿顶层回调的场景须检查回退。NeoForge 保持共享纹理模式。
+Fabric 和 NeoForge 经共享 MuoniumPlayerExtension.init 登记 Display::getHwnd。SDL3 游戏窗口上的 Direct3D 12 和 Vulkan 界面由 DxPresentation 管理独立代。保留 GlSurfaceMixin 的 GgtuFrame.handled() 守卫以及 IRC 依赖的 compositeFrame(int)、composeLayers(int)。VulkanGpuSurface 的 blitFromTexture 在 SkijaVulkanLayer.renderUi 中尝试交接，afterPresent 统计真实帧。窗口线程交接，合成线程独立 Present，不读 SDL 或游戏对象。世界歌词留在游戏。普通截屏与其他指定目标 FBO、依赖游戏纹理或岛屿顶层回调的场景须检查回退。
 
 实时玻璃依赖 GL 互操作。核对日志中的 GPU layer handoff、尺寸变化和后端热切换，确认采样按游戏帧更新，独立队列仍可提交运镜。无法取得同适配器输入时保留普通独立输出能力。验证独立动画需关闭 composition.probe，分开记录 gameSwaps、dxgiPresents 与 uiBetweenUpdates。
 
-在设置 MUONIUM_DX12_NATIVE 后检查 CompositionPlaybackTest 和 DxInteropTest，额外在带 IRC 的成品中分开验证独立提交和宿主耗时。诊断标记不得作为真实 UI 动画的证据。下文的双向纹理和实时 DxGpu 仅针对共享纹理分支。
+在设置 MUONIUM_DX12_NATIVE 和 MUONIUM_VULKAN_INTEROP=1 后检查 CompositionPlaybackTest 和 DxInteropTest，额外在带 IRC 的成品中分开验证独立提交和宿主耗时。诊断标记不得作为真实 UI 动画的证据。
 
-本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。游戏窗口仍使用 RenderPearl OpenGL。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。默认关闭，Vulkan 入口不加载该 DLL。
+### OpenGL 窗口的旧共享纹理模式
+
+本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。此兼容模式使用 RenderPearl OpenGL 和 `-Dmuonium.dx12.composition=false`，不开启独立 Vulkan。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。
 
 两个加载器现有的 `GlSurfaceMixin` 都针对 `com.mojang.renderpearl.backend.opengl.GlSurface`。升级逐端核实 `present()V`、`close()V` 和 Window.getWidth/getHeight 的像素尺寸，确认 `present` 中的 SDL 窗口交换时序。HEAD 在 FBO 0 合成，RETURN 只用于探针计数，close HEAD 在 GL 仍可用时释放导入。
 
 共享根 `compat/d3d12/` 和 `render/skija/DxSession` 负责七树设备与合成，版本差异留在本树。普通 UI 由 DxCapture 在游戏线程录制，DxWorker 在独立线程回放。DxOverlay 负责异步后端生命周期，DxProbe 为可选探针。玻璃、外部纹理、置顶歌词和顶层叠加由窗口线程自有的 DxGpu 接管，GlExchange 负责双向传输，DxLyrics 使用本树 LyricPresentRenderer 的矩阵和页段。禁止把 GL 借用图、直接上下文或可变界面对象交给工作线程。窗口尺寸变化或关闭前先撤掉外部图像源并清理材质、HUD、图集借用和共享句柄。升级时独立核对窗口、类路径、Skija ABI 和驱动扩展。
 
-ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
+在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 ABI 4 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
 
 ### Vulkan 渲染与互操作探针（2026-12-18）
 

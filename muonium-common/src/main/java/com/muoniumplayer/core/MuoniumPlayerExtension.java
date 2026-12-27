@@ -47,6 +47,8 @@ public class MuoniumPlayerExtension {
     }
 
     public void init(OpenAPI api) {
+        com.muoniumplayer.render.skija.DxSession.registerWindow(
+                com.muoniumplayer.compat.lwjgl2.Display::getHwnd);
         api.registerEvent(MuoniumPlayerEventHandler.getInstance());
         com.muoniumplayer.core.download.DownloadCatalog.beginSession();
         SponsorNotice.beginSession();

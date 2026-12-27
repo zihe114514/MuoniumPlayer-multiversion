@@ -259,7 +259,16 @@ template<class T> jlong ptr(T* p) { return reinterpret_cast<jlong>(p); }
 
 #define ENTRY(name) JNICALL Java_com_muoniumplayer_render_d3d12_D3DDevice_##name
 
-extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 3; }
+extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 4; }
+
+extern "C" JNIEXPORT jstring ENTRY(describeAdapter)(JNIEnv* env, jclass, jlong p) {
+    DXGI_ADAPTER_DESC1 info{};
+    if (FAILED(device(p)->adapter->GetDesc1(&info))) return nullptr;
+    static_assert(sizeof(jchar) == sizeof(WCHAR));
+    jsize length = 0;
+    while (length < 128 && info.Description[length]) ++length;
+    return env->NewString(reinterpret_cast<const jchar*>(info.Description), length);
+}
 
 extern "C" JNIEXPORT jlongArray ENTRY(createComposition)(JNIEnv* env, jclass, jlong hwnd, jint w, jint h, jlong preferred) {
     std::unique_ptr<Device> d(new (std::nothrow) Device());
@@ -325,6 +334,23 @@ extern "C" JNIEXPORT jlong ENTRY(copyLayer)(JNIEnv* env, jclass, jlong p, jint i
 
 extern "C" JNIEXPORT void ENTRY(dropLayer)(JNIEnv*, jclass, jlong source) {
     delete reinterpret_cast<UiLayer*>(source);
+}
+
+// The Vulkan renderer imports the producer's three committed resources and two
+// shared fences. Each foreign slot follows the matching swap-chain buffer.
+extern "C" JNIEXPORT jlong ENTRY(copyVulkan)(JNIEnv* env, jclass, jlong p, jint index,
+                                            jlong sharedDevice, jlong value) {
+    auto d = device(p);
+    auto source = device(sharedDevice);
+    if (!d->ok(env, source && !source->chain && d->chain && index >= 0 && index < count
+            && (UINT)index == d->chain->GetCurrentBackBufferIndex() && value > 0
+            && (UINT64)value > source->sequence ? S_OK : E_INVALIDARG, "Vulkan presentation slot")) return 0;
+    auto& out = d->slots[index];
+    // Direct3D Ganesh normally performs the first PRESENT -> RENDER_TARGET transition.
+    if (!out.lastWrite) d->execute(out.acquire.Get());
+    source->sequence = (UINT64)value;
+    UiLayer layer{source->slots[index].image, source->produced.fence, source->consumed.fence, source->sequence};
+    return (jlong)d->copyUi(env, out, layer);
 }
 
 extern "C" JNIEXPORT void ENTRY(presentBuffer)(JNIEnv* env, jclass, jlong p, jint slot) {

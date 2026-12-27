@@ -38,10 +38,8 @@ public final class D3DDevice implements AutoCloseable {
     private D3DDevice(Path dll, long source, int width, int height, boolean compose, long preferred) {
         if (width < 1 || height < 1 || width > 16384 || height > 16384 || source == 0)
             throw new IllegalArgumentException("Invalid D3D12 dimensions, adapter or window");
-        if (!dll.isAbsolute()) throw new IllegalArgumentException("Use an absolute path to the DX12 DLL");
-        System.load(dll.toString());
-        int abi = abiVersion();
-        if (abi != 3 && (compose || abi != 2)) throw new IllegalStateException("DX12 native ABI mismatch: " + abi);
+        int abi = load(dll);
+        if (abi != 4 && abi != 3 && (compose || abi != 2)) throw new IllegalStateException("DX12 native ABI mismatch: " + abi);
         pointers = compose ? createComposition(source, width, height, preferred) : create(source, width, height);
         exports = compose ? null : new Exports(pointers[5], pointers[6], pointers[8], pointers[10], pointers[12]);
     }
@@ -70,6 +68,24 @@ public final class D3DDevice implements AutoCloseable {
     public int nextBuffer() { return nextBuffer(compositionHandle()); }
     public void present(int index) { presentBuffer(compositionHandle(), index); }
     public long compositionAdapter() { compositionHandle(); return pointers[5]; }
+    public String compositionGpu() {
+        long pointer = compositionHandle();
+        return abiVersion() == 4 ? describeAdapter(pointer) : null;
+    }
+
+    private static int load(Path dll) {
+        if (!dll.isAbsolute()) throw new IllegalArgumentException("Use an absolute path to the DX12 DLL");
+        System.load(dll.toString());
+        return abiVersion();
+    }
+
+    public static void requireVulkan(Path dll) {
+        if (load(dll) != 4) throw new IllegalStateException("Vulkan native ABI mismatch");
+    }
+
+    public long copyFromVulkan(int index, D3DDevice source, long value) {
+        return copyVulkan(compositionHandle(), index, source.sharedHandle(), value);
+    }
 
     /** Single-owner token, moved from the window to the presentation thread via its mailbox. */
     public static final class Layer implements AutoCloseable {
@@ -145,10 +161,12 @@ public final class D3DDevice implements AutoCloseable {
     }
 
     private static native int abiVersion();
+    private static native String describeAdapter(long pointer);
     private static native long[] createComposition(long hwnd, int w, int h, long preferred);
     private static native long layerCompleted(long producer);
     private static native long exportLayer(long producer, int slot);
     private static native long copyLayer(long target, int slot, long layer);
+    private static native long copyVulkan(long target, int slot, long producer, long value);
     private static native void dropLayer(long layer);
     private static native int nextBuffer(long pointer);
     private static native void presentBuffer(long pointer, int slot);

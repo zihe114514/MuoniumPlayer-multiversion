@@ -160,6 +160,7 @@ public final class CineDirector {
     public static Runnable cineOverlayRunnable() {
         CineSession.Frame current = frame;
         if (!current.active() || current.transition() == null && current.barFraction() <= 0f) return null;
+        if (com.muoniumplayer.render.skija.DxSession.queueCine()) return null;
         long generation = current.generation();
         return () -> {
             if (!frame.active() || frame.generation() != generation) return;

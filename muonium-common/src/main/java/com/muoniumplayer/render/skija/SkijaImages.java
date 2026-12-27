@@ -174,6 +174,7 @@ public final class SkijaImages {
 
     public static void uploadArgb(int id, int width, int height, int[] argb) {
         int length = Math.multiplyExact(width, height);
+        if (rasterTextures && STREAMS.containsKey(id)) deleteRaster(id);
         rememberSize(id, width, height);
         if (mirrorUploads && !rasterTextures) {
             // If a cover does not fit, use its GL view. Never leave a mirror of an older frame.
@@ -189,6 +190,9 @@ public final class SkijaImages {
 
     /** Render-thread upload. The old snapshot is retired before writing the next frame. */
     public static boolean uploadAnimationFrame(int id, int width, int height, int[] argb) {
+        // A game Vulkan texture cannot be borrowed by a second Ganesh context.
+        if (com.muoniumplayer.render.d3d12.RenderMode.independent()
+                && com.muoniumplayer.render.d3d12.RenderMode.eligible()) return false;
         if (!rasterTextures || streamFailed || SkijaHost.context() == null) return false;
         try {
             Surface target = STREAMS.get(id);
@@ -258,6 +262,11 @@ public final class SkijaImages {
             return null;
         }
         if (switchCache && !rasterTextures) mirrorSizes.get(glId); // touch in access order
+        if (portableRecording && rasterTextures && STREAMS.containsKey(glId)) {
+            // The first frame after switching can still refer to the previous GPU snapshot.
+            SkijaHost.context();
+            return raster(glId);
+        }
         if (portableRecording && (PENDING.containsKey(glId) || RASTER.containsKey(glId))) {
             return raster(glId);
         }

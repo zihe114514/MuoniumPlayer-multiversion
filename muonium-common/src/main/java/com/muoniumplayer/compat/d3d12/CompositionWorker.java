@@ -30,11 +30,13 @@ public final class CompositionWorker implements AutoCloseable {
     private final AtomicReference<Scene> pending = new AtomicReference<>();
     private final Thread thread;
     private final long hwnd, preferred;
+    private final boolean vulkan;
     private final int width, height;
     private volatile boolean stopping, ready;
     private volatile Throwable failure;
     private volatile long presents;
     private long adapter;
+    private String gpu;
     private volatile long animationPresents;
     private long sampledAnimation;
     // Host counters only. No scheduling dependency on Minecraft swaps.
@@ -45,22 +47,23 @@ public final class CompositionWorker implements AutoCloseable {
     private boolean fallback;
 
     public CompositionWorker(long hwnd, int width, int height) {
-        this(hwnd, width, height, 0);
+        this(hwnd, width, height, 0, false);
     }
 
     /** Only the GL window thread may look up the optional LUID. */
-    public static CompositionWorker forWindow(long hwnd, int width, int height) {
+    public static CompositionWorker forWindow(long hwnd, int width, int height, boolean glHost, boolean vulkan) {
         long adapter = 0;
-        try {
+        if (glHost) try {
             adapter = GlExchange.adapter();
         } catch (RuntimeException | LinkageError unavailable) {
             if (STATS) System.out.println("[Muonium/DComp] No GL device hint: " + unavailable);
         }
-        return new CompositionWorker(hwnd, width, height, adapter);
+        return new CompositionWorker(hwnd, width, height, adapter, vulkan);
     }
 
-    private CompositionWorker(long hwnd, int width, int height, long preferred) {
+    CompositionWorker(long hwnd, int width, int height, long preferred, boolean vulkan) {
         this.hwnd = hwnd;
+        this.vulkan = vulkan;
         this.preferred = preferred;
         this.width = width;
         this.height = height;
@@ -73,9 +76,11 @@ public final class CompositionWorker implements AutoCloseable {
         return !stopping && hwnd == handle && width == w && height == h;
     }
     public boolean ready() { return ready && !stopping && failure == null; }
+    public boolean vulkan() { return vulkan; }
     public boolean alive() { return thread.isAlive(); }
     public Throwable failure() { return failure; }
     public long adapter() { return ready() ? adapter : 0; }
+    public String gpu() { return ready() ? gpu : null; }
     long presentCount() { return presents; }
 
     /** Never expose borrowed GL textures or execute a game callback on the presentation thread. */
@@ -85,7 +90,7 @@ public final class CompositionWorker implements AutoCloseable {
         boolean useHost = layers != 0 && !compatible;
         if (fallback != useHost || visibleLayers == LIVE) {
             fallback = useHost;
-            RenderMode.composition(width, height, fallback);
+            RenderMode.composition(width, height, fallback, gpu);
         }
         // Empty captures occur on menu and HUD callbacks even with no content. Publish
         // the disappearance once, then let the waitable chain sleep until the next draw.
@@ -154,15 +159,20 @@ public final class CompositionWorker implements AutoCloseable {
     private void run() {
         try {
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
-            try (D3DDevice device = D3DDevice.composition(DxLibrary.resolve(), hwnd, width, height, preferred);
-                 DirectContext context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
+            var dll = DxLibrary.resolve();
+            try (VulkanOutput vk = vulkan ? new VulkanOutput(dll, width, height, preferred) : null;
+                 D3DDevice device = D3DDevice.composition(dll, hwnd, width, height, vk == null ? preferred : vk.adapter());
+                 DirectContext context = vulkan ? vk.context(device)
+                         : DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
                  DxWorker.Targets targets = new DxWorker.Targets()) {
-                targets.create(device, context, width, height);
+                targets.create(device, context, width, height, vk);
                 adapter = device.compositionAdapter();
+                gpu = device.compositionGpu();
                 try {
-                    render(device, context, targets);
+                    render(device, context, targets, vk);
                 } finally {
-                    device.retire(0);
+                    try { device.retire(0); }
+                    finally { if (vk != null) vk.retire(); }
                 }
             }
         } catch (java.io.IOException | RuntimeException | Error problem) {
@@ -176,7 +186,7 @@ public final class CompositionWorker implements AutoCloseable {
         }
     }
 
-    private void render(D3DDevice device, DirectContext context, DxWorker.Targets targets) {
+    private void render(D3DDevice device, DirectContext context, DxWorker.Targets targets, VulkanOutput vk) {
         Scene current = null;
         long deadline = System.nanoTime(), epoch = deadline;
         boolean loggedScene = false;
@@ -205,6 +215,7 @@ public final class CompositionWorker implements AutoCloseable {
                     current = update;
                 }
                 long now = System.nanoTime();
+                if (vk != null) vk.acquire(index);
                 Surface surface = targets.surface(index);
                 Canvas canvas = surface.getCanvas();
                 if (!ready) {
@@ -220,6 +231,7 @@ public final class CompositionWorker implements AutoCloseable {
                 }
                 boolean live = current != null && current.layer != null;
                 if (live) {
+                    if (vk != null) throw new IllegalStateException("Foreign DX12 layer on Vulkan output");
                     // Ganesh starts with a COMMON state on the first use of each wrapped
                     // buffer. Subsequent nextBuffer calls restore RENDER_TARGET directly.
                     if ((initialized & (1 << index)) == 0) {
@@ -248,11 +260,13 @@ public final class CompositionWorker implements AutoCloseable {
                     context.flush(surface);
                     if (!context.submit(false)) throw new IllegalStateException("Composition submit failed");
                 }
+                if (vk != null) vk.copy(device, index);
                 device.present(index);
                 if (STATS && interpolated) animationPresents++;
                 presents++;
                 if (!ready) {
-                    System.out.println("[Muonium/DComp] attached " + width + "x" + height + " probe=" + PROBE);
+                    System.out.println("[Muonium/DComp] attached " + width + "x" + height + " probe=" + PROBE
+                            + " renderer=" + (vulkan ? "Vulkan" : "DX12") + (gpu == null ? "" : " gpu=" + gpu));
                     ready = true;
                 }
                 if (!loggedScene && current != null && (current.hud != null || current.main != null)) {

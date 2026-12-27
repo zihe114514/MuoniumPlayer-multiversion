@@ -18,6 +18,8 @@ final class DxPresentation implements AutoCloseable {
     private final LongSupplier window;
     private CompositionWorker worker;
     private long handle;
+    private RenderMode.Backend backend = RenderMode.Backend.HOST;
+    private boolean glHost;
     private boolean failed, announced, hostOnly, submitted, foreign, inputFailed, suspended;
     private CineDirector.OverlaySnapshot cine;
 
@@ -26,7 +28,8 @@ final class DxPresentation implements AutoCloseable {
     boolean active() { return !suspended && (worker != null || failed); }
 
     boolean recording(int width, int height) {
-        return announced && worker != null && worker.ready() && worker.matches(handle, width, height);
+        return announced && backend == RenderMode.selected() && glHost != RenderMode.gameVulkan()
+                && worker != null && worker.ready() && worker.matches(handle, width, height);
     }
 
     boolean deferCine(boolean hasIsland) {
@@ -40,6 +43,14 @@ final class DxPresentation implements AutoCloseable {
         submitted = false;
         foreign = target != 0 && target != GgtuFrame.destination();
         hostOnly = hasTop || foreign;
+        if (backend != RenderMode.selected() || glHost == RenderMode.gameVulkan()) {
+            // A second target cannot bind the same HWND until the previous owner detaches.
+            // Keep recording on the game backend during the handoff, never join here.
+            suspend();
+            backend = RenderMode.selected();
+            glHost = !RenderMode.gameVulkan();
+            SkijaHudCache.invalidate();
+        }
         if (failed || !RenderMode.eligible()) return;
         try {
             if (suspended) {
@@ -66,11 +77,11 @@ final class DxPresentation implements AutoCloseable {
             if (worker == null) {
                 RenderMode.startingComposition();
                 DxOverlay.prepareImages();
-                worker = CompositionWorker.forWindow(handle, width, height);
+                worker = CompositionWorker.forWindow(handle, width, height, glHost, backend == RenderMode.Backend.VULKAN);
             }
             if (!announced && worker.ready()) {
                 announced = true;
-                RenderMode.composition(width, height, false);
+                RenderMode.composition(width, height, false, worker.gpu());
                 SkijaHudCache.invalidate();
             }
         } catch (RuntimeException | LinkageError error) {
@@ -79,7 +90,7 @@ final class DxPresentation implements AutoCloseable {
     }
 
     long inputAdapter() {
-        if (foreign || inputFailed || !announced || worker == null) return 0;
+        if (!glHost || backend != RenderMode.Backend.DX12 || foreign || inputFailed || !announced || worker == null) return 0;
         return worker.adapter();
     }
 

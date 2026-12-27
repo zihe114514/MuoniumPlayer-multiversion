@@ -152,12 +152,16 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 `test` 不能覆盖另一 loader 编译，`build` 不能证明游戏内渲染、音频或 Mixin 成功。按根规范补运行验证，并逐项列明通过、失败和未运行范围。纯 Markdown 改动只需文档一致性校验。
 
-## DX12 独立界面（2026-12-27）
+## Windows 独立界面（2026-12-28）
+
+九树在各自挂载的 MuoniumPlayerExtension.init 中登记本树 Display::getHwnd，调用时再从窗口线程读取实际句柄。设置只切换播放器和 HUD。RenderMode 的 host、dx12、vulkan 是本机键，兼容已有 renderBackend 和 dx12Fps。游戏后端与 UI 后端须分开记录，禁止重建游戏设备来实现界面切换。启动失败或驱动不兼容时保留游戏内路径。
 
 只有登记了 HWND 来源的宿主可启用 DirectComposition。DxPresentation 在窗口线程管理代际、回退和关闭，CompositionWorker 独占交换链、Skija 上下文和本地 Fence。DxCapture 发布封口图层和不可变的运镜、播放时间及几何数据。仅在游戏线程访问控件、字体、音频对象和输入。不可拆分的 saveLayer 或路径裁剪保留原始录制。不要把游戏回调、借用的 GPU 图像或录制画布交给独立线程。HudFrameClock 的位置复用仅限当前绘制，独立时钟按速度有界外推。窗口重建、清层、丢帧和退出分别归还持有的图层引用。
 
-实时游戏纹理由窗口线程的 DxGpu 采样。ABI 3 只交接持有原生引用的 D3DDevice.Layer，独立队列等待生产完成再复制，读回 Fence 完成前 FrameRing 不可复用该槽。发布、覆盖、取消和退出都要归还引用，取消也须保留生产 Fence。单独验证普通录制、实时层、切换和窗口重建。世界歌词的 GL 资源和批处理不交给呈现线程。
+OpenGL 游戏窗口的独立 DX12 模式由窗口线程的 DxGpu 采集实时纹理。只交接持有原生引用的 D3DDevice.Layer，独立队列等待生产完成再复制，读取 Fence 完成前 FrameRing 不可复用该槽。发布、覆盖、取消和退出都要归还引用，取消也须保留生产 Fence。单独验证普通录制、实时层、切换和窗口重建。世界歌词的资源与批处理不交给呈现线程。
 
-八树共用 `render/d3d12`（设备协议、原生库与本机偏好）、`compat/d3d12`（Skija 绘制、GL 互通、探针）和 `render/skija/DxSession`（窗口线程帧生命周期）。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。工作线程只接收已封口的 Picture，GL 借用图、窗口底图和可变 UI 不交给工作线程。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
+ABI 4 的 VulkanOutput 以 DXGI 适配器 LUID 创建独立 Vulkan 1.2 设备，复用三张 D3D12 共享纹理和两条时间线。窗口没有 GL 上下文时禁止读取 GL 设备信息。独立 Vulkan 不借用游戏 Vulkan 设备或队列。上下文的排空、Skia 资源释放、原生对象销毁按所有权顺序进行。GPU 私有纹理的帧若不能跨设备共享，必须退回游戏内合成，设置如实显示。切换时先停止旧代，退出后才对同一 HWND 创建另一个目标。
+
+独立路径共用 `render/d3d12`、`compat/d3d12` 和 `render/skija/DxSession`。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。延迟合成树用 beginComposite，原本即时合成的树在单个真实帧末用 finishImmediateFrame。Vulkan 宿主先尝试交接封口 UI，再消费游戏侧世界歌词或不适用独立呈现的图层。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
 
 「渲染方式」由 RenderingHudSection 加入 HudSettingsModel。INFO 是只读动态说明。后端与帧率只通过 HudConfig.localSnapshot 保存及本机读档恢复，不写入预设或分享码。库打包和探针见[原生模块说明](../native/d3d12/README.md)。

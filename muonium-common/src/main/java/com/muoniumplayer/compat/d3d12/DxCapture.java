@@ -120,6 +120,11 @@ public final class DxCapture implements AutoCloseable {
         return ((layers & HUD) == 0 || hud != null) && ((layers & MAIN) == 0 || main != null);
     }
 
+    /** A later pinned pass may already have replayed an earlier screen into the game. */
+    public int available(int layers) {
+        return layers & ((timedHud != null ? HUD : 0) | (timedMain != null ? MAIN : 0));
+    }
+
     CompositionCanvas.Frame acquire(int mask, int layer) {
         if ((mask & layer) == 0) return null;
         return (layer == HUD ? timedHud : timedMain).retain();

@@ -82,16 +82,103 @@ class DxInteropTest {
                     }
                 }
             }
-            verifyIndependentTransition(hwnd);
+            verifyIndependentTransition(hwnd, false);
         } finally {
             if (window != 0) SDL_DestroyWindow(window);
             SDL_Quit();
         }
     }
 
-    private static void verifyIndependentTransition(long hwnd) throws InterruptedException {
+    @Test void switchesBetweenIndependentVulkanAndDirect3DOnOneWindow() throws Exception {
+        assumeTrue("1".equals(System.getenv("MUONIUM_VULKAN_INTEROP")), "Requires Vulkan 1.2 and Win32 D3D12 interop");
+        assertTrue(SkijaNatives.ensureLoaded(), SkijaNatives.failure());
+        assertTrue(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
+        long window = 0;
+        try {
+            window = SDL_CreateWindow("Vulkan UI handoff", 320, 160, SDL_WINDOW_HIDDEN);
+            assertNotEquals(0L, window, SDL_GetError());
+            long hwnd = org.lwjgl.sdl.SDLProperties.SDL_GetPointerProperty(
+                    SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
+            assertNotEquals(0L, hwnd);
+            verifyVulkanPixels(hwnd);
+            verifyIndependentTransition(hwnd, true);
+            verifyIndependentTransition(hwnd, false);
+            verifyIndependentTransition(hwnd, true);
+        } finally {
+            if (window != 0) SDL_DestroyWindow(window);
+            SDL_Quit();
+        }
+    }
+
+    /** Read the D3D12 destination, after the Vulkan release and timeline wait. */
+    private static void verifyVulkanPixels(long hwnd) throws java.io.IOException {
+        Path dll = com.muoniumplayer.render.d3d12.DxLibrary.resolve();
+        // An unavailable host adapter must not prevent an independent display.
+        try (VulkanOutput vk = new VulkanOutput(dll, 320, 160, Long.MIN_VALUE);
+             D3DDevice display = D3DDevice.composition(dll, hwnd, 320, 160, vk.adapter());
+             DirectContext source = vk.context(display);
+             DirectContext dx = DirectContext.makeDirect3D(display.adapter(), display.device(), display.queue());
+             DxWorker.Targets input = new DxWorker.Targets();
+             DxWorker.Targets buffers = new DxWorker.Targets();
+             Paint paint = new Paint();
+             var pixels = new io.github.humbleui.skija.Bitmap()) {
+            input.create(display, source, 320, 160, vk);
+            assertNotEquals(0L, vk.adapter());
+            assertEquals(vk.adapter(), display.compositionAdapter());
+            assertFalse(display.compositionGpu().isBlank());
+            buffers.create(display, dx, 320, 160);
+            assertTrue(pixels.allocN32Pixels(320, 160));
+            int initialized = 0, sampled = 0;
+            try {
+                for (int i = 0; i < 15; ++i) {
+                    int index = display.nextBuffer();
+                    for (int retry = 0; index == -1 && retry < 40; ++retry) index = display.nextBuffer();
+                    assertTrue(index >= 0 && index < 3, "Missing Vulkan presentation buffer");
+                    var back = buffers.surface(index);
+                    if ((initialized & (1 << index)) == 0) {
+                        // Initialize the readback context's tracked layout once per buffer.
+                        back.getCanvas().clear(0);
+                        dx.flush(back);
+                        assertTrue(dx.submit(false));
+                        display.present(index);
+                        initialized |= 1 << index;
+                        continue;
+                    }
+                    vk.acquire(index);
+                    var surface = input.surface(index);
+                    int ink = 0xff0000ff | (i * 13 << 8);
+                    surface.getCanvas().clear(0);
+                    surface.getCanvas().drawRect(Rect.makeXYWH(6, 10, 32, 20), paint.setColor(ink));
+                    surface.getCanvas().drawRect(Rect.makeXYWH(6, 130, 32, 20), paint.setColor(0x80ff0000));
+                    source.flush(surface);
+                    assertTrue(source.submit(false));
+                    vk.copy(display, index);
+                    back.getCanvas().drawRect(Rect.makeXYWH(300, 10, 8, 8), paint.setColor(-1));
+                    dx.flush(back);
+                    assertTrue(dx.submit(false));
+                    assertTrue(back.readPixels(pixels, 0, 0));
+                    assertEquals(ink, pixels.getColor(15, 16), "stale or inverted Vulkan image");
+                    assertEquals(0x80ff0000, pixels.getColor(15, 136));
+                    assertEquals(0, pixels.getColor(80, 80));
+                    assertEquals(-1, pixels.getColor(303, 14));
+                    back.getCanvas().drawRect(Rect.makeWH(1, 1), paint.setColor(-1));
+                    dx.flush(back);
+                    assertTrue(dx.submit(false));
+                    display.present(index);
+                    sampled |= 1 << index;
+                }
+                assertEquals(7, sampled);
+            } finally {
+                try { display.retire(0); }
+                finally { vk.retire(); }
+            }
+        }
+    }
+
+    private static void verifyIndependentTransition(long hwnd, boolean vulkan) throws InterruptedException {
         assertFalse(CompositionWorker.PROBE, "This must exercise the normal animation clock");
-        try (CompositionWorker worker = new CompositionWorker(hwnd, 320, 160)) {
+        try (CompositionWorker worker = new CompositionWorker(hwnd, 320, 160, 0, vulkan)) {
+            assertEquals(vulkan, worker.vulkan());
             long timeout = System.nanoTime() + 10_000_000_000L;
             while (!worker.ready() && worker.alive() && System.nanoTime() < timeout) Thread.sleep(10);
             assertTrue(worker.ready(), () -> "Failed to attach: " + worker.failure());
