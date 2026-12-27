@@ -37,6 +37,14 @@ class LocalMusicLibraryTest {
 
     // ────────────────────────── 身份 ╱ stableKey ──────────────────────────
 
+    @Test
+    void directImportUsesIndexPathCase() throws IOException {
+        Path file = java.nio.file.Files.createFile(temp.resolve("Mix #1.FLAC")).toRealPath();
+        Music song = LocalMusicLibrary.fromLocalFile(file.toFile());
+        assertEquals(LibraryLocations.key(file), song.getSourceId());
+        assertEquals(file.toFile(), LocalMusicLibrary.fileOf(song));
+    }
+
     private static List<Music> scan(Path path) {
         return LibraryIndex.scan(new LibraryIndex.Snapshot(List.of(), List.of()),
                 List.of(new LibraryIndex.Source(path, false, false)), () -> {}, ignored -> {})
