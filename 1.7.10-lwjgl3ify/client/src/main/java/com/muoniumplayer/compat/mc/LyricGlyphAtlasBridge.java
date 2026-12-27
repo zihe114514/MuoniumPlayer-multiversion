@@ -17,9 +17,11 @@ import java.util.concurrent.ConcurrentLinkedQueue;
  * 使用标准 OpenGL 2D RGBA8 纹理承载 Skija 超采样字形与发光图集，
  * 所有 GL 调用走常规 {@code org.lwjgl.opengl.GL11}，与 Angelica {@code GLStateManager} 完全同步。
  */
-final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
+final class LyricGlyphAtlasBridge implements com.muoniumplayer.render.skija.GlLyricBatch.Atlas {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
+
+    @Override public int texture(Object page) { return ((PageHandle) page).texId; }
 
     private static final Queue<Integer> PENDING_DELETES = new ConcurrentLinkedQueue<>();
     private static ByteBuffer uploadScratch;

@@ -90,6 +90,7 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
                                      innerLight.eval(p * ratios.xy).r);
                 light = pow(max(light, float3(0.0)), float3(1.0 / 2.2));
                 float3 rgb = c0.rgb * light.r + c1.rgb * light.g + c2.rgb * light.b + c3.rgb * core.eval(p).r;
+                if (c0.a > 0.5) return half4(rgb, 1.0);
                 float n = fract(52.9829189 * fract(dot(floor(p), float2(0.06711056, 0.00583715))));
                 rgb = max(rgb + (n - 0.5) / 255.0, float3(0.0));
                 float a = max(rgb.r, max(rgb.g, rgb.b));
@@ -503,13 +504,18 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
                     r, g, b, power * ROW_GLOW_EXPOSURE, ROW_GLOW_WHITEN}, current);
             frame.blit(canvas, resolved, w / 2, h / 2);
         } else {
-            float[][] tints = bloomTints(r, g, b);
+            boolean basis = rgb == BLOOM_BASIS;
+            float[][] tints = basis ? BASIS : bloomTints(r, g, b);
             float[] gains = {BLOOM_GAIN_WIDE, BLOOM_GAIN_OUTER, BLOOM_GAIN_INNER, BLOOM_GAIN_CORE};
             float[] uniforms = new float[20];
             uniforms[0] = (float) current.w / w;
             uniforms[1] = (float) current.h / h;
             uniforms[2] = (float) layers[1].w / w;
             uniforms[3] = (float) layers[1].h / h;
+            if (basis) {
+                power = 1;
+                uniforms[7] = 1;
+            }
             for (int i = 0; i < 4; i++)
                 for (int j = 0; j < 3; j++) uniforms[4 + i * 4 + j] = tints[i][j] * gains[i] * power;
             frame.shade(canvas, w, h, Pass.GLYPH, uniforms, layers);

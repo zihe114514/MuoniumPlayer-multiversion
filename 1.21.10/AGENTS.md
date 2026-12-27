@@ -1,5 +1,9 @@
 # 1.21.10 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+投影是切片。`bobFreeApply` 成功写入当前世界透视时同步保存同一份 `Matrix4f` 的 16 个数，`bobFreeRestore` 清除有效位。保留 `Camera.getXRot()` / `getYRot()` 的根姿态。本树 NeoForge 21.10.64 由入口为主目标和图集借用 `ValidationGpuTexture.getRealTexture()` 返回的底层对象，Fabric 直接读取 `GlTexture.glId()`。禁用验证层不能替代双端实测。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 此树是独立车道，不是 1.21.1 或 1.21.11 的目录别名。
 

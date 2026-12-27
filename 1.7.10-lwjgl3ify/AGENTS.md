@@ -1,5 +1,9 @@
 # 1.7.10（lwjgl3ify）车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+`WorldLyricsBridge` 在原世界矩阵生效时读取兼容层的模型视图和投影，使用 `Minecraft.getFramebuffer()` 返回的颜色纹理及尺寸。仅帧缓冲可用的普通 GL 世界走合批。`GlLyric*`、`GlFlowerAtlas`、`GlGlyphWorker`、`GlTrailStrokes` 和 `LyricWglContext` 中实际 GPU 操作要经 `RawGl` 精确描述符重路由，含本链路使用的三个 ARB 扩展。保留 Angelica 的固定管线恢复。矩阵查询仍需看到游戏的模拟矩阵。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-12-22。
 > 本文快照不代替配置；变更依赖时同步核对并更新本文。
 

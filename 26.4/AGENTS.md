@@ -1,5 +1,13 @@
 # 26.4 客户端移植
 
+## 3D 歌词世界合批（2026-12-27）
+
+Vulkan 的 `LyricDevice` 通过 `LyricTexture.layout` 选择当前附件格式，创建渲染通道之后才能使用 `activeSubpass()` 取得已编译管线。全屏三角形取 `core/screentriangle`。测试实例要核对实际后端日志，缺少版本号的 options 会经数据迁移还原默认图形后端。
+
+NeoForge 26.4.0.34-beta 在 `Minecraft.exitWorldAndClose` 开头经 `ClientLifecycleHooks.handleClientStopping` 向 `NeoForge.EVENT_BUS` 投递 `ClientStoppingEvent`。在该回调执行幂等的 `CloudMusic.shutdownPlayback()`，避免 JVM 退出时访问已关闭的加载器。
+
+`WorldLyricsHudDraw` 取 `gameRenderer.mainRenderTarget()`，颜色与字形页通过本树已登记的 `GlTextureAccessor` 获取 GL 名称。保持两个加载器的访问器及 `GameRendererRenderLevelMixin` 注册。仅在本帧世界绘制回调消费数值批次，原有非 OIT 管线和 Vulkan 后端保留。
+
 继承仓库根规范。2026-12-18 核对。此树单独维护 Minecraft 26.4，暂不将 26.4.1 纳入元数据。26.3 仍是共享业务的日常验证树。
 
 - Java 25，Gradle 9.8.0。Fabric Loom 1.19.7 使用官方未混淆名称。开发 Loader 0.20.1，Fabric API 0.169.4+26.4 的元数据要求 Loader 至少 0.20.0。下限不等于实测组合。

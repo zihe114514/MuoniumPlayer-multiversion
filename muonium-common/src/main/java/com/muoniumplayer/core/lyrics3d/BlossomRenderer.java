@@ -46,7 +46,7 @@ final class BlossomRenderer {
 
     /** @param plain  no lyric colour is chosen (「原色」): pink blossom
      *  @param exit   time since the line began to leave, negative while it is current */
-    static void draw(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
+    static void draw(BlossomPainter host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
                      WorldLyricsSettings settings, int inkRgb, boolean plain, float dark, float rowAlpha, float exit, float exitTotalMs) {
         List<WorldLyricsState.LyricGlyph> glyphs = line.glyphs;
         elapsed = line.huiguangElapsedMs;
@@ -118,7 +118,7 @@ final class BlossomRenderer {
         host.subtitles(line, mains, inkRgb, plain, dark, exit >= 0f ? rowAlpha : 1f, down);
     }
 
-    static void simpleTranslation(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, int first,
+    static void simpleTranslation(BlossomPainter host, WorldLyricsState.LyricGlyphs line, int first,
                                   WorldLyricsSettings settings, int inkRgb, boolean plain, float alpha, float down) {
         for (int i = first; i < line.glyphs.size(); i++) {
             translation(host, settings, line.glyphs.get(i), inkRgb, plain, alpha, down);
@@ -226,7 +226,7 @@ final class BlossomRenderer {
         return BlossomMotion.gone(exitMs, exitTotal, (x - left) / Math.max(1f, right - left));
     }
 
-    private static void vine(BlossomCanvas host, float shown, float density) {
+    private static void vine(BlossomPainter host, float shown, float density) {
         if (shown <= 0.02f || tip <= left + 0.2f) return;
         // Light under the part that has just grown.
         for (int k = 0; k < 7; k++) {
@@ -266,7 +266,7 @@ final class BlossomRenderer {
     }
 
     /** A stalk that closes into a spiral. */
-    private static void tendril(BlossomCanvas host, float x, float side, float size, float shown, int seed) {
+    private static void tendril(BlossomPainter host, float x, float side, float size, float shown, int seed) {
         float age = since(x);
         if (age <= 0f) return;
         float p = BlossomMotion.smooth(BlossomMotion.clamp01((age - 120f) / 900f)), away = gone(x);
@@ -292,7 +292,7 @@ final class BlossomRenderer {
         if (p < 1f) host.drawHalo(px, py, 1.6f, argb(GOLD, alpha * 0.7f * (1f - p)));
     }
 
-    private static void leaves(BlossomCanvas host, float shown, float density) {
+    private static void leaves(BlossomPainter host, float shown, float density) {
         if (shown <= 0.02f) return;
         if (density > 0.02f) {
             float pitch = 2.9f / density;
@@ -337,7 +337,7 @@ final class BlossomRenderer {
         }
     }
 
-    private static void tipLight(BlossomCanvas host, float shown) {
+    private static void tipLight(BlossomPainter host, float shown) {
         float last = ROUTE_AT[route - 1];
         float on = shown * BlossomMotion.smooth(BlossomMotion.clamp01((tip - left) / 4f)) * (1f - BlossomMotion.smooth(BlossomMotion.clamp01((elapsed - last + 150f) / 500f)));
         if (on <= 0.02f || exitMs >= 0f) return;
@@ -352,7 +352,7 @@ final class BlossomRenderer {
     // ------------------------------------------------------------------ the words
 
     /** The flower that opens behind a word as it is sung. */
-    private static void bloom(BlossomCanvas host, int i, int order) {
+    private static void bloom(BlossomPainter host, int i, int order) {
         float age = elapsed - START[i] + 80f;
         if (age <= 0f) return;
         boolean wide = wide(i);
@@ -384,7 +384,7 @@ final class BlossomRenderer {
         }
     }
 
-    private static void glyph(BlossomCanvas host, WorldLyricsSettings settings, WorldLyricsState.LyricGlyph g, int i, int order) {
+    private static void glyph(BlossomPainter host, WorldLyricsSettings settings, WorldLyricsState.LyricGlyph g, int i, int order) {
         boolean wide = wide(i);
         float in = BlossomMotion.smooth(BlossomMotion.entry(elapsed, order, START[i]));
         float away = gone(CX[i]), age = elapsed - START[i], sung = BlossomMotion.sung(age, wide);
@@ -468,7 +468,7 @@ final class BlossomRenderer {
     }
 
     /** Climbs from the vine to the shoulder of a word. */
-    private static void branch(BlossomCanvas host, int i) {
+    private static void branch(BlossomPainter host, int i) {
         BranchCurve curve = CURVES[i];
         curve.ready = false;
         curve.age = branchAge(i);
@@ -491,7 +491,7 @@ final class BlossomRenderer {
     }
 
     /** Leaves along the branch, the flowers at its end, and petals that come loose. */
-    private static void shoulder(BlossomCanvas host, int i, int order, float density) {
+    private static void shoulder(BlossomPainter host, int i, int order, float density) {
         BranchCurve curve = CURVES[i];
         float age = curve.age, away = curve.away, alpha = curve.alpha;
         if (age <= 0f || alpha <= 0.02f) return;
@@ -530,7 +530,7 @@ final class BlossomRenderer {
     // ------------------------------------------------------------------ on the wind
 
     /** At the end of a line the wind takes the words apart into petals. */
-    private static void scatter(BlossomCanvas host, int i, int order) {
+    private static void scatter(BlossomPainter host, int i, int order) {
         float start = 0.36f * (CX[i] - left) / Math.max(1f, right - left);
         float since = exitMs / exitTotal - start;
         if (since <= 0f || since > 0.76f || elapsed < START[i]) return;
@@ -551,7 +551,7 @@ final class BlossomRenderer {
     }
 
     /** A few petals pass by while the line is there. */
-    private static void drift(BlossomCanvas host, float shown) {
+    private static void drift(BlossomPainter host, float shown) {
         if (exitMs >= 0f) return;
         for (int n = 0; n < 8; n++) {
             float r = random(n * 2.9f + phase), r2 = random(n * 6.7f + phase), a = frac(seconds / (6.5f + 3f * r) + r2);
@@ -562,7 +562,7 @@ final class BlossomRenderer {
         }
     }
 
-    private static void butterfly(BlossomCanvas host, boolean first, boolean last) {
+    private static void butterfly(BlossomPainter host, boolean first, boolean last) {
         float over = ROUTE_AT[route - 1];
         // It belongs to the row that is sung, and stays a moment after the last one.
         float in = BlossomMotion.smooth(BlossomMotion.clamp01((elapsed - Math.max(0f, ROUTE_AT[0])) / 600f));
@@ -601,7 +601,7 @@ final class BlossomRenderer {
         }
     }
 
-    private static void wing(BlossomCanvas host, float x, float y, float w, float h, float c, float s, int top, int bottom) {
+    private static void wing(BlossomPainter host, float x, float y, float w, float h, float c, float s, int top, int bottom) {
         float t = -h * 0.5f, b = h * 0.5f;
         float ax = x - t * s, ay = y + t * c, bx = x - b * s, by = y + b * c;
         float gx = x + w * c - b * s, gy = y + w * s + b * c, dx = x + w * c - t * s, dy = y + w * s + t * c;
@@ -615,17 +615,17 @@ final class BlossomRenderer {
      * A sprite of a size, turned about its point ({@code ax}, {@code ay}) (shares of its square), which
      * lies at ({@code x}, {@code y}); coloured from its top to its bottom.
      */
-    static void sprite(BlossomCanvas host, int sprite, boolean front, float x, float y, float ax, float ay, float w, float h, float rot, int top, int bottom) {
+    static void sprite(BlossomPainter host, int sprite, boolean front, float x, float y, float ax, float ay, float w, float h, float rot, int top, int bottom) {
         quad(host, sprite, x, y, ax, ay, w, h, rot, top, bottom);
     }
 
-    static void quad(BlossomCanvas host, int sprite, float x, float y, float ax, float ay, float w, float h, float rot, int top, int bottom) {
+    static void quad(BlossomPainter host, int sprite, float x, float y, float ax, float ay, float w, float h, float rot, int top, int bottom) {
         if ((top >>> 24) + (bottom >>> 24) < 8 || w < 0.02f || h < 0.02f) return;
         float c = (float) Math.cos(Math.toRadians(rot)), s = (float) Math.sin(Math.toRadians(rot));
         rotated(host, sprite, x, y, ax, ay, w, h, c, s, top, bottom);
     }
 
-    private static void rotated(BlossomCanvas host, int sprite, float x, float y, float ax, float ay,
+    private static void rotated(BlossomPainter host, int sprite, float x, float y, float ax, float ay,
                                 float w, float h, float c, float s, int top, int bottom) {
         float l = -ax * w, r = l + w, t = -ay * h, b = t + h;
         host.sprite(sprite, x + l * c - t * s, y + l * s + t * c, x + l * c - b * s, y + l * s + b * c,
@@ -633,12 +633,12 @@ final class BlossomRenderer {
     }
 
     /** @param turn 0 = pointing up, clockwise; {@code fresh} 1 … 0 as it ages */
-    static void leaf(BlossomCanvas host, float x, float y, float size, float turn, float fresh, float alpha) {
+    static void leaf(BlossomPainter host, float x, float y, float size, float turn, float fresh, float alpha) {
         if (size < 0.08f) return;
         sprite(host, BlossomSprites.LEAF, true, x, y, 0.5f, 1f, size, size, turn, argb(mix(leaf, GOLD, 0.45f * fresh), alpha), argb(mix(leaf, leafDark, 0.35f), alpha));
     }
 
-    static void flower(BlossomCanvas host, float x, float y, float r, float age, float turn, float alpha, boolean pale) {
+    static void flower(BlossomPainter host, float x, float y, float r, float age, float turn, float alpha, boolean pale) {
         if (age <= 0f || alpha <= 0.02f) return;
         float open = BlossomMotion.unfold(age / 800f), shown = BlossomMotion.clamp01(open), side = r * 2.04f * (0.25f + 0.75f * open);
         float angle = turn + 40f * (1f - shown);
@@ -656,14 +656,14 @@ final class BlossomRenderer {
     }
 
     /** A loose petal, tumbling. */
-    static void flying(BlossomCanvas host, float x, float y, float r, float turn, float tumble, float alpha) {
+    static void flying(BlossomPainter host, float x, float y, float r, float turn, float tumble, float alpha) {
         if (alpha <= 0.02f || r < 0.06f) return;
         float face = (float) Math.cos(tumble);
         sprite(host, BlossomSprites.PETAL_SMALL, true, x, y, 0.5f, 0.5f, r * 1.4f * (0.22f + 0.78f * Math.abs(face)), r * 1.4f, turn,
                 argb(face > 0f ? blush : pink, alpha), argb(face > 0f ? mix(rose, pink, 0.3f) : rose, alpha));
     }
 
-    private static void translation(BlossomCanvas host, WorldLyricsSettings settings, WorldLyricsState.LyricGlyph g, int inkRgb, boolean plain, float alpha, float down) {
+    private static void translation(BlossomPainter host, WorldLyricsSettings settings, WorldLyricsState.LyricGlyph g, int inkRgb, boolean plain, float alpha, float down) {
         colors(g.gradient ? g.rgbOverride & 0xFFFFFF : plain ? -1 : inkRgb & 0xFFFFFF, night);
         int rgb = plain && !g.gradient ? half : g.gradient ? g.rgbOverride & 0xFFFFFF : inkRgb & 0xFFFFFF;
         boolean glow = settings.glowEnabled && settings.glowStrength > 0.02f;

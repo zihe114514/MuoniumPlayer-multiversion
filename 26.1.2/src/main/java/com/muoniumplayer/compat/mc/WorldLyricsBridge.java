@@ -120,6 +120,8 @@ public final class WorldLyricsBridge {
      * private，{@code LevelRenderer} 不实现 collector 接口）。
      */
     public static void worldRenderCollect(OrderedSubmitNodeCollector collector) {
+        // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
+        com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
         if (!HudConfig.worldLyricsEnabled) {
             WorldLyricsHudDraw.beginWorldFrame();
             WorldLyricsRenderer.releaseResources();
@@ -222,8 +224,14 @@ public final class WorldLyricsBridge {
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
         WorldLyricsBridge.currentSettings = settings;
         try {
-            WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
-                    WorldBillboard.INSTANCE, System.nanoTime());
+            var host = WorldLyricsHudDraw.takeBatchTarget()
+                    ? com.muoniumplayer.render.skija.GlLyricBatch.collect(
+                            WorldBillboard.INSTANCE, settings, basePose.get(WorldLyricsHudDraw.MATRICES.base),
+                            LyricGlyphAtlasBridge.INSTANCE)
+                    : WorldBillboard.INSTANCE;
+            if (!WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings, host, System.nanoTime())) {
+                com.muoniumplayer.render.skija.GlLyricBatch.discard();
+            }
             if (TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+render 编排完成（active/fading 组帧）");

@@ -1,5 +1,9 @@
 # 1.21.1 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+在 `WorldLyricsBridge` 的世界绘制范围内借用 `RenderSystem.getProjectionMatrix()` 和主目标的 `getColorTextureId()`。纹理页取 `AbstractTexture.getId()`。根姿态已带相机旋转，恢复视图栈前完成合批。光影包的 HUD 直画仍走原入口。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 快照只说明当前配置；升级时同步更新，不作为自动追新的理由。
 

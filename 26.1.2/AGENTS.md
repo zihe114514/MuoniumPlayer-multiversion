@@ -1,5 +1,9 @@
 # 26.1.2 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+`WorldLyricsHudDraw` 使用 `Minecraft.getMainRenderTarget()` 提供的 Blaze3D 目标，`getColorTexture()` 必须指向可用的 `GlTexture`。世界收集与绘制分离，沿用本树 `GameRendererRenderLevelMixin` 在关卡绘制之后的时机，离开当前帧前清掉待提交数据。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 此树独立构建与验证，不是 26.2 的产物别名。
 

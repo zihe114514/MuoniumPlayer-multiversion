@@ -139,6 +139,81 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void vertexGlowSharesOneColorAcrossMotionAndResetsOnHostChange() {
+        host.gpu = true;
+        host.tint = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.huiguang = true;
+        settings.glowStrength = .35f;
+        settings.glowColorMode = 1;
+        settings.glowColorRgb = 0xff6020;
+        settings.glowTier = TextGlow.GLOW_TIER_ULTRA;
+        settings.useVertexGlow(true);
+        var line = new LyricLine(1000, "A");
+        for (boolean direct : new boolean[]{true, false, true}) {
+            settings.useVertexGlow(direct);
+            for (int frame = 0; frame < 12; frame++) {
+                LyricGlyphAtlas.beginFrame();
+                LyricGlyphAtlas.prewarmUpcomingCells("A", 0xffffff, true, .35f, settings.glowSpread,
+                        settings.glowColorRgb, settings.glowTier, null, settings, 1, line, 5000, 0);
+            }
+            if (!direct) assertTrue(host.gpuJobs >= 3, "原通路必须拿到亮、暗两个实际档");
+            int before = host.gpuJobs;
+            for (float multiplier : new float[]{.06f, 1f, 1.25f}) {
+                if (!direct && multiplier > 1) continue;
+                LyricGlyphAtlas.beginFrame();
+                float requested = .35f * multiplier;
+                assertNotNull(LyricGlyphAtlas.getGlowCell('A', settings.glowBakeStrength(requested),
+                        settings.glowSpread, settings.glowColorRgb, 0xffaa00, settings.glowTier));
+            }
+            assertEquals(before, host.gpuJobs, "预热与正式绘制必须共用键");
+        }
+        LyricGlyphAtlas.beginFrame();
+        int before = host.gpuJobs;
+        assertNotNull(LyricGlyphAtlas.getGlowCell('A', .5f, settings.glowSpread, 0x2060ff, 0, settings.glowTier));
+        assertEquals(before + 1, host.gpuJobs, "异色仍需保留各自内外层");
+    }
+
+    @Test
+    void neutralPlanSharesFieldsAcrossPaletteChangesButKeepsHighPowerSeparate() {
+        host.tint = true;
+        host.gpu = true;
+        var settings = WorldLyricsSettings.defaults();
+        settings.huiguang = settings.styleModern = settings.glowEnabled = true;
+        settings.sonnet = settings.cadenza = settings.blossom = false;
+        settings.glowMode = WorldLyricsState.GLOW_CLASSIC;
+        settings.glowStrength = .35f;
+        settings.glowTier = TextGlow.GLOW_TIER_ULTRA;
+        settings.glowColorMode = 0;
+        settings.useVertexGlow(true);
+        settings.useGlowBasis(true);
+        var line = new LyricLine(1000, "AB BA");
+        for (int[] colors : new int[][]{{0xff3010, 0x652134}, {0x1040ff, 0x38ef55}}) {
+            for (int i = 0; i < 16; i++) {
+                LyricGlyphAtlas.beginFrame();
+                LyricGlyphAtlas.prewarmUpcomingCells(line.lyric, colors[0], true, settings.glowStrength,
+                        settings.glowSpread, colors[0], settings.glowTier, colors, settings, 1, line, 5000, 0);
+            }
+            for (int rgb : colors) {
+                for (float power : new float[]{.021f, .35f, .4375f}) {
+                    LyricGlyphAtlas.beginFrame();
+                    assertNotNull(LyricGlyphAtlas.getInkCell('A', rgb));
+                    assertNotNull(LyricGlyphAtlas.getGlowCell('A', settings.glowBakeStrength(power),
+                            settings.glowSpread, settings.glowBakeColor(rgb, power), rgb, settings.glowTier));
+                }
+            }
+            assertEquals(2, host.gpuJobs, "two distinct glyphs across both palettes");
+            assertEquals(2, host.pixels.size(), "one white ink cell per letter");
+        }
+        assertEquals(0, settings.glowBakeColor(0, .2f));
+        assertEquals(0x602aff, settings.glowBakeColor(0x602aff, .55f));
+        assertEquals(.55f, settings.glowBakeStrength(.55f));
+        LyricGlyphAtlas.beginFrame();
+        assertNotNull(LyricGlyphAtlas.getGlowCell('A', .55f, settings.glowSpread, 0x602aff, 0, settings.glowTier));
+        assertEquals(3, host.gpuJobs);
+    }
+
+    @Test
     void changingPaletteOrSwitchingToRowGlowDiscardsPendingGradientJobs() throws Exception {
         var settings = WorldLyricsSettings.defaults();
         settings.glowColorMode = 0;
@@ -949,6 +1024,38 @@ class LyricGlyphAtlasBloomFieldTest {
     }
 
     @Test
+    void sharedGlowKeepsEntryFreeOnlyWithEnoughMeasuredHeadroomForBothRows() throws Exception {
+        try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB\n[00:01.840]CD\n[00:02.440]EF")) {
+            var state = WorldLyricsState.get();
+            var settings = run.settings;
+            settings.sonnet = settings.cadenza = settings.blossom = false;
+            settings.styleModern = settings.huiguang = settings.glowEnabled = true;
+            settings.glowMode = WorldLyricsState.GLOW_CLASSIC;
+            settings.glowStrength = .35f;
+            settings.glowTier = TextGlow.GLOW_TIER_ULTRA;
+            settings.useVertexGlow(true);
+            for (long ms = 1000; ms <= 1840; ms += 20)
+                state.update(run.camera, settings, ms * 1_000_000L, true, ms);
+            var next = new LyricLine(2440, "A".repeat(32));
+            assertFalse(state.deferSharedGlowWarmup(1840, next, settings));
+            settings.useGlowBasis(true);
+            assertTrue(state.deferSharedGlowWarmup(1840, next, settings));
+            assertTrue(state.deferSharedGlowWarmup(1940, next, settings));
+            assertFalse(state.deferSharedGlowWarmup(1960, next, settings));
+            assertFalse(state.deferSharedGlowWarmup(1840, new LyricLine(2240, "AB"), settings));
+            assertFalse(state.deferSharedGlowWarmup(1840, new LyricLine(2440, "A".repeat(60)), settings));
+            settings.glowStrength = .5f;
+            assertFalse(state.deferSharedGlowWarmup(1840, next, settings));
+            settings.huiguang = false;
+            settings.cadenza = true;
+            assertFalse(state.deferSharedGlowWarmup(1840, next, settings));
+            assertTrue(state.deferSharedGlowWarmup(1840, new LyricLine(2680, "A".repeat(32)), settings));
+            state.update(run.camera, settings, 1_880_000_000L, true, 1880);
+            assertFalse(state.deferSharedGlowWarmup(1880, next, settings));
+        }
+    }
+
+    @Test
     void blossomLeavesTheEntryFramesFreeOnlyWhenThereIsEnoughLead() throws Exception {
         try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB\n[00:01.840]CD\n[00:02.680]EF")) {
             var state = WorldLyricsState.get();
@@ -1178,6 +1285,42 @@ class LyricGlyphAtlasBloomFieldTest {
         assertEquals(2, host.pixels.size());
         assertNotNull(LyricGlyphAtlas.getInkCell('A', 0xFFFFFF));
         assertEquals(2, host.pixels.size());
+    }
+
+    @Test
+    void aSingleAtlasBasisReconstructsColoredBloomAcrossAllStrengths() {
+        float[] mask = new float[64 * 64];
+        for (int y = 10; y < 54; y++) for (int x = 24; x < 42; x++) {
+            mask[y * 64 + x] = (y < 20 || x < 30) ? 1f : .25f;
+        }
+        var field = TextGlow.prepareBloomGlowField(mask, 64, 64, 40f, .85f);
+        assertNotNull(field);
+        int[] data = TextGlow.shadeBloomGlowPixels(field, .5f, TextGlow.BLOOM_BASIS);
+        assertNotNull(data);
+        assertNotEquals(TextGlow.bloomKeyColor(0xffffff), TextGlow.bloomKeyColor(TextGlow.BLOOM_BASIS));
+        for (int color : new int[]{0xffffff, 0xff7021, 0x1839fc, 0x20ff00, 0xff0000}) {
+            double gray = ((color >>> 16) * .299 + (color >>> 8 & 255) * .587 + (color & 255) * .114) / 255;
+            for (float power : new float[]{.021f, .1575f, .35f, .4375f, .5f}) {
+                int[] original = TextGlow.shadeBloomGlowPixels(field, power, color);
+                assertNotNull(original);
+                double max = 0, total = 0;
+                for (int i = 0; i < data.length; i++) {
+                    int value = data[i];
+                    assertEquals(255, value >>> 24);
+                    for (int shift = 0; shift <= 16; shift += 8) {
+                        double old = (original[i] >>> shift & 255) * (original[i] >>> 24) / 255.0;
+                        double c = (color >>> shift & 255) / 255.0;
+                        double decoded = c * (value >>> 16 & 255) / .75
+                                - gray * (value >>> 8 & 255) / 32 + (value & 255) / 6.0;
+                        double error = Math.abs(old - power * Math.max(0, decoded));
+                        max = Math.max(max, error);
+                        total += error;
+                    }
+                }
+                assertTrue(max <= 2 && total / (3 * data.length) < .6,
+                        "colour " + Integer.toHexString(color) + ", intensity " + power + ", worst " + max);
+            }
+        }
     }
 
     @Test

@@ -160,3 +160,13 @@ LyricGlyphAtlasBridge 仅因 PageTexture.uploadSub 在返回前已将输入写�
 ### 26.3 内嵌 IRC 与 HUD 合成（2026-12-27）
 
 IRC 的 PlayerFrameUnderIrc 通过 SkijaHost.compositeFrame(int) 传入本次提前合成的目标帧缓冲。26.3 专用 PlayerFrameTargetMixin 围绕 composeLayers(I)V 保留底图采集、世界歌词顺序与合成结束清理。开发运行未必加载嵌套库。改合成流程后须核对两个加载器最终 JAR 中的 IRC 注入目标，并用内嵌包进游戏检查首帧。旧库和修复库都标为 2.8.1，不能只凭版本号判断。
+
+### 3D 歌词世界合批与绘光网格（2026-12-27）
+
+普通 OpenGL 优先使用共享 `GlLyricBatch`。世界收集只写入数值，`WorldLyricsHudDraw` 在同帧 `GameRendererRenderLevelMixin` 的关卡绘制后回调，从 `gameRenderer.mainRenderTarget()` 借用 RenderPearl 颜色目标。检查视图和投影，不能跨帧保留借用的模型、纹理或画布。光影采集和商籁仍经原宿主。以下原版节点网格适用于宿主提交路径。要恢复改动前的绘光对照，需同时关闭 `muonium.lyrics3d.batch`、`muonium.lyrics3d.ribbon` 和 `muonium.lyrics3d.vertexGlow`。
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的普通世界绘制支持两项独立对照。启动参数 `-Dmuonium.lyrics3d.ribbon=false` 恢复行画布，`-Dmuonium.lyrics3d.vertexGlow=false` 恢复逐亮度烘焙。Vulkan 经 `LyricDevice` 使用 RenderPearl 的 VertexFormat、组合图像采样器和已编译管线。DX12、光影包和最终合成采集沿用既有路径。上述开关不改持久化设置。
+
+两端分别核对编译类路径中的游戏字节码。CustomFeatureRenderer.buildGroup 调用 SubmitNodeCollector.CustomGeometryRenderer.render(PoseStack.Pose, VertexConsumer)，读取 Pose.pose() 的 Matrix4f。VertexConsumer.addVertex(Matrix4fc,float,float,float) 与 setColor(int)、setUv(float,float)、setUv2(int,int)、setNormal(float,float,float)、setUv1(int,int) 都返回 VertexConsumer。继续经现有 LyricOnTopSubmitter 提交，回调只能捕获不可变行快照，不能持有同步借用的 Strokes。复用保留弱透明度的文字管线，独立 RenderSetup 不调用 sortOnUpload，以保持同一行内的笔画及三角形顺序。
+
+纹理由 NativeImage(Format,int,int,boolean) 和 setPixelABGR(int,int,int) 写入，DynamicTexture(Supplier<String>,NativeImage) 建图，TextureManager.register(Identifier,AbstractTexture) 接管。close 时撤销材质引用。仅本树的 HuiguangRibbonGpuTest 依赖 SkijaTrailGpuTest.Gpu 提供的 SDL3 夹具，测试 JVM 需启用 `muonium.test.gpuTrails=true` 和原生 Skija，计时另开 `muonium.test.ribbonBenchmark=true`。离屏测量与实际游戏帧间隔分别报告。

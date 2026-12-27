@@ -8,6 +8,7 @@ import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.core.utils.logging.Logger;
+import com.muoniumplayer.render.skija.GlLyricBatch;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.OpenGlHelper;
 import net.minecraft.util.ChatComponentText;
@@ -34,6 +35,8 @@ public final class WorldLyricsBridge {
 
     // 光影 HUD 直画缓存（本帧世界投影矩阵 + 相机快照）
     private static final FloatBuffer HUD_PROJECTION = BufferUtils.createFloatBuffer(16);
+    private static final FloatBuffer WORLD_MATRIX = BufferUtils.createFloatBuffer(16);
+    private static final GlLyricBatch.Matrices MATRICES = new GlLyricBatch.Matrices();
     private static boolean hudDeferredValid;
     private static CameraAccess hudDeferredCamera;
     private static int hudDrawMisses;
@@ -67,6 +70,8 @@ public final class WorldLyricsBridge {
     }
 
     public static void worldRenderEnd(float partialTicks) {
+        // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
+        GlLyricBatch.releaseIfIdle(System.nanoTime());
         LyricGlyphAtlasBridge.drainPendingDeletes();
         if (!HudConfig.worldLyricsEnabled) {
             WorldLyricsRenderer.releaseResources();
@@ -212,13 +217,27 @@ public final class WorldLyricsBridge {
 
         WorldBillboard.INSTANCE.begin(camera.eyeX(), camera.eyeY(), camera.eyeZ());
         try {
-            if (settings.huiguang) {
-                WorldBillboard.INSTANCE.prewarmTextures();
+            WorldLyricsRenderer.Host host = WorldBillboard.INSTANCE;
+            var target = Minecraft.getMinecraft().getFramebuffer();
+            if (!ShaderPackProbe.isActive() && OpenGlHelper.isFramebufferEnabled() && target != null
+                    && target.framebufferTexture > 0 && target.framebufferWidth > 0 && target.framebufferHeight > 0) {
+                // 与 HUD 交接相同，读本帧实际 FFP 矩阵，保留相机滚转。批次内部才走原生 GL。
+                GL11.glGetFloatv(GL11.GL_MODELVIEW_MATRIX, WORLD_MATRIX.clear());
+                WORLD_MATRIX.rewind().get(MATRICES.base);
+                GL11.glGetFloatv(GL11.GL_PROJECTION_MATRIX, WORLD_MATRIX.clear());
+                WORLD_MATRIX.rewind().get(MATRICES.projection);
+                host = GlLyricBatch.collect(host, settings, MATRICES.base, LyricGlyphAtlasBridge.INSTANCE);
             }
-            return WorldLyricsRenderer.render(
-                    WorldLyricsState.get(), camera, settings,
-                    WorldBillboard.INSTANCE, System.nanoTime());
+            if (settings.huiguang && host == WorldBillboard.INSTANCE) WorldBillboard.INSTANCE.prewarmTextures();
+            boolean ok = WorldLyricsRenderer.render(WorldLyricsState.get(), camera, settings, host, System.nanoTime());
+            if (ok && target != null && GlLyricBatch.pending()) {
+                GlLyricBatch.draw(MATRICES.projection, null, target.framebufferTexture,
+                        target.framebufferWidth, target.framebufferHeight);
+                com.muoniumplayer.compat.gl.AngelicaBridge.invalidateFfpProgram();
+            }
+            return ok;
         } finally {
+            GlLyricBatch.discard();
             WorldBillboard.INSTANCE.end();
             currentSettings = null;
             GL11.glColor4f(1f, 1f, 1f, 1f);

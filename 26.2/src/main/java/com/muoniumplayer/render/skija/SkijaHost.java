@@ -371,6 +371,7 @@ public final class SkijaHost {
      */
     public static Canvas beginFrame() {
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseIdleResources();
+        com.muoniumplayer.compat.mc.LyricDevice.INSTANCE.heartbeat();
         if (inFrame) {
             return null;
         }
@@ -1726,6 +1727,14 @@ public final class SkijaHost {
 
     private static boolean inOffscreenBatch;
     private static boolean offscreenBatchCaptured;
+
+    /** 同一离屏批次中，Skia 可以直接换绑纹理。让下一次游戏子图上传确实绑定目标页。 */
+    public static void prepareGlyphUpload() {
+        if (!inOffscreenBatch || !offscreenBatchCaptured) return;
+        GlSnapshot.selectUnit(org.lwjgl.opengl.GL13.GL_TEXTURE0);
+        GlSnapshot.bindTextureExactly(0);
+        resetPixelUnpackLayout();
+    }
     private static boolean offscreenDirty;
 
     /** MC texture creation, upload or retirement may interrupt consecutive Ganesh draws. */
@@ -1814,6 +1823,8 @@ public final class SkijaHost {
         com.muoniumplayer.core.rendering.font.GpuTextGlow.release();
         SNAPSHOT.glCapabilities = null;
         SNAPSHOT.samplersUnavailable = false;
+        GlLyricBatch.release();
+        com.muoniumplayer.compat.mc.LyricDevice.INSTANCE.shutdown();
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();

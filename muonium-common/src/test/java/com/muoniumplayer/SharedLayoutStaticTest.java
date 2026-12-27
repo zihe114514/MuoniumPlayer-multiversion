@@ -120,6 +120,7 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/MusicManagerDuckMixin.java",
             // --- 26.x 光影期直画：renderpearl 类路径 + GameRenderer 注入点，仅 26.2/26.3 ---
             "com/muoniumplayer/compat/mc/LyricPresentRenderer.java",
+            "com/muoniumplayer/compat/mc/LyricDevice.java",
             "com/muoniumplayer/compat/mc/LyricBlaze3DRenderer.java",
             "com/muoniumplayer/compat/mc/WorldLyricsHudDraw.java",
             // --- 场景声学调试：声场射线可视化，MC 渲染 API 触点各树一份（暂仅 26.3）---
@@ -195,6 +196,8 @@ class SharedLayoutStaticTest {
             // 仅登记版本归属，不代表本次已运行，也不属于设置中心验证成果。
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPictureCacheTest.java",
             "com/muoniumplayer/render/skija/SkijaTrailGpuTest.java",
+            // 26.3 SDL3 上对照原分块笔画和世界网格，两路都包含最终纹理采样。
+            "com/muoniumplayer/render/skija/HuiguangRibbonGpuTest.java",
             "com/muoniumplayer/core/lyrics3d/SonnetGpuProbeTest.java",
             // SPlayer 全局设置弹层的 raster 探针：同样依赖本树 Minecraft/Screen 夹具与 Windows 原生 Skija。
             // 只验证首帧行布局与版式，登记不代表游戏内交互已验收。

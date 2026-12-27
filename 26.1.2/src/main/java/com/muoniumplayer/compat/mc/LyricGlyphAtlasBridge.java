@@ -51,9 +51,13 @@ import net.minecraft.resources.Identifier;
  * NativeImage，再 {@code writeToTexture(texture, image, 0, 0, x, y)} 只发那一格。
  * 全部方法只在世界渲染事件（渲染线程）里被图集调用。</p>
  */
-final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
+final class LyricGlyphAtlasBridge implements com.muoniumplayer.render.skija.GlLyricBatch.Atlas {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
+
+    @Override public int texture(Object page) {
+        return ((com.mojang.blaze3d.opengl.GlTexture) ((PageHandle) page).texture.getTexture()).glId();
+    }
 
     private static final String RL_PREFIX = "worldlyrics_glyph_page_";
     private static int rlCounter;
@@ -75,6 +79,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     @Override
     public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
         if (page instanceof PageHandle) {
+            com.muoniumplayer.render.skija.SkijaHost.prepareGlyphUpload();
             ((PageHandle) page).texture.uploadSub(x, y, w, h, pixelsArgb);
         }
     }

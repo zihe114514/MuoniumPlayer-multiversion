@@ -259,6 +259,11 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             if (!rel.startsWith('com/muoniumplayer/')) return
             boolean ircRenderer = withLegacyChat && rel.startsWith('com/muoniumplayer/irc/')
             boolean routeRawGl = ircRenderer || rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/GlLyric') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/GlFlowerAtlas') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/GlGlyphWorker') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/GlTrailStrokes') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/LyricWglContext') ||
                     rel.startsWith('com/muoniumplayer/render/skija/SkijaTrailRenderer') ||
                     rel.startsWith('com/muoniumplayer/render/skija/SkijaGlBlit')
             byte[] bytes = f.bytes
@@ -296,12 +301,15 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
                     return new org.objectweb.asm.MethodVisitor(org.objectweb.asm.Opcodes.ASM9, mv) {
                         @Override
                         void visitMethodInsn(int opcode, String owner, String mName, String mDesc, boolean isInterface) {
+                            boolean lyricExtension = rel.startsWith('com/muoniumplayer/render/skija/Gl')
+                                    && (owner == 'org/lwjgl/opengl/ARBCopyImage'
+                                    || owner == 'org/lwjgl/opengl/ARBDirectStateAccess'
+                                    || owner == 'org/lwjgl/opengl/ARBDrawBuffersBlend')
                             if (opcode == org.objectweb.asm.Opcodes.INVOKESTATIC
-                                    && owner != null
-                                    && owner.startsWith('org/lwjgl/opengl/GL')
-                                    && owner != 'org/lwjgl/opengl/GL') {
+                                    && owner != null && (lyricExtension
+                                    || owner.startsWith('org/lwjgl/opengl/GL') && owner != 'org/lwjgl/opengl/GL')) {
                                 // Angelica replaces even GLxxC overloads. Only redirect calls for
-                                // which the host provides an exact descriptor, keeping extension APIs.
+                                // which the host provides an exact descriptor, including our ARB entry points.
                                 if (ircRenderer && !rawGlMethods.contains(mName + mDesc)) {
                                     super.visitMethodInsn(opcode, owner, mName, mDesc, isInterface)
                                     return

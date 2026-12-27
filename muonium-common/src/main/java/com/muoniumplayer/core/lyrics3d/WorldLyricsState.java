@@ -106,6 +106,22 @@ public final class WorldLyricsState {
         return letters + 3 <= lead / warmupFrameMs;
     }
 
+    /** Late-start allowance for the single-field GL path only. Never delay an existing job. */
+    boolean deferSharedGlowWarmup(long positionMs, LyricLine next, WorldLyricsSettings settings) {
+        if (!settings.glowBasis() || active == null || fading.isEmpty() || prepared != null || warmupFrameMs == 0)
+            return false;
+        long age = positionMs - active.startMs, lead = next.timestamp - positionMs;
+        if (age < 0 || age >= 120 || lead < 420 || lead >= 1000) return false;
+        // Above the shared range, flying glyphs need extra fields. The original schedule handles them.
+        if (settings.glowStrength > (settings.huiguang ? .4f : .5f)) return false;
+        String translation = settings.translation == TRANSLATION_OFF ? null : secondaryText(next);
+        long letters = next.lyric.length() + (translation == null ? 0L : translation.length());
+        // Up to two ready white cells per frame in Huiguang. Keep the stricter one-per-frame
+        // estimate for Cadenza. Include measurement, worker handoff and a slow-frame reserve.
+        long needed = (settings.huiguang ? (letters + 1) / 2 : letters) + 6;
+        return needed <= lead / warmupFrameMs;
+    }
+
     /** Only offer the actual active timeline entry during its first second. */
     LyricLine justStarted(long positionMs) {
         if (active == null || lastIndex < 0 || lastIndex != lastSpawnedIdx || lastTimelineLines == null

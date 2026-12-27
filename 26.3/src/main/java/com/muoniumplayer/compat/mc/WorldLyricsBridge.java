@@ -126,6 +126,9 @@ public final class WorldLyricsBridge {
      * @param collector 本帧的世界 submit 收集器（原版 submitFeatures 同款）
      */
     public static void collectWorldLyrics(SubmitNodeCollector collector) {
+        // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
+        com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
+        LyricDevice.INSTANCE.heartbeat();
         if (collector != null && HudConfig.worldLyricsAurora && !skyBroken) {
             try {
                 AuroraSky sky = AuroraSky.capture(System.nanoTime());
@@ -281,11 +284,20 @@ public final class WorldLyricsBridge {
         poseStack.last().pose().set(basePose);
 
         WorldBillboard.INSTANCE.begin(poseStack, collector,
-                cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
+                cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ(), settings);
         WorldLyricsBridge.currentSettings = settings;
         try {
-            WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
-                    WorldBillboard.INSTANCE, System.nanoTime());
+            WorldLyricsRenderer.Host host = WorldBillboard.INSTANCE;
+            if (WorldLyricsHudDraw.takeBatchTarget()) {
+                float[] base = basePose.get(WorldLyricsHudDraw.MATRICES.base);
+                host = com.muoniumplayer.render.skija.SkijaImages.usesRasterTextures()
+                        ? LyricDevice.INSTANCE.collect(host, settings, base)
+                        : com.muoniumplayer.render.skija.GlLyricBatch.collect(host, settings, base, LyricGlyphAtlasBridge::glTexture);
+            }
+            if (!WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings, host, System.nanoTime())) {
+                com.muoniumplayer.render.skija.GlLyricBatch.discard();
+                LyricDevice.INSTANCE.discard();
+            }
             if (TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+collect 编排完成（active/fading 组帧）");

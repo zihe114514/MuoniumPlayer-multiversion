@@ -60,6 +60,17 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
 
+    static com.mojang.blaze3d.textures.GpuTextureView view(Object page) {
+        return ((PageHandle) page).texture.getTextureView();
+    }
+
+    static int glTexture(Object page) {
+        var texture = ((PageHandle) page).texture.getTexture();
+        return ((com.mojang.blaze3d.opengl.GlTexture) texture).glId();
+    }
+
+    @Override public boolean acceptsBorrowedPixels() { return true; }
+
     private static final String RL_PREFIX = "worldlyrics_glyph_page_";
     private static int rlCounter;
 
@@ -81,6 +92,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
     @Override
     public void uploadCell(Object page, int x, int y, int w, int h, int[] pixelsArgb) {
         if (page instanceof PageHandle) {
+            com.muoniumplayer.render.skija.SkijaHost.prepareGlyphUpload();
             com.muoniumplayer.render.skija.SkijaHost.markOffscreenStateDirty();
             ((PageHandle) page).texture.uploadSub(x, y, w, h, pixelsArgb);
         }

@@ -4,10 +4,10 @@ import com.mojang.blaze3d.platform.NativeImage;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import com.muoniumplayer.core.lyrics3d.HuiguangMotion;
+import com.muoniumplayer.core.lyrics3d.HuiguangRibbon;
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
 import com.muoniumplayer.core.lyrics3d.HuiguangMask;
 import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
-import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsSettings;
 import com.muoniumplayer.mixin.RenderTypeAccessors;
@@ -63,8 +63,7 @@ import org.joml.Matrix4f;
  * </ul>
  *
  * <h2>现代化渲染通道（与 1.21.1 的 drawSmoothGlyph 同构）</h2>
- * <p>查 {@link LyricGlyphAtlas}（Skija 5× 超采样字形 + TextGlow 三层高斯发光烘在
- * 同一张格里），纹理 quad 走 26.3 的公开几何提交口
+ * <p>查 {@link LyricGlyphAtlas} 的墨格和独立光晕格，纹理 quad 走 26.3 的公开几何提交口
  * {@code SubmitNodeCollector.submitCustomGeometry(poseStack, renderType, 回调)}
  * （javap：{@code CustomGeometryRenderer.render(PoseStack$Pose, VertexConsumer)}，
  * 与像素档的 {@code PreparedText.visit} 完全同一条口），renderType =
@@ -121,6 +120,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
     private double camX, camY, camZ;
     private boolean tracedOnce;
     private boolean tracedSmooth;
+    private static final boolean RIBBON = Boolean.parseBoolean(System.getProperty("muonium.lyrics3d.ribbon", "true"));
+    private static final boolean VERTEX_GLOW = Boolean.parseBoolean(System.getProperty("muonium.lyrics3d.vertexGlow", "true"));
+    private final HuiguangRibbon[] ribbons = new HuiguangRibbon[4];
+    private boolean ribbonFrame;
+    private boolean tracedRibbon;
 
     private WorldBillboard() {
     }
@@ -245,7 +249,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
 
     /** 事件入口（worldRenderEnd 的矩阵在 Bridge 里已设好）。 */
     public void begin(PoseStack poseStack, SubmitNodeCollector collector,
-                      double camX, double camY, double camZ) {
+                      double camX, double camY, double camZ, WorldLyricsSettings settings) {
         this.poseStack = poseStack;
         this.collector = collector;
         glowSlotsUsed = 0;
@@ -260,6 +264,11 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
                 && com.muoniumplayer.core.settings.HudConfig.worldLyricsHudDraw)
             com.muoniumplayer.render.skija.DxSession.requestWorld();
         this.captureMode = WorldLyricsHudDraw.captureModeThisFrame();
+        boolean directGl = !captureMode && !ShaderPackProbe.isActive() && !SkijaImages.usesRasterTextures()
+                && !com.muoniumplayer.render.skija.DxSession.active();
+        ribbonFrame = RIBBON && directGl && settings.huiguang && !settings.sonnet && !settings.blossom
+                && !RibbonProfile.failed;
+        settings.useVertexGlow(VERTEX_GLOW && directGl);
         if (captureMode) {
             LyricPresentRenderer.beginFrame();
         }
@@ -276,6 +285,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         }
         this.poseStack = null;
         this.collector = null;
+        ribbonFrame = false;
     }
 
     @Override
@@ -502,9 +512,10 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
                 WorldLyricsBridge.currentSettings;
         float glowStrength = settings != null ? settings.glowStrength : 0f;
         float glowSpread = settings != null ? settings.glowSpread : 1f;
-        // 心象的发光脉冲：正在唱的块满档、其余块压档 —— 查格前乘上去（缓存键已量化）。
+        // 先按实际请求判断截止值，避免把未唱的弱光补成满亮。
         glowStrength *= glowMul;
-        boolean glowActive = glowOn && glowStrength > 0.004f;
+        boolean glowActive = settings != null && glowOn && glowStrength > 0.004f;
+        int glowAlpha = glowActive ? settings.glowVertexAlpha(alpha, glowStrength) : 0;
 
         // 墨格：无发光留白（晕在独立晕格，墨格回归防裁切最小 pad）
         LyricGlyphAtlas.GlyphCell cell = LyricGlyphAtlas.getInkCell(c, rgb & 0xFFFFFF);
@@ -529,9 +540,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
 
         // 晕格：独立烘焙（只含高斯光形）。晕格未就绪（预算/页满）只丢晕不丢字。
         LyricGlyphAtlas.GlyphCell glowCell = glowActive
-                ? LyricGlyphAtlas.getGlowCell(c, glowStrength, glowSpread,
+                ? LyricGlyphAtlas.getGlowCell(c, settings.glowBakeStrength(glowStrength), glowSpread,
                         glowColorRgb & 0xFFFFFF, rgb & 0xFFFFFF,
-                        settings != null ? settings.glowTier : TextGlow.GLOW_TIER_DEFAULT)
+                        settings.glowTier)
                 : null;
         net.minecraft.resources.Identifier glowRl = null;
         if (glowCell != null && glowCell.page instanceof LyricGlyphAtlasBridge.PageHandle) {
@@ -586,8 +597,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
             gv0 = glowCell.y / pageF + halfTexel;
             gu1 = (glowCell.x + glowCell.w) / pageF - halfTexel;
             gv1 = (glowCell.y + glowCell.h) / pageF - halfTexel;
-            // 晕的顶点 alpha 用墨格同一进出场 alpha —— 晕格能量已按 strength 烘进像素
-            glowArgb = rgb & 0x00FFFFFF | (((int) (alpha * 255f) & 0xFF) << 24);
+            // 保留各层原有光色，仅以顶点 alpha 调制同色格的亮度。
+            glowArgb = rgb & 0x00FFFFFF | (glowAlpha << 24);
         } else {
             gLeft = gTop = gRight = gBottom = 0f;
             gu0 = gv0 = gu1 = gv1 = 0f;
@@ -1062,6 +1073,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         if (poseStack == null || collector == null || trailCanvasError
                 || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
+        if (RIBBON && slot < ribbons.length && ribbons[slot] != null) {
+            return ribbonFrame && submitRibbon(ribbons[slot]);
+        }
         Identifier rl = trailCanvasRl[slot];
         AbstractTexture tex = trailCanvasTex[slot];
         if (!canvasReady[slot]) return false;
@@ -1128,7 +1142,67 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
                                     float x, float y, float width, float height, int slot) {
         if (slot == com.muoniumplayer.render.skija.SkijaTrailRenderer.SONNET_SLOT
                 || (!SkijaImages.usesRasterTextures() && com.muoniumplayer.render.skija.DxSession.active())) return false;
+        if (ribbonFrame && slot >= 0 && slot < ribbons.length) {
+            HuiguangRibbon mesh = HuiguangRibbon.snapshot(strokes, w, h, x, y);
+            if (mesh != null && submitRibbon(mesh)) {
+                canvasReady[slot] = false;
+                ribbons[slot] = mesh;
+                return true;
+            }
+        }
         return drawTrailCanvas(null, null, w, h, x, y, width, height, 1f, slot, strokes);
+    }
+
+    private boolean submitRibbon(HuiguangRibbon mesh) {
+        RenderType type = RibbonProfile.get();
+        if (type == null) return false;
+        // 唯一可延后读取的是不可变行快照。顶点在原版请求时直接写入，不保留矩阵或 consumer。
+        LyricOnTopSubmitter.submitCustomGeometry(collector, poseStack, type, (pose, vc) -> {
+            Matrix4f mat = pose.pose();
+            mesh.emit((px, py, u, v, argb) -> putHaloVertex(vc, mat, px, py, u, v, argb));
+        });
+        if (TRACE && !tracedRibbon) {
+            tracedRibbon = true;
+            System.out.println("[WorldLyrics/trace] 绘光网格已提交");
+        }
+        return true;
+    }
+
+    /** 纹理由 TextureManager 持有。沿用保留低 alpha 的文字管线，禁用逐段距离排序。 */
+    private static final class RibbonProfile {
+        private static final Identifier ID = Identifier.fromNamespaceAndPath("muonium", "dynamic/huiguang_ribbon");
+        private static RenderType type;
+        private static boolean failed;
+
+        static RenderType get() {
+            if (type != null || failed) return type;
+            NativeImage image = null;
+            TrailTexture texture = null;
+            try {
+                var setup = net.minecraft.client.renderer.rendertype.RenderSetup.builder(SONNET_CANVAS_PIPELINE)
+                        .withTexture("Sampler0", ID).createRenderSetup();
+                RenderType material = RenderTypeAccessors.muonium$create("muonium_huiguang_ribbon", setup);
+                int size = HuiguangRibbon.SIZE;
+                image = new NativeImage(NativeImage.Format.RGBA, size, size, false);
+                for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
+                    image.setPixelABGR(x, y, HuiguangRibbon.profile(x, y));
+                }
+                texture = new TrailTexture(image) {
+                    @Override public void close() {
+                        type = null;
+                        super.close();
+                    }
+                };
+                Minecraft.getInstance().getTextureManager().register(ID, texture);
+                type = material;
+            } catch (RuntimeException | LinkageError e) {
+                failed = true;
+                if (texture != null) texture.close();
+                else if (image != null) image.close();
+                System.err.println("[MuoniumPlayer/WorldLyrics] 绘光网格初始化失败，沿用行画布 " + e);
+            }
+            return type;
+        }
     }
 
     @Override
@@ -1202,6 +1276,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         if (poseStack == null || collector == null || (!sonnet && trailCanvasError)
                 || (px == null && picture == null && draw == null) || w <= 0 || h <= 0 || alpha <= 0.01f
                 || slot < 0 || slot >= trailCanvasRl.length) return false;
+        if (RIBBON && slot < ribbons.length) ribbons[slot] = null;
         Identifier rl;
         try {
             ensureTrailTarget(w, h, slot, vk);
@@ -1383,7 +1458,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host, WorldLyri
         }
     }
 
-    private static final class TrailTexture extends DynamicTexture {
+    private static class TrailTexture extends DynamicTexture {
         private java.nio.ByteBuffer uploadBytes;
         private java.nio.IntBuffer uploadPixels;
 

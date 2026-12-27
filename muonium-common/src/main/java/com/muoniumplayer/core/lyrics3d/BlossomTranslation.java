@@ -21,7 +21,7 @@ final class BlossomTranslation {
     }
 
     /** @param down how far below its layout position the translation lies */
-    static void draw(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
+    static void draw(BlossomPainter host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
                      WorldLyricsSettings settings, int inkRgb, boolean plain, float dark, float elapsedMs, float exit,
                      float exitTotalMs, float centerY, float down) {
         List<WorldLyricsState.LyricGlyph> glyphs = line.glyphs;
@@ -48,7 +48,7 @@ final class BlossomTranslation {
         return Float.isNaN(next) ? 450f : Math.max(SING_MIN_MS, Math.min(SING_MAX_MS, next - line.appearAt(i)));
     }
 
-    private static void row(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
+    private static void row(BlossomPainter host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
                             WorldLyricsSettings settings, int inkRgb, boolean plain, float centerY, float down, int from, int to, int order,
                             boolean last) {
         List<WorldLyricsState.LyricGlyph> glyphs = line.glyphs;
@@ -105,7 +105,7 @@ final class BlossomTranslation {
         BlossomRenderer.colors(colorOf(glyphs.get(i), inkRgb, plain), night);
     }
 
-    private static void garland(BlossomCanvas host, int first, List<WorldLyricsState.LyricGlyph> glyphs, int from, int to,
+    private static void garland(BlossomPainter host, int first, List<WorldLyricsState.LyricGlyph> glyphs, int from, int to,
                                 WorldLyricsState.PixelWidthOf widths, int inkRgb, boolean plain) {
         float[] xs = BlossomRenderer.XS, ys = BlossomRenderer.YS;
         int[] ink = BlossomRenderer.INK;
@@ -176,7 +176,7 @@ final class BlossomTranslation {
     private static final int WHITE_BELL = 0xFFFFFF;
 
     /** Two curls at an end of the garland. */
-    private static void flourish(BlossomCanvas host, float side) {
+    private static void flourish(BlossomPainter host, float side) {
         float x = side < 0f ? left : right, p = BlossomMotion.smooth(BlossomMotion.clamp01((side < 0f ? elapsed - 200f : since(right)) / 950f));
         float alpha = shown * (1f - BlossomMotion.smooth(gone(x)));
         if (p <= 0.02f || alpha <= 0.02f) return;
@@ -204,7 +204,7 @@ final class BlossomTranslation {
 
     // ------------------------------------------------------------------ the words
 
-    private static void glyph(BlossomCanvas host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
+    private static void glyph(BlossomPainter host, WorldLyricsState.LyricGlyphs line, WorldLyricsState.PixelWidthOf widths,
                               WorldLyricsSettings settings, int inkRgb, boolean plainLine, float centerY, float rowY, int i, int order) {
         WorldLyricsState.LyricGlyph g = line.glyphs.get(i);
         boolean plain = plainLine && !g.gradient;

@@ -5,6 +5,7 @@ import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.render.skija.GlGlyphWorker;
+import com.muoniumplayer.render.skija.GlLyricBatch;
 
 import java.util.List;
 
@@ -80,6 +81,11 @@ public final class WorldLyricsRenderer {
     /** 仅在当前公告牌矩阵有效时使用。宿主不能确认整个平面在画面外时必须返回 false。 */
     public interface CanvasVisibility {
         boolean outsideCanvas(float x, float y, float width, float height);
+    }
+
+    /** 同步写入本帧的顶点缓冲。不可持有按字复用的采样数组。 */
+    public interface RibbonHost {
+        void ribbon(float[] xs, float[] ys, float dx, float dy, int rgb, float alpha);
     }
 
     /** 各版本树的 WorldBillboard 实现此契约。 */
@@ -412,6 +418,7 @@ public final class WorldLyricsRenderer {
     /** 离开世界后仍由 GUI 心跳回收闲置资源。 */
     public static void releaseIdleResources() {
         long now = System.nanoTime();
+        GlLyricBatch.releaseIfIdle(now);
         LyricGlyphAtlas.releaseIfIdle(now);
         RowGlowSprite.releaseIfIdle(now);
         BlossomCanvas.releaseIdle(now);
@@ -426,7 +433,7 @@ public final class WorldLyricsRenderer {
     public static void preparePlaybackWorkers() {
         var atlas = LyricGlyphAtlas.host();
         if (atlas != null && WorldLyricsSettings.prepareTrails()) LyricGlyphAtlas.prepareEffectMasks();
-        if (atlas != null && WorldLyricsSettings.prepareEffects() && atlas.supportsGpuGlow()) {
+        if (atlas != null && WorldLyricsSettings.prepareEffects() && atlas.preparesGpuGlow()) {
             GlGlyphWorker.tick();
         } else GlGlyphWorker.stop();
     }
@@ -474,9 +481,10 @@ public final class WorldLyricsRenderer {
             // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
             boolean early = snap.playing && !settings.sonnet && upcoming != null
                     && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
-            boolean protectEntry = early && async && settings.huiguang && atlas != null
+            boolean protectEntry = early && async && atlas != null
                     && atlas.supportsInkTint() && atlas.acceptsBorrowedPixels() && GlGlyphWorker.available()
-                    && state.deferHuiguangWarmup(snap.positionMs, upcoming, settings);
+                    && (settings.huiguang && state.deferHuiguangWarmup(snap.positionMs, upcoming, settings)
+                        || state.deferSharedGlowWarmup(snap.positionMs, upcoming, settings));
             if (early && (flower || settings.huiguang || settings.cadenza)) {
                 if (!protectEntry && !state.deferNextWarmup(snap.positionMs, upcoming.timestamp, flower)) {
                     state.prepareUpcoming(upcoming, settings, host,
@@ -533,6 +541,11 @@ public final class WorldLyricsRenderer {
                     && (protectEntry || state.deferNextWarmup(snap.positionMs, upcoming.timestamp, false));
             if (deferNext) {
                 if (live != null) LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings, inkRgb, night, coverLut);
+                if (protectEntry && settings.glowBasis() && live != null && snap.positionMs - live.timestamp >= 40) {
+                    String secondary = settings.huiguang && settings.translation != WorldLyricsState.TRANSLATION_OFF
+                            ? WorldLyricsState.secondaryText(upcoming) : null;
+                    LyricGlyphAtlas.measureAhead(warmText(upcoming.lyric, secondary));
+                }
             } else if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,
                     inkRgb, night, coverLut)) {
                 prewarmNextLine(anyDrawn || early ? upcoming : null,
@@ -551,6 +564,7 @@ public final class WorldLyricsRenderer {
                 String text = warmText(nextFlower, settings);
                 BlossomCanvas.prewarm(text, settings.translationEffects ? text.length() : nextFlower.lyric.length(),
                         nowNanos, nextFlower.timestamp - snap.positionMs);
+                if (host instanceof LyricScene scene) BlossomCanvas.MASKS.stage(scene.flowers());
             }
         }
     }
@@ -856,7 +870,8 @@ public final class WorldLyricsRenderer {
             //   * 辉光形态两种样式都画 —— 它就是现代样式缺的那层大范围柔光，
             //     且逐字晕格已在下面被抑制，不会有第二套叠上来。
             boolean bloomGlow = settings.glowMode() == WorldLyricsState.GLOW_BLOOM;
-            boolean wantBackdrop = settings.glowEnabled && settings.glowStrength > 0.02f
+            // 直绘场景以实际发光几何生成局部 HDR 辉光，不再预先烘焙整行文字前缀。
+            boolean wantBackdrop = !(host instanceof LyricScene) && settings.glowEnabled && settings.glowStrength > 0.02f
                     && glyphs.glyphs.size() > 0 && (bloomGlow || !smooth);
             if (wantBackdrop) {
                 float right = updateBackdropPrefix(f, glyphs.glyphs, widthOf);
@@ -1100,7 +1115,8 @@ public final class WorldLyricsRenderer {
             if (slot != null) slot.clear();
             return;
         }
-        if (slot != null) {
+        RibbonHost direct = host instanceof RibbonHost sink ? sink : null;
+        if (slot != null && direct == null) {
             if (!trailCanvasDisabled && slot.reuse(host, row, canvasSlot, nowNanos, elapsed, settings, inkRgb)) return;
             // 本轮可能没有有效笔画或上传失败，不能继续引用之前的纹理。
             slot.clear();
@@ -1118,7 +1134,7 @@ public final class WorldLyricsRenderer {
             float strength = TRAIL_SAMPLES.sample(flight, fontPx, TRAIL_XS, TRAIL_YS);
             if (strength <= HuiguangMotion.TRAIL_MIN_STRENGTH) continue;
             float alpha = Math.min(1f, row.alpha * HuiguangMotion.TRAIL_ALPHA * strength);
-            if (!attempted && !trailCanvasDisabled && slot != null) {
+            if (direct == null && !attempted && !trailCanvasDisabled && slot != null) {
                 if (alpha <= 0.01f) continue;
                 attempted = true;
                 if (fitTrailCanvas(slot, glyphs, metrics)) {
@@ -1146,6 +1162,10 @@ public final class WorldLyricsRenderer {
             int ink = glyph.ink(inkRgb);
             int base = settings.glowEnabled ? resolveGlowColor(settings, ink, glyph.keywordRgb, glyph.rgbOverride) : ink;
             int rgb = HuiguangMotion.dimRgb(base, 1.3f);
+            if (direct != null) {
+                direct.ribbon(TRAIL_XS, TRAIL_YS, dx, dy, rgb, alpha);
+                continue;
+            }
             if (strokes != null) {
                 HuiguangTrailCanvas.appendStroke(TRAIL_XS, TRAIL_YS, dx, dy, rgb, alpha);
                 continue;

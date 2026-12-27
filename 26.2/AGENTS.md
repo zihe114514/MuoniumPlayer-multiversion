@@ -1,5 +1,13 @@
 # 26.2 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+Vulkan 使用本树 `LyricDevice` 的 Blaze3D 入口，着色器按 DynamicTransforms 的颜色在前布局绑定，采样器由 `withSampler` 与 `bindTexture` 交接。NeoForge 26.2.0.72 测试实例启动 Vulkan 时，若早期窗口引发 GLFW 65540，仅在隔离实例里关闭 `earlyWindowControl` 后重试。普通 OpenGL 无须更改此项。
+
+NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleClientStopping`，在 `NeoForge.EVENT_BUS` 上发出 `ClientStoppingEvent`。客户端回调要在 FML 关闭模块之前执行幂等的 `CloudMusic.shutdownPlayback()`。
+
+`WorldLyricsHudDraw` 从 `gameRenderer.mainRenderTarget()` 借用 Blaze3D 颜色附件。在 `GameRendererRenderLevelMixin` 的关卡绘制后回调消费投影、视图和本帧数值批次。不能将 Vulkan 的纹理当作 OpenGL 名称，光影采集沿用原路径。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 此树使用稳定依赖车道，但不是其他 26.x 版本的通用模板。
 

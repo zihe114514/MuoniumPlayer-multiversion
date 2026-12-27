@@ -52,6 +52,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
+        gameBus.addListener(this::onClientStopping);
         gameBus.addListener(this::onRenderHud);
         gameBus.addListener(this::onScreenRendered);
         gameBus.addListener(this::onScreenInit);
@@ -95,6 +96,11 @@ public final class MuoniumPlayerNeoForge {
     /** 对应 Fabric 的 END_CLIENT_TICK：Post 是这一 tick 的末尾。 */
     private void onClientTick(ClientTickEvent.Post event) {
         MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getInstance());
+    }
+
+    /** Complete playback cleanup during exitWorldAndClose, before FML closes the module. */
+    private void onClientStopping(net.neoforged.neoforge.client.event.lifecycle.ClientStoppingEvent event) {
+        com.muoniumplayer.core.ncm.music.CloudMusic.shutdownPlayback();
     }
 
     /** 对应 Fabric 的 HudElementRegistry.addLast：原版 HUD 全部画完之后。 */

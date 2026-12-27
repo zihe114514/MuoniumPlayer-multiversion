@@ -1,7 +1,9 @@
 package com.muoniumplayer.compat.mc;
 
 import com.mojang.blaze3d.opengl.GlStateManager;
+import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer;
 import com.muoniumplayer.core.lyrics3d.WorldLyricsSettings;
@@ -17,6 +19,8 @@ import net.minecraft.client.renderer.MultiBufferSource;
 import org.joml.Matrix4f;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL13;
+
+import java.util.function.UnaryOperator;
 
 /**
  * 3D 世界歌词的树侧桥 —— <b>世界渲染结束事件入口（Fabric LAST / NeoForge AFTER_LEVEL）</b>。
@@ -41,12 +45,15 @@ import org.lwjgl.opengl.GL13;
  * RenderSystem 直接持有的同一个栈对象，就地改即生效，无需再 apply。</p>
  */
 public final class WorldLyricsBridge {
+    private static final com.muoniumplayer.render.skija.GlLyricBatch.Matrices MATRICES =
+            new com.muoniumplayer.render.skija.GlLyricBatch.Matrices();
 
     private static final Logger logger = LogManager.getLogger("MuoniumPlayer/WorldLyrics");
 
     /** 渲染失败即停（照 hudRenderDisabled 先例）。 */
     private static boolean broken;
     private static boolean hostInstalled;
+    private static UnaryOperator<GpuTexture> resolveTexture = UnaryOperator.identity();
 
     /** 一次性链路诊断。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -92,7 +99,13 @@ public final class WorldLyricsBridge {
 
     /** 树侧初始化：装配字形图集宿主（现代化风格的世界侧纹理通路）。 */
     public static void install() {
+        install(UnaryOperator.identity());
+    }
+
+    /** The loader owns any validation wrapper. Resolve it only when borrowing an OpenGL name. */
+    public static void install(UnaryOperator<GpuTexture> resolver) {
         if (hostInstalled) return;
+        resolveTexture = resolver;
         hostInstalled = true;
         try {
             com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.setHost(LyricGlyphAtlasBridge.INSTANCE);
@@ -109,6 +122,8 @@ public final class WorldLyricsBridge {
      * 由两个加载器的 END_MAIN/AfterLevel 事件调用，无参数 —— 相机与矩阵自己取。
      */
     public static void worldRenderEnd() {
+        // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
+        com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
         hudCameraValid = false;
         if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
         if (broken || !HudConfig.worldLyricsEnabled) return;
@@ -356,6 +371,7 @@ public final class WorldLyricsBridge {
      */
     private static net.minecraft.client.renderer.PerspectiveProjectionMatrixBuffer bobFreeProjBuffer;
     private static boolean bobFreeProjFailed;
+    private static boolean batchProjection;
     /** getFov 反射句柄（三树都是 private；一次性查找缓存，失败置 NO_SUCH 驻null 不再重试）。 */
     private static volatile java.lang.reflect.Method bobFovMethod;
     private static boolean bobFovLookupFailed;
@@ -382,6 +398,7 @@ public final class WorldLyricsBridge {
     }
 
     private static boolean bobFreeApply(Minecraft mc, Camera camera, boolean backup) {
+        batchProjection = false;
         if (bobFreeProjFailed) return false;
         try {
             net.minecraft.client.renderer.GameRenderer gr = mc.gameRenderer;
@@ -412,6 +429,11 @@ public final class WorldLyricsBridge {
             if (backup) RenderSystem.backupProjectionMatrix();
             RenderSystem.setProjectionMatrix(bobFreeProjBuffer.getBuffer(pure),
                     com.mojang.blaze3d.ProjectionType.PERSPECTIVE);
+            // Preserve the exact pure projection that was just written into this frame's slice.
+            if (backup) {
+                pure.get(MATRICES.projection);
+                batchProjection = true;
+            }
             return true;
         } catch (Throwable t) {
             // 一次性熔断：投影通路异常时不再反复尝试（歌词与世界同抖总比反复异常强）
@@ -425,6 +447,7 @@ public final class WorldLyricsBridge {
 
     /** 直画后调：还原 GUI 阶段的投影切片（与 {@link #bobFreeApply} 配对）。 */
     private static void bobFreeRestore() {
+        batchProjection = false;
         try {
             RenderSystem.restoreProjectionMatrix();
         } catch (Throwable ignored) {
@@ -435,6 +458,13 @@ public final class WorldLyricsBridge {
         return Float.isFinite(m.m00()) && Float.isFinite(m.m11())
                 && Float.isFinite(m.m22()) && Float.isFinite(m.m23())
                 && Float.isFinite(m.m33());
+    }
+
+    static int textureId(GpuTexture texture) {
+        if (texture == null || texture.isClosed()) return 0;
+        if (texture instanceof GlTexture gl) return gl.glId();
+        GpuTexture underlying = resolveTexture.apply(texture);
+        return underlying instanceof GlTexture gl && !gl.isClosed() ? gl.glId() : 0;
     }
 
     private static boolean renderInner(Matrix4f basePose, Minecraft mc, Camera camera) {
@@ -476,8 +506,19 @@ public final class WorldLyricsBridge {
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
         WorldLyricsBridge.currentSettings = settings;
         try {
+            var target = mc.getMainRenderTarget();
+            int color = batchProjection && target != null && !ShaderPackProbe.isActive()
+                    ? textureId(target.getColorTexture()) : 0;
+            boolean direct = color > 0 && target.width > 0 && target.height > 0;
+            var host = direct ? com.muoniumplayer.render.skija.GlLyricBatch.collect(WorldBillboard.INSTANCE,
+                    settings, basePose.get(MATRICES.base), LyricGlyphAtlasBridge.INSTANCE) : WorldBillboard.INSTANCE;
             boolean rendered = WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
-                    WorldBillboard.INSTANCE, System.nanoTime());
+                    host, System.nanoTime());
+            // Camera rotation already belongs to basePose. Consume before restoring the projection.
+            if (rendered && direct && com.muoniumplayer.render.skija.GlLyricBatch.pending()) {
+                com.muoniumplayer.render.skija.GlLyricBatch.draw(MATRICES.projection, null,
+                        color, target.width, target.height);
+            }
             if (rendered && TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+render 编排完成（active/fading 组帧）");
@@ -485,6 +526,7 @@ public final class WorldLyricsBridge {
             return rendered;
         } finally {
             WorldLyricsBridge.currentSettings = null;
+            com.muoniumplayer.render.skija.GlLyricBatch.discard();
             WorldBillboard.INSTANCE.end();
         }
     }

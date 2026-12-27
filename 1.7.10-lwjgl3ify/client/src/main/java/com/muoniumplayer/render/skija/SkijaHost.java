@@ -1276,6 +1276,7 @@ public final class SkijaHost {
     public static void shutdown() {
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        GlLyricBatch.release();
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();

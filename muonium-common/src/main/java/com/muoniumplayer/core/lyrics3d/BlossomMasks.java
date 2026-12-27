@@ -176,6 +176,16 @@ final class BlossomMasks {
         }
     }
 
+    void stage(BlossomMesh mesh) {
+        int count = uploadCount;
+        uploadCount = 0;
+        for (int i = 0; i < count; i++) {
+            Integer key = uploads[i];
+            Mask mask = masks.get(key);
+            if (mask != null) mesh.stage(key, mask);
+        }
+    }
+
     /** 借当前设备的微型表面触发 A8 首次采样，随正常批次提交。只排键，失效后不碰旧图。 */
     Surface prime(Surface target, Surface scratch) {
         int count = uploadCount;

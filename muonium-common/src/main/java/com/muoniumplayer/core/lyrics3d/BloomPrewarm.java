@@ -60,7 +60,7 @@ final class BloomPrewarm {
     Result poll(char ch, float strength, float spread, int rgb) {
         Job job = pending;
         if (job == null || job.ch != ch || job.strength != strength || job.spread != spread
-                || job.rgb != (rgb & 0xFFFFFF)) return null;
+                || job.rgb != TextGlow.bloomKeyColor(rgb)) return null;
         return job.result.getNow(null);
     }
 

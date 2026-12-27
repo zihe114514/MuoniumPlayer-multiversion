@@ -71,6 +71,7 @@ public final class WorldLyricsHudDraw {
      * 关闭上一帧的提交窗口：有顶点但未消费才算缺席。正常空帧不算失败。
      */
     static void beginWorldFrame() {
+        com.muoniumplayer.render.skija.GlLyricBatch.discard();
         if (!HudConfig.worldLyricsEnabled || (!ShaderPackProbe.isActive() && !DxSession.ready()) || !HudConfig.worldLyricsHudDraw) {
             presentMisses = 0;
         } else if (awaitingPresent && presentMisses < MAX_PRESENT_MISSES
@@ -105,6 +106,15 @@ public final class WorldLyricsHudDraw {
     private static final Matrix4f snapBobConj = new Matrix4f();
     private static boolean snapBobConjValid;
     private static boolean snapValid;
+    static final com.muoniumplayer.render.skija.GlLyricBatch.Matrices MATRICES =
+            new com.muoniumplayer.render.skija.GlLyricBatch.Matrices();
+    private static boolean batchTarget;
+
+    static boolean takeBatchTarget() {
+        boolean ready = batchTarget;
+        batchTarget = false;
+        return ready && !ShaderPackProbe.isActive() && !captureModeThisFrame();
+    }
 
     /** 关卡投影捕获（ProjectionMatrixBufferMixin 写、worldRenderDraw 读后清）。 */
     private static final Matrix4f liveProj = new Matrix4f();
@@ -238,6 +248,7 @@ public final class WorldLyricsHudDraw {
     }
 
     public static void worldRenderDraw() {
+        batchTarget = false;
         wrActiveFrames++;
         // 诊断日志默认关：3D 歌词链路已稳定，留在 TRACE 后面按需开
         //（-Dmuonium.debug.worldLyrics=true），避免正常游玩时刷屏
@@ -276,10 +287,20 @@ public final class WorldLyricsHudDraw {
             snapBobConjValid = bobConjValid();
             if (snapBobConjValid) snapBobConj.set(bobConj);
             snapValid = true;
+            var target = mc.getMainRenderTarget();
+            if (target != null && target.getColorTexture() instanceof com.mojang.blaze3d.opengl.GlTexture color
+                    && !color.isClosed() && target.width > 0 && target.height > 0) {
+                batchTarget = true;
+                if (com.muoniumplayer.render.skija.GlLyricBatch.pending())
+                    com.muoniumplayer.render.skija.GlLyricBatch.draw(proj.get(MATRICES.projection),
+                            view.get(MATRICES.view), color.glId(), target.width, target.height);
+            }
         } catch (Throwable t) {
             snapValid = false;
             LyricPresentRenderer.reset();
             LyricPresentRenderer.logFailure(t);
+        } finally {
+            com.muoniumplayer.render.skija.GlLyricBatch.discard();
         }
     }
 

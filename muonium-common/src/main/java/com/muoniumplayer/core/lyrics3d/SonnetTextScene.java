@@ -148,6 +148,11 @@ final class SonnetTextScene {
 
         int stableBlobCount() { return stableBlobCount; }
 
+        /** Borrow the prefix already chosen for the dispersion pass, including a shorter warm prefix. */
+        TextBlob settledBlob() {
+            return stableBlobCount <= settledPrefix ? stableBlob : null;
+        }
+
         void close() {
             if (stableBlob != null) owner.closeBatch(stableBlob);
             if (prewarmedStableBlob != null) owner.closeBatch(prewarmedStableBlob);

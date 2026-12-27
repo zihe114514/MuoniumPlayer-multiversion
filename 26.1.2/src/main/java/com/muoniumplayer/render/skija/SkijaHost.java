@@ -1563,6 +1563,14 @@ public final class SkijaHost {
 
     private static boolean inOffscreenBatch;
     private static boolean offscreenBatchCaptured;
+
+    /** 同一离屏批次中，Skia 可以直接换绑纹理。让下一次游戏子图上传确实绑定目标页。 */
+    public static void prepareGlyphUpload() {
+        if (!inOffscreenBatch || !offscreenBatchCaptured) return;
+        GlSnapshot.selectUnit(org.lwjgl.opengl.GL13.GL_TEXTURE0);
+        GlSnapshot.bindTextureExactly(0);
+        resetPixelUnpackLayout();
+    }
     private static int batchRenderbuffer;
     private static final float[] batchClearColor = new float[4];
     private static boolean batchDither;
@@ -1636,6 +1644,7 @@ public final class SkijaHost {
         // 背景采集与折射各自持有一个绑在<b>当前</b> GL 上下文 / DirectContext 上的对象：
         // 上下文没了之后那些 id 就是别人的了，必须在这里一起丢掉（GL 还是 current 的，
         // 所以现在删才删得掉）。丢掉之后 broken 也复位，重载完成的那一帧会重新建。
+        GlLyricBatch.release();
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();

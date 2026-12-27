@@ -7,8 +7,8 @@ import io.github.humbleui.skija.*;
 import io.github.humbleui.types.Rect;
 
 /** 花信沿用世界歌词逐行画布。缓存花叶图集和无色字形遮罩，字体与目标纹理分别借自图集和宿主。 */
-final class BlossomCanvas {
-    private static final int TILE = 148;
+final class BlossomCanvas extends BlossomPainter {
+    static final int TILE = 148;
     private static final int HALO = BlossomSprites.COUNT;
     private static Image atlas;
     private static Shader texture;
@@ -306,7 +306,7 @@ final class BlossomCanvas {
     static boolean render(WorldLyricsRenderer.Host host, WorldLyricsState.Row row, WorldLyricsState.PixelWidthOf widths,
                           WorldLyricsSettings settings, int rgb, int[] palette, float night,
                           long position, long now, int slot) {
-        if (failed || slot >= 4 || !host.supportsGpuTrailCanvas()) return false;
+        if (failed || !host.supportsGpuTrailCanvas() || slot >= 4 && !(host instanceof LyricScene)) return false;
         lastUse = now;
         checkFont();
         MASKS.collect();
@@ -324,6 +324,10 @@ final class BlossomCanvas {
                 && view.outsideCanvas(-x, -y, x * 2, height)) return true;
         int w = size.width(), h = size.height();
         boolean plain = palette == null && settings.coverPalette() == null && !settings.colorCustom;
+        if (host instanceof LyricScene scene) {
+            return scene.flowers().draw(glyphs, font, widths, settings, rgb, plain, night, row.alpha, exit,
+                    line.huiguangLinger ? BlossomMotion.EXIT_MS : BlossomMotion.EXIT_QUICK_MS);
+        }
         int flags = (plain ? 1 : 0) | (settings.glowEnabled ? 2 : 0) | (settings.translationEffects ? 4 : 0)
                 | (HudConfig.worldLyricsBlossomPetals ? 8 : 0) | (HudConfig.worldLyricsBlossomButterfly ? 16 : 0);
         if (row.active && ACTIVE.matches(host, glyphs, position, slot, rgb, flags, night, settings)
@@ -377,6 +381,13 @@ final class BlossomCanvas {
     }
 
     /** 一张灰度图集承载花叶、光晕和藤条。各格留两像素，双线性采样不会串色。 */
+    static Image spriteImage() {
+        prepareAtlas();
+        return atlas;
+    }
+
+    static float[] spriteBounds(int id) { return CORNERS[id]; }
+
     private static void prepareAtlas() {
         if (texture != null) return;
         try (Surface surface = Surface.makeRasterN32Premul(4 * TILE, 3 * TILE);

@@ -1,5 +1,9 @@
 # 1.20.1 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。主目标取 `Minecraft.getMainRenderTarget()` 和 `RenderTarget.getColorTextureId()`。投影取本帧去摇晃后的 `RenderSystem.getProjectionMatrix()`，相机旋转已在根姿态中，恢复投影前完成合批。图集沿用 `AbstractTexture.getId()`。保留两处回调的单帧去重。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 本文快照不代替配置；变更依赖时同步核对并更新本文。
 

@@ -46,7 +46,7 @@ class SkijaTrailGpuTest {
     private static final float[] XS = {12f, 20f, 38f, 51f, 73f, 94f};
     private static final float[] YS = {11f, 18f, 9f, 32f, 38f, 24f};
 
-    private static final class Gpu implements AutoCloseable {
+    static final class Gpu implements AutoCloseable {
         long window, gl;
         DirectContext context;
         int texture, fbo, capacityWidth = 2048, capacityHeight = 1024;
@@ -249,6 +249,30 @@ class SkijaTrailGpuTest {
                 System.out.println("[LyricBatch] ns metric=" + i + " median=" + time[i][50] + " p95=" + time[i][95]);
             }
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
+    void glyphUploadRebindsPageAfterRawOffscreenChanges() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            SkijaHost.beginOffscreenBatch();
+            try {
+                assertTrue(SkijaHost.renderOffscreen(() -> {
+                    com.mojang.renderpearl.backend.opengl.GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                    com.mojang.renderpearl.backend.opengl.GlStateManager._bindTexture(gpu.texture);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0 + 2);
+                }));
+                SkijaHost.prepareGlyphUpload();
+                SkijaHost.markOffscreenStateDirty();
+                com.mojang.renderpearl.backend.opengl.GlStateManager._bindTexture(gpu.texture);
+                assertEquals(GL13.GL_TEXTURE0, GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
+                assertEquals(gpu.texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                SkijaHost.endOffscreenBatch();
+            }
         }
     }
 
