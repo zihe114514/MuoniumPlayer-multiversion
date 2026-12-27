@@ -48,7 +48,7 @@ class Port264StaticTest {
     }
 
     @Test
-    @DisplayName("双加载器各注册一个 Vulkan 窗口，正常界面与可选探针互斥")
+    @DisplayName("两端 Vulkan 和 DXGI 窗口共用帧末合成，正常界面与可选探针互斥")
     void vulkanProbeIsolation() throws IOException {
         assertTrue(read(MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
         assertTrue(read(NEOFORGE_MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
@@ -61,7 +61,11 @@ class Port264StaticTest {
         assertTrue(prepare >= 0 && prepare < layer.indexOf("SkijaHost.attachVulkan(context)"),
                 "原生库暂时缺失要保留重试窗口，不能当作设备故障");
         assertTrue(layer.contains("pass.setUniform(\"InSampler\", view,"));
-        assertTrue(mixin.contains("@Mixin(VulkanGpuSurface.class)"));
+        assertTrue(mixin.contains("@Mixin({VulkanGpuSurface.class, D3D12GpuSurface.class})"));
+        assertTrue(mixin.contains("((FrontendDeviceAccessor) RenderSystem.getDevice()).muonium$backend()"));
+        assertFalse(mixin.contains("@Shadow"), "两个窗口的设备字段不同，不能共享字段重命名");
+        assertTrue(mixin.contains("method = \"present()V\", at = @At(\"RETURN\")"));
+        assertTrue(mixin.contains("method = \"close()V\", at = @At(\"HEAD\")"));
         assertTrue(mixin.contains("Boolean.getBoolean(\"muonium.vulkan.probe\")"));
         int normal = mixin.indexOf("if (!muonium$enabled) {");
         int render = mixin.indexOf("muonium$ui.renderUi(", normal);

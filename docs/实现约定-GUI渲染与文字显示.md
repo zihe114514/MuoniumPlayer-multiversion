@@ -1,5 +1,9 @@
 # MuoniumPlayer · GUI 渲染与文字显示约定
 
+## 琉璃和液态玻璃底图（2026-12-27，#67）
+
+GlassLiquidSurface 的输入是已完成的游戏画面。不可透视的树叶也可能向颜色附件写入零或部分 alpha，RGB 仍然是屏幕颜色。镜片直接采样 RGB，仅按镜片自身透明度预乘输出，不能再除以采样 alpha。保留 GlassBackdrop 原有 GL 采集和 Vulkan 外部图像所有权。用启用原生库的 GlassLiquidSurfaceTest 比较同一暗色在三种底图 alpha 下的像素、折射和镜片透明度。
+
 改动模组界面（`core/screens/**`、`core/rendering/ui/**`）前先读本文。
 
 > 2026-12-13 核对。播放器顶栏「全局设置」由 `NCMScreen.openSettings()` 打开 `SPlayerSettingsSheet`。其中「编辑 HUD」通过各树 `SettingsHostAccess.openHudStudio()` 进入共享 `HudStudioScreen`。旧 H 键入口和 configskija 已移除。桌面歌词布局与渲染缓存见 [HUD 歌词与 3D 图集缓存](实现约定-HUD歌词与3D图集缓存.md)。

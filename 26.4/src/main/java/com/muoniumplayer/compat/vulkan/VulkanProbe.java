@@ -25,6 +25,9 @@ public final class VulkanProbe implements AutoCloseable {
 
     public void frame(VulkanCommandEncoder encoder, GpuTextureView color) {
         if (finished) return;
+        // The loading screen can present all 120 frames while resource workers still
+        // compile Vulkan pipelines. Never auto-stop the device during that first reload.
+        if (submitted == 0 && !Minecraft.getInstance().isGameLoadFinished()) return;
         if (submitted == FRAMES) {
             if (checked == FRAMES) {
                 finished = true;

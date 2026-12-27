@@ -1347,7 +1347,8 @@ public final class SkijaHost {
      *         就地开帧：那一刻 GuiGraphics 还没 flush，画上去会被随后的提交覆盖）
      */
     public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || offscreen == null) {
+        // 隐藏 HUD 时，运镜可能是窗口打开或重载后的首个 Skija 请求。
+        if (overlay == null || DEBUG_DRAW_DIRECT) {
             return false;
         }
         postCompositeCineOverlay = overlay;
@@ -1367,11 +1368,8 @@ public final class SkijaHost {
     public static void drawPostCompositeCineOverlay() {
         Runnable overlay = postCompositeCineOverlay;
         postCompositeCineOverlay = null;
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT
-                || context == null || offscreen == null || inFrame) {
-            return;
-        }
-        if (beginFrame() == null) {
+        // 只在帧末初始化画布，停用后的退避重试和重入检查均由 beginFrame 负责。
+        if (overlay == null || beginFrame() == null) {
             return;
         }
         try {
@@ -1419,6 +1417,7 @@ public final class SkijaHost {
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
+        postCompositeCineOverlay = null;
         GgtuFrame.useWindow();
         DxSession.close();
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();

@@ -80,6 +80,28 @@ class GlassLiquidSurfaceTest {
         }
     }
 
+    @Test void opaqueWorldRgbIsIndependentOfLeafCoverage() {
+        // The same dark leaf colour can have zero, partial or full alpha in the game target.
+        try (RuntimeEffect world = RuntimeEffect.makeForShader("""
+                half4 main(float2 xy) {
+                    return half4(0.0625, 0.125, 0.03125, xy.x < 8 ? 0.0 : xy.x < 16 ? 0.25 : 1.0);
+                }
+                """);
+             Shader source = world.makeShader(null, new Shader[0]);
+             Surface target = Surface.makeRasterN32Premul(24, 8)) {
+            target.getCanvas().clear(0);
+            GlassLiquidSurface.drawOn(target.getCanvas(), source, 0, 0, 24, 8, 0,
+                    1, 1, 0, 0, 0, 1, 0, 1, 0, 0, .06f);
+            byte[] result = pixels(target, 24, 8);
+            for (int x : new int[]{4, 12, 20}) {
+                assertEquals(8, channel(result, 24, x, 4, 0), 1);
+                assertEquals(32, channel(result, 24, x, 4, 1), 1);
+                assertEquals(16, channel(result, 24, x, 4, 2), 1);
+                assertEquals(255, channel(result, 24, x, 4, 3));
+            }
+        }
+    }
+
     @Test void opacityOnlyChangesPremultiplicationNotGeometry() {
         int size=128;
         try (Image image=gradient(size);

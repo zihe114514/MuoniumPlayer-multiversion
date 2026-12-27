@@ -16,6 +16,12 @@ NeoForge 26.4.0.34-beta 在 `Minecraft.exitWorldAndClose` 开头经 `ClientLifec
 
 ## 适配边界
 
+### Vulkan 窗口与 DXGI（2026-12-27，#66）
+
+分别核对 Fabric 0.20.1 / API 0.169.4+26.4 和 NeoForge 26.4.0.34-beta 的编译依赖。RenderPearl 的 `VulkanDevice.createSurface(long, BooleanSupplier, boolean)` 在 DXGI 可用且请求开启时创建 `D3D12GpuSurface`，普通路径创建 `VulkanGpuSurface`。两者均在渲染线程由 `Minecraft.renderFrame` 经 `FrontendGpuSurface.blitFromTexture` 进入 `blitFromTexture(CommandEncoderBackend, GpuTextureView): void`。共用 `VulkanSurfaceMixin` 在 HEAD 合成，`present()V` RETURN 计帧，`close()V` HEAD 释放。两端原有 Mixin 配置均已登记此类。
+
+设备取自 `RenderSystem.getDevice(): GpuDevice`，经已注册的 `FrontendDeviceAccessor` 读取 `FrontendGpuDevice.backend: GpuDeviceBackend`。两个窗口字段分别名为 `vulkanDevice` 和 `device`，不能在多目标 Mixin 上共用字段别名。探针验收须核对日志中的实际窗口类、缩放、回读和呈现计数，仅看到 DXGI 能力启用不足以确认实际走了 DXGI。
+
 原版 Screen、AbstractWidget 和 Hud 通过 GuiGraphicsExtractor 提取状态。鼠标坐标和部分刻从提取器读取。MouseHandler 的缩放坐标按 GUI 尺寸折算到 framebuffer 像素。Fabric HudElement、ScreenEvents.AfterExtract 和 NeoForge RenderHudEvent.Post、ScreenEvent.Render.Post 分端核对。世界歌词继续在 Fabric LevelRenderEvents.COLLECT_SUBMITS 和 NeoForge SubmitCustomGeometryEvent 收集。NeoForge 的 LevelRenderer 补丁已处理置顶节点，Fabric 仍须校验两处 frameHasAlwaysOnTopGizmos 调用。
 
 GlBackend.createDevice 创建 FrontendGpuDevice。通过 FrontendDeviceAccessor 读取 backend，再用 GlDeviceAccessor 读取实例 stateManager。GlTextureAccessor 调用非公开类的 glId()。仅在 OpenGL 使用，不能在 Vulkan 上触发。GlSurface.present 入口在 SDL 交换前合成，close 时清理。Vulkan 在 VulkanGpuSurface.blitFromTexture 合成，窗口交换链归 MC。按颜色格式缓存单颜色附件 RenderPassLayout，按 activeSubpass 编译管线。全屏三角形用 core/screentriangle。GPU 回读在复制之后排入栅栏任务。
@@ -23,6 +29,8 @@ GlBackend.createDevice 创建 FrontendGpuDevice。通过 FrontendDeviceAccessor 
 外部歌词纹理由 LyricTexture 管理。ExternalTextureProvider 在资源重载时借用句柄，releaseTexture 不释放显存。页淘汰、延迟回收和窗口关闭均由渲染线程显式释放。关闭时清掉 WorldBillboard 的槽位和管线引用，再释放纹理视图、纹理及 CPU 镜像。窗口重建不得复用旧设备的对象。
 
 ## 验收
+
+26.4 两端的 `Minecraft.onResourceLoadFinished(GameLoadCookie)` 设置首次加载完成标志，`Minecraft.isGameLoadFinished()Z` 读取它。VulkanProbe 在该标志为真后才开始 120 帧计数，避免探针自动退出时资源线程仍在编译 Vulkan 管线。此条件不限制正常界面合成。
 
 在本目录执行 .\gradlew.bat :fabric:test :fabric:build :neoforge:build。再分端运行 :fabric:runClient 和 :neoforge:runClient，核对 Mixin 命中、播放器与 HUD、输入缩放、世界歌词、资源重载、一起听、关闭和重进。OpenGL 与 Vulkan 分开验收，另测 Windows DX12 可选路径。Vulkan 探针参数见 VulkanProbe 和 VulkanSurfaceMixin。构建或静态测试通过不代表探针已运行。
 

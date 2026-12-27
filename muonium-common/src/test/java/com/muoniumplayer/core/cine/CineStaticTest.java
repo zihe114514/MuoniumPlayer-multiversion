@@ -181,8 +181,31 @@ class CineStaticTest {
     }
 
     @Test
+    void immediateCineOverlayCanOpenTheFirstFrameWithoutHud() throws Exception {
+        String lane = ProjectPaths.versionRoot().getFileName().toString();
+        if (!lane.startsWith("1.20.1") && !lane.equals("1.21.1")) return;
+        String host = tree("render/skija/SkijaHost.java");
+        int enqueue = host.indexOf("public static boolean deferPostCompositeCineOverlay(");
+        int consume = host.indexOf("public static void drawPostCompositeCineOverlay(", enqueue);
+        int open = host.indexOf("beginFrame() == null", consume);
+        assertTrue(enqueue >= 0 && consume > enqueue && open > consume);
+        String beforeOpen = host.substring(enqueue, open);
+        assertFalse(beforeOpen.contains("context == null"), "隐藏 HUD 时可能还没有 GL 上下文包装");
+        assertFalse(beforeOpen.contains("offscreen == null"), "首帧离屏画布由 beginFrame 创建");
+        assertTrue(beforeOpen.contains("postCompositeCineOverlay = overlay;"));
+        assertTrue(host.substring(consume, open).contains("postCompositeCineOverlay = null;"),
+                "即使开帧失败也不能把本帧请求留到下一帧");
+        assertTrue(host.substring(host.indexOf("public static void shutdown()"))
+                .contains("postCompositeCineOverlay = null;"));
+    }
+
+    @Test
     void overlaysStayOnDeferredSkijaPathOutsideHiddenHud() throws Exception {
         String mixin = tree("mixin/CineHudMixin.java");
+        if (ProjectPaths.versionRoot().getFileName().toString().startsWith("1.20.1")) {
+            assertTrue(mixin.contains("@Mixin(GameRenderer.class)"));
+            assertTrue(mixin.contains("method = \"render(FJZ)V\""), "隐藏 HUD 时原版会跳过 Gui.render");
+        }
         assertTrue(mixin.contains("TAIL"));
         // 两条端口各有自己的帧末登记口：延迟合成端口用 deferPostCompositeOverlay
         // （与灵动岛同一条帧末链），即时合成端口用 deferPostCompositeCineOverlay
