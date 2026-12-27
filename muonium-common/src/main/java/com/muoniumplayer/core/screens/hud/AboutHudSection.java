@@ -21,17 +21,18 @@ final class AboutHudSection {
     private static Group versions() {
         return new Group("版本与更新", HudSettingsIcons.INFO,
             action(HudSettingsModel::versionLabel,
-                    "现在装的是什么版本。点一下打开官方下载页。",
-                    HudSettingsModel::openDownloadPage),
+                    "打开官方下载页",
+                    HudSettingsModel::openDownloadPage).caption("下载页"),
             action(HudSettingsModel::updateStateLabel,
-                    "有新版本时点一下去下载页，没有的话就现在重新检查一次。",
-                    HudSettingsModel::onUpdateAction));
+                    "检查更新，有新版时打开下载页",
+                    HudSettingsModel::onUpdateAction).caption(() -> UpdateChecker.state() == UpdateChecker.STATE_OUTDATED
+                            ? "下载更新" : "检查更新"));
     }
 
     private static Group notices() {
         return new Group("公告", HudSettingsIcons.INFO,
             action(AnnouncementChecker::unreadLabel,
-                    "有没读过的公告时，主菜单会弹出来。看过以后可以从这里再看。",
-                    HudSettingsModel::openAnnouncements));
+                    "查看所有公告，未读公告也会在主菜单提醒",
+                    HudSettingsModel::openAnnouncements).caption("查看公告"));
     }
 }

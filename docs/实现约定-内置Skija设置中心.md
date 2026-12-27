@@ -1,5 +1,19 @@
 # 实现约定：内置 Skija 设置中心
 
+## 全局设置弹层（2026-12-28 核对）
+
+本节适用于共享的播放器设置。以 `SPlayerSettingsSheet`、`HudSettingsModel`、`PlayerLayers`、`SettingsHostAccess` 和 26.3 Fabric 探针为准。下方旧设置中心的章节仅保留历史记录。
+
+- 从播放器顶栏的「全局设置」打开弹层。「编辑 HUD」和模板操作走原宿主桥。侧栏保留模型顺序，使用短标题与分段标签。分组索引只为当前有内容的组建立锚点。输入坐标、滚动位置和布局均使用播放器逻辑单位。
+- 筛选、正文和预设使用同一份条目声明。名称、描述、拼音和滑杆枚举名均参与搜索。输入时保留正文与滚动位置，点行内控件保留查询。方向键选结果、回车定位、Esc 逐层退出。下拉菜单用方向键选中一行后，移动鼠标才重新按指针位置选中。跳转后高亮 2.5 秒。尚未显示的条件项不参与搜索。置灰项在悬停和点按时显示模型提供的条件，不执行写入。
+- 简短选项按宽度使用分段选择器。带 `Preview` 的 CHOICE 仍写原选项文案。图形选择器只画示意，灵动岛按实际可用样式名匹配。配色缩略图按模型提供的主题列表取色，复用主题选择的 setter 和平台可用性检查。控件不保存第二份配置。文案改动使用 `HudSettingsInventoryTest` 重新生成清单，同时比对去掉说明后的条目标识与分类数量。
+- 工作台的标题、开关与弹簧通道通过 `WorkbenchControls` 和 `EffectsMotion` 复用。宿主读取 `NCMTheme.settingsPalette()`，只对当前帧做可读性修正。明暗变化由设置弹层在 280 毫秒内插值。底色在中间帧经过同一灰度，文字在此切换明暗以保留对比度。HUD 工作室沿用原来的明暗两端色值。时间来自 `SPlayerSettingsMotion.now()`。速度预览独立使用 `PlayerIslandMotion` 和 `SPlayerRouteTransition`，不驱动真实播放器。滑杆只对显示位置补间，直接拖动按实际输入计算，提交时沿用原单位换算和保存路径。
+- 联动刷新复用原控件，离页、锁定或隐藏时先回收编辑状态。搜索与联动刷新时按分组复用索引，保留横向滚动与正在运动的标记。旧页仅保留视口内已显示的行，脱离输入树后在正文裁剪内淡出。二次切换、尺寸或字体变化、退场完成、宿主关闭时丢弃。下拉和取色器退场不再处理旧选择。面板独占的两支画笔和派生字体由弹层在退场完成或宿主关闭时释放。主字体由 FontManager 持有。主字体对象或度量代次变化时清理派生字号，按新宽度重排。
+- `SPlayerSettingsBackdrop` 在面板尚未完全展开时绘制整窗遮罩，展开后仅绘制圆角外侧的四个区域。阴影使用向外逐渐变淡的圆角轮廓，不保留背景快照。弹层仍使用 `DialogWidgets.dialog` 和 `DialogWidgets.background` 的输入与玻璃底板。关闭时遮罩与面板各自沿当前开度退场。
+- 验证时在 26.3 Fabric 运行 `:fabric:test` 与 `:fabric:build`。Windows 离屏检查需在测试 JVM 显式传入 `-Dmuonium.ci.skipSkijaNative=false`。覆盖 `SPlayerSettingsRenderProbeTest`、`SPlayerSettingsSearchProbeTest`、`SPlayerSettingsMotionContractTest` 和设置清单、分类测试。游戏内另测首次打开、返回、搜索、HUD 工作室与模板预设，按组合记录结果。离屏与运行证据分开报告。
+
+## 旧版实现（历史）
+
 > **历史记录，2026-12-16 复核**　以下 H 键、configskija、旧配置服务与六个适配触点已于 2026-11-29 退役。当前入口为播放器顶栏菜单 → 全局设置 → NCMScreen.openSettings() → SPlayerSettingsSheet。编辑 HUD 经 SettingsHostAccess 打开 HudStudioScreen。设置内容共用 HudSettingsModel。当前归属见[共享层规范](../muonium-common/AGENTS.md)和[重构验收约定](实现约定-共享架构与重构验收.md)。下文仅保留历史设计和当时的验证记录。
 
 > 核对：2026-11-24。适用：主仓七树/十四个 loader 目标的内置设置中心归属与接线。

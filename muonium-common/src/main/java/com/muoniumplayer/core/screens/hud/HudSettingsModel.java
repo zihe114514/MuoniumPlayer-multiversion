@@ -58,6 +58,12 @@ public final class HudSettingsModel {
         INFO
     }
 
+    /** 需要用示意图解释选项的控件。选择和值仍走 CHOICE 原有契约。 */
+    public enum Preview { ISLAND, ANCHOR, SPECTRUM, LYRICS, SONG_CARD }
+
+    /** 只有明确声明的小样才接收滑杆的显示值，和实际开合或路由动画彼此独立。 */
+    public enum MotionSample { PLAYER, PAGE }
+
     /** 颜色条目的身份。取色器要知道自己在编辑哪一个，才能把 HSB 写回正确的字段。 */
     public enum ColorTarget {
         NONE,
@@ -103,6 +109,39 @@ public final class HudSettingsModel {
         /** CHOICE 每个选项各自的一句话说明，与 {@link #choices} 同序；没有时为空数组。 */
         private final String[] choiceHints;
         private Boolean defaultToggleState;
+        private Supplier<String> actionLabel;
+        private Preview preview;
+        private MotionSample sample;
+
+        Entry sample(MotionSample type) {
+            sample = type;
+            return this;
+        }
+
+        public MotionSample motionSample() { return sample; }
+
+        Entry illustrate(Preview style) {
+            preview = style;
+            return this;
+        }
+
+        public Preview preview() { return preview; }
+
+        Entry caption(String text) {
+            return caption(() -> text);
+        }
+
+        Entry caption(Supplier<String> text) {
+            actionLabel = text;
+            return this;
+        }
+
+        /** 动作按钮标题来自条目本身。存储管理沿用原有的动态确认文案。 */
+        public String actionText() {
+            if (actionLabel != null) return actionLabel.get();
+            String current = getValueText();
+            return current.isBlank() ? "打开" : current;
+        }
 
         private Entry(Kind kind, Supplier<String> label, String description, HudSetting setting,
                       BooleanSupplier state, Runnable action, Supplier<String> value,
@@ -157,6 +196,20 @@ public final class HudSettingsModel {
          * 会让人以为改了有用。置灰画在渲染层，这里的 {@link #isLocked()} 是行为闸。</p>
          */
         private BooleanSupplier lockedWhen;
+        private String lockedHint = "";
+        private boolean glass, unsupportedGlass;
+
+        Entry lockedWhen(BooleanSupplier when, String hint) {
+            lockedHint = hint;
+            return lockedWhen(when);
+        }
+
+        /** 锁定说明和锁定条件在同一处声明。材质前提优先于单个表面开关。 */
+        public String lockedHint() {
+            if (unsupportedGlass) return "当前渲染器不支持真玻璃";
+            if (glass && !NCMTheme.isTrueGlass()) return "先选择「液态玻璃」或「琉璃」主题";
+            return lockedHint;
+        }
 
         /** 链式标记本行为条件锁死；返回自身便于构建处内联包裹。 */
         public Entry lockedWhen(BooleanSupplier when) {
@@ -688,7 +741,8 @@ public final class HudSettingsModel {
             public String get() {
                 return "配色预设";
             }
-        }, "点击色卡立即切换；左上角是页面底色，中间是强调色。", null, null, null, null, ColorTarget.NONE);
+        }, "点选缩略图切换主题", null, null, null, NCMTheme::getCurrentName, ColorTarget.NONE,
+                themeChoices(), HudSettingsModel::setThemeChoice);
     }
 
     static Entry action(final String label, String description, Runnable run) {
@@ -863,6 +917,8 @@ public final class HudSettingsModel {
             for (Group group : category.groups) {
                 if (!"真玻璃材质".equals(group.title)) continue;
                 for (Entry entry : group.entries) {
+                    entry.glass = true;
+                    entry.unsupportedGlass = mobileHardDisabled;
                     if (mobileHardDisabled) {
                         entry.alsoLockedWhen(new BooleanSupplier() {
                             public boolean getAsBoolean() {
@@ -911,13 +967,13 @@ public final class HudSettingsModel {
     static String updateStateLabel() {
         switch (UpdateChecker.state()) {
             case UpdateChecker.STATE_UP_TO_DATE:
-                return "已是最新版本 · 点一下重新检查";
+                return "已是最新版本";
             case UpdateChecker.STATE_OUTDATED: {
                 String latest = UpdateChecker.latestVersion();
-                return (latest == null || latest.isEmpty() ? "有新版本" : "有新版本 " + latest) + " · 点一下打开下载页";
+                return latest == null || latest.isEmpty() ? "有新版本" : "有新版本 " + latest;
             }
             case UpdateChecker.STATE_CHECK_FAILED:
-                return "连不上更新服务器 · 点一下重试";
+                return "暂时无法连接更新服务器";
             default:
                 return "正在检查更新…";
         }
@@ -1024,14 +1080,14 @@ public final class HudSettingsModel {
     }
 
     static Entry diskSummary() {
-        Entry entry = storageRow(CacheSettings::disk, "磁盘可用空间仅供参考，不计入缓存额度。",
+        Entry entry = storageRow(CacheSettings::disk, "磁盘剩余空间不计入缓存额度",
                 () -> "刷新", CacheSettings::refresh);
 
         return entry;
     }
 
     static Entry storageSummary() {
-        Entry entry = storageRow(CacheSettings::summary, "点击色块或图例查看明细。不设上限时显示已用构成。",
+        Entry entry = storageRow(CacheSettings::summary, "点色块查看明细，不限额时显示各类占比",
                 () -> "刷新", CacheSettings::refresh);
         entry.cacheSummary = true;
         return entry;
@@ -1045,15 +1101,15 @@ public final class HudSettingsModel {
     }
 
     static Entry detailHeader() {
-        Entry entry = storageRow(CacheSettings::pages, "点击分类标签或切换分类。按使用时间排序时，旧缓存回退到文件时间。", () -> "换分类", CacheSettings::cycle);
+        Entry entry = storageRow(CacheSettings::pages, "切换缓存分类。没有使用记录时按文件时间排序", () -> "换分类", CacheSettings::cycle);
         entry.detailTarget = true;
         return entry;
     }
 
     static Entry trackRow(int row) {
-        return storageRow(() -> CacheSettings.song(row), "本页第 " + (row + 1) + " 项 · 仅移除此项缓存，使用中的文件会保留。",
+        return storageRow(() -> CacheSettings.song(row), "第 " + (row + 1) + " 项 · 仅清除此项，保留使用中的文件",
                 () -> CacheSettings.button(MediaCache.Kind.AUDIO, row),
-                () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row));
+                () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row), "这里还没有缓存文件");
     }
 
     static String[] blossomStyleChoices() {
@@ -1076,7 +1132,7 @@ public final class HudSettingsModel {
      */
     static Entry osdAlignChoice() {
         return choice("桌面歌词对齐",
-                "每行歌词在歌词框里靠哪边。经典与 Blossom 卡片都适用；对唱行仍按左右分列。",
+                "调整整行位置，对唱仍按左右分列",
                 new Supplier<String>() {
                     public String get() {
                         return DesktopLyricSetting.label();
@@ -1195,6 +1251,10 @@ public final class HudSettingsModel {
     }
 
     private static long modelRemovalDeadline;
+
+    static String deleteModelsCaption() {
+        return modelRemovalDeadline != 0 && System.nanoTime() < modelRemovalDeadline ? "确认卸载" : "卸载";
+    }
 
     static void deleteModels() {
         long now = System.nanoTime();
@@ -1538,6 +1598,7 @@ public final class HudSettingsModel {
             case DYNAMIC_ISLAND_ENTRANCE_DURATION:
                 return Math.round(value) + " ms";
             case PLAYER_FADE_SPEED:
+            case PLAYER_UI_SWITCH_SPEED:
             case DYNAMIC_ISLAND_EXPAND_SPEED:
             case DYNAMIC_ISLAND_COLLAPSE_SPEED:
             case DYNAMIC_ISLAND_CONTENT_SPEED:
