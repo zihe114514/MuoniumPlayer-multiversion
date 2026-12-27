@@ -5,7 +5,7 @@ import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.core.ncm.music.library.LocalMusicLibrary;
+import com.muoniumplayer.core.screens.ncm.panels.LibraryPanel;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
@@ -21,7 +21,7 @@ import com.muoniumplayer.party.ui.PartyIcons;
 /**
  * 新建一张本地歌单：只要一个名字。
  *
- * <p>它同时是侧栏「＋」的落点，所以底部留了一颗「从链接导入」 —— 建单和导入是同一件事的两个入口
+ * <p>它同时是资料库「新建歌单」的落点，所以底部留了一颗「从链接导入」 —— 建单和导入是同一件事的两个入口
  * （「我要往这张单子里放歌」），把它们分成两处会让人找不到导入去哪了。点它先把自己回收，
  * 免得两层浮层叠在一起。</p>
  *
@@ -29,7 +29,7 @@ import com.muoniumplayer.party.ui.PartyIcons;
  * （{@link LocalPlaylistStore#rename} 换对象，因为 {@code PlayList.name} 是 final）。为这件事再开一份
  * 近乎抄一遍的表单元页不值当。</p>
  *
- * <p>建出来的是一张<b>空</b>单。空单在侧栏和详情页都要能正常活着：它没有封面、没有曲目，
+ * <p>建出来的是一张<b>空</b>单。空单在资料库和详情页都要能正常活着：它没有封面、没有曲目，
  * 但表头、播放按钮、右键移除这些都得照常画出来而不是崩成空白页。</p>
  */
 public final class PlaylistCreateSheet extends NcmSheet {
@@ -49,14 +49,13 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private TextFieldWidget input;
     /** 非空即「重命名这一张」模式；为 null 时是新建。 */
     private final PlayList renaming;
+    private final com.muoniumplayer.core.ncm.music.MusicSourceIdentity account;
     /** 为真即「编辑这一张的简介」模式（{@link #renaming} 同时非空）；只对网易云自建歌单开放。 */
     private final boolean describing;
     private String statusText = IDLE_TEXT;
     private boolean failed;
     /** 网易云改名请求在途：防连点发出两次写请求。 */
     private boolean neteaseRenameInFlight;
-    /** 「导入本地文件夹」的选择器在打开中；同一张建单页同一时刻只许一枚系统对话框。 */
-    private boolean folderImportInFlight;
 
     private boolean isQQCloudMode() {
         return MusicServices.getCurrentPlatform() == MusicPlatform.QQ
@@ -87,6 +86,8 @@ public final class PlaylistCreateSheet extends NcmSheet {
 
     private PlaylistCreateSheet(PlayList renaming, boolean describing) {
         this.renaming = renaming;
+        this.account = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                renaming == null ? MusicServices.getCurrentPlatform() : renaming.getPlatform());
         this.describing = describing;
         if (renaming != null) this.statusText = describing ? IDLE_TEXT_DESCRIBE : IDLE_TEXT_RENAME;
     }
@@ -116,7 +117,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
         final Panel dialog = NcmExpressive.shell(this, 660, () -> renaming == null ? 686 : 472,
                 () -> presentation, this::dismiss);
         NcmExpressive.header(dialog, renaming == null ? PartyIcons.ALBUM : PartyIcons.TEXT_FORMAT,
-                () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "Mu 本地歌单",
+                () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "资料库歌单",
                 () -> renaming == null
                         ? (isQQCloudMode() ? "新建 QQ 音乐歌单" : isBodianCloudMode() ? "新建波点音乐歌单" : "新建本地歌单")
                         : describing ? "编辑歌单简介"
@@ -244,7 +245,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                 () -> INSET, () -> 22, () -> entries.getWidth() - INSET * 2,
                 () -> NcmExpressivePalette.live().text());
         buildImportEntry(entries, 50, PartyIcons.LINK, "从链接导入", "保存歌单引用，不下载全部歌曲", this::openImport);
-        buildImportEntry(entries, 136, PartyIcons.FOLDER_OPEN, "导入本地文件夹", "系统选择器 · 只扫描这一层，不递归", this::openLocalFolderImport);
+        buildImportEntry(entries, 136, PartyIcons.FOLDER_OPEN, "导入本地文件夹", "加入资料库 · 包含子目录", this::openLocalFolderImport);
     }
 
     private void buildImportEntry(Panel host, double top, String glyph, String title,
@@ -292,73 +293,28 @@ public final class PlaylistCreateSheet extends NcmSheet {
         NCMScreen.getInstance().openPlaylistImport();
     }
 
-    /**
-     * 「导入本地文件夹」：系统目录选择器挑一个磁盘目录，扫描其中的音频文件灌成一张新歌单。
-     *
-     * <p>目录选择器在主线程打开。选定后由曲库后台扫描并建单，页面只负责显示结果。
-     * 用户已经切走时，已导入的歌单仍保留在侧栏。</p>
-     *
-     * <p>防重入：选择器开着时按钮还能被点到（系统对话框吞不到我们的鼠标事件），加一扇闸。</p>
-     */
     private void openLocalFolderImport() {
         openLocalFolderImport(this::dispose);
     }
 
-    /** 链接/文件夹导入页复用同一条选择与扫描路径；有效选择后才关闭调用方浮层。 */
     void openLocalFolderImport(Runnable onAccepted) {
-        if (folderImportInFlight) return;
-        folderImportInFlight = true;
-        try {
-            var directories = LocalMusicLibrary.directories();
-            String initial = directories.isEmpty() ? new java.io.File("").getAbsolutePath() : directories.get(0);
-            javax.swing.JFileChooser chooser = new javax.swing.JFileChooser(initial);
-            chooser.setFileSelectionMode(javax.swing.JFileChooser.DIRECTORIES_ONLY);
-            chooser.setDialogTitle("选择音乐文件夹");
-            chooser.setApproveButtonText("导入这个文件夹");
-            // 点击回调本身就跑在主线程上（addScheduledTask 有同线程 fast path，直接执行不排队）。
-            // 必须经 withHeadful：原版 Main 的静态初始化把 java.awt.headless 写死成 true，
-            // 直接 showOpenDialog 会抛 HeadlessException，表现就是「点了没反应」。
-            Boolean approved = com.muoniumplayer.core.utils.SwingDialogs.withHeadful(
-                    () -> chooser.showOpenDialog(null) == javax.swing.JFileChooser.APPROVE_OPTION,
-                    Boolean.FALSE);
-            if (!approved) {
-                return;
-            }
-            final java.io.File picked = chooser.getSelectedFile();
-            if (picked == null || !picked.isDirectory()) {
-                return;
-            }
-            final String directory = picked.getAbsolutePath();
-            NCMScreen screen = NCMScreen.getInstance();
-            NCMPanel origin = screen.getCurrentPanel();
-            long ticket = screen.beginContentRequest();
-            onAccepted.run();
-            MultiThreadingUtil.runAsync(() -> {
-                final PlayList created;
-                try {
-                    created = LocalMusicLibrary.importDirectory(directory);
-                } catch (RuntimeException failure) {
-                    MultiThreadingUtil.runOnMainThread(() -> {
-                        if (screen.isContentRequestCurrent(ticket) && screen.isContentPanelActive(origin)) {
-                            DownloadDynamicIsland.showModelOperationResult("本地音乐", "导入失败：" + failure.getMessage(), false);
-                        }
-                    });
-                    return;
-                }
-                MultiThreadingUtil.runOnMainThread(() -> {
-                    screen.markDirty();
-                    if (!screen.isContentRequestCurrent(ticket) || !screen.isContentPanelActive(origin)) return;
-                    DownloadDynamicIsland.showModelOperationResult("本地音乐",
-                            "已导入 " + created.getMusics().size() + " 首 → 「" + created.getName() + "」", true);
-                    screen.setCurrentPanel(new PlaylistPanel(created));
-                });
-            });
-        } finally {
-            folderImportInFlight = false;
-        }
+        NCMScreen screen = NCMScreen.getInstance();
+        NCMPanel origin = screen.getCurrentPanel();
+        if (!LibraryPicker.choose(false, true)) return;
+        onAccepted.run();
+        if (screen.isContentPanelActive(origin)) screen.setCurrentPanel(new LibraryPanel());
     }
 
+    private boolean savingLocal;
+
     private void submit() {
+        if (savingLocal || neteaseRenameInFlight) return;
+        if ((renaming == null || !renaming.isLocalPlaylist()) && (account.invalidated()
+                || renaming == null && MusicServices.getCurrentPlatform() != account.platform())) {
+            failed = true;
+            statusText = "账号或音源已切换，请重新打开歌单窗口";
+            return;
+        }
         final String name = input.getText() == null ? "" : input.getText().trim();
         // 简介模式单独走：它允许留空（留空 = 清除简介），不能套「名字不能为空」那一条。
         if (describing && renaming != null) {
@@ -390,20 +346,32 @@ public final class PlaylistCreateSheet extends NcmSheet {
             createBodian(name);
             return;
         }
-        final PlayList created;
-        try {
-            created = LocalPlaylistStore.create(name);
-        } catch (Throwable failure) {
-            statusText = "建单失败：" + (failure.getMessage() == null || failure.getMessage().trim().isEmpty()
-                    ? "本机写入出错" : failure.getMessage().trim());
-            failed = true;
-            return;
-        }
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单", "已新建「" + name + "」", true);
-        dispose();
-        // 建完直接进这张单：空列表配一句提示，比让用户回到侧栏再找它一次要顺。
-        NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
+        saveLocal(() -> LocalPlaylistStore.create(name), "已新建",
+                created -> NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created)));
+    }
+
+    private void saveLocal(java.util.function.Supplier<PlayList> edit, String action,
+                           java.util.function.Consumer<PlayList> open) {
+        savingLocal = true;
+        statusText = "正在保存…";
+        failed = false;
+        NCMScreen screen = NCMScreen.getInstance();
+        var origin = screen.getCurrentPanel();
+        long generation = screen.getContentHostGeneration();
+        LocalPlaylistStore.edit(edit, (result, failure) -> {
+            savingLocal = false;
+            if (failure == null) screen.markDirty();
+            if (closing || screen.getContentHostGeneration() != generation || screen.getCurrentPanel() != origin) return;
+            if (failure != null) {
+                statusText = "保存失败，请检查磁盘后重试";
+                failed = true;
+                return;
+            }
+            DownloadDynamicIsland.showModelOperationResult("本地歌单",
+                    action + "「" + result.getName() + "」", true);
+            dispose();
+            open.accept(result);
+        });
     }
 
     /**
@@ -413,13 +381,18 @@ public final class PlaylistCreateSheet extends NcmSheet {
     private void saveDescription(String description) {
         if (neteaseRenameInFlight) return;
         final long playlistId = renaming.getId();
+        var screen = NCMScreen.getInstance();
+        var origin = screen.getCurrentPanel();
+        long host = screen.getContentHostGeneration();
         neteaseRenameInFlight = true;
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseLibrary.updateNeteasePlaylistDescription(playlistId, description);
+            final String error = account.invalidated() ? "账号已切换" : NeteaseLibrary.updateNeteasePlaylistDescription(playlistId, description);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
+                if (closing || account.invalidated() || origin != screen.getCurrentPanel()
+                        || host != screen.getContentHostGeneration()) return;
                 if (!error.isEmpty()) {
                     statusText = "保存失败：" + error;
                     failed = true;
@@ -436,94 +409,86 @@ public final class PlaylistCreateSheet extends NcmSheet {
         });
     }
 
-    private void createQQ(String name) {
-        try {
+    private void createQQ(String name) { saveCloud(name, MusicPlatform.QQ, false); }
+    private void renameQQ(String name) { saveCloud(name, MusicPlatform.QQ, true); }
+    private void createBodian(String name) { saveCloud(name, MusicPlatform.BODIAN, false); }
+    private void renameBodian(String name) { saveCloud(name, MusicPlatform.BODIAN, true); }
+
+    private void saveCloud(String name, MusicPlatform platform, boolean rename) {
+        if (savingLocal || closing || account.invalidated() || account.platform() != platform) return;
+        savingLocal = true;
+        failed = false;
+        statusText = "正在保存…";
+        NCMScreen screen = NCMScreen.getInstance();
+        var origin = screen.getCurrentPanel();
+        long generation = screen.getContentHostGeneration();
+        MultiThreadingUtil.runAsync(() -> {
+            PlayList updated = null;
+            try {
+                if (!account.invalidated()) updated = writeCloud(name, platform, rename);
+            } catch (Exception ignored) {
+                // No automatic retries for a write whose acknowledgement was lost.
+            }
+            final PlayList result = updated;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                savingLocal = false;
+                if (account.invalidated()) return;
+                if (result != null) {
+                    if (platform == MusicPlatform.QQ) MusicServices.QQ.forceRefreshQQAccountAsync(null);
+                    else BodianMusicService.forceRefreshUserPlaylistsAsync(null);
+                    screen.markDirty();
+                }
+                if (closing || generation != screen.getContentHostGeneration() || origin != screen.getCurrentPanel()) return;
+                if (result == null) {
+                    failed = true;
+                    statusText = "未确认保存结果，请先刷新歌单";
+                    return;
+                }
+                DownloadDynamicIsland.showModelOperationResult(platform.getDisplayName() + "歌单",
+                        (rename ? "已改名为「" : "已新建「") + name + "」", true);
+                dispose();
+                if (rename) screen.replaceCurrentPanel(new PlaylistPanel(result));
+                else screen.setCurrentPanel(new PlaylistPanel(result));
+            });
+        });
+    }
+
+    private PlayList writeCloud(String name, MusicPlatform platform, boolean rename) throws Exception {
+        if (!rename && platform == MusicPlatform.BODIAN) return BodianMusicService.createPlaylist(name);
+        if (!rename) {
             long tid = MusicServices.QQ.createQQPlaylist(name);
-            MusicServices.QQ.forceRefreshQQAccountAsync(null);
-            PlayList created = new PlayList(tid, name, "", 0, 0L, null,
-                    "QQ 音乐歌单", 0L);
+            if (tid <= 0L) return null;
+            PlayList created = new PlayList(tid, name, "", 0, 0L, null, "QQ 音乐歌单", 0L);
             created.setPlatform(MusicPlatform.QQ);
             created.setPlatformPlaylistId(String.valueOf(tid));
-            DownloadDynamicIsland.showModelOperationResult("QQ 音乐歌单", "已新建「" + name + "」", true);
-            dispose();
-            NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
-        } catch (Throwable failure) {
-            statusText = "QQ 歌单创建失败：" + (failure.getMessage() == null ? "未确认写入" : failure.getMessage());
-            failed = true;
+            return created;
         }
+        String id = renaming.getPlatformPlaylistId();
+        boolean ok = platform == MusicPlatform.QQ ? MusicServices.QQ.renameQQPlaylist(id, name)
+                : BodianMusicService.renamePlaylist(id, name);
+        if (!ok) return null;
+        PlayList renamed = new PlayList(renaming.getId(), name, renaming.getCoverUrl(), renaming.getCount(),
+                renaming.getPlayCount(), renaming.getCreator(), renaming.getDescription(), renaming.getCreateTime());
+        renamed.setPlatform(platform);
+        renamed.setPlatformPlaylistId(id);
+        return renamed;
     }
 
-    private void renameQQ(String name) {
-        try {
-            boolean ok = MusicServices.QQ.renameQQPlaylist(renaming.getPlatformPlaylistId(), name);
-            if (!ok) throw new IllegalStateException("写后核对未通过");
-            MusicServices.QQ.forceRefreshQQAccountAsync(null);
-            PlayList renamed = new PlayList(renaming.getId(), name, renaming.getCoverUrl(),
-                    renaming.getCount(), renaming.getPlayCount(), renaming.getCreator(),
-                    renaming.getDescription(), renaming.getCreateTime());
-            renamed.setPlatform(MusicPlatform.QQ);
-            renamed.setPlatformPlaylistId(renaming.getPlatformPlaylistId());
-            DownloadDynamicIsland.showModelOperationResult("QQ 音乐歌单", "已改名为「" + name + "」", true);
-            dispose();
-            NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed));
-        } catch (Throwable failure) {
-            statusText = "QQ 歌单改名失败：" + (failure.getMessage() == null ? "未确认写入" : failure.getMessage());
-            failed = true;
-        }
-    }
-
-    private void createBodian(String name) {
-        try {
-            PlayList created = BodianMusicService.createPlaylist(name);
-            if (created == null) throw new IllegalStateException("服务端未返回新歌单");
-            BodianMusicService.forceRefreshUserPlaylistsAsync(null);
-            NCMScreen.getInstance().markDirty();
-            DownloadDynamicIsland.showModelOperationResult("波点音乐歌单", "已新建「" + name + "」", true);
-            dispose();
-            NCMScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
-        } catch (Throwable failure) {
-            statusText = "波点歌单创建失败：" + (failure.getMessage() == null ? "未确认写入" : failure.getMessage());
-            failed = true;
-        }
-    }
-
-    private void renameBodian(String name) {
-        try {
-            boolean ok = BodianMusicService.renamePlaylist(renaming.getPlatformPlaylistId(), name);
-            if (!ok) throw new IllegalStateException("服务端未确认改名");
-            BodianMusicService.forceRefreshUserPlaylistsAsync(null);
-            PlayList renamed = new PlayList(renaming.getId(), name, renaming.getCoverUrl(),
-                    renaming.getCount(), renaming.getPlayCount(), renaming.getCreator(),
-                    renaming.getDescription(), renaming.getCreateTime());
-            renamed.setPlatform(MusicPlatform.BODIAN);
-            renamed.setPlatformPlaylistId(renaming.getPlatformPlaylistId());
-            DownloadDynamicIsland.showModelOperationResult("波点音乐歌单", "已改名为「" + name + "」", true);
-            dispose();
-            NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed));
-        } catch (Throwable failure) {
-            statusText = "波点歌单改名失败：" + (failure.getMessage() == null ? "未确认写入" : failure.getMessage());
-            failed = true;
-        }
-    }
-
-    /**
-     * 重命名分支。换的是对象不是字段 —— {@code PlayList.name} 是 final（它是 Lombok 那个必填
-     * 构造器的参数），所以 {@link LocalPlaylistStore#rename} 造一张新单、把同一份曲目列表接过来。
-     */
-    /**
-     * 网易云自建歌单改名：请求在后台线程发，结果回主线程。{@code PlayList.name} 是 final，
-     * 所以成功后不就地改名，而是让当前页重新按新名字加载。
-     */
     private void renameNeteaseCloud(String name) {
         if (neteaseRenameInFlight) return;
         final long playlistId = renaming.getId();
+        var screen = NCMScreen.getInstance();
+        var origin = screen.getCurrentPanel();
+        long host = screen.getContentHostGeneration();
         neteaseRenameInFlight = true;
         statusText = "正在保存…";
         failed = false;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseLibrary.renameNeteasePlaylist(playlistId, name);
+            final String error = account.invalidated() ? "账号已切换" : NeteaseLibrary.renameNeteasePlaylist(playlistId, name);
             com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runOnMainThread(() -> {
                 neteaseRenameInFlight = false;
+                if (closing || account.invalidated() || origin != screen.getCurrentPanel()
+                        || host != screen.getContentHostGeneration()) return;
                 if (!error.isEmpty()) {
                     statusText = "改名失败：" + error;
                     failed = true;
@@ -551,20 +516,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
             dispose();
             return;
         }
-        final PlayList renamed;
-        try {
-            renamed = LocalPlaylistStore.rename(renaming, name);
-        } catch (Throwable failure) {
-            statusText = "改名失败：" + (failure.getMessage() == null || failure.getMessage().trim().isEmpty()
-                    ? "本机写入出错" : failure.getMessage().trim());
-            failed = true;
-            return;
-        }
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                "已改名为「" + renamed.getName() + "」", true);
-        dispose();
-        // 用替换而不是压栈：用户是从这张详情页进来改名的，回去不该在历史里多出一页旧名字的。
-        NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed));
+        saveLocal(() -> LocalPlaylistStore.rename(renaming, name), "已改名为",
+                renamed -> NCMScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renamed)));
     }
 }

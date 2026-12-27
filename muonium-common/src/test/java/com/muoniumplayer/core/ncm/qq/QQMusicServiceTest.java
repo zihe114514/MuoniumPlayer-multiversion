@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.qq;
 
 import com.muoniumplayer.core.music.source.MuCredentialStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -11,6 +12,17 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.*;
 
 class QQMusicServiceTest {
+    @Test
+    void anonymousSourcesDoNotInheritAnotherProvidersProfile() {
+        for (var source : java.util.List.of(MusicPlatform.LOCAL, MusicPlatform.KUWO, MusicPlatform.MIGU,
+                MusicPlatform.SMTC, MusicPlatform.GD)) {
+            assertFalse(MusicServices.isLoggedIn(source));
+            assertEquals("无需登录", MusicServices.getAccountName(source));
+            assertEquals("", MusicServices.getAccountAvatarUrl(source));
+            assertNull(MusicServices.getAccountAvatarLocation(source));
+        }
+    }
+
     @Test
     void logoutInvalidatesOnlyQqAndRejectsLateProfile(@TempDir Path temp) {
         var store = new MuCredentialStore(temp.resolve("fixture.json"));

@@ -16,7 +16,7 @@ import repackage.com.jsyn.unitgen.UnitSource;
 import javax.sound.sampled.*;
 import java.io.OutputStream;
 import java.io.PrintStream;
-import java.util.HashSet;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -150,7 +150,7 @@ public class Engine {
 	protected Synthesizer synth;
     private volatile repackage.com.jsyn.engine.SynthesisEngine.OutputObserver outputObserver;
 	boolean hasBeenUsed = false;
-	protected final Set<UnitGenerator> addedUnits = new HashSet<>();
+	protected final Set<UnitGenerator> addedUnits = ConcurrentHashMap.newKeySet();
 
 	// 多通道线路
 	protected ChannelOut[] output;
@@ -265,7 +265,10 @@ public class Engine {
 			}
 			this.volume = null;
 		}
-		this.addedUnits.clear();
+		if (this.synth != null) {
+            for (UnitGenerator unit : this.addedUnits) this.synth.remove(unit);
+        }
+        this.addedUnits.clear();
 	}
 
 	private synchronized void startSynth() {
@@ -605,16 +608,14 @@ public class Engine {
 		}
 	}
 
-	protected void stop(UnitSource source) {
-		if (this.addedUnits.contains(source.getUnitGenerator())) {
-			// 断开与任何和所有输出的连接
-			this.disconnectFromOutput(source);
-			// 只添加第一个（左）声道
-			if (!source.getOutput().isConnected()) {
-				this.remove(source.getUnitGenerator());
-			}
-		}
-	}
+    protected void stop(UnitSource source) {
+        UnitGenerator generator = source.getUnitGenerator();
+        if (!addedUnits.contains(generator)) return;
+        // Disconnects are queued on the synthesis thread. The port still reports its old
+        // connection until that queue drains, so it cannot decide registration ownership.
+        disconnectFromOutput(source);
+        remove(generator);
+    }
 
 	/**
 	 * 若仍被连接（通常连到分析器）则不要移除

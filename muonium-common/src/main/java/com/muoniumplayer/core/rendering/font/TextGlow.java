@@ -89,6 +89,22 @@ public final class TextGlow {
     private static final float BLOOM_WHITEN_CORE = 0.65f;
     private static final float BLOOM_SAT_OUTER = 1.14f;
 
+    /** Internal atlas format, outside the 24-bit RGB domain. Never sample as a normal glow. */
+    public static final int BLOOM_BASIS = 0x01ffffff;
+
+    public static int bloomKeyColor(int rgb) {
+        return rgb == BLOOM_BASIS ? BLOOM_BASIS : rgb & 0xffffff;
+    }
+
+    // The four original tints are a linear combination of color, luminance and white.
+    // Store those coefficients in RGB, with the negative sign of the second term implicit.
+    static final float[][] BASIS = {
+            {.75f, 0, 0},
+            {.75f * BLOOM_SAT_OUTER, (BLOOM_SAT_OUTER - 1f) * 32, 0},
+            {.75f * (1 - BLOOM_WHITEN_INNER), 0, BLOOM_WHITEN_INNER * 6},
+            {.75f * (1 - BLOOM_WHITEN_CORE), 0, BLOOM_WHITEN_CORE * 6}
+    };
+
     /**
      * Ultra 档晕格的宽晕等效 σ（调用方所在域的像素）。mip 链各级 σ 折算回
      * 掩码域（×2^i）后与预低通求和 —— 高斯尾巴 3σ 外不可见，pad 取它的 3 倍。
@@ -294,7 +310,9 @@ public final class TextGlow {
             float lr = ((lightRgb >> 16) & 255) / 255f;
             float lg = ((lightRgb >> 8) & 255) / 255f;
             float lb = (lightRgb & 255) / 255f;
-            float[][] tint = bloomTints(lr, lg, lb);
+            boolean basis = lightRgb == BLOOM_BASIS;
+            if (basis) clamped = 1;
+            float[][] tint = basis ? BASIS : bloomTints(lr, lg, lb);
             float wideGain = BLOOM_GAIN_WIDE * clamped, outerGain = BLOOM_GAIN_OUTER * clamped;
             float innerGain = BLOOM_GAIN_INNER * clamped, coreGain = BLOOM_GAIN_CORE * clamped;
             int[] out = new int[n];
@@ -318,6 +336,11 @@ public final class TextGlow {
                     r += v * tint[2][0]; g += v * tint[2][1]; bl += v * tint[2][2];
                     v = field.core[i] * coreGain;
                     r += v * tint[3][0]; g += v * tint[3][1]; bl += v * tint[3][2];
+                    if (basis) {
+                        out[i] = 0xff000000 | channel(Math.min(1f, r)) << 16
+                                | channel(Math.min(1f, g)) << 8 | channel(Math.min(1f, bl));
+                        continue;
+                    }
                     float dither = noise != null ? noise[x] : ing(x, y) / 255f;
                     if (gray) {
                         float mx = r + dither;

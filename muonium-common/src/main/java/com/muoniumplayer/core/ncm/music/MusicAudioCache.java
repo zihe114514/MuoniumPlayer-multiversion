@@ -68,6 +68,8 @@ public final class MusicAudioCache {
 
     /** 同一时刻只允许一次清理，避免下载并发时反复扫目录。 */
     private static volatile boolean sweeping;
+    private static final java.util.concurrent.atomic.AtomicBoolean sweepQueued = new java.util.concurrent.atomic.AtomicBoolean();
+    private static final java.util.concurrent.atomic.AtomicBoolean sweepDirty = new java.util.concurrent.atomic.AtomicBoolean();
 
     private static final long USAGE_REFRESH_MILLIS = 3000L;
 
@@ -170,24 +172,30 @@ public final class MusicAudioCache {
         if (cacheFile == null) return;
         String group = groupOf(cacheFile.getName());
         if (group.isEmpty()) return;
-        MediaCache.touched(ConfigPaths.CACHE_DIR.toPath(), CacheGuard.key(cacheFile.toPath()));
+        long now = System.currentTimeMillis();
+        boolean persist;
         synchronized (LOCK) {
-            RECENT.remove(group);
-            RECENT.put(group, Long.valueOf(System.currentTimeMillis()));
+            Long previous = RECENT.remove(group);
+            persist = previous == null || now < previous || now - previous >= 1000L;
+            RECENT.put(group, now);
             while (RECENT.size() > RECENT_CAPACITY) {
                 RECENT.remove(RECENT.keySet().iterator().next());
             }
         }
+        if (persist) MediaCache.touched(ConfigPaths.CACHE_DIR.toPath(), CacheGuard.key(cacheFile.toPath()));
     }
 
     /** 后台执行一次清理。播放流程调用它，绝不能占用下载或渲染线程。 */
     public static void enforceLimitAsync() {
-        if (sweeping) return;
-        // 低优先级池：清理要遍历整个缓存目录取文件大小与时间戳，是一串同步 IO。
-        BackgroundWork.submit(new Runnable() {
-            public void run() {
-                enforceLimit();
-            }
+        // Merge bursts, but include sidecars created after an in-progress scan listed the directory.
+        sweepDirty.set(true);
+        if (!sweepQueued.compareAndSet(false, true)) return;
+        BackgroundWork.submit(() -> {
+            sweepDirty.set(false);
+            enforceLimit();
+        }).whenComplete((result, error) -> {
+            sweepQueued.set(false);
+            if (error == null && sweepDirty.get()) enforceLimitAsync();
         });
     }
 

@@ -5,7 +5,6 @@ import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.WrappedInputStream;
 
 import java.io.File;
@@ -25,8 +24,20 @@ import java.util.Map;
 final class MusicDownloadService {
 
     /** 音频载荷很大；停滞的 CDN 读取在 8 秒后不得视为失败。 */
-    private static final int STREAM_CONNECT_TIMEOUT_MILLIS = 15_000;
-    private static final int STREAM_READ_TIMEOUT_MILLIS = 45_000;
+    private static final int STREAM_CONNECT_TIMEOUT_MILLIS = 5_000;
+    private static final int STREAM_READ_TIMEOUT_MILLIS = 10_000;
+
+    // A slow, cancelled response must not complete or dismiss the next download's progress.
+    private static final Object PROGRESS = new Object();
+    private static long generation;
+
+    static void resetProgress() {
+        synchronized (PROGRESS) {
+            generation++;
+            MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
+            DownloadDynamicIsland.cancelDownload();
+        }
+    }
 
     private MusicDownloadService() {
     }
@@ -51,25 +62,32 @@ final class MusicDownloadService {
         // 房间的提前下载：不碰 musicInfo.downloading（那是当前曲目的下载进度面板的数据源），
         // 也不弹下载卡片。见 CloudMusic#quietDownload 为什么必须按线程记。
         final boolean quiet = CloudMusic.quietDownload();
+        final long ticket;
         if (!quiet) {
-            MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
-            MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
-            DownloadDynamicIsland.beginDownload();
-        }
+            synchronized (PROGRESS) {
+                if (PlaybackTransfer.cancelled()) throw new java.io.InterruptedIOException("Music download cancelled");
+                ticket = ++generation;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloading = true;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 0;
+                MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = "0 b/s";
+                DownloadDynamicIsland.beginDownload();
+            }
+        } else ticket = 0;
 
+        long started = System.nanoTime();
         try {
             InputStream transfer = song != null && song.isYouTube()
                     ? YouTubeMusicService.openStream(song.getSourceId(), playUrl)
-                    : HttpUtils.get(playUrl, null, streamHeaders,
-                            STREAM_CONNECT_TIMEOUT_MILLIS, STREAM_READ_TIMEOUT_MILLIS, proxy);
-            InputStream stream = new WrappedInputStream(transfer,
+                    : ResumableAudio.open(playUrl, streamHeaders, proxy,
+                            STREAM_CONNECT_TIMEOUT_MILLIS, STREAM_READ_TIMEOUT_MILLIS, song);
+            InputStream stream = new WrappedInputStream(PlaybackTransfer.watch(transfer),
                     new WrappedInputStream.ProgressListener() {
                         com.muoniumplayer.core.utils.timing.Timer timer = new com.muoniumplayer.core.utils.timing.Timer();
 
                         @Override
                         public void onProgress(double progress) {
-                            if (!quiet) {
+                            if (!quiet) synchronized (PROGRESS) {
+                                if (ticket != generation || PlaybackTransfer.cancelled()) return;
                                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = progress;
                                 DownloadDynamicIsland.updateProgress(progress);
                                 if (progress >= 1) {
@@ -111,8 +129,9 @@ final class MusicDownloadService {
                             if (timer.isDelayed(checkDelay)) {
                                 timer.reset();
                                 int diff = (bytesRead - lastBytesRead) * (1000 / checkDelay);
-                                String speed = getSize(diff) + "/s";
-                                if (!quiet) {
+                                if (!quiet) synchronized (PROGRESS) {
+                                    if (ticket != generation || PlaybackTransfer.cancelled()) return;
+                                    String speed = getSize(diff) + "/s";
                                     MuoniumPlayerExtension.getInstance().musicInfo.downloadSpeed = speed;
                                     DownloadDynamicIsland.updateSpeed(speed);
                                 }
@@ -121,41 +140,23 @@ final class MusicDownloadService {
                         }
                     });
 
-            /*
-             * 必须 try/finally 关流。原来是「writeTo 之后再 close」：一旦传输中途抛异常（CDN 断流、
-             * 读超时），output 就一直开着，而 catch 分支紧接着要 music.delete() —— Windows 上删除
-             * 一个仍被本进程打开的文件必然失败，于是磁盘上留下一个长度不对的半成品，下一次播放
-             * 直接拿它去解码。stream 一并关掉，否则连接也回不到池里。
-             */
-            OutputStream output = Files.newOutputStream(music.toPath(), StandardOpenOption.CREATE,
-                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE);
-            try {
-                writeTo(stream, output);
-            } finally {
-                closeQuietly(output);
-                closeQuietly(stream);
+            try (stream; OutputStream output = Files.newOutputStream(music.toPath(), StandardOpenOption.CREATE,
+                    StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE)) {
+                writeTo(stream, output, started, System::nanoTime);
             }
-            if (!quiet) {
+            if (PlaybackTransfer.cancelled()) throw new java.io.InterruptedIOException("Music download cancelled");
+            if (!quiet) synchronized (PROGRESS) {
+                if (ticket != generation) return;
                 MuoniumPlayerExtension.getInstance().musicInfo.downloadProgress = 1.0;
                 MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
                 DownloadDynamicIsland.finishDownload();
             }
         } catch (Throwable throwable) {
-            throwable.printStackTrace();
-            if (!quiet) {
-                MuoniumPlayerExtension.getInstance().musicInfo.downloading = false;
-                DownloadDynamicIsland.cancelDownload();
+            if (!PlaybackTransfer.cancelled()) throwable.printStackTrace();
+            if (!quiet) synchronized (PROGRESS) {
+                if (ticket == generation) resetProgress();
             }
             music.delete();
-        }
-    }
-
-    private static void closeQuietly(java.io.Closeable closeable) {
-        if (closeable == null) return;
-        try {
-            closeable.close();
-        } catch (Throwable ignored) {
-            // 关流失败无法补救，也不该盖掉传输阶段真正的异常。
         }
     }
 
@@ -168,6 +169,14 @@ final class MusicDownloadService {
 
     @SneakyThrows
     static void writeTo(InputStream source, OutputStream destination) {
+        writeTo(source, destination, System.nanoTime(), System::nanoTime);
+    }
+
+    @SneakyThrows
+    static void writeTo(InputStream source, OutputStream destination, long start,
+                        java.util.function.LongSupplier clock) {
+        long window = clock.getAsLong();
+        long bytes = 0;
         byte[] buffer = new byte[TRANSFER_BUFFER_BYTES];
         int length;
         while (true) {
@@ -175,7 +184,16 @@ final class MusicDownloadService {
                 throw new java.io.InterruptedIOException("Music download cancelled");
             }
             length = source.read(buffer);
+            long now = clock.getAsLong();
+            if (now - start >= 180_000_000_000L) throw new java.net.SocketTimeoutException("音频下载超时");
             if (length == -1) break;
+            bytes += length;
+            PlaybackTransfer.reportProgress();
+            if (now - window >= 45_000_000_000L) {
+                if (bytes < 16 * 1024) throw new java.net.SocketTimeoutException("音频下载持续无有效进展");
+                window = now;
+                bytes = 0;
+            }
             if (Thread.currentThread().isInterrupted()) {
                 throw new java.io.InterruptedIOException("Music download cancelled");
             }

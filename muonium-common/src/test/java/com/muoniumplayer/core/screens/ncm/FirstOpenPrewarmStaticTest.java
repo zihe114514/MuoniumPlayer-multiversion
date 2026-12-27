@@ -159,7 +159,7 @@ class FirstOpenPrewarmStaticTest {
         String screen = read(SCREEN);
         String check = between(screen, "public void checkDirty()", "private static boolean settleGraceElapsed()");
         assertTrue(check.indexOf("boolean settled = settleGraceElapsed();")
-                < check.indexOf("if (this.dirty &&"), "没有 dirty 的动画帧也必须复位落定时间");
+                < check.indexOf("if ((this.dirty || libraryDirty) &&"), "没有 dirty 或库变更的动画帧也必须复位落定时间");
         String grace = between(screen, "private static boolean settleGraceElapsed()", "public void onGuiClosed()");
         assertTrue(grace.contains("settledAtNanos = 0L") && grace.contains("System.nanoTime()"));
         assertTrue(grace.contains("surfaceHandoff() >= 0.999"));

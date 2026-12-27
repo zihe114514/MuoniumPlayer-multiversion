@@ -61,6 +61,20 @@ class MobileRendererEnvTest {
     }
 
     @Test
+    void simpleFpeWrapperDoesNotInheritStaleZinkHint() {
+        Properties wrapper = props("/data/app/lib/arm64/libSimpleFPEWrapper.so");
+        var signals = env("POJAV_RENDERER", "opengles3_desktopgl_zink_kopper");
+        assertEquals(MobileRendererEnv.Kind.UNKNOWN, detect(wrapper, signals).kind());
+        signals.put("SFPEW_EGL", "/plugin/libMobileGL.so");
+        assertEquals(MobileRendererEnv.Kind.MOBILEGL, detect(wrapper, signals).kind());
+        signals.put("SFPEW_EGL", "libmobileglues.so");
+        assertEquals(MobileRendererEnv.Kind.MOBILEGLUES, detect(wrapper, signals).kind());
+        assertEquals(MobileRendererEnv.Kind.ZINK, detect(props("libglxshim.so"), signals).kind());
+        wrapper.setProperty("muonium.renderer.override", "zink");
+        assertEquals(MobileRendererEnv.Kind.ZINK, detect(wrapper, signals).kind());
+    }
+
+    @Test
     void zinkByGlxShim() {
         MobileRendererEnv.Env e = detect(props("libglxshim.so"),
                 env("POJAVEXEC_EGL", "libEGL_mesa.so"));

@@ -3,6 +3,8 @@ package com.muoniumplayer.core.screens.hud;
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.settings.MediaStorage;
+import com.muoniumplayer.core.settings.StoragePreferences;
+import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
 
@@ -18,12 +20,34 @@ final class PresetsHudSection {
     static Category create() {
         return new Category("presets", "模板与缓存", "存下与分享整套外观，管理音频缓存", 0xFFD8A657, HudSettingsIcons.STORAGE,
                 new Group("存储概览", HudSettingsIcons.STORAGE, storageSummary(), diskSummary()),
+                management(),
+                locations(),
                 storage(),
                 cache(),
                 tracks(),
                 data(),
                 manage(),
                 restore());
+    }
+
+    private static Group management() {
+        return new Group("存储与组件管理", HudSettingsIcons.STORAGE,
+            storageRow(StoragePanel::diagnosis, "只检查本地文件，不下载或删除。缓存异常见下方分类统计。", () -> "开始诊断", StoragePanel::inspect),
+            storageRow(StoragePanel::components, "安装、修复、取消下载或撤销待卸载的组件。", () -> "管理组件", () -> StoragePanel.show(false)),
+            storageRow(() -> "账号与登录", "查看音源账号、切换登录或退出当前账号。", () -> "管理账号", () -> StoragePanel.show(true)),
+            choice("存储模式", "重启生效。独立实例共用组件，便携模式使用游戏目录。切换模式不会复制账号。", StoragePreferences::modeLabel,
+                    () -> {}, new String[]{"标准共享", "独立实例", "便携模式"}, StoragePreferences::selectMode),
+            storageRow(StoragePreferences::status, "打开当前个人设置目录。HUD、主题及个人配置保留明文。", () -> "配置目录", () -> StoragePanel.open(ConfigPaths.HUD.toPath().getParent())),
+            storageRow(() -> "个人备份", "复制备份目录路径。备份文件不含账号，恢复前请关闭其他实例。", () -> "备份目录", () -> StoragePanel.open(UserStorage.backupDirectory())));
+    }
+
+    private static Group locations() {
+        return new Group("组件位置 · 重启生效", HudSettingsIcons.STORAGE,
+            storageRow(() -> StoragePreferences.folder(false), "选择可信的父目录。保留旧文件，优先复用可校验的组件。", () -> "更改位置", () -> StoragePreferences.browse(false)),
+            storageRow(() -> StoragePreferences.folder(true), "只调整默认模型目录。播放设置中的手动模型位置优先。", () -> "更改位置", () -> StoragePreferences.browse(true)),
+            storageRow(() -> "恢复运行组件位置", "移除本实例的组件目录偏好，保留磁盘文件。", () -> CacheSettings.confirm("runtime", "恢复默认"), () -> CacheSettings.confirmAction("runtime", () -> StoragePreferences.reset(false))),
+            storageRow(() -> "恢复模型存储位置", "默认模型位置重新跟随运行组件目录，保留磁盘文件。", () -> CacheSettings.confirm("models", "恢复默认"), () -> CacheSettings.confirmAction("models", () -> StoragePreferences.reset(true))),
+            storageRow(() -> "当前音乐缓存", "打开当前生效的缓存目录，并复制路径。", () -> "打开目录", () -> StoragePanel.open(ConfigPaths.CACHE_DIR.toPath())));
     }
 
     private static Group manage() {
@@ -72,7 +96,7 @@ final class PresetsHudSection {
         return new Category("security", "账号安全", "登录保护、退出同步与自动清理", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
             new Group("账号与会话", HudSettingsIcons.VISIBILITY,
                 info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
-                info("账号存储", "同一系统用户的所有实例共用加密账号", () -> com.muoniumplayer.core.settings.ConfigPaths.sharedAccounts() ? "系统共享目录" : "系统目录不可用"),
+                info("账号存储", "登录凭据按存储模式加密保存", () -> com.muoniumplayer.core.settings.ConfigPaths.accountLocation()),
                 info("凭据加密", "账号和 Cookie 仅以密文保存", com.muoniumplayer.core.settings.AccountStorage::status),
                 info("旧凭据清理", "启动时自动清除旧凭据及历史副本", com.muoniumplayer.core.settings.AccountStorage::cleanupStatus)),
             new Group("隐私", HudSettingsIcons.INFO,
@@ -80,11 +104,11 @@ final class PresetsHudSection {
     }
 
     private static Group data() {
-        return new Group("共享数据 · 操作需再次确认", HudSettingsIcons.RESTORE,
-            storageRow(UserStorage::managementStatus, "覆盖上次手动备份，包含共享 JSON 设置、歌单和历史，不包含账号和媒体。", () -> CacheSettings.confirmLabel(Action.BACKUP, "备份"), () -> CacheSettings.manage(Action.BACKUP)),
+        return new Group("配置与用户数据 · 操作需再次确认", HudSettingsIcons.RESTORE,
+            storageRow(UserStorage::managementStatus, "覆盖上次手动备份，包含当前模式的 JSON 设置、歌单和历史，不包含账号和媒体。", () -> CacheSettings.confirmLabel(Action.BACKUP, "备份"), () -> CacheSettings.manage(Action.BACKUP)),
             storageRow(() -> "恢复手动备份", "下次启动覆盖备份中对应的文件。操作前请关闭其他实例。", () -> CacheSettings.confirmLabel(Action.RESTORE, "恢复"), () -> CacheSettings.manage(Action.RESTORE)),
             storageRow(() -> "使用此实例的旧数据", "下次启动用旧设置、歌单和历史覆盖同名共享数据。建议先备份并关闭其他实例。", () -> CacheSettings.confirmLabel(Action.IMPORT, "导入"), () -> CacheSettings.manage(Action.IMPORT)),
-            storageRow(() -> "重置共享设置", "下次启动重置共享 JSON 设置，保留歌单、历史、账号和媒体。", () -> CacheSettings.confirmLabel(Action.RESET, "重置"), () -> CacheSettings.manage(Action.RESET)));
+            storageRow(() -> "重置当前设置", "下次启动重置当前模式的 JSON 设置，保留歌单、历史、账号和媒体。", () -> CacheSettings.confirmLabel(Action.RESET, "重置"), () -> CacheSettings.manage(Action.RESET)));
     }
 
     private static Group storage() {

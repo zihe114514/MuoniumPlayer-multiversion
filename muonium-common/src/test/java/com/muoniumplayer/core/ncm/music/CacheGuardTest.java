@@ -32,6 +32,34 @@ class CacheGuardTest {
         assertTrue(CacheGuard.delete(root, sidecar));
     }
 
+    @Test void audioWaitsAreBoundedWithoutTakingOwnershipFromTheWriter() throws Exception {
+        String key = "qq_42";
+        var local = new java.util.concurrent.locks.ReentrantLock();
+        var pool = Executors.newSingleThreadExecutor();
+        local.lock();
+        try (var writer = CacheGuard.writer(root, key)) {
+            pool.submit(() -> {
+                assertThrows(IllegalStateException.class, () -> PlaybackFiles.acquirePreparation(local, 0, 30));
+                assertThrows(CacheGuard.Busy.class, () -> CacheGuard.audioWriter(root, key, 30));
+                assertNull(CacheGuard.tryWriter(root, key));
+                Thread.currentThread().interrupt();
+                try {
+                    assertThrows(IllegalStateException.class, () -> PlaybackFiles.acquirePreparation(local, 0, 5000));
+                    assertTrue(Thread.currentThread().isInterrupted());
+                    assertThrows(java.io.InterruptedIOException.class, () -> CacheGuard.audioWriter(root, key, 5000));
+                    assertTrue(Thread.currentThread().isInterrupted());
+                } finally { Thread.interrupted(); }
+                return null;
+            }).get(3, TimeUnit.SECONDS);
+        } finally {
+            local.unlock();
+            pool.shutdownNow();
+        }
+        try (var acquired = CacheGuard.audioWriter(root, key, 100)) {
+            assertNotNull(acquired);
+        }
+    }
+
     @Test void rechecksThePublishedFileInsideTheLock() throws Exception {
         AtomicInteger downloads = new AtomicInteger();
         Path song = root.resolve("netease_8_HQ.mp3");
@@ -81,5 +109,18 @@ class CacheGuardTest {
         MediaCache.audioBudget(root, 1024, later);
         assertFalse(Files.exists(pcm));
         assertEquals("compressed", Files.readString(song));
+    }
+
+    @Test void evictionRechecksFileAfterScan() throws Exception {
+        Path file = Files.writeString(root.resolve("abc.json"), "old");
+        var info = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+        var item = new CacheManager.Candidate(file, info, 0);
+        Files.writeString(file, "replacement");
+        assertFalse(item.retire(root));
+        assertEquals("replacement", Files.readString(file));
+        Path pcm = Files.writeString(root.resolve("song.mp3.native-f32.decoded.wav"), "decoded");
+        assertTrue(CacheManager.orphan(pcm));
+        Files.writeString(root.resolve("song.mp3"), "song");
+        assertFalse(CacheManager.orphan(pcm));
     }
 }

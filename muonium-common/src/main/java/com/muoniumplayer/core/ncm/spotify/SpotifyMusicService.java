@@ -1,5 +1,9 @@
 package com.muoniumplayer.core.ncm.spotify;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
+import com.muoniumplayer.core.ncm.music.library.FavoriteIndex;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -146,20 +150,23 @@ public final class SpotifyMusicService {
      * 本人歌单 + 「喜欢的歌曲」虚拟单。liked 排最前，账号资料缺失时跳过它但绝不挡住真实歌单。
      */
     public static List<Playlist> userPlaylists(int limit) {
+        var owner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         List<Playlist> out = new ArrayList<>();
         try {
             JsonObject me = SpotifyWebApiClient.getJson("/me", null);
-            SpotifyAuthStore.updateProfile(text(me, "display_name"), text(me, "id"),
-                    firstImageUrl(me.getAsJsonArray("images")));
+            SpotifyAuthStore.ifCurrent(owner, () -> SpotifyAuthStore.updateProfile(text(me, "display_name"), text(me, "id"),
+                    firstImageUrl(me.getAsJsonArray("images"))));
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException throwable) {
             logFailure("账号资料", throwable);
         }
         Playlist liked = likedPlaylistCard();
+        if (owner.invalidated()) return List.of();
         if (liked != null) out.add(liked);
         Map<String, String> query = new LinkedHashMap<>();
         query.put("limit", String.valueOf(Math.max(1, Math.min(limit, 50))));
         try {
             JsonObject payload = SpotifyWebApiClient.getJson("/me/playlists", query);
+            if (owner.invalidated()) return List.of();
             out.addAll(readPlaylists(payload, "items"));
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException throwable) {
             logFailure("本人歌单", throwable);
@@ -179,6 +186,7 @@ public final class SpotifyMusicService {
                     Math.max(1, max));
             return playlistTracksInternal(id, Math.max(1, max));
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException throwable) {
+            PlaylistPages.interrupted();
             logFailure("取歌单曲目", throwable);
             return Collections.emptyList();
         }
@@ -210,19 +218,22 @@ public final class SpotifyMusicService {
     private static final long PLAYLIST_RETRY_DELAY_MS = 15_000L;
     private static volatile java.util.List<PlayList> userPlaylistsSnapshot = Collections.emptyList();
     private static volatile Set<String> writablePlaylistIds = Collections.emptySet();
-    private static final Set<String> likedTrackIds = Collections.synchronizedSet(new HashSet<>());
-    private static volatile boolean likedTrackIdsLoaded;
+    private static final FavoriteIndex LIKES = new FavoriteIndex(MusicPlatform.SPOTIFY);
+    private static final int TRACK_LIMIT = 50_000;
+    private static volatile MusicSourceIdentity playlistOwner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
+    private static long playlistRequest;
     private static volatile boolean userPlaylistsLoaded;
     private static volatile boolean userPlaylistsLoading;
     private static volatile long userPlaylistsLastAttempt;
 
     public static java.util.List<PlayList> getUserPlaylistsSnapshot() {
-        return new ArrayList<>(userPlaylistsSnapshot);
+        return playlistOwner.invalidated() ? List.of() : new ArrayList<>(userPlaylistsSnapshot);
     }
 
     /** Only the liked-songs virtual collection and playlists this account may edit. */
     public static java.util.List<PlayList> getWritableUserPlaylistsSnapshot() {
         List<PlayList> out = new ArrayList<>();
+        if (playlistOwner.invalidated()) return List.of();
         Set<String> writable = writablePlaylistIds;
         for (PlayList playlist : userPlaylistsSnapshot) {
             if (playlist == null || playlist.getPlatform() != com.muoniumplayer.core.ncm.music.MusicPlatform.SPOTIFY) continue;
@@ -233,11 +244,11 @@ public final class SpotifyMusicService {
     }
 
     public static boolean areUserPlaylistsLoaded() {
-        return userPlaylistsLoaded;
+        return !playlistOwner.invalidated() && userPlaylistsLoaded;
     }
 
     public static boolean areUserPlaylistsLoading() {
-        return userPlaylistsLoading;
+        return !playlistOwner.invalidated() && userPlaylistsLoading;
     }
 
     /** 回调运行在后台线程；UI 调用方要自己切回主线程。 */
@@ -248,7 +259,10 @@ public final class SpotifyMusicService {
             return;
         }
         long now = System.currentTimeMillis();
+        final long request;
+        final MusicSourceIdentity owner;
         synchronized (PLAYLIST_LOCK) {
+            if (playlistOwner.invalidated()) clearPlaylistCache();
             if (userPlaylistsLoading) return;
             if (userPlaylistsLoaded) {
                 if (callback != null) callback.run();
@@ -256,19 +270,23 @@ public final class SpotifyMusicService {
             }
             // 失败后短时间内不重试：登录态失效时每次开面板都重打一次请求毫无意义。
             if (now - userPlaylistsLastAttempt < PLAYLIST_RETRY_DELAY_MS) return;
+            request = ++playlistRequest;
+            owner = playlistOwner;
             userPlaylistsLoading = true;
             userPlaylistsLastAttempt = now;
         }
         Thread thread = new Thread(() -> {
             try {
-                refreshUserPlaylists();
+                refreshUserPlaylists(owner, request);
             } catch (Throwable throwable) {
                 System.err.println("[Music/Spotify] 本人歌单加载失败: " + throwable.getMessage());
             } finally {
+                boolean current;
                 synchronized (PLAYLIST_LOCK) {
-                    userPlaylistsLoading = false;
+                    current = request == playlistRequest && !owner.invalidated();
+                    if (current) userPlaylistsLoading = false;
                 }
-                if (callback != null) {
+                if (current && callback != null) {
                     try {
                         callback.run();
                     } catch (Throwable ignored) {
@@ -282,12 +300,31 @@ public final class SpotifyMusicService {
 
     /** 强制重拉账号歌单（侧栏刷新按钮用）。结果在后台线程落快照。 */
     public static void refreshUserPlaylists() {
+        long request;
+        MusicSourceIdentity owner;
+        synchronized (PLAYLIST_LOCK) {
+            if (playlistOwner.invalidated()) clearPlaylistCache();
+            owner = playlistOwner;
+            request = ++playlistRequest;
+            userPlaylistsLoading = true;
+        }
+        try {
+            refreshUserPlaylists(owner, request);
+        } finally {
+            synchronized (PLAYLIST_LOCK) {
+                if (request == playlistRequest) userPlaylistsLoading = false;
+            }
+        }
+    }
+
+    private static void refreshUserPlaylists(MusicSourceIdentity owner, long request) {
+        if (owner.invalidated() || !isLoggedIn()) return;
         List<PlayList> cards = new ArrayList<>();
         Set<String> writable = new HashSet<>();
         try {
             JsonObject me = SpotifyWebApiClient.getJson("/me", null);
-            SpotifyAuthStore.updateProfile(text(me, "display_name"), text(me, "id"),
-                    firstImageUrl(me.getAsJsonArray("images")));
+            SpotifyAuthStore.ifCurrent(owner, () -> SpotifyAuthStore.updateProfile(text(me, "display_name"), text(me, "id"),
+                    firstImageUrl(me.getAsJsonArray("images"))));
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException throwable) {
             logFailure("账号资料", throwable);
         }
@@ -301,6 +338,7 @@ public final class SpotifyMusicService {
         }
         int offset = 0;
         while (offset < 500) {
+            if (owner.invalidated() || Thread.currentThread().isInterrupted()) return;
             Map<String, String> query = new LinkedHashMap<>();
             query.put("limit", "50");
             query.put("offset", String.valueOf(offset));
@@ -320,67 +358,90 @@ public final class SpotifyMusicService {
             }
             offset += page.size();
         }
-        userPlaylistsSnapshot = cards;
-        writablePlaylistIds = Collections.unmodifiableSet(writable);
-        userPlaylistsLoaded = true;
+        synchronized (PLAYLIST_LOCK) {
+            if (request != playlistRequest || owner.invalidated()) return;
+            userPlaylistsSnapshot = List.copyOf(cards);
+            writablePlaylistIds = Collections.unmodifiableSet(writable);
+            userPlaylistsLoaded = true;
+        }
         refreshLikedTrackIds();
     }
 
     private static void clearPlaylistCache() {
-        userPlaylistsSnapshot = Collections.emptyList();
-        writablePlaylistIds = Collections.emptySet();
-        likedTrackIds.clear();
-        likedTrackIdsLoaded = false;
-        userPlaylistsLoaded = false;
+        synchronized (PLAYLIST_LOCK) {
+            playlistRequest++;
+            userPlaylistsSnapshot = Collections.emptyList();
+            writablePlaylistIds = Collections.emptySet();
+            userPlaylistsLoaded = userPlaylistsLoading = false;
+            userPlaylistsLastAttempt = 0L;
+            LIKES.clear();
+            playlistOwner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
+        }
     }
 
-    /** Refreshes the local like snapshot used by the per-row heart without doing network I/O per frame. */
     public static void refreshLikedTrackIds() {
-        if (!isLoggedIn()) {
-            likedTrackIds.clear();
-            likedTrackIdsLoaded = false;
-            return;
-        }
-        try {
-            List<Track> tracks = likedTracks(2000);
-            Set<String> ids = new HashSet<>();
-            for (Track track : tracks) {
-                if (track != null && !track.id.isEmpty()) ids.add(track.id);
+        LIKES.request(true, SpotifyMusicService::loadLikedIds);
+    }
+
+    private static boolean lastPage(JsonObject response, int offset, int size, int requested) throws IOException {
+        if (!response.has("total") || !response.get("total").isJsonPrimitive()) return size < requested;
+        if (offset + size >= response.get("total").getAsInt()) return true;
+        if (size == 0) throw new IOException("Incomplete Spotify playlist page");
+        return false;
+    }
+
+    private static boolean loadLikedIds(FavoriteIndex.Load load) throws IOException {
+        if (!SpotifyAuthStore.snapshot().loggedIn) return false;
+        Set<String> seenPages = new HashSet<>();
+        for (int offset = 0; offset < TRACK_LIMIT && load.current();) {
+            Map<String, String> query = Map.of("limit", "50", "offset", Integer.toString(offset));
+            JsonObject response = SpotifyWebApiClient.getJson("/me/tracks", query);
+            JsonArray items = response.getAsJsonArray("items");
+            if (items == null) return false;
+            List<String> page = new ArrayList<>(items.size());
+            for (JsonElement item : items) {
+                if (!item.isJsonObject()) continue;
+                String id = text(trackObject(item.getAsJsonObject()), "id");
+                if (!id.isEmpty()) page.add(id);
             }
-            likedTrackIds.clear();
-            likedTrackIds.addAll(ids);
-            likedTrackIdsLoaded = true;
-        } catch (IOException | SpotifyWebApiClient.SpotifyApiException failure) {
-            logFailure("喜欢的歌曲状态", failure);
+            if (!page.isEmpty() && !seenPages.add(page.get(0))) return false;
+            if (!load.page(page)) return false;
+            if (lastPage(response, offset, items.size(), 50)) return true;
+            offset += items.size();
         }
+        return load.reachedLimit();
+    }
+
+    public static boolean canChangeFavorites() {
+        var session = SpotifyAuthStore.currentSession();
+        if (session == null) LIKES.ensure(SpotifyMusicService::loadLikedIds);
+        return session != null && session.loggedIn && session.hasLibraryModifyScope();
     }
 
     public static boolean isTrackLiked(String trackId) {
-        String id = trackId == null ? "" : trackId.trim();
-        if (id.isEmpty() || !isLoggedIn()) return false;
-        if (!likedTrackIdsLoaded) refreshLikedTrackIds();
-        return likedTrackIds.contains(id);
+        if (trackId == null || trackId.isBlank()) return false;
+        var session = SpotifyAuthStore.currentSession();
+        if (session != null && !session.loggedIn) return false;
+        LIKES.ensure(SpotifyMusicService::loadLikedIds);
+        return LIKES.contains(trackId.trim());
     }
 
     public static void noteTrackLikedLocal(String trackId, boolean liked) {
-        if (trackId == null || trackId.trim().isEmpty()) return;
-        if (liked) likedTrackIds.add(trackId.trim());
-        else likedTrackIds.remove(trackId.trim());
-        likedTrackIdsLoaded = true;
+        if (trackId != null) LIKES.change(MusicSourceIdentity.capture(MusicPlatform.SPOTIFY), trackId.trim(), liked);
     }
 
-    /** Official library writeback used by the shared LikeButton. */
     public static boolean setTrackLiked(String trackId, boolean liked) {
         String id = trackId == null ? "" : trackId.trim();
         if (!SPOTIFY_ID.matcher(id).matches()) return false;
+        var owner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         if (!SpotifyAuthStore.snapshot().hasLibraryModifyScope()) return false;
         try {
             Map<String, String> query = new LinkedHashMap<>();
             query.put("ids", id);
             if (liked) SpotifyWebApiClient.putMutation("/me/tracks", query);
             else SpotifyWebApiClient.deleteMutation("/me/tracks", query);
-            noteTrackLikedLocal(id, liked);
-            return true;
+            LIKES.change(owner, id, liked);
+            return !owner.invalidated();
         } catch (IOException | SpotifyWebApiClient.SpotifyApiException failure) {
             logFailure(liked ? "收藏 Spotify 曲目" : "取消收藏 Spotify 曲目", failure);
             return false;
@@ -457,6 +518,7 @@ public final class SpotifyMusicService {
 
     /** Adds one Spotify track to the liked collection or an account-editable playlist. */
     public static void addTrackToPlaylist(String playlistId, String trackId) throws IOException {
+        var owner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         String target = playlistId == null ? "" : playlistId.trim();
         String track = trackId == null ? "" : trackId.trim();
         if (!SPOTIFY_ID.matcher(track).matches()) {
@@ -469,9 +531,10 @@ public final class SpotifyMusicService {
             Map<String, String> query = new LinkedHashMap<>();
             query.put("uris", "spotify:track:" + track);
             SpotifyWebApiClient.putMutation("/me/library", query);
+            LIKES.change(owner, track, true);
             return;
         }
-        if (!SPOTIFY_ID.matcher(target).matches() || !writablePlaylistIds.contains(target)) {
+        if (playlistOwner.invalidated() || !SPOTIFY_ID.matcher(target).matches() || !writablePlaylistIds.contains(target)) {
             throw new IllegalArgumentException("Spotify playlist is not an editable account playlist");
         }
         if (!SpotifyAuthStore.snapshot().hasPlaylistModifyScopes()) {
@@ -485,6 +548,7 @@ public final class SpotifyMusicService {
     }
 
     static void setWritablePlaylistIdsForTest(String... ids) {
+        playlistOwner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         Set<String> writable = new HashSet<>();
         if (ids != null) Collections.addAll(writable, ids);
         writablePlaylistIds = Collections.unmodifiableSet(writable);
@@ -563,25 +627,32 @@ public final class SpotifyMusicService {
 
     private static List<Track> likedTracks(int max) throws IOException {
         List<Track> out = new ArrayList<>();
+        var owner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         int offset = 0;
-        while (out.size() < max) {
+        while (out.size() < max && offset < TRACK_LIMIT) {
+            if (owner.invalidated() || Thread.currentThread().isInterrupted()) throw new IOException("Spotify session changed");
             int requested = Math.min(50, max - out.size());
             Map<String, String> query = new LinkedHashMap<>();
             query.put("limit", String.valueOf(requested));
             query.put("offset", String.valueOf(offset));
             JsonObject payload = SpotifyWebApiClient.getJson("/me/tracks", query);
-            int page = readTracksInto(out, payload.getAsJsonArray("items"));
-            if (page < requested) break; // 短页即末页，别多打一次空请求。
+            JsonArray items = payload.getAsJsonArray("items");
+            if (items == null) throw new IOException("Missing Spotify tracks");
+            int page = items.size();
+            readTracksInto(out, items);
+            if (lastPage(payload, offset, page, requested)) break;
             offset += page;
-            if (offset >= 2000) break; // 安全阀：JSON 分页异常时别无限拉。
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
         }
         return out;
     }
 
     private static List<Track> playlistTracksInternal(String playlistId, int max) throws IOException {
         List<Track> out = new ArrayList<>();
+        var owner = MusicSourceIdentity.capture(MusicPlatform.SPOTIFY);
         int offset = 0;
-        while (out.size() < max) {
+        while (out.size() < max && offset < TRACK_LIMIT) {
+            if (owner.invalidated() || Thread.currentThread().isInterrupted()) throw new IOException("Spotify session changed");
             int requested = Math.min(100, max - out.size());
             Map<String, String> query = new LinkedHashMap<>();
             query.put("limit", String.valueOf(requested));
@@ -597,10 +668,13 @@ public final class SpotifyMusicService {
             }
             // 迁移还规定：开发模式下只有本人（或协作）歌单会带条目，别人的歌单只有元数据 ——
             // items 缺席时 readTracksInto 拿到 null、本页记 0，循环按空单收场。
-            int page = readTracksInto(out, payload.getAsJsonArray("items"));
-            if (page < requested) break; // 短页即末页。
+            JsonArray items = payload.getAsJsonArray("items");
+            if (items == null) throw new IOException("Missing Spotify tracks");
+            int page = items.size();
+            readTracksInto(out, items);
+            if (lastPage(payload, offset, page, requested)) break;
             offset += page;
-            if (offset >= 2000) break;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
         }
         return out;
     }
@@ -617,6 +691,7 @@ public final class SpotifyMusicService {
             int page = readAlbumTracksInto(out, payload, albumId, max - out.size());
             if (page < requested) break; // 短页即末页。
             offset += page;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromSpotifyTrack);
             if (offset >= 2000) break;
         }
         return out;
@@ -656,6 +731,13 @@ public final class SpotifyMusicService {
      * <p>2026-02 迁移把包装键从 {@code track} 改名 {@code item}（{@code tracks.tracks.track →
      * items.items.item}），两个名字都认。</p>
      */
+    private static JsonObject trackObject(JsonObject wrapper) {
+        return wrapper.has("track") && wrapper.get("track").isJsonObject()
+                    ? wrapper.getAsJsonObject("track")
+                    : wrapper.has("item") && wrapper.get("item").isJsonObject()
+                            ? wrapper.getAsJsonObject("item") : wrapper;
+    }
+
     private static int readTracksInto(List<Track> out, JsonArray items) {
         if (items == null) return 0;
         int count = 0;
@@ -663,10 +745,7 @@ public final class SpotifyMusicService {
             if (element == null || !element.isJsonObject()) continue;
             count++;
             JsonObject wrapper = element.getAsJsonObject();
-            JsonObject track = wrapper.has("track") && wrapper.get("track").isJsonObject()
-                    ? wrapper.getAsJsonObject("track")
-                    : wrapper.has("item") && wrapper.get("item").isJsonObject()
-                            ? wrapper.getAsJsonObject("item") : wrapper;
+            JsonObject track = trackObject(wrapper);
             Track parsed = readTrack(track);
             if (parsed != null) out.add(parsed);
         }

@@ -29,11 +29,16 @@ public final class NeteaseAccountRepository {
     }
 
     public static User getUserProfile() {
+        long generation = NeteaseAccountSession.currentGeneration();
+        String cookie = OptionsUtil.getCookie();
         JsonObject jsonObject = CloudMusicApi.loginStatus().toJsonObject();
         JsonObject data = jsonObject.getAsJsonObject("data");
         if ((!data.has("account") || data.get("account") instanceof JsonNull)
                 || (!data.has("profile") || data.get("profile") instanceof JsonNull)) {
-            OptionsUtil.setCookie("");
+            synchronized (NeteaseAccountSession.class) {
+                if (generation == NeteaseAccountSession.currentGeneration()
+                        && java.util.Objects.equals(cookie, OptionsUtil.getCookie())) OptionsUtil.setCookie("");
+            }
             return null;
         }
         return JsonUtils.parse(data.getAsJsonObject("profile"), User.class);
@@ -80,10 +85,20 @@ public final class NeteaseAccountRepository {
         if (user == null) {
             return new ArrayList<>();
         }
+        return parseLikes(CloudMusicApi.likeList(user.getId()).toJsonObject(), false);
+    }
+
+    static List<Long> loadLikeListStrict(User user) {
+        var response = CloudMusicApi.likeList(user.getId());
+        if (!NeteaseAccountSession.confirmedLike(response)) throw new IllegalStateException("红心列表请求失败");
+        return parseLikes(response.toJsonObject(), true);
+    }
+
+    static List<Long> parseLikes(JsonObject json, boolean strict) {
         List<Long> list = new ArrayList<>();
-        JsonObject json = CloudMusicApi.likeList(user.getId()).toJsonObject();
         JsonArray ids = json.getAsJsonArray("ids");
         if (ids == null) {
+            if (strict) throw new IllegalStateException("红心列表响应不完整");
             return list;
         }
         for (JsonElement id : ids) {

@@ -91,6 +91,35 @@ class AudioPrefetchTest {
     }
 
     @Test
+    void cancellationFollowsTheOwnerOfTheTransfer() {
+        var aborted = new AtomicBoolean();
+        prefetch.start(0, () -> true, attempt -> {
+            assertTrue(attempt.claimMiss());
+            assertTrue(attempt.beginTransfer(null, null, () -> aborted.set(true)));
+            prefetch.cancel();
+            assertTrue(aborted.get());
+        });
+        waiting.remove().run();
+        prefetch.reset();
+        aborted.set(false);
+        prefetch.start(1, () -> true, attempt -> {
+            assertTrue(attempt.claimMiss());
+            assertTrue(attempt.beginTransfer(null, null, () -> aborted.set(true)));
+            var joined = prefetch.transferring(null, null);
+            assertNotNull(joined);
+            assertFalse(AudioPrefetch.waiting(joined, false, 8_000_000_000L, System.nanoTime()));
+            attempt.noteProgress();
+            assertTrue(AudioPrefetch.waiting(joined, false, 8_000_000_000L, System.nanoTime()));
+            assertFalse(AudioPrefetch.waiting(joined, true, 90_000_000_000L, System.nanoTime()));
+            prefetch.cancel();
+            assertFalse(aborted.get());
+            joined.cancel(false);
+            assertTrue(aborted.get());
+        });
+        waiting.remove().run();
+    }
+
+    @Test
     void rejectedWorkReleasesTheSlotWithoutSpendingAMiss() {
         var rejected = new AudioPrefetch(new Object(), task ->
                 CompletableFuture.failedFuture(new IllegalStateException("closed")));

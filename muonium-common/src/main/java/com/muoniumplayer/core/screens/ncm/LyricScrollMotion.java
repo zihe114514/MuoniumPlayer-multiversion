@@ -69,6 +69,13 @@ final class LyricScrollMotion {
         seekSpringTarget = 0.0;
     }
 
+    /** A direct manipulation supersedes both a pending jump and its spring velocity. */
+    void snapToPlayhead() {
+        lastPlayheadMs = -1;
+        seekSpringActive = false;
+        seekSpringVelocity = 0;
+    }
+
     void apply(List<LyricLine> lines, double[] docTop, double restOffset, int anchorIndex,
                double playheadMs, boolean interlude, boolean manualScroll) {
         int count = Math.min(lines.size(), docTop.length);
@@ -139,7 +146,7 @@ final class LyricScrollMotion {
 
         double stiffness = interlude ? INTERLUDE_STIFFNESS : NORMAL_STIFFNESS;
         double damping = interlude ? INTERLUDE_DAMPING : NORMAL_DAMPING;
-        qplayerCascadeDelays(count, start, end, anchorIndex,
+        qplayerCascadeDelays(start, end, anchorIndex,
                 springAnchorPrev != Integer.MIN_VALUE && !manualScroll);
 
         for (int i = start; i < end; i++) {
@@ -161,8 +168,8 @@ final class LyricScrollMotion {
     }
 
     /** qplayer 级联：头侧零延迟；尾侧从 50ms 起，按 1.05x 衰减。 */
-    private void qplayerCascadeDelays(int count, int start, int end, int anchorIndex, boolean enabled) {
-        java.util.Arrays.fill(cascadeDelayBuf, 0, count, 0.0);
+    private void qplayerCascadeDelays(int start, int end, int anchorIndex, boolean enabled) {
+        java.util.Arrays.fill(cascadeDelayBuf, start, end, 0.0);
         if (!enabled) return;
 
         double delay = 0.0;

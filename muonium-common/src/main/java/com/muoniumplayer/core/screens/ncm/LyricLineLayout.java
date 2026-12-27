@@ -25,8 +25,7 @@ final class LyricLineLayout {
             int anchorIndex = CloudMusic.lyrics.indexOf(anchorLyric);
             if (anchorIndex < 0 || anchorIndex >= CloudMusic.lyrics.size()) return;
 
-            // 高度影响其后所有坐标。在同步 seek / 歌词提交路径上保留完整布局语义；
-            // 打开页面的热路径不走这里，而是由 prepareFrame + updateLyricPositions 分帧处理。
+            // Full layout is opt-in. Interactive jumps use the visible reading window.
             for (LyricLine lyric : CloudMusic.lyrics) {
                 lyric.computeHeight(wrapWidth(
                         LyricDuetGroups.columnWidth(width, lyric.duetSlot)));

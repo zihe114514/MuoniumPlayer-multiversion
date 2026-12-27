@@ -8,6 +8,22 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TextureUploadQueueTest {
+    @Test void activeCoversShareBudgetWithoutStarvingListOrBreakingOrder() {
+        var queue = new TextureUploadQueue(() -> 0);
+        List<Integer> order = new ArrayList<>();
+        queue.submit(() -> order.add(0));
+        queue.submit(() -> order.add(1));
+        for (int i = 2; i < 6; i++) {
+            int id = i;
+            queue.submitPlaying(() -> order.add(id));
+            assertEquals(1, queue.drain(1000, 1));
+        }
+        assertEquals(List.of(2, 3, 0, 4), order);
+        assertEquals(2, queue.pending());
+        assertEquals(2, queue.drain(1000, 5));
+        assertEquals(List.of(2, 3, 0, 4, 5, 1), order);
+    }
+
     @Test void stopsBeforeNextUploadWhenTimeBudgetIsSpent() {
         AtomicLong now = new AtomicLong();
         TextureUploadQueue queue = new TextureUploadQueue(now::get);
@@ -21,6 +37,18 @@ class TextureUploadQueueTest {
         assertEquals(5, queue.pending());
         assertEquals(3, queue.drain(2_000_000, 4));
         assertEquals(List.of(0, 1, 2, 3, 4, 5), completed);
+    }
+
+    @Test void backendAndFramePressureBoundCheapWorkAndStillDrainTheQueue() {
+        var queue = new TextureUploadQueue(() -> 0L);
+        for (int i = 0; i < 32; i++) queue.submit(() -> {});
+        assertEquals(2, queue.drainFrame(true, true, 8));
+        assertEquals(2, queue.drainFrame(false, true, 32));
+        assertEquals(4, queue.drainFrame(false, true, 17));
+        assertEquals(6, queue.drainFrame(false, true, 8));
+        assertEquals(12, queue.drainFrame(false, false, 8));
+        assertEquals(6, queue.drainFrame(false, false, 17));
+        assertEquals(0, queue.pending());
     }
 
     @Test void countBudgetCapsCheapUploadsToo() {

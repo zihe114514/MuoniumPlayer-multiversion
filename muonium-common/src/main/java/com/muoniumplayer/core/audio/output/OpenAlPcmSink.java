@@ -59,6 +59,28 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     public Diagnostics diagnostics() {
         return new Diagnostics(contextRate, float32, queueFrames, drainedRestarts, reopenCount);
     }
+    private boolean musicOutput;
+
+    /** Configure the JSyn stream before publishing it to the producer. Other sinks keep full capacity. */
+    public static OpenAlPcmSink openMusic(int sampleRate, int channels) throws IOException {
+        OpenAlPcmSink sink = open(sampleRate, channels);
+        sink.enableMusicPacing();
+        return sink;
+    }
+
+    void enableMusicPacing() {
+        synchronized (state) {
+            musicOutput = true;
+        }
+    }
+
+    // Account for all three stages together. Leave at least four driver blocks and one
+    // refill block. Each observed drain restores two blocks of headroom for this device.
+    static int musicBudget(int rate, long restarts) {
+        int blocks = Math.max(5, (rate + 10 * BLOCK_FRAMES - 1) / (10 * BLOCK_FRAMES));
+        return (blocks + 2 * (int) Math.min(4L, restarts)) * BLOCK_FRAMES;
+    }
+
     private int readSample;
     private int writeSample;
     private int bufferedFrames;
@@ -202,6 +224,14 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
     @Override public int outputChannels() { return outputChannels; }
     @Override public boolean usesFloat32() { return float32; }
 
+    // Writers and all control changes signal state. While queued, discount the whole current
+    // native buffer (possibly almost consumed) and wake well before the remaining audio runs out.
+    static long pollMillis(boolean inactive, int queued, int buffered, int rate) {
+        if (inactive || (queued == 0 && buffered == 0)) return 32L;
+        if (queued <= BLOCK_FRAMES || rate <= 0) return 2L;
+        return Math.min(6L, Math.max(2L, (queued - BLOCK_FRAMES) * 1000L / rate / 8L));
+    }
+
     @Override
     public void write(float[] samples, int offset, int frames) throws IOException {
         Objects.requireNonNull(samples, "samples");
@@ -219,7 +249,12 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                     ensureWritable();
                     if (generation != epoch) throw interrupted("PCM write cancelled by stop/flush", null);
                     if (clearApplied != clearRequested) { awaitState(0L); continue; }
-                    int count = Math.min(remaining, RING_FRAMES - bufferedFrames);
+                    int room = RING_FRAMES - bufferedFrames;
+                    if (musicOutput) {
+                        int pending = bufferedFrames + nativeFrames + inFlightFrames;
+                        room = Math.min(room, Math.max(0, musicBudget(sampleRate, drainedRestarts) - pending));
+                    }
+                    int count = Math.min(remaining, room);
                     if (count == 0) {
                         awaitState(0L);
                         continue;
@@ -462,7 +497,7 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
                     if (!needStallReopen && frames == 0 && !closing
                             && controlApplied == controlRequested
                             && reopenApplied == reopenRequested) {
-                        state.wait(2L);
+                        state.wait(pollMillis(paused || !accepting, queued, bufferedFrames, sampleRate));
                     }
                 }
                 if (needStallReopen) {

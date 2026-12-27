@@ -1,5 +1,6 @@
 package com.muoniumplayer.mixin;
 
+import com.muoniumplayer.render.skija.GgtuFrame;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.DxSession;
 import net.minecraft.client.Minecraft;
@@ -45,7 +46,7 @@ public class FramebufferMixin {
             return;
         }
         // 无论本帧有没有内容都要调用：compositeFrame 同时负责复位「本帧已清屏」标志。
-        SkijaHost.compositeFrame();
+        if (!GgtuFrame.handled()) SkijaHost.compositeFrame();
         DxSession.afterSwap();
     }
 }

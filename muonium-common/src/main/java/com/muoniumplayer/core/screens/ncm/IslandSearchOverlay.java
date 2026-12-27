@@ -434,9 +434,18 @@ public final class IslandSearchOverlay extends ExtensionScreen implements Shared
         if (keyword == null || keyword.trim().isEmpty()) return;
         final String query = keyword.trim();
         final long ticket = IslandSearchModel.beginRequest();
+        var source = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.current();
         MultiThreadingUtil.runAsync(() -> {
-            List<Music> search = CloudMusic.search(query);
-            MultiThreadingUtil.runOnMainThread(() -> IslandSearchModel.deliverResults(ticket, search));
+            List<Music> search;
+            try {
+                search = CloudMusic.search(source, query);
+            } catch (RuntimeException failure) {
+                MultiThreadingUtil.LOGGER.catching(failure);
+                search = List.of();
+            }
+            List<Music> result = search;
+            MultiThreadingUtil.runOnMainThread(() -> IslandSearchModel.deliverResults(ticket,
+                    source.invalidated() || MusicServices.getCurrentPlatform() != source.platform() ? List.of() : result));
         });
         INSTANCE.suggestionsVisible = false;
         INSTANCE.suggestHighlight = -1;

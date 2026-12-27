@@ -12,6 +12,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.ToLongFunction;
 
 import com.sun.jna.Function;
 import com.sun.jna.NativeLibrary;
@@ -66,7 +67,8 @@ import com.sun.jna.Pointer;
  * 提供 GL 函数指针的「门型」有两种，按序探测：
  * <ol>
  *   <li><b>dlsym 门</b>（MobileGL 一类的完整前端）：库本身导出 {@code eglGetProcAddress}
- *       与 {@code glGetString}，每个符号查表直取。</li>
+ *       与 {@code glGetString}，每个符号查表直取。SimpleFPEWrapper 只导出部分 GL
+ *       函数，缺失项还须向包装库自己的 {@code eglGetProcAddress} 查询。</li>
  *   <li><b>过程地址门</b>（Zink 的 libglxshim、Mesa 系的 libOSMesa）：库只导出一个
  *       「给名字、回指针」的过程地址桥——{@code glXGetProcAddress} /
  *       {@code glXGetProcAddressARB} / {@code OSMesaGetProcAddress}——其余一切
@@ -299,17 +301,31 @@ public final class SkijaGlRedirector {
         int pageSize = pageSize();
         Map<Long, List<Slot>> byPage = new LinkedHashMap<>();
         int unresolved = 0;
+        int recovered = 0;
+        List<String> missing = new ArrayList<>();
+        ToLongFunction<String> lookup = name -> queryBridge(target, PROBE_GETPROC, name);
         for (Reloc reloc : elf.relocs) {
             long addr = door.bridge()
                     ? resolveViaBridge(target, door.probe(), reloc.name)
                     : resolve(target, reloc.name);
+            if (addr == 0 && !door.bridge()) {
+                addr = wrapperAddress(glLib, reloc.name, lookup);
+                if (addr != 0) recovered++;
+            }
             if (addr == 0) {
                 unresolved++;
+                if (missing.size() < 8) missing.add(reloc.name);
                 continue;
             }
             long slot = elf.loadBias + reloc.vaddr;
             byPage.computeIfAbsent(slot & ~((long) pageSize - 1), k -> new ArrayList<>())
                     .add(new Slot(slot, addr));
+        }
+        if (recovered > 0) {
+            log("SimpleFPEWrapper 经 eglGetProcAddress 补齐 " + recovered + " 个 GL 导入");
+        }
+        if (!missing.isEmpty()) {
+            log("未解析的 GL/EGL 导入（最多列出 8 个）：" + String.join(", ", missing));
         }
 
         int patched = 0;
@@ -331,6 +347,14 @@ public final class SkijaGlRedirector {
     // 过程地址桥与目标库定位
     // ------------------------------------------------------------------
 
+    // 仅在包装库已导出两个探针、直接查找失败时调用。不要绕过包装库另开后端。
+    static long wrapperAddress(String library, String name, ToLongFunction<String> lookup) {
+        if (!"libSimpleFPEWrapper.so".equals(new File(library).getName()) || !name.startsWith("gl")) {
+            return 0;
+        }
+        return lookup.applyAsLong(name);
+    }
+
     /**
      * 经过程地址桥解析一个符号：先 dlsym（有的库恰好也直接导出部分函数），
      * 查不到再<b>调用</b>桥本身——桥的签名统一是「{@code const char*} 进、指针出」，
@@ -341,6 +365,10 @@ public final class SkijaGlRedirector {
         if (direct != 0) {
             return direct;
         }
+        return queryBridge(bridge, bridgeName, name);
+    }
+
+    private static long queryBridge(NativeLibrary bridge, String bridgeName, String name) {
         try {
             Pointer p = bridge.getFunction(bridgeName).invokePointer(new Object[]{name});
             return p == null ? 0 : Pointer.nativeValue(p);

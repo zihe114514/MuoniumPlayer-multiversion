@@ -76,10 +76,14 @@ public class DynamicTexture extends AbstractTexture {
 
     /** Render-thread only. The animation owns the immutable pixels, this texture owns just a handle. */
     DynamicTexture(int width, int height, int[] pixels) {
+        this(width, height, pixels, true);
+    }
+
+    DynamicTexture(int width, int height, int[] pixels, boolean linear) {
         this.width = width;
         this.height = height;
         this.dynamicTextureData = pixels;
-        this.linear = true;
+        this.linear = linear;
         this.allocateTexture(width, height);
     }
 

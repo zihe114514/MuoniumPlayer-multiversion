@@ -52,6 +52,20 @@ public final class PlaylistService {
         return tracks;
     }
 
+    /** Cached identities only. In particular the KuGou resolver performs I/O and is never called here. */
+    static boolean isFavoriteCollection(PlayList list) {
+        String id = list.getPlatformPlaylistId();
+        return switch (list.getPlatform()) {
+            case NETEASE -> list.getId() > 0 && list.getId() == com.muoniumplayer.core.ncm.netease.NeteaseLibrary.likedNeteasePlaylistId();
+            case SPOTIFY -> SpotifyMusicService.LIKED_PLAYLIST_ID.equals(id);
+            case BODIAN -> id.startsWith("liked-");
+            case BILIBILI -> com.muoniumplayer.core.ncm.bilibili.BilibiliFavoriteService.isDefaultPlaylist(id);
+            case YOUTUBE -> "LM".equals(id);
+            case QISHUI -> list.equals(QishuiMusicService.likedQishuiPlaylist());
+            default -> false;
+        };
+    }
+
     private static <T> List<Music> convert(List<T> source, Function<T, Music> adapt) {
         if (source == null) return null;
         List<Music> tracks = new ArrayList<>(source.size());
@@ -81,7 +95,12 @@ public final class PlaylistService {
     }
 
     private static List<Music> neteaseTracks(long id) {
-        JsonObject response = CloudMusicApi.playlistTrackAll(id, 8).toJsonObject();
+        var answer = CloudMusicApi.playlistTrackAll(id, 8,
+                batch -> PlaylistPages.preview(() -> neteaseSongs(batch)));
+        return neteaseSongs(answer.getBody() instanceof JsonObject body ? body : answer.toJsonObject());
+    }
+
+    private static List<Music> neteaseSongs(JsonObject response) {
         JsonArray songs = response == null ? null : response.getAsJsonArray("songs");
         JsonArray privileges = response == null ? null : response.getAsJsonArray("privileges");
         if (songs == null) throw new IllegalStateException("playlist song detail response does not contain songs");
@@ -152,39 +171,29 @@ public final class PlaylistService {
         }
         boolean success = BodianMusicService.addTrackToPlaylist(
                 playlist.getPlatformPlaylistId(), sourceTrackId);
-        return new CloudMusicApi.PlaylistTrackOperationResult(success, false, success ? 200 : 500,
+        return new CloudMusicApi.PlaylistTrackOperationResult(success, false, success, success ? 200 : 500,
                 success ? 200 : -1, success ? "波点音乐已加入歌单" : "波点音乐加入歌单失败");
     }
 
     public static void subscribe(PlayList playlist, boolean subscribed) {
-        if (playlist.isLocalPlaylist()) return;
-        if (playlist.getPlatform() == MusicPlatform.NETEASE) {
-            CloudMusicApi.subscribe(playlist.getId(), subscribed);
-            return;
-        }
-        if (playlist.getPlatform() == MusicPlatform.QISHUI) {
-            // 账号歌单(acct: 前缀)本就在账号里,setPlaylistCollected 对它们直接幂等成功。
-            QishuiMusicService.setPlaylistCollected(playlist.getPlatformPlaylistId(), subscribed);
-            return;
-        }
-        if (playlist.getPlatform() == MusicPlatform.BODIAN) {
-            // 波点把公开歌单收藏写成 source=4 的 collect 操作；账号自建单不需要再次收藏。
-            if (!BodianMusicService
-                    .isVirtualPlaylistId(playlist.getPlatformPlaylistId())
-                    && !playlist.getPlatformPlaylistId().startsWith("pl-5-")) {
-                BodianMusicService.setPlaylistCollected(
-                        playlist.getPlatformPlaylistId(), subscribed);
+        if (changeSubscription(playlist, subscribed)) playlist.setSubscribed(subscribed);
+    }
+
+    public static boolean changeSubscription(PlayList playlist, boolean subscribed) {
+        if (playlist == null || playlist.isLocalPlaylist()) return false;
+        String id = playlist.getPlatformPlaylistId();
+        return switch (playlist.getPlatform()) {
+            case NETEASE -> {
+                var response = CloudMusicApi.subscribe(playlist.getId(), subscribed);
+                yield com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.confirmedLike(response);
             }
-            playlist.setSubscribed(subscribed);
-            return;
-        }
-        if (playlist.getPlatform() == MusicPlatform.KUGOU) {
-            if (subscribed) {
-                KuGouMusicService.subscribePlaylist(playlist);
-            } else {
-                KuGouMusicService.unsubscribePlaylist(playlist);
-            }
-        }
+            case QISHUI -> QishuiMusicService.setPlaylistCollected(id, subscribed);
+            case BODIAN -> !BodianMusicService.isVirtualPlaylistId(id) && !id.startsWith("pl-5-")
+                    && BodianMusicService.setPlaylistCollected(id, subscribed);
+            case KUGOU -> subscribed ? KuGouMusicService.subscribePlaylist(playlist)
+                    : KuGouMusicService.unsubscribePlaylist(playlist);
+            default -> false;
+        };
     }
 
     public static void removeFromList(PlayList playlist, long musicId) {

@@ -233,4 +233,23 @@ class SkijaCompanionDownloadStaticTest {
         assertTrue(Files.exists(path), "文件不存在: " + path);
         return new String(Files.readAllBytes(path), StandardCharsets.UTF_8).replace("\r\n", "\n");
     }
+
+    @Test void unpackNestedIcuAndRefuseEscapes(@org.junit.jupiter.api.io.TempDir Path temp) throws IOException {
+        Path root = Files.createDirectories(temp.resolve("拖入到pc/.minecraft/.incoming-a"));
+        Path archive = temp.resolve("companion.zip");
+        for (String name : List.of("windows/x64/icudtl.dat", "../bad", "/bad", "C:/bad",
+                "windows/../bad", "windows\\bad", "windows/file:stream")) {
+            try (var zip = new java.util.zip.ZipOutputStream(Files.newOutputStream(archive))) {
+                zip.putNextEntry(new java.util.zip.ZipEntry(name));
+                zip.write(17);
+            }
+            if (name.equals("windows/x64/icudtl.dat")) {
+                SkijaCompanionDownload.unzip(archive.toFile(), root.toFile());
+                assertEquals(17, Files.readAllBytes(root.resolve(name))[0]);
+            }
+            org.junit.jupiter.api.Assertions.assertThrows(IOException.class,
+                    () -> SkijaCompanionDownload.unzip(archive.toFile(), root.toFile()));
+        }
+        assertFalse(Files.exists(root.getParent().resolve("bad")));
+    }
 }

@@ -53,7 +53,11 @@ public final class LyricBitmap {
     }
 
     static int[] atlas(Bitmap bitmap, int width, int height) {
-        int[] out = new int[width * height];
+        return atlas(bitmap, width, height, new int[width * height]);
+    }
+
+    static int[] atlas(Bitmap bitmap, int width, int height, int[] out) {
+        if (out.length != width * height) throw new IllegalArgumentException("Wrong glyph buffer size");
         try (Pixmap view = bitmap.peekPixels()) {
             pixels(bitmap, view, width).order(ByteOrder.LITTLE_ENDIAN).asIntBuffer().get(out);
         } finally {

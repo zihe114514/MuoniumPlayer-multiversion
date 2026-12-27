@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents;
 import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -38,7 +39,11 @@ public class MuoniumPlayerMod implements ClientModInitializer {
         // 1. OpenAPI 单例 + 扩展初始化（顺序见 MuoniumPlayerClient 的调用契约）
         // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
         MuoniumPlayerClient.setLoaderId("fabric");
+        MuoniumPlayerClient.setDeferQuickPlay(net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("gnetum"));
+        com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("muoniumconfigv1"));
         client.init();
+        RenderPipelines.registerOptional(com.muoniumplayer.compat.vulkan.VulkanLyricCanvas.trailPipeline());
 
         // 2. 一起听（服务端房间）通道：服务器没装一起听服务端 mod 时全程无副作用，
         //    装了则由 MpPartyClient 接管房间内的播放/点歌，复用播放器现有的播放链路。
@@ -58,18 +63,10 @@ public class MuoniumPlayerMod implements ClientModInitializer {
 
         // 4. 事件挂点
         ClientTickEvents.END_CLIENT_TICK.register(client::onClientTick);
-        // 26.2 的 Fabric API 删掉了 HudRenderCallback，改成有序的 HUD 元素列表。
-        // addLast 让本 mod 的绘制排在原版全部 HUD 元素之后，与旧回调的时机一致。
-        // 两个形参（extractor / deltaTracker）都用不上：本渲染层不走原版 GUI 批次，
-        // 自己开 Skia 帧画到离屏图上，帧末再合成（见 GlSurfaceMixin）。
+        // The vanilla failure notice belongs to the host's HUD. Skija is scheduled by HudFrameMixin.
         HudElementRegistry.addLast(
                 Identifier.fromNamespaceAndPath(MuoniumPlayerClient.MOD_ID, MuoniumPlayerClient.PLAYER_HUD_PATH),
-                (extractor, deltaTracker) -> {
-                    client.onHudRender();
-                    // 第二行是给「渲染层没起来」时的原版 GUI 提示：Skia 那条路整个跳过时，
-                    // 只有原版 GUI 这条路还能说话，而用户此刻看到的正是一片空白。
-                    client.onRenderLayerNotice(extractor, false);
-                });
+                (extractor, deltaTracker) -> client.onRenderLayerNotice(extractor, false));
         // afterRender 在 26.2 改名 afterExtract：GUI 变成延迟批处理后，
         // 这个回调的实际语义是「Screen 已经把自己的元素录入 render state 之后」，
         // 而不是「已经画完」。对本渲染层没有影响，因为合成本来就推迟到帧末。

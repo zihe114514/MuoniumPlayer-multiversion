@@ -16,7 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 「Mu本地歌单」这条链路的离线契约测试。
+ * 资料库与自建歌单的离线契约测试。
  *
  * <p>本地歌单的大部分故障都不崩，只是<b>悄悄做错事</b>：跨源的歌被当成网易云的歌提交（写进别人家的
  * 歌单）、删掉的单子还在往网易云发收藏请求（动了用户的真账号）、侧栏那一栏改了名字但「＋」还开着
@@ -49,30 +49,29 @@ class LocalPlaylistStaticTest {
     }
 
     @Test
-    @DisplayName("侧栏那一栏改名叫 Mu本地歌单，「＋」开的是建单页")
-    void sidebarColumnIsTheLocalPlaylistColumn() throws IOException {
+    @DisplayName("资料库在主页与统计之间，独立于平台发现分组")
+    void libraryIsTopLevel() throws IOException {
         String body = read(NAVIGATE);
-        indexOf(body, "\"Mu本地歌单\"", "侧栏栏名");
-        // 栏名与入口必须一起换：只改文字、点下去还是那份只能粘链接的导入面板，就是「名字承诺了做不到」。
-        // 反向断言比量距离稳：侧栏不该再有任何一处直接打开导入面板。
-        indexOf(body, "openPlaylistCreate()", "侧栏的「＋」");
-        assertFalse(body.contains("openPlaylistImport()"),
-                "侧栏里还有一处直接开导入面板：那一处的「＋」开出去的还是旧的那份，建不了单");
-        // 自建单要有自己的删除路径：导入的单子断的是引用，本地单删的是曲目本身。
-        indexOf(body, "removeLocalPlaylist(ready)", "本地单的右键移除");
-        indexOf(body, "LocalPlaylistStore.remove(playlist)", "removeLocalPlaylist 的实现");
+        int home = indexOf(body, "nav:home", "主页");
+        int library = indexOf(body, "nav:library", "资料库");
+        int stats = indexOf(body, "nav:stats", "统计");
+        assertTrue(home < library && library < stats);
+        assertFalse(body.contains("Mu本地歌单"));
+        assertFalse(body.contains("openPlaylistImport()"));
+        indexOf(body, "new LibraryPanel()", "资料库入口");
+        String page = read(PANELS.resolve("LibraryPanel.java"));
+        indexOf(page, "openPlaylistCreate()", "新建歌单");
+        indexOf(page, "LocalPlaylistStore.remove(list)", "删除自建歌单");
+        indexOf(page, "ImportedPlaylistStore.remove(list)", "移除导入引用");
     }
 
     @Test
-    @DisplayName("自建单排在导入引用之前，空栏提示指向建单页")
     void localRowsComeBeforeImportedRows() throws IOException {
-        String body = read(NAVIGATE);
-        int local = indexOf(body, "List<PlayList> localPlaylists", "本地单那一段");
-        int imported = indexOf(body, "List<PlayList> importedPlaylists", "导入单那一段");
-        assertTrue(local < imported, "侧栏里导入的引用排到了自建单前面：用户自己造的那几张应该最先看到");
-        // 只有两张列表都空才提示；漏掉本地那一半的话，新建完第一张单子提示还挂在下面。
-        assertTrue(body.contains("localPlaylists.isEmpty() && importedPlaylists.isEmpty()"),
-                "空栏提示的条件没把本地单算进去：建完第一张单子它还会赖在列表里");
+        String body = read(PANELS.resolve("LibraryQuery.java"));
+        assertTrue(indexOf(body, "LocalPlaylistStore.list()", "自建") <
+                indexOf(body, "ImportedPlaylistStore.list()", "导入"));
+        String page = read(PANELS.resolve("LibraryPanel.java"));
+        assertTrue(page.contains("result.total() == 0") && page.contains("新建歌单或导入链接"));
     }
 
     @Test

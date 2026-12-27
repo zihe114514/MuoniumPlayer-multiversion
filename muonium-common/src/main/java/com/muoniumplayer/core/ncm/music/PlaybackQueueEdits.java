@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
+import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.CloudMusic.QueuedRemoval;
 import com.muoniumplayer.core.ncm.music.dto.Music;
@@ -32,7 +33,8 @@ final class PlaybackQueueEdits {
             boolean active = queue == playList;
             boolean migrated = active && playNextLedger.replacePendingIdentity(expected, replacement);
             try {
-                queue.set(index, replacement);
+                if (queue instanceof PlaybackQueue owned) owned.replaceSlot(index, replacement);
+                else queue.set(index, replacement);
             } catch (UnsupportedOperationException readOnly) {
                 if (migrated) playNextLedger.replacePendingIdentity(replacement, expected);
                 throw readOnly;
@@ -47,12 +49,19 @@ final class PlaybackQueueEdits {
                 copy.setUnblockedSourceLabel(replacement.getUnblockedSourceLabel());
                 copy.setCrossSourcePeerKey(replacement.getCrossSourcePeerKey());
                 CrossSourceSwitcher.propagateUnblockLabel(sibling, copy);
-                queue.set(i, copy);
+                if (queue instanceof PlaybackQueue owned) owned.replaceSlot(i, copy);
+                else queue.set(i, copy);
                 if (active) playNextLedger.replacePendingIdentity(sibling, copy);
             }
             if (active) queueRevision++;
+            if (active) PlaybackResumeStore.queueEdited();
             return true;
         }
+    }
+
+    private static void userQueueChanged() {
+        queueRevision++;
+        PlaybackResumeStore.queueEdited();
     }
 
     /** 用户加入队列的曲目是否仍在等待播放。 */
@@ -85,36 +94,55 @@ final class PlaybackQueueEdits {
     static boolean playNext(Music song) {
         if (song == null) return false;
         if (MpPartyClient.interceptPlayNext(song)) return true;
-
-        int rank;
-        boolean startDirectly;
-        synchronized (playNextLedger) {
-            List<Music> queue = playList;
-            int current = curIdx;
-            startDirectly = queue == null || queue.isEmpty() || currentlyPlaying == null || current < 0;
-            if (startDirectly) {
-                rank = 1;
-            } else {
-                rank = playNextLedger.enqueue(queue, current, song);
-                queueRevision++;
-            }
-        }
-
-        if (startDirectly) {
-            // 当前没有在播放，所以没有"下一首"可以插入。直接开始播放这首歌正是主流播放器
-            // 在这里的做法，比什么都不做更有用。
-            play(Collections.singletonList(song), 0);
-            DownloadDynamicIsland.showQueuedNextStarted(song.getName());
-            return true;
-        }
-        DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
+        int rank = enqueue(List.of(song.queueIdentityCopy()));
+        if (rank < 0) return false;
+        if (rank == 0) DownloadDynamicIsland.showQueuedNextStarted(song.getName());
+        else DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
         return true;
     }
 
-    /**
-     * 当前用户队列里还没播到的曲目，按播放顺序返回快照。给"下一首播放"列表用：界面每帧读一次，
-     * 不能拿到会被后台修改的活列表。
-     */
+    static int playNextBatch(List<Music> chosen) {
+        if (chosen == null || chosen.isEmpty()) return 0;
+        long start = System.nanoTime();
+        try {
+            List<Music> entries = new java.util.ArrayList<>(chosen.size());
+            for (Music song : chosen) {
+                if (song != null && !MpPartyClient.interceptPlayNext(song)) entries.add(song.queueIdentityCopy());
+            }
+            // A room owns its own confirmation. Do not synthesize local success for intercepted songs.
+            if (entries.isEmpty() || MpPartyClient.inRoom()) return 0;
+            int rank = enqueue(entries);
+            if (rank < 0) return 0;
+            PlaybackPerformance.Count.QUEUE_BATCHES.mark();
+            PlaybackPerformance.Count.QUEUE_INSERTED.add(entries.size());
+            DownloadDynamicIsland.showModelOperationResult("待播队列", rank == 0
+                    ? "已从第一首开始播放，共 " + entries.size() + " 首"
+                    : "已将 " + entries.size() + " 首加入待播队列", true);
+            return entries.size();
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.QUEUE_BATCH, start);
+        }
+    }
+
+    private static int enqueue(List<Music> entries) {
+        synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+            synchronized (playNextLedger) {
+                int staged = CloudMusic.stageNextForSelection(entries);
+                if (staged > 0) return staged;
+                List<Music> queue = playList;
+                int current = curIdx;
+                if (queue != null && current >= 0 && current < queue.size()
+                        && (currentlyPlaying != null || CloudMusic.playThread != null)) {
+                    int rank = playNextLedger.enqueueBatch(queue, current, entries);
+                    userQueueChanged();
+                    if (rank > entries.size()) CloudMusic.tailChanged();
+                    return rank;
+                }
+            }
+        }
+        return CloudMusic.startQueuedBatch(entries) ? 0 : -1;
+    }
+
     static List<Music> getQueuedNextSongs() {
         synchronized (playNextLedger) {
             return playNextLedger.pending(playList, curIdx);
@@ -141,7 +169,8 @@ final class PlaybackQueueEdits {
             if (source != null && (!playNextLedger.matches(queue, current, fromOffset, source)
                     || !playNextLedger.matches(queue, current, toOffset, target))) return false;
             if (!playNextLedger.move(queue, current, fromOffset, toOffset)) return false;
-            queueRevision++;
+            userQueueChanged();
+            if (fromOffset > 0 && toOffset > 0) CloudMusic.tailChanged();
             return true;
         }
     }
@@ -154,6 +183,10 @@ final class PlaybackQueueEdits {
         synchronized (playNextLedger) {
             PlayNextLedger.ReorderResult result = playNextLedger.reorder(playList, curIdx, order, expected);
             if (result == PlayNextLedger.ReorderResult.CHANGED) queueRevision++;
+            if (result == PlayNextLedger.ReorderResult.CHANGED) {
+                if (order[0] == 0) CloudMusic.tailChanged();
+                PlaybackResumeStore.queueEdited();
+            }
             return result != PlayNextLedger.ReorderResult.REJECTED;
         }
     }
@@ -176,7 +209,8 @@ final class PlaybackQueueEdits {
             int current = curIdx;
             if (expected != null && !playNextLedger.matches(queue, current, offset, expected)) return false;
             if (!playNextLedger.remove(queue, current, offset)) return false;
-            queueRevision++;
+            userQueueChanged();
+            if (offset > 0) CloudMusic.tailChanged();
             return true;
         }
     }
@@ -189,7 +223,7 @@ final class PlaybackQueueEdits {
     static int clearQueuedNextSongs() {
         synchronized (playNextLedger) {
             int removed = playNextLedger.dropPending(playList, curIdx);
-            if (removed > 0) queueRevision++;
+            if (removed > 0) userQueueChanged();
             return removed;
         }
     }

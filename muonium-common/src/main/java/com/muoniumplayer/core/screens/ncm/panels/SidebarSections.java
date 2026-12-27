@@ -1,22 +1,18 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.ncm.music.library.ImportedPlaylistStore;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
-import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
-import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.screens.ncm.PlayerWarmup;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.List;
@@ -35,7 +31,6 @@ final class SidebarSections {
         MusicPlatform platform = MusicServices.getCurrentPlatform();
         addDiscovery(platform);
         addLibraryLinks(SidebarLibrary.usesNeteaseLibrary(platform));
-        addLocalPlaylists();
         addAccountPlaylists(platform);
     }
 
@@ -55,6 +50,13 @@ final class SidebarSections {
 
             bar.transitions.addSidebarRow("nav:home", item);
         }
+
+        PlaylistItem library = PlaylistItem.withLucideIcon(SPlayerIcons.LIBRARY,
+                () -> "资料库", () -> {
+                    NCMScreen screen = NCMScreen.getInstance();
+                    if (!(screen.getCurrentPanel() instanceof LibraryPanel)) screen.setCurrentPanel(new LibraryPanel());
+                });
+        bar.transitions.addSidebarRow("nav:library", library);
 
         {
             PlaylistItem stats = PlaylistItem.withLucideIcon(SPlayerIcons.CHART_PIE,
@@ -222,39 +224,6 @@ final class SidebarSections {
         bar.transitions.addSidebarRow("nav:favorites", favorites);
     }
 
-    private void addLocalPlaylists() {
-        // 「Mu本地歌单」独立成栏，排在账号歌单之上：这一栏里的单子只活在本机 —— 上面几张是用户
-        // 自己新建的（连曲目一起存），下面几张是粘贴链接带进来的引用。标题行右侧那颗「＋」开建单页，
-        // 建单页里另有一颗「从链接导入」：建单和导入回答的是同一个问题，不必各占一个入口。
-        // 标题行右侧那颗「＋」开建单页（SPlayer「我的歌单」分组头的同款 26px 圆按钮）。
-        NavigateBar.SectionHeader importHeader = new NavigateBar.SectionHeader("Mu本地歌单", true)
-                .withAction(SPlayerIcons.PLUS, () -> NCMScreen.getInstance().openPlaylistCreate());
-        bar.transitions.addSidebarSection("section:local", importHeader);
-
-        // 自建单排在前、导入引用排在后：前者是「我造的容器」，后者是「别人家的单子借个座」。
-        // 两者点开都是 PlaylistPanel，右键都只动本机 —— 差别只在曲目是存下来的还是要回上游拉的。
-        if (!PlayerWarmup.localRowsReady()) return;
-        List<PlayList> localPlaylists = LocalPlaylistStore.list();
-        List<PlayList> importedPlaylists = ImportedPlaylistStore.list();
-        if (localPlaylists.isEmpty() && importedPlaylists.isEmpty()) {
-            PlaylistItem hint = new PlaylistItem("·",
-                    () -> "点「＋」新建一张",
-                    () -> NCMScreen.getInstance().openPlaylistCreate());
-            hint.setShouldOverrideMouseCursor(true);
-            bar.transitions.addSidebarRow("hint:local-empty", hint);
-        }
-        for (PlayList ready : localPlaylists) {
-            PlaylistItem item = playlistItem(ready);
-            item.setOnSecondaryClick(() -> removeLocalPlaylist(ready));
-            bar.transitions.addSidebarRow(NavigateBar.playlistRowKey("local", ready), item);
-        }
-        for (PlayList ready : importedPlaylists) {
-            PlaylistItem item = playlistItem(ready);
-            item.setOnSecondaryClick(() -> removeImportedPlaylist(ready));
-            bar.transitions.addSidebarRow(NavigateBar.playlistRowKey("imported", ready), item);
-        }
-    }
-
     private PlaylistItem playlistItem(PlayList ready) {
         PlaylistItem item = new PlaylistItem("D",
                 ready::getName,
@@ -334,25 +303,4 @@ final class SidebarSections {
         }
     }
 
-    /** 移除一条本地导入的歌单引用（右键触发）；不影响上游，也不涉及账号。 */
-    private void removeImportedPlaylist(PlayList playlist) {
-        ImportedPlaylistStore.remove(playlist);
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("导入歌单",
-                "已移除「" + (playlist.getName() == null || playlist.getName().isEmpty()
-                        ? playlist.getPlatformPlaylistId() : playlist.getName()) + "」", true);
-    }
-
-    /**
-     * 删掉一张自建本地单（右键触发）。和上面那条的区别只在代价：导入的单子这里断的只是一个引用，
-     * 本地单的曲目本来就只存在这份 JSON 里，删了就真没了。正打开着的那页不受影响 —— 它握着的是
-     * {@link PlayList} 对象本身，曲目列表挂在对象上，不在这张表里也照样能放完。
-     */
-    private void removeLocalPlaylist(PlayList playlist) {
-        LocalPlaylistStore.remove(playlist);
-        NCMScreen.getInstance().markDirty();
-        DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                "已删除「" + playlist.getName() + "」及其 "
-                        + (playlist.getMusics() == null ? 0 : playlist.getMusics().size()) + " 首曲目", true);
-    }
 }

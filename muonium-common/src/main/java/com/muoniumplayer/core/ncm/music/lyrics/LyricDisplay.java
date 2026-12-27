@@ -28,7 +28,13 @@ public final class LyricDisplay {
     }
 
     public static void resetForSeek(List<LyricLine> lines) {
+        resetForSeek(lines, false);
+    }
+
+    /** Seek changes animation state only. Keep text metrics and wrapping caches warm. */
+    public static void resetForSeek(List<LyricLine> lines, boolean resetMotion) {
         for (LyricLine line : lines) {
+            if (resetMotion) resetPosition(line);
             line.scrollWidth = 0;
             line.offsetX = 0;
             line.offsetY = Double.MIN_VALUE;
@@ -37,6 +43,7 @@ public final class LyricDisplay {
             for (LyricLine.Word word : line.words) {
                 word.alpha = 0.0f;
                 word.progress = 0.0;
+                if (resetMotion) Arrays.fill(word.emphasizes, 0);
             }
         }
     }

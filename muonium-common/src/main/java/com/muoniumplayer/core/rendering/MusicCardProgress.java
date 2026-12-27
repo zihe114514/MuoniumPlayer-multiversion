@@ -47,12 +47,13 @@ final class MusicCardProgress {
             // 光向左展开；右侧只留圆帽的一点柔光，不让未播放轨道也变成亮带。
             canvas.clipRect(Rect.makeLTRB((float) x, (float) (y - spread - BEAM_SIGMA * 3.0),
                     (float) (tip + half * .75), (float) (y + spread + BEAM_SIGMA * 3.0)));
-            drawBeam(canvas, tip, y, beamLength, spread, coverColor, opacity * BEAM_OPACITY, BEAM_SIGMA);
-            drawBeam(canvas, tip, y, beamLength * .88, Math.min(THREAD_SPREAD, spread * .36),
-                    pale, opacity * THREAD_OPACITY, THREAD_SIGMA);
-            double core = Math.min(8.0, filled);
-            canvas.drawRRect(RRect.makeXYWH((float) (tip - core), (float) (y - 1.15),
-                    (float) core, 2.3f, 1.15f), SkijaGfx.fillBlurred(color(0xFFFFFF, opacity * .38), TIP_SIGMA));
+            // Once the beam reaches full length only its translation changes. Keep the live track clip.
+            double origin = x + BEAM_LENGTH;
+            if (beamLength < BEAM_LENGTH || !MusicCardLayers.enabled() || !MusicCardLayers.BEAM.draw(
+                    new Beam(x, y, coverColor), x - 12, y - 20, BEAM_LENGTH + 24, 40, tip - origin,
+                    () -> drawGlow(SkijaGfx.canvas(), origin, y, BEAM_LENGTH, spread, coverColor, pale, opacity))) {
+                drawGlow(canvas, tip, y, beamLength, spread, coverColor, pale, opacity);
+            }
         } finally {
             canvas.restoreToCount(save);
         }
@@ -77,6 +78,18 @@ final class MusicCardProgress {
                     (float) Math.max(0.0, filled - 1.6), .45f, .225f), paint);
             paint.setShader(null);
         }
+    }
+
+    private record Beam(double x, double y, int color) {}
+
+    private static void drawGlow(Canvas canvas, double tip, double y, double beamLength, double spread,
+                                 int coverColor, int pale, float opacity) {
+        drawBeam(canvas, tip, y, beamLength, spread, coverColor, opacity * BEAM_OPACITY, BEAM_SIGMA);
+        drawBeam(canvas, tip, y, beamLength * .88, Math.min(THREAD_SPREAD, spread * .36),
+                pale, opacity * THREAD_OPACITY, THREAD_SIGMA);
+        double core = Math.min(8.0, beamLength);
+        canvas.drawRRect(RRect.makeXYWH((float) (tip - core), (float) (y - 1.15),
+                (float) core, 2.3f, 1.15f), SkijaGfx.fillBlurred(color(0xFFFFFF, opacity * .38), TIP_SIGMA));
     }
 
     private static void drawBeam(Canvas canvas, double tip, double y, double length, double spread,

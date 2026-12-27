@@ -1,9 +1,9 @@
 package com.muoniumplayer.core.ncm.music;
 
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import repackage.processing.sound.Engine;
 
 /** Passive final-mix capture. Only a visible consumer schedules FFT; audio thread only copies PCM. */
 public final class AudioSpectrumAnalyzer {
@@ -29,10 +29,12 @@ public final class AudioSpectrumAnalyzer {
         } finally { PENDING.set(false); }
     };
     private static final class Worker {
-        static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor(task -> {
+        static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(1), task -> {
             Thread thread=new Thread(task,"Muonium-Spectrum");
             thread.setDaemon(true); thread.setPriority(Thread.MIN_PRIORITY); return thread;
         });
+        static { EXECUTOR.allowCoreThreadTimeOut(true); }
     }
     public static final class Frame {
         private final float[] bands;
@@ -54,7 +56,7 @@ public final class AudioSpectrumAnalyzer {
                 // 输出观察者是单槽位：改走 EngineOutputTap 分发器，把槽让给多路监听
                 // （语音广播与频谱共用同一条最终混音 PCM）。
                 EngineOutputTap.install();
-                EngineOutputTap.addListener((pcm,channels,rate) -> CAPTURE.accept(pcm,channels,rate,System.nanoTime()));
+                EngineOutputTap.addListener(CAPTURE::acceptLive);
                 attached=true;
             }
             CAPTURE.request(now);

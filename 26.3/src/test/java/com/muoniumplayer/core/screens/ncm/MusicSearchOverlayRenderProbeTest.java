@@ -183,6 +183,17 @@ class MusicSearchOverlayRenderProbeTest {
             assertTrue(hasVisibleLabel(center, "账号概览"));
             assertTrue(hasVisibleLabel(center, "我的平台"));
             write(surface, output.resolve("accounts.png"));
+            LabelWidget first = visibleLabel(center, "网易云");
+            LabelWidget second = visibleLabel(center, "QQ音乐");
+            LabelWidget last = visibleLabel(center, "Apple Music");
+            assertTrue(first != null && second != null && last != null);
+            assertEquals(first.getY(), second.getY(), 1);
+            assertTrue(second.getX() > first.getX() && last.getY() > first.getY());
+            clickCenterLabel(surface, center, "Apple Music");
+            renderCenter(surface, center, -1, -1);
+            assertTrue(hasVisibleLabel(center, "导入 cookies.txt"));
+            assertFalse(hasVisibleLabel(center, "播放解析 · 独立于内容来源"));
+            assertEquals(current, com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform());
             clickCenterLabel(surface, center, "音源选择");
             renderCenter(surface, center, -1, -1);
             assertTrue(hasVisibleLabel(center, "音源与解析"));

@@ -12,6 +12,7 @@ import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
 import io.github.humbleui.skija.MaskFilter;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.PaintMode;
 import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.skija.SamplingMode;
@@ -72,7 +73,8 @@ final class SonnetTextFonts implements AutoCloseable {
     }
 
     float width(String text, float fontSize, SonnetTypography.Role role) {
-        return (float) font(role).getStringWidthD(text) * fontSize / VECTOR_SIZE;
+        // 同一镜头的试排、定稿和逐字动画使用同一个字体度量。
+        return geometry(text, role).width * fontSize / VECTOR_SIZE;
     }
 
     Geometry geometry(String text, SonnetTypography.Role role) {
@@ -96,7 +98,82 @@ final class SonnetTextFonts implements AutoCloseable {
     }
 
     void drawVector(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
+        if (cachedInk) drawShape(canvas, glyph, role, paint, 0);
+        else drawLive(canvas, glyph, role, paint);
+    }
+
+    private void drawLive(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
         font(role).drawPlainTextWithPaintOn(canvas, glyph.text, glyph.geometry.originX, glyph.geometry.originY, paint);
+    }
+
+    // 旋转、缩放和色散共用局部覆盖。0 表示实心，正值表示描边宽度，不烘入颜色和透明度。
+    private record StrokeKey(boolean thin, String text, float width) {}
+    private record Stroke(GlowMasks.Mask mask, Rect target) {}
+    private record PreparedInk(StrokeKey key, Rect target) {}
+    private final Map<StrokeKey, Stroke> outlines = new LinkedHashMap<>(64, .75f, true);
+    private int outlineBytes;
+    private static final int OUTLINE_LIMIT = 8 * 1024 * 1024;
+    private static final int STROKE_SAMPLE = 2;
+    private static final int INK_SAMPLE = 3;
+    boolean cachedInk = true;
+
+    void drawStroke(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role, Paint paint) {
+        float width = paint.getStrokeWidth();
+        if (width <= 0) drawLive(canvas, glyph, role, paint);
+        else drawShape(canvas, glyph, role, paint, width);
+    }
+
+    private void drawShape(Canvas canvas, SonnetTextScene.Glyph glyph, SonnetTypography.Role role,
+                           Paint paint, float width) {
+        StrokeKey key = new StrokeKey(role == SonnetTypography.Role.DECORATION, glyph.text, width);
+        Stroke stroke = outlines.get(key);
+        if (stroke == null) {
+            stroke = shape(font(role), key, glyph.geometry, false);
+            if (stroke == null) {
+                drawLive(canvas, glyph, role, paint);
+                return;
+            }
+            rememberShape(key, stroke);
+        }
+        canvas.drawImageRect(stroke.mask.image, stroke.mask.source, stroke.target, SamplingMode.LINEAR, paint, true);
+    }
+
+    private void rememberShape(StrokeKey key, Stroke stroke) {
+        outlines.put(key, stroke);
+        outlineBytes += stroke.mask.width * stroke.mask.height;
+        while (outlineBytes > OUTLINE_LIMIT || outlines.size() > 256) {
+            var iterator = outlines.values().iterator();
+            var retired = iterator.next().mask;
+            iterator.remove();
+            outlineBytes -= retired.width * retired.height;
+            retired.close();
+        }
+    }
+
+    private Stroke shape(CFontRenderer font, StrokeKey key, Geometry geometry, boolean prepare) {
+        Rect bounds = font.getGlyphBounds(key.text);
+        if (bounds == null || key.width < 0 || key.width > 16) return null;
+        int pad = 3 + (int) Math.ceil(2 * key.width);
+        int left = (int) Math.floor(bounds.getLeft()) - pad;
+        int top = (int) Math.floor(bounds.getTop()) - pad;
+        int w = (int) Math.ceil(bounds.getRight()) + pad - left;
+        int h = (int) Math.ceil(bounds.getBottom()) + pad - top;
+        if (w <= 0 || h <= 0 || w > 192 || h > 192) return null;
+        int sample = key.width == 0 ? INK_SAMPLE : STROKE_SAMPLE;
+        Rect destination = Rect.makeXYWH(geometry.originX + left, geometry.originY + top, w, h);
+        java.util.function.Predicate<Canvas> draw = target -> {
+            target.scale(sample, sample);
+            try (Paint ink = new Paint().setAntiAlias(true).setColor(-1)
+                    .setMode(key.width == 0 ? PaintMode.FILL : PaintMode.STROKE).setStrokeWidth(key.width)) {
+                return font.drawPlainTextWithPaintOn(target, key.text, -left, -top, ink);
+            }
+        };
+        if (prepare) {
+            glowMasks.planShape(new PreparedInk(key, destination), 0, 0, w * sample, h * sample, draw);
+            return null;
+        }
+        GlowMasks.Mask mask = GlowMasks.rasterMask(0, 0, w * sample, h * sample, draw);
+        return mask == null ? null : new Stroke(mask, destination);
     }
 
     void glowVector(Canvas canvas, SonnetTextScene.Segment segment, SonnetTextScene.Glyph glyph,
@@ -155,7 +232,7 @@ final class SonnetTextFonts implements AutoCloseable {
 
     /** Frame boundary: drops masks of stable-prefix blobs that were closed (render thread). */
     void beginFrame() {
-        glowMasks.beginFrame();
+        glowMasks.beginFrame(this);
     }
 
     void cancelPrewarm() {
@@ -220,6 +297,10 @@ final class SonnetTextFonts implements AutoCloseable {
                 if (blob == null) glowMasks.glyph(font, false, text, sigma, settings.glowSpread);
                 else glowMasks.blob(blob, sigma, settings.glowSpread);
             }
+            if (cachedInk && blob == null && text != null && !text.isEmpty()) {
+                StrokeKey key = new StrokeKey(false, text, 0);
+                if (!outlines.containsKey(key)) shape(font, key, geometry(text, SonnetTypography.Role.SUPPORT), true);
+            }
             return glowMasks.submit();
         } finally {
             glowMasks.preparing = false;
@@ -283,7 +364,8 @@ final class SonnetTextFonts implements AutoCloseable {
         }
 
         private static final class Batch implements Runnable {
-            final Layer[] layers = new Layer[4];
+            // Up to four glow resolutions and one uncolored fill. A single handoff still owns every layer.
+            final Layer[] layers = new Layer[5];
             final CompletableFuture<Mask[]> result = new CompletableFuture<>();
             int count, bytes;
 
@@ -314,6 +396,19 @@ final class SonnetTextFonts implements AutoCloseable {
 
         private boolean preparing, workerFailed;
         private Batch draft, pending;
+
+        private void planShape(Object key, int left, int top, int width, int height,
+                               java.util.function.Predicate<Canvas> draw) {
+            if (draft == null) draft = new Batch();
+            if (draft.count == draft.layers.length || draft.bytes + width * height > MAX_SIDE * MAX_SIDE) return;
+            try (PictureRecorder recorder = new PictureRecorder()) {
+                Canvas canvas = recorder.beginRecording(Rect.makeWH(width, height));
+                if (!draw.test(canvas)) return;
+                Picture picture = recorder.finishRecordingAsPicture();
+                draft.layers[draft.count++] = new Layer(key, picture, left, top, width, height);
+                draft.bytes += width * height;
+            }
+        }
 
         private void plan(Object key, int left, int top, int width, int height, float sigma, Painter painter) {
             if (draft == null) draft = new Batch();
@@ -378,7 +473,7 @@ final class SonnetTextFonts implements AutoCloseable {
             return false;
         }
 
-        private void collect() {
+        private void collect(SonnetTextFonts owner) {
             if (pending == null || !pending.result.isDone()) return;
             Batch batch = pending;
             pending = null;
@@ -399,7 +494,10 @@ final class SonnetTextFonts implements AutoCloseable {
                     Object key = batch.layers[i].key;
                     if (ready[i] == null || key instanceof BlobKey prefix && prefix.blob.isClosed()
                             || masks.containsKey(key)) continue;
-                    remember(key, ready[i]);
+                    if (key instanceof PreparedInk ink) {
+                        if (owner.outlines.containsKey(ink.key)) continue;
+                        owner.rememberShape(ink.key, new Stroke(ready[i], ink.target));
+                    } else remember(key, ready[i]);
                     ready[i] = null;
                 }
             } finally {
@@ -452,10 +550,10 @@ final class SonnetTextFonts implements AutoCloseable {
             return !baked && !workerFailed && pending == null && frame >= retryFrame;
         }
 
-        void beginFrame() {
+        void beginFrame(SonnetTextFonts owner) {
             frame++;
             baked = false;
-            collect();
+            collect(owner);
             if (!retiredBlob) return;
             retiredBlob = false;
             if (blobMasks == 0) return;
@@ -645,6 +743,9 @@ final class SonnetTextFonts implements AutoCloseable {
 
     @Override public void close() {
         glowMasks.close();
+        for (Stroke stroke : outlines.values()) stroke.mask.close();
+        outlines.clear();
+        outlineBytes = 0;
         geometry.clear();
         bold.close();
         regular.close();

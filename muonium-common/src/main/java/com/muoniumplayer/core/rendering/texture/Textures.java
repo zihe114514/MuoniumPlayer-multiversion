@@ -37,11 +37,14 @@ public class Textures implements SharedConstants {
      * 封面几乎同时淡入，又不至于在极端帧里挤占渲染预算。</p>
      */
     public void processPendingUploads() {
-        if (com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget()) {
-            UPLOADS.drain(500_000L, 2);
-        } else {
-            UPLOADS.drain(4_000_000L, 12);
-        }
+        if (UPLOADS.pending() == 0) return;
+        long started = System.nanoTime();
+        // Interpolations.calcFrameDelta publishes units of ten milliseconds.
+        UPLOADS.drainFrame(com.muoniumplayer.core.screens.ncm.PlayerIslandTransition.needsFrameBudget(),
+                com.muoniumplayer.render.skija.SkijaImages.usesRasterTextures(),
+                com.muoniumplayer.core.rendering.rendersystem.RenderSystem.getFrameDeltaTime() * 10.0);
+        com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
+                com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.UPLOAD, started);
     }
 
     public int pendingUploads() {
@@ -109,6 +112,33 @@ public class Textures implements SharedConstants {
         });
     }
 
+    /** Packed by an image worker. The array is read-only through the last texture installation. */
+    public record Pixels(int width, int height, int[] argb) {
+        public Pixels {
+            if (width <= 0 || height <= 0 || (long) width * height != argb.length) {
+                throw new IllegalArgumentException("Invalid cover dimensions");
+            }
+        }
+
+        public static Pixels read(BufferedImage image) {
+            int w = image.getWidth(), h = image.getHeight();
+            return new Pixels(w, h, image.getRGB(0, 0, w, h, null, 0, w));
+        }
+    }
+
+    public void loadTexture(Location location, Pixels pixels) {
+        if (!MuoniumPlayerExtension.isCallingFromMainThread()) {
+            enqueueUpload(() -> loadTexture(location, pixels));
+            return;
+        }
+        long startedAt = System.nanoTime();
+        DynamicTexture texture = new DynamicTexture(pixels.width(), pixels.height(), pixels.argb(), false);
+        texture.updateDynamicTexture();
+        TextureManager.getInstance().loadTexture(location, texture);
+        perfUploadNanos += System.nanoTime() - startedAt;
+        perfUploads++;
+    }
+
     public void loadTexture(Location location, BufferedImage img) {
         Textures.loadTexture(location, img, true, false);
     }
@@ -164,13 +194,19 @@ public class Textures implements SharedConstants {
 
     /** Submit a texture installation with its own completion/cleanup to the same tick budget. */
     public void enqueueUpload(Runnable upload) {
-        UPLOADS.submit(() -> {
+        enqueueUpload(upload, false);
+    }
+
+    public void enqueueUpload(Runnable upload, boolean playing) {
+        Runnable guarded = () -> {
             try {
                 upload.run();
             } catch (Exception failure) {
                 failure.printStackTrace();
             }
-        });
+        };
+        if (playing) UPLOADS.submitPlaying(guarded);
+        else UPLOADS.submit(guarded);
     }
 
     public void loadTextureAsyncly(Location location, BufferedImage img, boolean flush, boolean clearable, boolean linear) {

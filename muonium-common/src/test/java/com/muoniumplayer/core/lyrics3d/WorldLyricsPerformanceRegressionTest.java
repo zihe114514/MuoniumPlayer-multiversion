@@ -22,6 +22,26 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class WorldLyricsPerformanceRegressionTest {
 
     @Test
+    void huiguangTrailsPersistIndependentlyOfTheStyle() {
+        boolean style = HudConfig.worldLyricsHuiguang;
+        boolean trails = HudConfig.worldLyricsHuiguangTrails;
+        try {
+            assertTrue(HudConfig.defaultsJson().get("worldLyricsHuiguangTrails").getAsBoolean());
+            HudConfig.worldLyricsHuiguang = true;
+            HudConfig.worldLyricsHuiguangTrails = false;
+            var saved = HudConfig.toJson();
+            HudConfig.worldLyricsHuiguangTrails = true;
+            HudConfig.applyJson(saved);
+            var settings = WorldLyricsSettings.snapshot();
+            assertTrue(settings.huiguang);
+            assertFalse(settings.huiguangTrails);
+        } finally {
+            HudConfig.worldLyricsHuiguang = style;
+            HudConfig.worldLyricsHuiguangTrails = trails;
+        }
+    }
+
+    @Test
     void advancingSongTimeFollowsEveryDisplayFrameByDefault() {
         long uncapped = WorldLyricsRenderer.animationIntervalNanos("muonium.test.unsetAnimationFps");
         assertEquals(0L, uncapped);

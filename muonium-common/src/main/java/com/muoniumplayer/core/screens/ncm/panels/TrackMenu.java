@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
+import com.muoniumplayer.core.screens.ncm.LibraryPicker;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -70,6 +71,40 @@ public final class TrackMenu {
             // 当前没有在播的歌时它不排队、直接起播（showQueuedNextStarted 是空的，不另报）。
             items.add(DropdownMenu.Item.item(SPlayerIcons.LIST_MUSIC, "下一首播放", () -> CloudMusic.playNext(music)));
         }
+        if (music.isLocal()) {
+            var library = com.muoniumplayer.core.ncm.music.library.MusicLibrary.instance();
+            String key = music.getSourceId();
+            var indexed = com.muoniumplayer.core.ncm.music.library.LibraryLocations.track(key);
+            if (indexed != null) {
+                if (!indexed.available()) items.add(DropdownMenu.Item.item(SPlayerIcons.FOLDER, "重新定位文件",
+                        () -> LibraryPicker.relocate(indexed)));
+                if (library.hasMetadata(key)) {
+                    items.add(DropdownMenu.Item.item(SPlayerIcons.REFRESH, "恢复原始标签", () ->
+                            NCMScreen.getInstance().openConfirmation("恢复原始标签？", "将清除这首歌在资料库里保存的在线补全信息。",
+                                    "恢复", () -> {
+                                        if (!library.metadata(indexed, null))
+                                            DownloadDynamicIsland.showModelOperationResult("资料库", "请稍后重试", false);
+                                    })));
+                } else if (indexed.available()) {
+                    items.add(DropdownMenu.Item.item(SPlayerIcons.SEARCH, "在线补全信息",
+                            () -> NCMScreen.getInstance().setCurrentPanel(new LibraryMatchPanel(indexed))));
+                }
+                if (indexed.available()) items.add(DropdownMenu.Item.submenu(SPlayerIcons.FOLDER, "本地歌词与封面",
+                        DropdownMenu.Item.item(SPlayerIcons.MUSIC, "指定歌词文件", () -> LibraryPicker.attach(key, false)),
+                        DropdownMenu.Item.item(SPlayerIcons.DISC, "指定封面图片", () -> LibraryPicker.attach(key, true)),
+                        DropdownMenu.Item.item(SPlayerIcons.REFRESH, "恢复自动读取歌词", () -> library.attachments().select(key, false, null)),
+                        DropdownMenu.Item.item(SPlayerIcons.REFRESH, "恢复自动读取封面", () -> library.attachments().select(key, true, null))));
+                items.add(DropdownMenu.Item.item(SPlayerIcons.MUSIC, "本地文件信息",
+                        () -> NCMScreen.getInstance().openConfirmation(indexed.title(), indexed.path()
+                                + " · " + indexed.size() + " 字节" + (indexed.available() ? "" : " · 文件失效"),
+                                "确定", () -> {})));
+            }
+            if (library.ready()) {
+                items.add(DropdownMenu.Item.item(SPlayerIcons.HEART,
+                        library.favorites().contains(key) ? "取消资料库收藏" : "收藏到资料库",
+                        () -> library.favorite(key)));
+            }
+        }
         if (canAddToPlaylist(music)) {
             // SPlayer：addToPlaylist 的 separator 取 showPlay —— 没有播放类动作时它就是第一项，不画线。
             DropdownMenu.Item add = playActions
@@ -81,7 +116,7 @@ public final class TrackMenu {
         }
         if (playActions) {
             // 换源：本模组原有右键动作，整合进菜单，与「添加到歌单」同一组（都作用于这首歌的来源）。
-            items.add(DropdownMenu.Item.item(SPlayerIcons.SHUFFLE, "换源",
+            if (!music.isLocal()) items.add(DropdownMenu.Item.item(SPlayerIcons.SHUFFLE, "换源",
                     () -> CrossSourceSwitcher.requestManualSwitch(music, playlist, index)));
             if (canRemoveFromPlaylist(playlist)) {
                 items.add(DropdownMenu.Item.separated(SPlayerIcons.MINUS, "从歌单移除",
@@ -144,7 +179,7 @@ public final class TrackMenu {
         return new DropdownMenu.Header(music.getSmallCoverLocation(), music.getName(), music.getArtistsName());
     }
 
-    private static void play(Music music, PlayList playlist, int index) {
+    static void play(Music music, PlayList playlist, int index) {
         if (playlist == null) return;
         CloudMusic.currentPlaylistContext = playlist.isSearchMode() ? null : playlist;
         if (playlist.isPersonalFm()) {
@@ -152,7 +187,7 @@ public final class TrackMenu {
         } else if (playlist.isSearchResultList()) {
             CloudMusic.playFromSearchSelection(music, playlist.getMusics(), index);
         } else {
-            CloudMusic.play(playlist.getMusics(), index);
+            CloudMusic.playPlaylist(playlist, index);
         }
     }
 
@@ -163,28 +198,33 @@ public final class TrackMenu {
     private static void removeFromPlaylist(Music music, PlayList playlist) {
         NCMScreen screen = NCMScreen.getInstance();
         if (playlist.isLocalPlaylist()) {
-            if (!LocalPlaylistStore.removeTrack(playlist, music)) return;
-            screen.markDirty();
-            DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                    "已从「" + playlist.getName() + "」移除《" + music.getName() + "》", true);
-            screen.reloadCurrentPanel();
+            LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTrack(playlist, music),
+                    (removed, failure) -> TrackBatch.removed(playlist, music, Boolean.TRUE.equals(removed)));
             return;
         }
+        removeBodianTrack(music, playlist);
+    }
+
+    static void removeBodianTrack(Music music, PlayList playlist) {
+        var change = com.muoniumplayer.core.ncm.music.library.PlaylistChanges.begin(playlist, music);
+        if (change == null) return;
         MultiThreadingUtil.runAsync(() -> {
-            boolean removed = com.muoniumplayer.core.ncm.bodian.BodianMusicService.removeTrackFromPlaylist(
-                    playlist.getPlatformPlaylistId(), music.getSourceId());
-            MultiThreadingUtil.runOnMainThread(() -> {
-                DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
-                        removed ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
-                                : "移除失败：上游未确认写入", removed);
-                if (removed) {
-                    screen.markDirty();
-                    if (screen.getCurrentPanel() instanceof PlaylistPanel page
+            boolean saved = false;
+            try {
+                saved = change.current() && com.muoniumplayer.core.ncm.bodian.BodianMusicService.removeTrackFromPlaylist(
+                        playlist.getPlatformPlaylistId(), music.getSourceId());
+            } finally {
+                boolean removed = saved;
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!change.finish(removed, false)) return;
+                    NCMScreen screen = NCMScreen.getInstance();
+                    DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
+                            removed ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
+                                    : "移除失败：上游未确认写入", removed);
+                    if (removed && screen.getCurrentPanel() instanceof PlaylistPanel page
                             && page.playList == playlist) page.refreshTracks();
-                }
-            });
-        }).whenComplete((unused, failure) -> {
-            if (failure != null) MultiThreadingUtil.LOGGER.catching(failure);
+                });
+            }
         });
     }
 

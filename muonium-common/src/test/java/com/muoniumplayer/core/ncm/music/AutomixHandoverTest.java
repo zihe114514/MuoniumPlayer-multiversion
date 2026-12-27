@@ -12,6 +12,34 @@ class AutomixHandoverTest {
     private static final AutomixPlan ANALYZED = new AutomixPlan(12000L, 8000L, 4000L,
             1f, false, false, 1f, false, 0L, 0f, "test");
 
+    @Test void rapidPlainSkipStaysShortAndAnEndedDeckNeverMutesTheNewAttack() throws Exception {
+        assertEquals(180L, AutomixHandover.resolve(ANALYZED, 180, false, false, false, 300).overlapMillis());
+        for (boolean enabled : new boolean[]{false, true}) {
+            var ended = AutomixHandover.resolve(ANALYZED, 1200, false, enabled, true, 0);
+            assertTrue(ended.manual());
+            assertFalse(ended.processing());
+            assertEquals(0, ended.overlapMillis());
+            Deck incoming = deck();
+            assertTrue(ended.prepare(incoming));
+            assertTrue(ended.start(deck(), incoming, false, false));
+            assertEquals(1f, incoming.gain);
+        }
+    }
+
+    @Test void endedNaturalStartsAtFullGainWithoutAnArtificialFade() throws Exception {
+        Deck outgoing = deck(), incoming = deck();
+        for (boolean enabled : new boolean[]{false, true}) {
+            var ended = AutomixHandover.resolve(ANALYZED, 1200, true, enabled, true, 0);
+            assertEquals(0, ended.overlapMillis());
+            assertTrue(ended.prepare(incoming));
+            assertTrue(ended.start(outgoing, incoming, false, false));
+            assertEquals(1f, incoming.gain);
+        }
+        var overlap = AutomixHandover.resolve(ANALYZED, 1200, true, true, false, 1200);
+        assertTrue(overlap.start(outgoing, incoming, false, false));
+        assertEquals(0f, incoming.gain);
+    }
+
     @Test void naturalOverlapAndLateAutomaticFireStayDistinct() {
         assertSame(ANALYZED, resolve(0, false, 15000).plan());
         assertEquals(8000, resolve(0, false, 15000).overlapMillis());
@@ -72,6 +100,7 @@ class AutomixHandoverTest {
     static final class Deck extends AudioPlayer {
         List<String> events;
         boolean failCue, reject;
+        float gain;
         private Deck() { super((File) null); }
         @Override public boolean isUsable() { return true; }
         @Override public boolean isPrepared() { return !failCue; }
@@ -85,7 +114,7 @@ class AutomixHandoverTest {
         @Override public void setMidGainDb(float v) { events.add("mid"); }
         @Override public void setHighGainDb(float v) { events.add("high"); }
         @Override float appliedTrackLoudnessGain() { return 1f; }
-        @Override public void setFadeGain(float v) { events.add("gain"); }
+        @Override public void setFadeGain(float v) { gain = v; events.add("gain"); }
         @Override public void startPrepared() { events.add("start"); }
         @Override public boolean isPausing() { return reject; }
     }

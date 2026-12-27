@@ -4,10 +4,12 @@
   "package": "com.muoniumplayer.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
+    "StartupGateMixin",
     "MusicManagerAccessor",
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "GlSurfaceMixin",
+    "GgtuPresentMixin",
     "VulkanSurfaceMixin",
     "GameRendererRenderLevelMixin",
     "GameRendererAccessor",
@@ -25,6 +27,7 @@
     "CineRollMixin",
     "CineFovMixin",
     "CineHudMixin",
+    "HudFrameMixin",
     "SpinEntityMixin",
     "SpinPacketMixin"
   ],

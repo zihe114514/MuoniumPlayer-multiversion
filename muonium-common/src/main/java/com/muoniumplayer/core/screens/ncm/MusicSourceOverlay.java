@@ -132,6 +132,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             MusicPlatform.KUGOU, MusicPlatform.YOUTUBE, MusicPlatform.BILIBILI,
             MusicPlatform.QISHUI, MusicPlatform.SPOTIFY, MusicPlatform.APPLE);
     private static final double RAIL = 190;
+    private static final double GRID_WIDTH = 274;
+    private static final double GRID_ROW = 78;
     private static final double TOP = 38;
     private static final double OVERVIEW_HEIGHT = 300;
     private static final double ACTION_ROW = 28;
@@ -195,7 +197,18 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private boolean split() {
-        return getWidth() >= RAIL + (page == PAGE_OVERVIEW ? PAIR_WIDTH : 424) + 24;
+        double detailWidth = section == accounts ? 244 : PAIR_WIDTH;
+        return getWidth() >= railWidth() + (page == PAGE_OVERVIEW ? detailWidth : 424) + 24;
+    }
+
+    private double railWidth() {
+        return section == accounts ? GRID_WIDTH : RAIL;
+    }
+
+    private int accountSurface() {
+        int foreground = primary();
+        int tone = ((foreground >> 16) & 255) + ((foreground >> 8) & 255) * 2 + (foreground & 255);
+        return tone > 510 ? 0x191A20 : 0xF7F8FC;
     }
 
     private void changeSection(Section next) {
@@ -244,7 +257,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         }
         page = PAGE_OVERVIEW;
         beginPage();
-        Panel detail = sheet(302, () -> OVERVIEW_HEIGHT);
+        Panel detail = sheet(section == accounts ? 268 : 302, () -> OVERVIEW_HEIGHT);
         if (section.lx) {
             overviewLink(detail, "LX 自定义解析", this::buildLxSummary, this::showLxSources);
         } else if (section.selected == MusicPlatform.GD) {
@@ -257,23 +270,33 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     @Override
     protected Panel sheet(double preferredWidth, DoubleSupplier preferredHeight) {
         Section owner = section;
-        Panel frame = super.sheet(RAIL + preferredWidth, () -> TOP + Math.max(OVERVIEW_HEIGHT, preferredHeight.getAsDouble()));
+        double railSize = railWidth();
+        Panel frame = super.sheet(railSize + preferredWidth, () -> TOP + Math.max(OVERVIEW_HEIGHT,
+                preferredHeight.getAsDouble()), () -> owner == accounts ? accountSurface()
+                : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
         Panel header = new Panel();
         frame.addChild(header);
         tabs(header);
         if (owner.rail == null) buildRail(owner);
         Panel rail = owner.rail;
         Panel detail = new Panel();
-        frame.addChild(rail, detail);
+        RoundedRectWidget seam = new RoundedRectWidget();
+        frame.addChild(rail, seam, detail);
+        seam.setClickable(false).setBeforeRenderCallback(() -> {
+            seam.setHidden(!split());
+            seam.setBounds(railSize, TOP + 15, 1, Math.max(1, frame.getHeight() - TOP - 30));
+            seam.setColor(primary());
+            seam.setFillAlpha(.075f);
+        });
         header.setBeforeRenderCallback(() -> {
             header.setBounds(frame.getWidth(), TOP);
             boolean wide = split();
             boolean root = page == PAGE_OVERVIEW && !owner.drill;
             rail.setHidden(!wide && !root);
             detail.setHidden(!wide && root);
-            double left = wide ? RAIL : 0;
+            double left = wide ? railSize : 0;
             double height = Math.max(1, frame.getHeight() - TOP);
-            rail.setBounds(0, TOP, wide ? RAIL : frame.getWidth(), height);
+            rail.setBounds(0, TOP, wide ? railSize : frame.getWidth(), height);
             detail.setBounds(left, TOP, Math.max(1, frame.getWidth() - left), height);
         });
         divider(frame, () -> TOP - 1);
@@ -287,9 +310,9 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             double position = tabPosition.update(section == sources ? 1 : 0, 52 / SheetClock.speed(),
                     SPlayerStyle.frameNanos());
             double width = tabWidth(header);
-            indicator.setBounds(14 + position * width, 7, width, 24);
+            indicator.setBounds(24 + position * width, TOP - 3, width - 20, 2);
             indicator.setColor(accent());
-            indicator.setFillAlpha(.16f);
+            indicator.setFillAlpha(1f);
         });
         tab(header, accounts, PartyIcons.PERSON, "账号管理", 0);
         tab(header, sources, PartyIcons.NOTE, "音源选择", 1);
@@ -312,7 +335,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                 () -> mix(accent(), primary(), Math.abs(tabPosition.value() - index)), () -> changeSection(target));
         tab.setBeforeRenderCallback(() -> {
             double width = tabWidth(header);
-            tab.setBounds(14 + width * index, 7, width, 24);
+            tab.setBounds(14 + width * index, 6, width, 26);
             tab.setColor(primary());
             tab.setFillAlpha(tab.isHovering() ? .045f : 0f);
         });
@@ -328,20 +351,74 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
     private void buildRail(Section owner) {
         owner.rail = new Panel();
-        boolean music = owner == sources;
         ScrollPanel list = feed(body(owner.rail, () -> 0, () -> 8));
-        double rowHeight = music ? 24 : 29;
-        caption(list, music ? "音源与解析" : "我的平台");
+        if (owner == accounts) {
+            Panel heading = strip(list, 41);
+            line(heading, () -> "我的平台", FontManager.pf20bold, 20, 23, 95, this::primary);
+            LabelWidget count = label(heading, this::accountCount, FontManager.pf14);
+            count.setBeforeRenderCallback(() -> {
+                count.setPosition(heading.getWidth() - 21 - count.getWidth(), inkTop(count, 23));
+                count.setColor(secondary());
+            });
+            for (int first = 0; first < OFFICIAL.size(); first += 3) {
+                Panel row = strip(list, GRID_ROW);
+                for (int i = first; i < Math.min(first + 3, OFFICIAL.size()); i++) {
+                    platformRow(owner, row, i, OFFICIAL.get(i));
+                }
+            }
+            return;
+        }
+        caption(list, "音源与解析");
         int slot = 0;
-        for (MusicPlatform platform : OFFICIAL) {
-            platformRow(owner, strip(list, rowHeight), slot++, platform);
-        }
-        if (music) {
-            divider(strip(list, 6), () -> 2.5);
-            platformRow(owner, strip(list, rowHeight), slot++, MusicPlatform.GD);
-            platformRow(owner, strip(list, rowHeight), slot, null);
-        }
+        for (MusicPlatform platform : OFFICIAL) platformRow(owner, strip(list, 24), slot++, platform);
+        divider(strip(list, 6), () -> 2.5);
+        platformRow(owner, strip(list, 24), slot++, MusicPlatform.GD);
+        platformRow(owner, strip(list, 24), slot, null);
         strip(list, 2);
+    }
+
+    private int lastOnline = -1;
+    private String onlineCaption;
+
+    private String accountCount() {
+        int online = 0;
+        for (int i = 0; i < OFFICIAL.size(); i++) {
+            MusicPlatform platform = OFFICIAL.get(i);
+            if (MusicServices.isLoggedIn(platform) && !needsLogin(platform)) online++;
+        }
+        if (online != lastOnline) {
+            lastOnline = online;
+            onlineCaption = "已登录  " + online + " / " + OFFICIAL.size();
+        }
+        return onlineCaption;
+    }
+
+    private void centered(AbstractWidget<?> host, Supplier<String> text, CFontRenderer font,
+                          double y, IntSupplier color) {
+        LabelWidget name = label(host, text, font);
+        name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+        name.setBeforeRenderCallback(() -> {
+            name.setMaxWidth(Math.max(1, host.getWidth() - 8));
+            name.setPosition(Math.max(4, (host.getWidth() - name.getWidth()) * .5), inkTop(name, y));
+            name.setColor(color.getAsInt());
+        });
+    }
+
+    private void accountTile(Card card, MusicPlatform platform, ExponentialFollow picked, boolean landing) {
+        if (landing) hero(card);
+        card.setRadius(11);
+        stroke(card, 11, this::accent, () -> .85 * picked.value());
+        brandMark(card, platform, 30, brandGlyph(platform), brandFont(platform),
+                () -> card.getWidth() * .5, () -> 26, platform::getBrandColor);
+        centered(card, () -> platform == MusicPlatform.YOUTUBE ? "YouTube" : platform.getDisplayName(),
+                FontManager.pf16bold, 55, this::primary);
+        RoundedRectWidget dot = new RoundedRectWidget();
+        card.addChild(dot);
+        dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
+            dot.setHidden(!needsLogin(platform) && !MusicServices.isLoggedIn(platform));
+            dot.setBounds(card.getWidth() - 13, 8, 5, 5);
+            dot.setColor(needsLogin(platform) ? WARN_COLOR : OK_COLOR);
+        });
     }
 
     private void platformRow(Section owner, Panel row, int slot, MusicPlatform platform) {
@@ -362,9 +439,16 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             card.reveal = owner.entering ? cardGate(slot) : 1;
             double picked = amount.update(selected.getAsBoolean() ? 1 : 0, 54 / SheetClock.speed(),
                     SPlayerStyle.frameNanos());
-            card.setBounds(10, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 20), row.getHeight() - 2);
-            card.setColor(mix(primary(), accent(), picked));
-            card.setFillAlpha((float) (.065 * card.hover + .14 * picked));
+            if (music) {
+                card.setBounds(10, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 20), row.getHeight() - 2);
+                card.setColor(mix(primary(), accent(), picked));
+                card.setFillAlpha((float) (.065 * card.hover + .14 * picked));
+            } else {
+                double step = Math.max(1, (row.getWidth() - 30) / 3);
+                card.setBounds(19 + slot % 3 * step, 6 * (1 - card.reveal), Math.max(1, step - 8), GRID_ROW - 8);
+                card.setColor(mix(primary(), accent(), picked));
+                card.setFillAlpha((float) (.048 + .055 * card.hover + .075 * picked));
+            }
             card.setAlpha((float) card.reveal);
         });
         card.setOnClickCallback((x, y, button) -> {
@@ -381,22 +465,19 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             return true;
         });
         if (music && !lx && active.getAsBoolean()) hero(card);
-        if (!music) accountAvatar(card, platform, CELL_DISC, selected.getAsBoolean());
-        else if (official || gd) cellDisc(card, platform, amount);
-        else icon(card, PartyIcons.LINK, ICON_M, () -> 19, () -> card.getHeight() * .5, () -> LX_COLOR);
-        double center = music ? 11 : 13.5;
-        double reserve = music && official ? 79 : 55;
-        line(card, () -> music && gd ? "GD 音乐台" : music && lx ? "LX 自定义解析"
-                        : lx ? "LX 自定义解析" : platform.getDisplayName(),
-                FontManager.pf16bold, 34, music ? center : 7.5, reserve, this::primary);
-        if (!music || gd || lx) {
-            line(card, () -> !music ? identity(platform)
-                            : lx ? (active.getAsBoolean() ? "已启用" : "未启用") : gdLabel(),
-                    FontManager.pf16, 34, music ? 16 : 20, reserve, this::secondary);
-        }
         if (!music) {
+            accountTile(card, platform, amount, selected.getAsBoolean());
+            return;
+        } else if (official || gd) cellDisc(card, platform, amount);
+        else icon(card, PartyIcons.LINK, ICON_M, () -> 19, () -> card.getHeight() * .5, () -> LX_COLOR);
+        double reserve = official ? 79 : 55;
+        line(card, () -> gd ? "GD 音乐台" : lx ? "LX 自定义解析" : platform.getDisplayName(),
+                FontManager.pf16bold, 34, 11, reserve, this::primary);
+        if (gd || lx) {
+            line(card, () -> lx ? (active.getAsBoolean() ? "已启用" : "未启用") : gdLabel(),
+                    FontManager.pf16, 34, 16, reserve, this::secondary);
         }
-        if (music && official) {
+        if (official) {
             RoundedButtonWidget use = action(card, null, () -> active.getAsBoolean() ? "使用中" : "使用",
                     FontManager.pf16, () -> active.getAsBoolean() ? accent() : mix(secondary(), primary(), card.hover),
                     () -> useSource(platform));
@@ -477,8 +558,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private void platformSummary(Panel detail, MusicPlatform platform) {
-        boolean music = section == sources;
-        ScrollPanel list = summary(detail, music ? "内容来源" : "账号概览");
+        if (section == accounts) {
+            accountSummary(detail, platform);
+            return;
+        }
+        ScrollPanel list = summary(detail, "内容来源");
         Card plate = plain(card(strip(list, 62), 0, () -> 2, () -> 58,
                 () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), platform.getBrandColor(), .09)));
         accountAvatar(plate, platform, 36, false);
@@ -486,8 +570,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         line(plate, () -> identity(platform), FontManager.pf16, 56, 29, 94, this::primary);
         line(plate, () -> hasMembership(platform) ? "会员 · " + loginMethod(platform) : loginMethod(platform),
                 FontManager.pf16, 56, 44, 94, this::secondary);
-        checkBadge(plate, () -> music ? MusicServices.getCurrentPlatform() == platform
-                : MusicServices.isLoggedIn(platform) && !needsLogin(platform),
+        checkBadge(plate, () -> MusicServices.getCurrentPlatform() == platform,
                 this::accent, () -> plate.getWidth() - 24);
         Panel note = strip(list, 23);
         if (platform == MusicPlatform.QISHUI) {
@@ -500,43 +583,89 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         }
         line(note, () -> needsLogin(platform) ? "登录已过期，请重新验证账号"
                 : MusicServices.isLoggedIn(platform) && platform != MusicPlatform.QISHUI
-                ? (music ? "切换来源会保留当前搜索关键词" : "账号独立保存，切换账号不会更改内容来源")
+                ? "切换来源会保留当前搜索关键词"
                 : accountLine(platform), FontManager.pf16,
                 platform == MusicPlatform.QISHUI ? 36 : 24, 12, 60, this::secondary);
-        boolean saved = !music && (platform == MusicPlatform.NETEASE || platform == MusicPlatform.BODIAN
-                || platform == MusicPlatform.QISHUI);
-        Panel actions = strip(list, () -> (music || saved) && list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
-        if (music) {
-            option(actions, 0, 1, PartyIcons.NOTE, () -> MusicServices.getCurrentPlatform() == platform
-                    ? "返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
-        }
-        option(actions, music ? 1 : saved ? 0 : -1, 2, PartyIcons.PERSON, () -> needsLogin(platform) ? "重新登录"
-                : MusicServices.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName(),
-                () -> openPlatform(platform), !music);
-        if (saved) {
-            option(actions, 1, 3, PartyIcons.GROUP, () -> "添加或切换账号", () -> {
-                page = PAGE_ACCOUNT;
-                savedAccounts(platform);
-            }, false);
-        }
+        Panel actions = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
+        option(actions, 0, 1, PartyIcons.NOTE, () -> MusicServices.getCurrentPlatform() == platform
+                ? "返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
+        option(actions, 1, 2, PartyIcons.PERSON, () -> accountAction(platform),
+                () -> openPlatform(platform), false);
         if (platform == MusicPlatform.YOUTUBE) {
             option(list, 4, PartyIcons.LINK, () -> YouTubeProxySettings.isEnabled()
                     ? "网络代理 · 已启用" : "网络代理 · 未启用", this::showYouTubeProxySettings, false);
         }
-        if (music) {
-            Panel tools = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
-            option(tools, 0, 4, PartyIcons.EXPLORE, () -> "GD · " + gdLabel(), () -> {
-                returnPlatform = platform;
-                section.selected = MusicPlatform.GD;
-                section.lx = false;
-                showGdPlatforms();
-            }, false);
-            lxOption(tools, 1);
-        } else {
-            option(list, 5, PartyIcons.NOTE, () -> "当前使用 · " + MusicServices.getCurrentPlatform().getDisplayName(),
-                    () -> changeSection(sources), false);
-        }
+        Panel tools = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
+        option(tools, 0, 4, PartyIcons.EXPLORE, () -> "GD · " + gdLabel(), () -> {
+            returnPlatform = platform;
+            section.selected = MusicPlatform.GD;
+            section.lx = false;
+            showGdPlatforms();
+        }, false);
+        lxOption(tools, 1);
         playbackSettings(list);
+    }
+
+    private String accountAction(MusicPlatform platform) {
+        if (needsLogin(platform)) return "重新登录";
+        return MusicServices.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName();
+    }
+
+    private void accountSummary(Panel detail, MusicPlatform platform) {
+        ScrollPanel list = summary(detail, "账号概览");
+        Panel profile = strip(list, 144);
+        for (int size : new int[]{86, 68}) {
+            RoundedRectWidget ring = new RoundedRectWidget();
+            profile.addChild(ring);
+            ring.setClickable(false).setRadius(size * .5).setBeforeRenderCallback(() -> {
+                ring.setBounds((profile.getWidth() - size) * .5, 53 - size * .5, size, size);
+                ring.setColor(platform.getBrandColor());
+                ring.setFillAlpha(size == 86 ? .065f : .12f);
+            });
+        }
+        Panel guest = veil(profile, () -> MusicServices.isLoggedIn(platform) ? 0 : 1);
+        brandMark(guest, platform, 46, brandGlyph(platform), brandFont(platform),
+                () -> profile.getWidth() * .5, () -> 53, platform::getBrandColor);
+        Panel member = veil(profile, () -> MusicServices.isLoggedIn(platform) ? 1 : 0);
+        Card avatar = new Card();
+        member.addChild(avatar);
+        avatar.outlined = false;
+        avatar.setClickable(false).setBeforeRenderCallback(() -> {
+            avatar.setBounds((profile.getWidth() - 80) * .5, 29, 80, 48);
+            avatar.setFillAlpha(0);
+        });
+        accountAvatar(avatar, platform, 48, false);
+        centered(profile, () -> MusicServices.isLoggedIn(platform) ? MusicServices.getAccountName(platform)
+                : platform.getDisplayName(), FontManager.pf25bold, 109, this::primary);
+        centered(profile, () -> needsLogin(platform) ? "登录已过期，请重新验证" :
+                MusicServices.isLoggedIn(platform) ? platform.getDisplayName() + (hasMembership(platform) ? " · 会员" : " · 已登录")
+                : loginMethod(platform), FontManager.pf16, 129, () -> needsLogin(platform) ? WARN_COLOR : secondary());
+        accountButton(list, () -> accountAction(platform), true, () -> openPlatform(platform));
+        if (platform == MusicPlatform.NETEASE || platform == MusicPlatform.BODIAN || platform == MusicPlatform.QISHUI) {
+            accountButton(list, () -> "添加或切换账号", false, () -> {
+                page = PAGE_ACCOUNT;
+                savedAccounts(platform);
+            });
+        } else if (platform == MusicPlatform.YOUTUBE) {
+            accountButton(list, () -> YouTubeProxySettings.isEnabled() ? "网络代理 · 已启用" : "网络代理 · 未启用",
+                    false, this::showYouTubeProxySettings);
+        }
+        if (platform == MusicPlatform.QISHUI) {
+            centered(strip(list, 22), () -> accountLine(platform), FontManager.pf14, 11, this::qishuiBackendStatusColor);
+        }
+    }
+
+    private void accountButton(ScrollPanel list, Supplier<String> text, boolean main, Runnable click) {
+        Panel row = strip(list, 39);
+        RoundedButtonWidget button = action(row, null, text, FontManager.pf18bold,
+                () -> main ? accountSurface() : primary(), click);
+        button.setBeforeRenderCallback(() -> {
+            double w = Math.max(1, Math.min(200, row.getWidth() - 32));
+            button.setBounds((row.getWidth() - w) * .5, 4, w, 31);
+            button.setRadius(16);
+            button.setColor(main ? mix(accent(), primary(), button.isHovering() ? .32 : .14) : primary());
+            button.setFillAlpha(main ? 1f : button.isHovering() ? .13f : .065f);
+        });
     }
 
     private String loginMethod(MusicPlatform platform) {

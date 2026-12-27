@@ -85,6 +85,70 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void backgroundAdvancesAndFallbackGlyphsMatchNormalDrawingExactly() throws Exception {
+        String text = "A光B7春（音）\u0301";
+        for (float size : new float[]{40, 50, 70}) {
+            try (var expected = new CFontRenderer(latin, size, cjk);
+                 var actual = new CFontRenderer(latin, size, cjk)) {
+                var batch = actual.detachMetrics(text);
+                assertNotNull(batch);
+                try (batch) { batch.measure(); }
+                assertFalse(actual.hasPlainAdvance('光'));
+                actual.acceptMetrics(batch);
+                assertTrue(actual.hasPlainAdvance('光'));
+                assertTrue(actual.hasPlainAdvance('A'));
+                assertFalse(actual.hasPlainAdvance('（'));
+                assertFalse(actual.hasPlainAdvance('\u0301'));
+                for (char ch : text.toCharArray()) {
+                    String one = String.valueOf(ch);
+                    assertEquals(expected.getStringWidthD(one), actual.getStringWidthD(one), one);
+                    assertArrayEquals(render(expected, one, 4, 6, -1, 0, null),
+                            render(actual, one, 4, 6, -1, 0, null), one);
+                }
+            }
+        }
+    }
+
+    @Test void detachedMetricsSurviveRetargetButCannotPublishIntoTheNewFont() {
+        try (var font = new CFontRenderer(latin, 40, cjk)) {
+            var old = font.detachMetrics("A春");
+            assertNotNull(old);
+            font.retarget(cjk, new java.awt.Font[]{latin}, font.lineBox(), false, null);
+            try (old) { old.measure(); }
+            font.acceptMetrics(old);
+            assertFalse(font.hasPlainAdvance('春'));
+            assertFalse(font.hasPlainAdvance('A'));
+        }
+    }
+
+    @Test void detachedMaskMatchesTheFontAfterItsCacheHasClosed() throws Exception {
+        for (char c : "A春（・）\u0301".toCharArray()) {
+            try (Bitmap bitmap = new Bitmap(); Paint ink = new Paint().setAntiAlias(true).setColor(-1)) {
+                assertTrue(bitmap.allocPixels(ImageInfo.makeA8(96, 96)));
+                CFontRenderer.DetachedGlyph glyph;
+                byte[] expected;
+                try (CFontRenderer font = new CFontRenderer(latin, 25, cjk);
+                     Canvas canvas = new Canvas(bitmap)) {
+                    canvas.clear(0);
+                    assertTrue(font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 16, 18, ink));
+                    ink.setMode(PaintMode.STROKE).setStrokeWidth(1.12f);
+                    assertTrue(font.drawPlainTextWithPaintOn(canvas, String.valueOf(c), 16, 50, ink));
+                    expected = bitmap.readPixels();
+                    glyph = font.detachPlainGlyph(c);
+                    assertNotNull(glyph);
+                    assertNotSame(cache(font).get(String.valueOf(c)), glyph.blob());
+                }
+                try (glyph; Canvas canvas = new Canvas(bitmap)) {
+                    canvas.clear(0);
+                    canvas.drawTextBlob(glyph.blob(), 16, 16 + glyph.baseline(), ink.setMode(PaintMode.FILL));
+                    canvas.drawTextBlob(glyph.blob(), 16, 48 + glyph.baseline(), ink.setMode(PaintMode.STROKE));
+                    assertArrayEquals(expected, bitmap.readPixels(), "glyph " + c);
+                }
+                assertTrue(glyph.blob().isClosed());
+            }
+        }
+    }
+
     @Test void animationPositionTintAndGlowReuseTheSameNativeBlob() throws Exception {
         try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
             String text = "音乐 Animation";

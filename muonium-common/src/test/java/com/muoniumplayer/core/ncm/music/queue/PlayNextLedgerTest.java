@@ -14,6 +14,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * 「下一首播放」记账本的回归测试：<b>位置每次从活队列现算，所以没有任何下标会烂掉</b>。
@@ -31,6 +32,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 同步什么：队列怎么动，读数自己就跟着变。不启动 Minecraft、不联网，纯数据结构层面的事。</p>
  */
 class PlayNextLedgerTest {
+    @Test void previewTailCannotOverwriteAUserEditOrAppendTwice() {
+        Music first = song(811L);
+        Music next = song(812L);
+        PlaybackQueue queue = new PlaybackQueue(List.of(first, first));
+        long version = queue.version();
+        assertTrue(queue.extendPreview(version, 2, List.of(first, next)));
+        assertEquals(List.of(first, first, first, next), queue);
+        assertFalse(queue.extendPreview(version, 2, List.of(first, next)));
+        long beforeEdit = queue.version();
+        queue.set(1, song(813L));
+        assertFalse(queue.extendPreview(beforeEdit, 4, List.of(next)));
+        assertEquals(4, queue.size());
+    }
+
 
     @Test
     @DisplayName("待播数只数紧跟当前曲目的连续段，点击顺序就是将要播放的顺序")
@@ -298,6 +313,27 @@ class PlayNextLedgerTest {
         assertEquals(1, ledger.view(queue, 1, next).size());
         ledger.clear();
         assertTrue(ledger.view(queue, 0, next).isEmpty());
+    }
+
+    @Test
+    void appendAndMovePreserveContiguousRangeUntilAQueueEditInvalidatesIt() {
+        PlayNextLedger ledger = new PlayNextLedger();
+        PlaybackQueue queue = new PlaybackQueue(songs(2));
+        for (int i = 1; i <= 1000; i++) assertEquals(i, ledger.enqueue(queue, 0, song(i + 5)));
+        assertEquals(1000, ledger.pendingRun(queue, 0));
+        Music moved = queue.get(1);
+        long version = queue.version();
+        assertTrue(ledger.move(queue, 0, 0, 999));
+        assertSame(moved, queue.get(1000));
+        assertTrue(queue.version() > version);
+        assertEquals(1000, ledger.pendingRun(queue, 0));
+        queue.add(7, song(90));
+        assertEquals(6, ledger.pendingRun(queue, 0));
+        assertEquals(7, ledger.enqueue(queue, 0, song(400)));
+        ledger.forget(queue.get(3));
+        assertEquals(2, ledger.pendingRun(queue, 0));
+        ledger.clear();
+        assertEquals(0, ledger.pendingRun(queue, 0));
     }
 
     private static List<Music> songs(int count) {

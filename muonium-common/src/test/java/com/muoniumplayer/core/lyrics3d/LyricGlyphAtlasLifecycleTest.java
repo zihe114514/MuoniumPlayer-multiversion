@@ -1,17 +1,44 @@
 package com.muoniumplayer.core.lyrics3d;
 
+import com.muoniumplayer.core.screens.ncm.LyricLine;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 class LyricGlyphAtlasLifecycleTest {
+
+    @Test
+    void mixedSizesFillTheGutterWithoutAdvancingOrOverlappingGlowRows() {
+        var page = new LyricGlyphAtlas.Page(1, 1024, 1024);
+        page.splitForGlow(174);
+        for (int i = 0; i < 25; i++) {
+            int[] glow = page.probe(174, 191);
+            assertNotNull(glow);
+            assertEquals(176 * (i % 5), glow[0]);
+            assertEquals(193 * (i / 5), glow[1]);
+            if (i < 7) {
+                int[] ink = page.probeColumn(98, 127);
+                assertNotNull(ink);
+                assertEquals(880, ink[0]);
+                assertEquals(129 * i, ink[1]);
+                assertEquals(ink[1], page.probeColumn(98, 127)[1], "失败或未提交不能吃掉空位");
+                page.commit(ink[0], ink[1], 98, 127);
+            }
+            page.commit(glow[0], glow[1], 174, 191);
+        }
+        assertNull(page.probeColumn(98, 127));
+        assertNull(page.probeColumn(144, 1), "侧列也要保留双线性采样间距");
+        assertNull(page.probe(174, 191));
+        assertEquals(903, page.columnY);
+    }
 
     @SuppressWarnings("unchecked")
     private static List<LyricGlyphAtlas.Page> pages() throws Exception {
@@ -125,6 +152,63 @@ class LyricGlyphAtlasLifecycleTest {
             assertNotNull(probe.invoke(null, host, 800, 800));
             LyricGlyphAtlas.beginFrame();
             assertEquals(List.of(0), host.deleted);
+        } finally {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.setHost(saved);
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void fullAtlasReusesOnlyAnExpiredExactSizeSlotAndKeepsTheShelf() throws Exception {
+        FakeHost host = new FakeHost();
+        var saved = LyricGlyphAtlas.host();
+        LyricGlyphAtlas.setHost(host);
+        try {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            var pages = pages();
+            var field = LyricGlyphAtlas.class.getDeclaredField("CELLS");
+            field.setAccessible(true);
+            var cells = (Map<LyricGlyphAtlas.CellKey, LyricGlyphAtlas.GlyphCell>) field.get(null);
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 128, 128);
+                page.commit(0, 0, 126, 126);
+                page.touch();
+                pages.add(page);
+            }
+            var page = pages.get(0);
+            for (int i = 0; i < 4; i++) {
+                char ch = "ABCD".charAt(i);
+                page.characters.set(ch);
+                cells.put(LyricGlyphAtlas.inkKey(ch, 0xffffff),
+                        new LyricGlyphAtlas.GlyphCell(page, 30 * i, 0, 28, 40, 1, 1, 20, 32, 4));
+            }
+            var line = new WorldLyricsState.SpawnedLine(List.of("A"), List.of("B"),
+                    null, false, 0, 1500, 0, 0, 0, 0, 0, 0, null);
+            var row = new WorldLyricsState.Row(line, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, false);
+            var frame = new WorldLyricsState.Frame(List.of(row), true);
+            var next = new LyricLine(1500, "C");
+            var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                    LyricGlyphAtlas.Host.class, int.class, int.class);
+            probe.setAccessible(true);
+            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults(), 1000);
+            assertNull(probe.invoke(null, host, 28, 40), "本帧提交的字不能覆盖");
+            LyricGlyphAtlas.beginFrame();
+            LyricGlyphAtlas.protectLines(frame, next, WorldLyricsSettings.defaults(), 1000);
+            int[] slot = (int[]) probe.invoke(null, host, 28, 40);
+            assertEquals(90, slot[0], "在场主行、译文和预备行都要保留");
+            assertEquals(0, slot[2]);
+            assertEquals(3, cells.size());
+            assertNull(cells.get(LyricGlyphAtlas.inkKey('D', 0xffffff)));
+            int[] retry = (int[]) probe.invoke(null, host, 28, 40);
+            assertEquals(90, retry[0], "上传未提交时仍可复用相同的空格");
+            page.commit(retry[0], retry[1], 28, 40);
+            assertNull(page.vacant);
+            assertEquals(128, page.shelfX);
+            assertEquals(128, page.shelfH);
+            assertEquals(0, host.deleted.size());
         } finally {
             LyricGlyphAtlas.invalidateAll();
             LyricGlyphAtlas.beginFrame();

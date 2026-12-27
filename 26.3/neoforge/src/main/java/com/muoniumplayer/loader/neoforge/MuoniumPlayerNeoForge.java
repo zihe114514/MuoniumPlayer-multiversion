@@ -12,6 +12,7 @@ import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RegisterRenderPipelinesEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
@@ -42,6 +43,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- mod 总线（加载期一次性事件）----
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeyMappings);
+        modBus.addListener(this::onRegisterRenderPipelines);
 
         // 一起听通道：负载登记也在 mod 总线上，因此把总线传进去。
         MpNetNeoForge.register(modBus);
@@ -52,6 +54,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
+        gameBus.addListener(this::onClientStopping);
         gameBus.addListener(this::onRenderGui);
         gameBus.addListener(this::onScreenRendered);
         gameBus.addListener(this::onScreenInit);
@@ -59,6 +62,10 @@ public final class MuoniumPlayerNeoForge {
 
         // 3D 世界歌词：装纹理宿主（保留 1.21.1 的装配入口契约）。
         WorldLyricsBridge.install();
+    }
+
+    private void onRegisterRenderPipelines(RegisterRenderPipelinesEvent event) {
+        event.registerOptionalPipeline(com.muoniumplayer.compat.vulkan.VulkanLyricCanvas.trailPipeline());
     }
 
     /**
@@ -70,6 +77,9 @@ public final class MuoniumPlayerNeoForge {
         event.enqueueWork(() -> {
             // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
             MuoniumPlayerClient.setLoaderId("neoforge");
+            MuoniumPlayerClient.setDeferQuickPlay(net.neoforged.fml.ModList.get().isLoaded("gnetum"));
+            com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                    net.neoforged.fml.ModList.get().isLoaded("muoniumconfigv1"));
             MuoniumPlayerClient.getInstance().init();
 
         });
@@ -95,9 +105,12 @@ public final class MuoniumPlayerNeoForge {
         MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getInstance());
     }
 
-    /** 对应 Fabric 的 HudRenderCallback：原版 HUD 全部画完之后。 */
+    private void onClientStopping(net.neoforged.neoforge.client.event.lifecycle.ClientStoppingEvent event) {
+        com.muoniumplayer.core.ncm.music.CloudMusic.shutdownPlayback();
+    }
+
+    /** 原版 GUI 停用提示独立于 Skija HUD 调度。 */
     private void onRenderGui(RenderGuiEvent.Post event) {
-        MuoniumPlayerClient.getInstance().onHudRender();
         // 停用时的原版 GUI 提示：Skia 那条路没起来时，只有原版 GUI 还能说话。
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(event.getGuiGraphics(), false);
     }

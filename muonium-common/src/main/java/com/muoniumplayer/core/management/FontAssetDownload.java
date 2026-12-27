@@ -188,6 +188,10 @@ public final class FontAssetDownload {
      * sha256 不值得每次启动都算）；内容完整性由下载时的整包 sha256 保证，
      * 「大小恰好对上但内容损坏」在现实中轮不到这条路径来防。
      */
+    public static boolean catalogVerified() {
+        return PACKS.stream().noneMatch(FontAssetDownload::needsFetch);
+    }
+
     public static boolean isCacheComplete() {
         for (Pack pack : PACKS) {
             File file = cachedFile(pack.fileName());
@@ -217,7 +221,7 @@ public final class FontAssetDownload {
     public static void ensureFonts() {
         if (com.muoniumplayer.core.download.ComponentRemoval.disabled("fonts")) return;
         requested = true;
-        if (!enabled() || isCacheComplete()) {
+        if (!enabled() || (isCacheComplete() && state.phase() == Phase.DONE)) {
             return;
         }
         synchronized (LOCK) {
@@ -313,10 +317,9 @@ public final class FontAssetDownload {
     private static void run() {
         try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(fontCacheDir(), "noto-kr")) {
             for (Pack pack : PACKS) {
-                File previous = new File("config/muonium/fonts", pack.fileName());
-                if (!com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(pack.fileName()),
-                        pack.bytes(), pack.sha256()) && cachedFile(pack.fileName()).exists())
-                    throw new IOException("字体校验失败，请检查字体目录");
+                File previous = new File(com.muoniumplayer.core.download.ComponentStorage.state("fonts"), pack.fileName());
+                com.muoniumplayer.core.download.ComponentStorage.reuse(previous, cachedFile(pack.fileName()),
+                        pack.bytes(), pack.sha256());
             }
             long totalBytes = 0L;
             long doneBytes = 0L;
@@ -366,7 +369,7 @@ public final class FontAssetDownload {
     /** 这一份要不要下：不存在、或大小与钉值不符（半成品/旧版本/损坏）都要下。 */
     private static boolean needsFetch(Pack pack) {
         File file = cachedFile(pack.fileName());
-        return !file.isFile() || file.length() != pack.bytes();
+        return !com.muoniumplayer.core.download.ComponentManager.inspect(file, pack.bytes(), pack.sha256());
     }
 
     /**
@@ -396,8 +399,8 @@ public final class FontAssetDownload {
                 urls.add(mirror + pack.fileName());
             }
             // 两份字体共享一张进度卡：领先路字节加上前一份的 baseBytes 再换算总百分比。
-            HttpDownloadRace.fetch(urls, pack.bytes(), pack.sha256(), part, raceDone -> {
-                long overall = Math.min(totalBytes, baseBytes + raceDone);
+            HttpDownloadRace.fetch("fonts", urls, pack.bytes(), pack.sha256(), part, raceDone -> {
+                long overall = Math.min(totalBytes, baseBytes + pack.bytes() * raceDone / 100L);
                 announceProgress((int) Math.min(100L, overall * 100L / totalBytes));
             });
             copyIntoPlace(part, pack);

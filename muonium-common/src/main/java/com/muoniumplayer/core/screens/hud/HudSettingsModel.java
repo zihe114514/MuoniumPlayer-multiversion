@@ -1194,10 +1194,25 @@ public final class HudSettingsModel {
         });
     }
 
+    private static long modelRemovalDeadline;
+
     static void deleteModels() {
+        long now = System.nanoTime();
+        if (modelRemovalDeadline == 0 || now - modelRemovalDeadline >= 0) {
+            modelRemovalDeadline = now + 5_000_000_000L;
+            DownloadDynamicIsland.showModelOperationResult("确认卸载受管模型", "影响共享实例，5 秒内再次点击确认", false);
+            return;
+        }
+        modelRemovalDeadline = 0;
         MultiThreadingUtil.runAsync(() -> {
-            FoliaModelManager.deleteAll();
-            DownloadDynamicIsland.showModelOperationResult("模型已删除", "Folia 模型与运行组件已删除", true);
+            try {
+                int count = FoliaModelManager.deleteAll();
+                DownloadDynamicIsland.showModelOperationResult("模型卸载",
+                        count == 0 ? "没有可卸载的受管组件，自定义目录和无收据环境已保留"
+                                : count + " 项已登记，全部实例退出后下次启动卸载，可在下载管理撤销", count > 0);
+            } catch (java.io.IOException failure) {
+                DownloadDynamicIsland.showModelOperationResult("卸载登记未完成", "请检查下载管理及目录权限", false);
+            }
         });
     }
 
@@ -1246,15 +1261,16 @@ public final class HudSettingsModel {
 
     // ==================== HUD 设置界面样式 ====================
 
-    // ---------- 3D 歌词动效风格（五档单选） ----------
+    // ---------- 3D 歌词动效风格（六档单选） ----------
 
-    private static final String[] WORLD_EFFECTS = { "无", "逐词弹出", "心象", "绘光", "商籁" };
+    static final String[] WORLD_EFFECTS = { "无", "逐词弹出", "心象", "绘光", "商籁", "花信" };
 
     /** 老配置异常多开时按商籁 > 绘光 > 心象 > 逐词弹出读取；新界面写入时保持互斥。 */
     static String worldEffectName() {
         if (HudConfig.worldLyricsSonnet) return WORLD_EFFECTS[4];
         if (HudConfig.worldLyricsHuiguang) return WORLD_EFFECTS[3];
         if (HudConfig.worldLyricsCadenza) return WORLD_EFFECTS[2];
+        if (HudConfig.worldLyricsBlossom) return WORLD_EFFECTS[5];
         if (HudConfig.worldLyricsWordPop) return WORLD_EFFECTS[1];
         return WORLD_EFFECTS[0];
     }
@@ -1269,12 +1285,14 @@ public final class HudSettingsModel {
         setWorldEffect(WORLD_EFFECTS[0]);
     }
 
-    /** 单选写入：先清三个布尔再点亮选中的那档 —— 互斥由这里保证，不再依赖用户自己记得「别同时开」。 */
+    /** 单选写入：只点亮选中的那档 —— 互斥由这里保证，不再依赖用户自己记得「别同时开」。 */
     static void setWorldEffect(String value) {
         HudConfig.worldLyricsWordPop = WORLD_EFFECTS[1].equals(value);
         HudConfig.worldLyricsCadenza = WORLD_EFFECTS[2].equals(value);
         HudConfig.worldLyricsHuiguang = WORLD_EFFECTS[3].equals(value);
         HudConfig.worldLyricsSonnet = WORLD_EFFECTS[4].equals(value);
+        HudConfig.worldLyricsBlossom = WORLD_EFFECTS[5].equals(value);
+        if (HudConfig.worldLyricsBlossom) HudConfig.worldLyricsModernStyle = true;
         saveNow();
     }
 

@@ -5,7 +5,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 
 /** User preferences are shared; host state stays local. Account data and disposable media have separate roots. */
 public final class ConfigPaths {
@@ -20,7 +19,15 @@ public final class ConfigPaths {
     private static final File DEFAULT_CACHE = new File(DATA_ROOT, "cache");
     private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
-    public static boolean sharedAccounts() { return UserStorage.SYSTEM_HOME != null; }
+    public static String accountLocation() {
+        if (UserStorage.SYSTEM_HOME == null) return "系统目录不可用";
+        return switch (UserStorage.LAYOUT.mode) {
+            case SHARED -> "系统共享目录";
+            case ISOLATED -> "实例独立保险库";
+            case PORTABLE -> "便携保险库";
+        };
+    }
+    public static boolean sharedAccounts() { return UserStorage.LAYOUT.sharedAccounts; }
 
     public static final File SEARCH_HISTORY = UserStorage.file("userdata", "search_history.json");
     public static final File HUD = UserStorage.file("config", "hud.json");
@@ -28,10 +35,9 @@ public final class ConfigPaths {
     public static final File THEME = UserStorage.file("config", "theme.json");
 
     /**
-     * 触屏手势层（拖动滚动 / 松手触发）的旋钮。
+     * 触屏手势层（拖动滚动 / 松手触发）的配置。
      *
-     * <p>刻意不塞进 {@link #HUD}：手势实现全在共享层，而 HudConfig 是五棵版本树各自一份的
-     * FORK——设置跟着实现走才能保持「零跨树复制」。参见 {@code TouchSettings}。</p>
+     * 与 HUD 布局分开保存，参见 {@code TouchSettings}。</p>
      */
     public static final File TOUCH = UserStorage.file("config", "touch.json");
 
@@ -149,10 +155,9 @@ public final class ConfigPaths {
     /**
      * 用户用「粘贴分享链接」导入的跨平台歌单引用（网易云 / QQ / 酷狗 / B 站 / 汽水）。
      *
-     * <p>取代只服务汽水一个渠道的 {@link #QISHUI_PLAYLISTS}：键是 {@code 平台名:平台歌单ID}，
-     * 首次读取时若本文件不存在会把旧汽水存档合并进来（只此一次，之后删除的导入项不会复活）。</p>
+     * 资料库只读取新存档，保留原文件。
      */
-    public static final File IMPORTED_PLAYLISTS = UserStorage.file("userdata", "imported_playlists.json");
+    public static final File IMPORTED_PLAYLISTS = UserStorage.file("userdata", "library_imported_playlists.json");
 
     /**
      * 用户在本机自建的歌单，以及<b>收进来的每一首歌</b>（网易云 / QQ / 酷狗 / 汽水 / B 站 / GD 混在一张单子里）。
@@ -162,17 +167,8 @@ public final class ConfigPaths {
      * 因为这些歌没有任何上游歌单可以拉回去。两者的生命周期也完全不同 —— 上游删了歌单，导入项还在；
      * 本地单里的歌一首都不会自己消失。</p>
      */
-    public static final File LOCAL_PLAYLISTS = UserStorage.file("userdata", "local_playlists.json");
+    public static final File LOCAL_PLAYLISTS = UserStorage.file("userdata", "library_local_playlists.json");
 
-    /**
-     * 本地音乐库的注册目录列表（「导入本地文件夹」扫出来的那几个磁盘目录）。
-     *
-     * <p>与 {@link #LOCAL_PLAYLISTS} 分开一个文件：目录列表是「这台机器上有哪些音乐文件夹」，
-     * 曲目存档是「歌单里有哪些歌」，重建（删除并重扫）目录列表不应该碰任何一张歌单。
-     * 只存绝对路径字符串；目录被移动/删除后由 {@code LocalMusicLibrary} 在播放时按文件
-     * 缺失安全失败，不做任何自动迁移。</p>
-     */
-    public static final File LOCAL_LIBRARY = UserStorage.file("userdata", "local_library.json");
 
     /**
      * 本机收听统计：每天的实际收听秒数、每首歌的播放次数、每天新增的收藏数。
@@ -351,6 +347,12 @@ public final class ConfigPaths {
 
     // 归一化之前的发布名称，过去曾位于游戏根目录。
     public static final File MUSIC_CACHE = new File(CACHE_DIR, "music");
+
+    /**
+     * 首页公开榜单预览（{@code HomePreview}）：冷开时先于网络结果铺一版卡片。只存公开榜单的
+     * id、名称、封面地址和计数，不含推荐歌单、账号标识或签名地址；删掉只会让首页晚一点出内容。
+     */
+    public static final File HOME_PUBLIC_CACHE = new File(CACHE_DIR, "home-public-v1.json");
 
     /**
      * 已解析歌词时间轴的落盘缓存。
@@ -637,6 +639,10 @@ public final class ConfigPaths {
     }
 
     static void migrate(File legacy, File target) {
+        if (legacy != null && target != null && (target == HUD || target == PLAYER || target == THEME)) {
+            StorageMigration.preferences(legacy.toPath(), target.toPath());
+            return;
+        }
         if (legacy == null || target == null || !legacy.isFile() || target.exists()) {
             return;
         }
@@ -651,7 +657,8 @@ public final class ConfigPaths {
      * 冲突项保留在旧位置而不是被覆盖。
      */
     static void migrateDirectory(File legacy, File target) {
-        if (legacy == null || target == null || !legacy.isDirectory()) {
+        if (legacy == null || target == null || Files.isSymbolicLink(legacy.toPath())
+                || Files.isSymbolicLink(target.toPath()) || !legacy.isDirectory()) {
             return;
         }
         if (!target.exists()) {
@@ -687,13 +694,9 @@ public final class ConfigPaths {
 
     static void move(File legacy, File target) {
         try {
-            Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException atomicMoveUnsupported) {
-            try {
-                Files.move(legacy.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
-            } catch (IOException ignored) {
-                // 只读/锁定的旧文件不应阻止 mod 加载。
-            }
+            if (!Files.isSymbolicLink(legacy.toPath())) Files.move(legacy.toPath(), target.toPath());
+        } catch (IOException deferred) {
+            System.err.println("[Muonium] Legacy data retained after migration conflict or I/O failure");
         }
     }
 

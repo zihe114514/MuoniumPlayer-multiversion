@@ -433,7 +433,12 @@ public final class HudConfig {
     public static boolean worldLyricsCadenza = false;
     /** 绘光动效模式（现代化引擎）：换句逐字飞行重排 + 径迹拖尾 + 卡拉OK点亮（绘光移植）。 */
     public static boolean worldLyricsHuiguang = false;
+    public static boolean worldLyricsHuiguangTrails = true;
     public static boolean worldLyricsSonnet = false;
+    public static boolean worldLyricsBlossom = false;
+    public static boolean worldLyricsBlossomPetals = true;
+    public static boolean worldLyricsBlossomButterfly = true;
+    public static boolean worldLyricsAurora = false;
     /** 商籁词边引导线、粒子与矩形包边子开关。 */
     public static boolean worldLyricsSonnetDecorations = true;
     /** 商籁描边字、空心回声与色散边缘子开关。 */
@@ -858,7 +863,12 @@ public final class HudConfig {
         worldLyricsTextFlash = false;
         worldLyricsCadenza = false;
         worldLyricsHuiguang = false;
+        worldLyricsHuiguangTrails = true;
         worldLyricsSonnet = false;
+        worldLyricsBlossom = false;
+        worldLyricsBlossomPetals = true;
+        worldLyricsBlossomButterfly = true;
+        worldLyricsAurora = false;
         worldLyricsSonnetDecorations = true;
         worldLyricsSonnetGlyphEffects = true;
         worldLyricsKeywordColors = "";
@@ -1111,7 +1121,12 @@ public final class HudConfig {
             worldLyricsTextFlash = getBoolean(o, "worldLyricsTextFlash", worldLyricsTextFlash);
             worldLyricsCadenza = getBoolean(o, "worldLyricsCadenza", worldLyricsCadenza);
             worldLyricsHuiguang = getBoolean(o, "worldLyricsHuiguang", worldLyricsHuiguang);
+            worldLyricsHuiguangTrails = getBoolean(o, "worldLyricsHuiguangTrails", worldLyricsHuiguangTrails);
             worldLyricsSonnet = getBoolean(o, "worldLyricsSonnet", worldLyricsSonnet);
+            worldLyricsBlossom = getBoolean(o, "worldLyricsBlossom", worldLyricsBlossom);
+            worldLyricsBlossomPetals = getBoolean(o, "worldLyricsBlossomPetals", worldLyricsBlossomPetals);
+            worldLyricsBlossomButterfly = getBoolean(o, "worldLyricsBlossomButterfly", worldLyricsBlossomButterfly);
+            worldLyricsAurora = getBoolean(o, "worldLyricsAurora", worldLyricsAurora);
             worldLyricsSonnetDecorations = getBoolean(o, "worldLyricsSonnetDecorations", worldLyricsSonnetDecorations);
             worldLyricsSonnetGlyphEffects = getBoolean(o, "worldLyricsSonnetGlyphEffects", worldLyricsSonnetGlyphEffects);
             worldLyricsKeywordColors = getString(o, "worldLyricsKeywordColors", worldLyricsKeywordColors);
@@ -1363,7 +1378,12 @@ public final class HudConfig {
             o.addProperty("worldLyricsTextFlash", worldLyricsTextFlash);
             o.addProperty("worldLyricsCadenza", worldLyricsCadenza);
             o.addProperty("worldLyricsHuiguang", worldLyricsHuiguang);
+            o.addProperty("worldLyricsHuiguangTrails", worldLyricsHuiguangTrails);
             o.addProperty("worldLyricsSonnet", worldLyricsSonnet);
+            o.addProperty("worldLyricsBlossom", worldLyricsBlossom);
+            o.addProperty("worldLyricsBlossomPetals", worldLyricsBlossomPetals);
+            o.addProperty("worldLyricsBlossomButterfly", worldLyricsBlossomButterfly);
+            o.addProperty("worldLyricsAurora", worldLyricsAurora);
             o.addProperty("worldLyricsSonnetDecorations", worldLyricsSonnetDecorations);
             o.addProperty("worldLyricsSonnetGlyphEffects", worldLyricsSonnetGlyphEffects);
             o.addProperty("worldLyricsKeywordColors", worldLyricsKeywordColors);

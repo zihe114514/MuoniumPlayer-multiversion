@@ -60,14 +60,18 @@ final class BilibiliSessionStore {
     private static final Object LOCK = new Object();
     private static Data data;
     private static boolean loaded;
+    private static volatile Session current;
 
     private BilibiliSessionStore() {
     }
 
     static Session snapshot() {
+        Session value = current;
+        if (value != null) return value;
         synchronized (LOCK) {
             ensureLoaded();
-            return new Session(data);
+            if (current == null) current = new Session(data);
+            return current;
         }
     }
 
@@ -100,35 +104,46 @@ final class BilibiliSessionStore {
         if (cookies == null || cookies.isEmpty()) return;
         synchronized (LOCK) {
             ensureLoaded();
+            String previous = data.cookies.get("SESSDATA");
             for (Map.Entry<String, String> entry : cookies.entrySet()) {
                 String name = nonBlank(entry.getKey());
                 String value = nonBlank(entry.getValue());
                 if (!name.isEmpty() && !value.isEmpty()) data.cookies.put(name, value);
             }
+            if (!java.util.Objects.equals(previous, data.cookies.get("SESSDATA"))) {
+                data.userId = data.nickname = data.avatarUrl = data.vipLabel = "";
+                data.vipType = 0;
+                data.vip = false;
+            }
             data.updatedAt = System.currentTimeMillis();
+            current = new Session(data);
             HomeRecommendations.invalidate(MusicPlatform.BILIBILI);
             persistLocked();
         }
     }
 
-    static void saveProfile(String userId, String nickname, String avatarUrl,
+    static Session saveProfile(Session expected, String userId, String nickname, String avatarUrl,
                             boolean vip, int vipType, String vipLabel) {
         synchronized (LOCK) {
             ensureLoaded();
+            if (current != expected || expected == null || !expected.loggedIn) return null;
             if (!isBlank(userId)) data.userId = userId.trim();
             if (!isBlank(nickname)) data.nickname = nickname.trim();
             if (!isBlank(avatarUrl)) data.avatarUrl = avatarUrl.trim();
             data.vip = vip;
             data.vipType = vipType;
-            if (!isBlank(vipLabel)) data.vipLabel = vipLabel.trim();
+            data.vipLabel = nonBlank(vipLabel);
             data.updatedAt = System.currentTimeMillis();
+            current = new Session(data);
             persistLocked();
+            return current;
         }
     }
 
     static void clear() {
         synchronized (LOCK) {
             data = new Data();
+            current = new Session(data);
             loaded = true;
             HomeRecommendations.invalidate(MusicPlatform.BILIBILI);
             try {

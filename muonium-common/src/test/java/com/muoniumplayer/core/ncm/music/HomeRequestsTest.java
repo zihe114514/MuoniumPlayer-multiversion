@@ -17,6 +17,17 @@ class HomeRequestsTest {
         return new Page(List.of(), title, complete, false, true);
     }
 
+    @Test void retainedViewRequiresTheSameCompletedSnapshotAndSource() {
+        Page result = page("ready", true);
+        var requests = new HomeRequests((platform, prior, progress) -> result, Runnable::run, 5000);
+        var view = requests.subscribe(QQ, Runnable::run, ignored -> {});
+        view.close();
+        for (int i = 0; i < 100; i++) assertTrue(view.ownsComplete(result.playlists()));
+        assertFalse(view.ownsComplete(new ArrayList<>(result.playlists())));
+        requests.invalidate(QQ);
+        assertFalse(view.ownsComplete(result.playlists()));
+    }
+
     @Test
     void twoLayoutsAndRepeatedOpensUseOneWorkerAndCloseDetachesOnlyOneView() {
         List<Runnable> jobs = new ArrayList<>();
@@ -36,6 +47,26 @@ class HomeRequestsTest {
         requests.subscribe(QQ, Runnable::run, displayed::add);
         assertTrue(jobs.isEmpty());
         assertEquals(List.of(result, result), displayed);
+    }
+
+    @Test
+    void openingRequestWithoutAViewKeepsRunningAndHandsItsFirstBatchToTheNextSubscriber() {
+        List<Runnable> jobs = new ArrayList<>();
+        List<Page> seen = new ArrayList<>();
+        Page early = page("early", false);
+        Page done = page("done", true);
+        HomeRequests[] owner = new HomeRequests[1];
+        owner[0] = new HomeRequests((source, old, publish) -> {
+            publish.accept(early);
+            // The home page joins while the first batch is already published and the worker still runs.
+            owner[0].subscribe(source, Runnable::run, seen::add);
+            return done;
+        }, jobs::add, 5000);
+        owner[0].subscribe(QQ, Runnable::run, ignored -> {}).close();
+        assertEquals(1, jobs.size());
+        jobs.remove(0).run();
+        assertEquals(List.of(early, done), seen);
+        assertTrue(jobs.isEmpty(), "the joining subscriber must reuse the running worker");
     }
 
     @Test

@@ -14,11 +14,15 @@ record AutomixHandover(AutomixPlan plan, long overlapMillis, boolean manual, boo
     static AutomixHandover resolve(AutomixPlan prepared, long overrideMillis, boolean natural,
                                    boolean enabled, boolean ended, long remaining) {
         boolean manual = !natural && overrideMillis > 0;
+        // A direct start has no fade writer to restore the spectral entry filters.
+        if (manual && ended) enabled = false;
         AutomixPlan plan = natural ? AutomixPlan.naturalQuickMix(overrideMillis)
                 : manual ? AutomixPlan.manualQuickMix(overrideMillis, enabled) : prepared;
         long requested = overrideMillis > 0 ? overrideMillis : plan.overlapMillis;
-        long overlap = requested;
-        if (!natural) {
+        // Once the previous deck has ended there is nothing to crossfade. Preserve the first attack.
+        long overlap = natural && (ended || !enabled) ? 0L : requested;
+        if (manual && ended) overlap = 0L;
+        else if (!natural && (!manual || requested >= LATE_FIRE_FADE_MILLIS)) {
             if (ended || remaining < 400L) overlap = LATE_FIRE_FADE_MILLIS;
             else if (remaining < requested) overlap = Math.max(LATE_FIRE_FADE_MILLIS, remaining);
         }
@@ -48,7 +52,7 @@ record AutomixHandover(AutomixPlan plan, long overlapMillis, boolean manual, boo
         incoming.setHighGainDb(plan.incomingHighDb(0.0));
         float relativeGain = outgoing.appliedTrackLoudnessGain()
                 / Math.max(.000001f, incoming.appliedTrackLoudnessGain());
-        incoming.setFadeGain(plan.incomingGain(0.0, relativeGain));
+        incoming.setFadeGain(overlapMillis == 0L ? 1f : plan.incomingGain(0.0, relativeGain));
         if (!preRolled || preRollPaused) incoming.startPrepared();
         return !incoming.isPausing();
     }

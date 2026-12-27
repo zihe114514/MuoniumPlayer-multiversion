@@ -88,10 +88,13 @@ class SonnetCanvasRendererTest {
             settings.glowStrength = 0.32f;
             settings.glowSpread = 0.8f;
             boolean compared = false;
-            for (double now : new double[]{1900, 2300, 2700, 3100, 3500, 3900}) {
+            boolean dispersionCompared = false;
+            for (double now : new double[]{1900, 2300, 2700, 3100, 3500, 3900, 2300}) {
                 renderer.stableGlyphBatching = true;
                 int[] batched = render(renderer, raster, now, settings);
                 int batchedCount = renderer.stableGlyphCountLastFrame;
+                dispersionCompared |= renderer.dispersionGlyphCountLastFrame >= 2;
+                assertTrue(renderer.dispersionGlyphCountLastFrame <= batchedCount);
                 if (batchedCount < 2) continue;
                 renderer.stableGlyphBatching = false;
                 int[] legacy = render(renderer, raster, now, settings);
@@ -101,6 +104,39 @@ class SonnetCanvasRendererTest {
                 compared = true;
             }
             assertTrue(compared, "Fixture must reach a stable multi-glyph prefix for comparison");
+            assertTrue(dispersionCompared, "Compare the stable red/cyan pass too");
+        } finally { SonnetDecorations.close(); }
+    }
+
+    @Test void cachedInkPreservesDispersedTextWhenItMovesSettlesAndSeeks() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        var lyrics = fixture();
+        try (var bold = new CFontRenderer(font("/muonium/fonts/sfbold.otf"), 25, font("/muonium/fonts/pf_middleblack.ttf"));
+             var regular = new CFontRenderer(font("/muonium/fonts/sfregular.otf"), 25, font("/muonium/fonts/pf_normal.ttf"));
+             var raster = new SonnetFrameSurface()) {
+            var options = settings();
+            options.glowEnabled = true;
+            options.glowStrength = .35f;
+            options.glowSpread = 1.3f;
+            options.glowTier = 2;
+            for (var kind : new SonnetTypography.Kind[]{
+                    SonnetTypography.Kind.TYPE_IMPACT, SonnetTypography.Kind.EDITORIAL_COLUMN}) {
+                String seed = seedFor(lyrics, kind);
+                var liveFonts = new SonnetTextFonts(bold, regular);
+                liveFonts.cachedInk = false;
+                try (var live = new SonnetCanvasRenderer(liveFonts);
+                     var cached = new SonnetCanvasRenderer(new SonnetTextFonts(bold, regular))) {
+                    live.updateProgram(lyrics, 1, seed);
+                    cached.updateProgram(lyrics, 1, seed);
+                    for (int t : new int[]{1550, 2570, 3860, 1820}) {
+                        int[] reference = render(live, raster, t, options);
+                        int[] actual = render(cached, raster, t, options);
+                        assertTrue(visible(reference) > 0);
+                        double delta = premultipliedMeanError(reference, actual);
+                        assertTrue(delta < 1.75, kind + " time=" + t + " mean channel error=" + delta);
+                    }
+                }
+            }
         } finally { SonnetDecorations.close(); }
     }
 

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import java.util.function.Supplier;
+import java.util.concurrent.CompletableFuture;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -94,7 +96,7 @@ public final class UnifiedMusicSearchService {
         String query = keyword == null ? "" : keyword.trim();
         if (query.isEmpty() || platform == null) return emptyPage();
         if (category == Category.SONG) {
-            List<Music> songs = CloudMusic.search(query);
+            List<Music> songs = CloudMusic.search(MusicSourceIdentity.capture(platform), query);
             if (songs == null) return emptyPage();
             for (Music song : songs) {
                 if (song != null && song.getSource() == null) song.setSource(platform);
@@ -234,6 +236,8 @@ public final class UnifiedMusicSearchService {
     public static void clearCache() {
         synchronized (CACHE) {
             CACHE.clear();
+            FLIGHTS.clear();
+            RAW.clear();
         }
     }
 
@@ -251,23 +255,67 @@ public final class UnifiedMusicSearchService {
         int start = Math.max(0, offset);
         int pageSize = Math.max(1, Math.min(50, limit));
         String query = keyword.trim();
-        String key = platform.name() + '|' + category.name() + '|' + start + '|' + pageSize + '|' + query;
-        long now = System.currentTimeMillis();
+        MusicSourceIdentity source = MusicSourceIdentity.capture(platform);
+        String key = source + "|" + category.name() + "|" + start + "|" + pageSize + "|" + query;
+        return cached(source, key, () -> searchUncached(platform, category, query, start, pageSize));
+    }
+
+    private static final java.util.Map<String, CompletableFuture<Page>> FLIGHTS = new java.util.HashMap<>();
+    private static final java.util.Map<String, CompletableFuture<List<Music>>> RAW = new java.util.HashMap<>();
+
+    // Scripts are configurable. Join simultaneous queries without retaining script results.
+    static List<Music> songs(MusicSourceIdentity source, String query, Supplier<List<Music>> fetch) {
+        String key = source + "|" + query;
+        var mine = new CompletableFuture<List<Music>>();
+        CompletableFuture<List<Music>> prior;
+        synchronized (CACHE) { prior = RAW.putIfAbsent(key, mine); }
+        if (prior != null) {
+            PlaybackPerformance.Count.SEARCH_JOIN.mark();
+            return new ArrayList<>(prior.join());
+        }
+        try {
+            List<Music> results = fetch.get();
+            mine.complete(results == null ? List.of() : new ArrayList<>(results));
+            return results == null ? List.of() : results;
+        } catch (RuntimeException | Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            synchronized (CACHE) { RAW.remove(key, mine); }
+        }
+    }
+
+    static Page cached(MusicSourceIdentity source, String key, Supplier<Page> fetch) {
+        PlaybackPerformance.Count.SEARCH_PROBE.mark();
+        var mine = new CompletableFuture<Page>();
+        CompletableFuture<Page> prior;
         synchronized (CACHE) {
             CacheEntry hit = CACHE.get(key);
-            if (hit != null) {
-                if (hit.expiresAt > now) return hit.page;
-                CACHE.remove(key);
+            if (hit != null && hit.expiresAt > System.currentTimeMillis() && !source.invalidated()) {
+                PlaybackPerformance.Count.SEARCH_HIT.mark();
+                return hit.page;
             }
+            CACHE.remove(key);
+            prior = FLIGHTS.putIfAbsent(key, mine);
         }
-        Page page = searchUncached(platform, category, query, start, pageSize);
-        // 空结果不缓存：上游被风控时回的也是空，缓存它会把一次瞬时失败固化成两分钟内「搜不到」。
-        if (!page.items.isEmpty()) {
+        if (prior != null) {
+            PlaybackPerformance.Count.SEARCH_JOIN.mark();
+            return prior.join();
+        }
+        try {
+            Page page = fetch.get();
             synchronized (CACHE) {
-                CACHE.put(key, new CacheEntry(page, now + CACHE_TTL_MILLIS));
+                if (FLIGHTS.get(key) == mine && !source.invalidated() && !page.items.isEmpty())
+                    CACHE.put(key, new CacheEntry(page, System.currentTimeMillis() + CACHE_TTL_MILLIS));
             }
+            mine.complete(page);
+            return page;
+        } catch (RuntimeException | Error failure) {
+            mine.completeExceptionally(failure);
+            throw failure;
+        } finally {
+            synchronized (CACHE) { FLIGHTS.remove(key, mine); }
         }
-        return page;
     }
 
     private static Page searchUncached(MusicPlatform platform, Category category, String query,
@@ -508,7 +556,7 @@ public final class UnifiedMusicSearchService {
     }
 
     /** 上游不给总数的平台用这个：总数按「已取到的条数」估算，满页就认为可能还有。 */
-    private static Page songPage(List<Music> songs, int offset, int limit) {
+    static Page songPage(List<Music> songs, int offset, int limit) {
         List<Item> items = songItems(songs);
         return new Page(items, offset + items.size(), items.size() == limit);
     }

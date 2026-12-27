@@ -9,6 +9,8 @@ import com.muoniumplayer.core.audio.ffmpeg.PcmBlock;
 import com.muoniumplayer.core.audio.AudioProcessingSettings;
 
 import java.io.ByteArrayInputStream;
+import java.io.DataInput;
+import java.io.DataInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
@@ -142,14 +144,19 @@ public final class NativeAudioPreparation {
 
     /** Fast playback cache hit check: verifies WAV/mnat structure and source stat without full-file SHA-256. */
     static boolean isReusableFast(File source, File decoded) {
-        if (source == null || decoded == null || !source.isFile() || !decoded.isFile()) return false;
+        return reusableMillis(source, decoded) >= 0;
+    }
+
+    /** The same fast manifest check also supplies the actual duration for cache-first playback. */
+    static long reusableMillis(File source, File decoded) {
+        if (source == null || decoded == null || !source.isFile() || !decoded.isFile()) return -1;
         try {
             requireWorker();
-            CancellationToken token = new CancellationToken();
-            Properties metadata = inspect(decoded, token, false);
-            return matchesSource(source, metadata);
+            Properties metadata = inspect(decoded, new CancellationToken(), false);
+            if (!matchesSource(source, metadata)) return -1;
+            return Long.parseLong(metadata.getProperty("frames")) * 1000L / Long.parseLong(metadata.getProperty("rate"));
         } catch (IOException | IllegalArgumentException failure) {
-            return false;
+            return -1;
         }
     }
 
@@ -215,39 +222,46 @@ public final class NativeAudioPreparation {
     private static Properties inspect(File decoded, CancellationToken token, boolean checkPcm)
             throws IOException {
         try (RandomAccessFile file = new RandomAccessFile(decoded, "r")) {
-            if (file.length() < HEADER_BYTES + 8 || file.readInt() != 0x52494646) throw badWave();
-            if (uint(file) + 8 != file.length() || file.readInt() != 0x57415645
-                    || file.readInt() != 0x666d7420) throw badWave();
-            long fmtSize = uint(file);
-            int format = ushort(file);
+            // RandomAccessFile.readInt performs four single-byte reads. Parse the two supported
+            // header layouts in memory without scanning PCM on the hot validation path.
+            long length = file.length();
+            byte[] prefix = new byte[(int) Math.min(length, HEADER_BYTES + 24)];
+            file.readFully(prefix);
+            DataInputStream header = new DataInputStream(new ByteArrayInputStream(prefix));
+            if (length < HEADER_BYTES + 8 || header.readInt() != 0x52494646) throw badWave();
+            if (uint(header) + 8 != length || header.readInt() != 0x57415645
+                    || header.readInt() != 0x666d7420) throw badWave();
+            long fmtSize = uint(header);
+            int format = ushort(header);
             if ((fmtSize != 16 || format != 3) && (fmtSize != 40 || format != 0xfffe)) throw badWave();
-            int channels = ushort(file);
-            long rate = uint(file);
-            long byteRate = uint(file);
-            int alignment = ushort(file);
-            int bits = ushort(file);
+            int channels = ushort(header);
+            long rate = uint(header);
+            long byteRate = uint(header);
+            int alignment = ushort(header);
+            int bits = ushort(header);
             if (channels < 1 || channels > 8 || rate < 1 || rate > 768000 || bits != 32
                     || alignment != channels * 4 || byteRate != rate * alignment) throw badWave();
             long channelMask = 0;
             if (format == 0xfffe) {
-                if (ushort(file) != 22 || ushort(file) != 32) throw badWave();
-                channelMask = uint(file);
+                if (ushort(header) != 22 || ushort(header) != 32) throw badWave();
+                channelMask = uint(header);
                 if (Long.bitCount(channelMask) != channels) throw badWave();
                 byte[] subtype = new byte[16];
-                file.readFully(subtype);
+                header.readFully(subtype);
                 if (!java.util.Arrays.equals(subtype, FLOAT_SUBTYPE)) throw badWave();
             } else if (channels > 2) {
                 throw badWave(); // surround products must retain their real speaker layout
             }
-            if (file.readInt() != 0x66616374 || uint(file) != 4) throw badWave();
-            long frames = uint(file);
-            if (file.readInt() != 0x64617461) throw badWave();
-            long bytes = uint(file);
-            long dataOffset = file.getFilePointer();
+            if (header.readInt() != 0x66616374 || uint(header) != 4) throw badWave();
+            long frames = uint(header);
+            if (header.readInt() != 0x64617461) throw badWave();
+            long bytes = uint(header);
+            long dataOffset = prefix.length - header.available();
             if (frames < 1 || bytes != frames * alignment || bytes > MAX_PCM_BYTES
                     || dataOffset + bytes + 8 > file.length()) throw badWave();
-            MessageDigest digest = sha256();
+            MessageDigest digest = checkPcm ? sha256() : null;
             if (checkPcm) {
+                file.seek(dataOffset);
                 byte[] buffer = new byte[65536];
                 long remaining = bytes;
                 while (remaining > 0) {
@@ -282,10 +296,10 @@ public final class NativeAudioPreparation {
     }
 
     private static IOException badWave() { return new IOException("Incomplete or invalid native PCM cache"); }
-    private static long uint(RandomAccessFile f) throws IOException {
+    private static long uint(DataInput f) throws IOException {
         return Integer.toUnsignedLong(Integer.reverseBytes(f.readInt()));
     }
-    private static int ushort(RandomAccessFile f) throws IOException {
+    private static int ushort(DataInput f) throws IOException {
         return Short.toUnsignedInt(Short.reverseBytes(f.readShort()));
     }
     private static void requireWorker() throws IOException {

@@ -4,11 +4,13 @@
   "package": "com.muoniumplayer.mixin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "StartupGateMixin",
     "RenderTypeAccessors",
     "MusicManagerAccessor",
     "MusicManagerDuckMixin",
     "ChatIslandMouseMixin",
     "FramebufferMixin",
+    "GgtuPresentMixin",
     "DxWindowMixin",
     "WorldLyricsRenderTailMixin",
     "TransparentEntityMixin",

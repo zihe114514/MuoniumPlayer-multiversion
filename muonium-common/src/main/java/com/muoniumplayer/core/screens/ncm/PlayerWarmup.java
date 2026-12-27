@@ -22,6 +22,7 @@ public final class PlayerWarmup {
         started = true;
         LOCAL.loading = MultiThreadingUtil.runAsync(() -> {
             OnboardingState.isCompleted();
+            com.muoniumplayer.core.ncm.music.library.MusicLibrary.instance();
             LocalPlaylistStore.list();
             ImportedPlaylistStore.list();
         }).exceptionally(error -> {
@@ -37,9 +38,10 @@ public final class PlayerWarmup {
 
     public static void prepareHud() {
         if (hudPrepared || FontManager.pf16 == null) return;
+        if (PlayerIslandTransition.isBusy()) return;
         hudPrepared = true;
         try {
-            if (!PlayerIslandTransition.isBusy()) PlayerMotionPaint.prepareHud();
+            PlayerMotionPaint.prepareHud();
         } catch (RuntimeException | LinkageError error) {
             System.err.println("[MuoniumPlayer] Player HUD warmup unavailable: " + error);
         }
@@ -47,15 +49,16 @@ public final class PlayerWarmup {
 
     public static void tick(long deadlineNanos) {
         PlayerMotionPaint.expire(System.nanoTime());
-        if (LOCAL.pollRefresh()) NCMScreen.getInstance().markDirty();
+        if (LOCAL.pollRefresh()) NCMScreen.getInstance().markLibraryDirty();
         if (stopped || FontManager.pf16 == null || System.nanoTime() - deadlineNanos >= 0) return;
         try {
-            if ((started && NCMScreen.isLayoutPrewarmComplete()) || Textures.pendingUploads() != 0) return;
+            if (started && NCMScreen.isLayoutPrewarmComplete()) return;
             if (!started) {
                 startLibrary();
                 return;
             }
-            if (LOCAL.loading != null || PlayerIslandTransition.isBusy()) return;
+            if (PlayerIslandTransition.isBusy() || NCMScreen.getInstance().isHostOpen()) return;
+            if (Textures.pendingUploads() != 0 && System.nanoTime() + 750_000L >= deadlineNanos) return;
             if (NCMScreen.getInstance().getCurrentPanel() != null) {
                 stopped = true;
                 return;

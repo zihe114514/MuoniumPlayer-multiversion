@@ -21,6 +21,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
+import com.muoniumplayer.automix.playback.ArmPreparation;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.time.Duration;
@@ -77,6 +80,64 @@ class ManualAutomixSelectionTest {
         assertNull(get(selection, "ready"));
         assertNull(get(selection, "failure"));
         assertTrue(session.isActive());
+    }
+
+    @Test
+    void nextAfterUnavailableQqRowKeepsAudibleTrackAndRespectsQueueChanges() throws Exception {
+        verifyFailedNavigation(104003, "QqUnavailable", false);
+    }
+
+    @Test
+    void deviceLimitSkipsFailedRowOnlyUntilAccessChanges() throws Exception {
+        verifyFailedNavigation(104013, "AccessDenied", true);
+    }
+
+    @Test
+    void missingStreamDoesNotTrapNextOnSameRow() throws Exception {
+        verifyFailedNavigation(0, "IllegalStateException", false);
+    }
+
+    private void verifyFailedNavigation(int code, String reason, boolean accessChanged) throws Exception {
+        Music unavailable = new StubSong() {
+            @Override public boolean isQQ() { return true; }
+            @Override public Tuple<String, String> getPlayUrl() {
+                setQqResultCode(code);
+                return null;
+            }
+        };
+        WaitingSong next = new WaitingSong();
+        try (Active active = new Active(new StubSong(), unavailable, next)) {
+            var ctor = selectionType.getDeclaredConstructor(List.class, int.class, boolean.class, PlaybackSession.class);
+            ctor.setAccessible(true);
+            Object failed = ctor.newInstance(CloudMusic.playList, 1, false, session);
+            set(failed, "queueRevision", CloudMusic.queueRevision);
+            set(owner, "manualSelection", failed);
+            set(failed, "cacheChecked", true);
+            var settings = com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings.class;
+            Field enabled = settings.getDeclaredField("enabled");
+            enabled.setAccessible(true);
+            boolean previous = com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings.isEnabled();
+            try {
+                enabled.setBoolean(null, false);
+                prepare(failed);
+            } finally {
+                enabled.setBoolean(null, previous);
+            }
+            assertEquals(reason, get(failed, "failure").getClass().getSimpleName());
+            call(owner, "cancelManualSelection");
+            Method remember = ownerType.getDeclaredMethod("rememberUnavailable", selectionType);
+            remember.setAccessible(true);
+            remember.invoke(owner, failed);
+            assertEquals(0, CloudMusic.curIdx);
+            assertSame(next, get(active.move(1), "selectedSong"));
+            assertEquals(0, CloudMusic.curIdx);
+            call(owner, "cancelManualSelection");
+            if (accessChanged) com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
+            else CloudMusic.queueRevision++;
+            assertSame(unavailable, get(active.move(1), "selectedSong"));
+        } finally {
+            next.release.countDown();
+        }
     }
 
     @Test
@@ -511,6 +572,307 @@ class ManualAutomixSelectionTest {
         Method method = target.getClass().getDeclaredMethod(name);
         method.setAccessible(true);
         method.invoke(target);
+    }
+
+    private final class Active implements AutoCloseable {
+        final int index = CloudMusic.curIdx;
+        final AudioPlayer player = CloudMusic.player;
+        final long revision = CloudMusic.queueRevision;
+        final Method step = ownerType.getDeclaredMethod("requestManualStep", int.class);
+        final RewindPlayer outgoing = (RewindPlayer) unsafe().allocateInstance(RewindPlayer.class);
+
+        Active(Music... queue) throws Exception {
+            step.setAccessible(true);
+            CloudMusic.playList.addAll(List.of(queue));
+            CloudMusic.curIdx = 0;
+            CloudMusic.playThread = (Thread) owner;
+            CloudMusic.player = outgoing;
+            set(owner, "ownedPlayer", outgoing);
+        }
+
+        Object move(int direction) throws Exception {
+            assertEquals(true, step.invoke(owner, direction));
+            return get(owner, "manualSelection");
+        }
+
+        @Override public void close() throws Exception {
+            call(owner, "cancelNaturalSelection");
+            call(owner, "cancelManualSelection");
+            call(owner, "cancelArmPreparation");
+            CloudMusic.curIdx = index;
+            CloudMusic.player = player;
+            CloudMusic.queueRevision = revision;
+        }
+    }
+
+    private static class WaitingSong extends StubSong {
+        final AtomicInteger calls = new AtomicInteger();
+        final CountDownLatch entered = new CountDownLatch(1);
+        final CountDownLatch release = new CountDownLatch(1);
+        final RuntimeException failure = new IllegalStateException("controlled failure");
+
+        @Override public Tuple<String, String> getPlayUrl() {
+            calls.incrementAndGet();
+            entered.countDown();
+            try {
+                if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("resolution never released");
+            } catch (InterruptedException stopped) {
+                Thread.currentThread().interrupt();
+            }
+            throw failure;
+        }
+    }
+
+    @Test
+    void promoteRunningNaturalRequestWithoutResolvingTwice() throws Exception {
+        WaitingSong song = new WaitingSong();
+        try (Active active = new Active(new StubSong(), song)) {
+            var constructor = selectionType.getDeclaredConstructor(List.class, int.class, boolean.class,
+                    PlaybackSession.class, boolean.class);
+            constructor.setAccessible(true);
+            Object natural = constructor.newInstance(CloudMusic.playList, 1, false, session, true);
+            set(natural, "queueRevision", CloudMusic.queueRevision);
+            set(owner, "naturalSelection", natural);
+            Method run = ownerType.getDeclaredMethod("prepareNaturalSelection", selectionType);
+            run.setAccessible(true);
+            FutureTask<Void> job = new FutureTask<>(() -> { run.invoke(owner, natural); return null; });
+            set(natural, "preparation", job);
+            new Thread(job).start();
+            assertTrue(song.entered.await(3, TimeUnit.SECONDS));
+            assertSame(natural, active.move(1));
+            assertNull(get(owner, "naturalSelection"));
+            assertEquals(false, get(natural, "naturalAdvance"));
+            assertSame(job, get(natural, "preparation"));
+            song.release.countDown();
+            job.get(3, TimeUnit.SECONDS);
+            assertEquals(1, song.calls.get());
+            assertSame(song.failure, get(natural, "failure"));
+            assertSame(active.outgoing, CloudMusic.player);
+        } finally { song.release.countDown(); }
+    }
+
+    @Test
+    void burstKeepsOnlyLastRequestAndDoesNotCommitTheAudibleIndex() throws Exception {
+        WaitingSong first = new WaitingSong(), middle = new WaitingSong(), last = new WaitingSong();
+        try (Active active = new Active(new StubSong(), first, middle, last)) {
+            Object request = active.move(1);
+            assertTrue(first.entered.await(3, TimeUnit.SECONDS));
+            FutureTask<?> obsolete = (FutureTask<?>) get(request, "preparation");
+            for (int i = 0; i < 64; i++) {
+                set(request, "requestNanos", System.nanoTime());
+                request = active.move(i < 2 || i % 2 != 0 ? 1 : -1);
+                assertEquals(true, get(request, "deferred"));
+                assertNull(get(request, "preparation"));
+            }
+            assertTrue(obsolete.isCancelled());
+            assertSame(last, CloudMusic.playbackPresentation().displayTrack);
+            assertEquals(0, CloudMusic.curIdx);
+            set(request, "requestNanos", System.nanoTime() - SelectionSignal.QUIET_TIME);
+            Method check = ownerType.getDeclaredMethod("checkPreparation", selectionType);
+            check.setAccessible(true);
+            check.invoke(owner, request);
+            assertTrue(last.entered.await(3, TimeUnit.SECONDS));
+            assertEquals(0, middle.calls.get());
+            assertEquals(1, last.calls.get());
+            assertSame(active.outgoing, CloudMusic.player);
+        } finally {
+            first.release.countDown();
+            middle.release.countDown();
+            last.release.countDown();
+        }
+    }
+
+    @Test
+    void repeatedPlaylistClickReusesTaskButRetainsLatestSuccessors() throws Exception {
+        WaitingSong song = new WaitingSong();
+        try (Active active = new Active(new StubSong(), song)) {
+            Method request = ownerType.getDeclaredMethod("requestManualSelection", List.class, int.class, boolean.class);
+            request.setAccessible(true);
+            assertEquals(true, request.invoke(owner, new ArrayList<>(List.of(song)), 0, true));
+            Object pending = get(owner, "manualSelection");
+            assertTrue(song.entered.await(3, TimeUnit.SECONDS));
+            List<Music> changed = new ArrayList<>(List.of(song, new StubSong()));
+            assertEquals(true, request.invoke(owner, changed, 0, true));
+            assertSame(pending, get(owner, "manualSelection"));
+            assertSame(changed, get(pending, "songs"));
+            assertEquals(1, song.calls.get());
+        } finally { song.release.countDown(); }
+    }
+
+    @Test
+    void adoptedAutomixTransferFallsBackOnlyIfStillRequested() throws Exception {
+        WaitingSong song = new WaitingSong();
+        try (Active active = new Active(new StubSong(), song)) {
+            ArmPreparation arm = new ArmPreparation();
+            FutureTask<Void> job = new FutureTask<>(() -> null);
+            arm.attach(job);
+            var constructor = Class.forName(ownerType.getName() + "$ArmTransfer").getDeclaredConstructors()[0];
+            constructor.setAccessible(true);
+            set(owner, "armPreparation", arm);
+            set(owner, "transferableArm", constructor.newInstance(arm, song, 1, session.sessionId,
+                    CloudMusic.queueRevision, CloudMusic.quality, new PlaybackTransfer()));
+            Object manual = active.move(1);
+            assertSame(job, get(manual, "preparation"));
+            assertFalse(arm.cancelled());
+            assertNull(get(owner, "armPreparation"));
+            Method finish = ownerType.getDeclaredMethod("finishArmPreparation", ArmPreparation.class);
+            finish.setAccessible(true);
+            finish.invoke(owner, arm);
+            assertTrue(song.entered.await(3, TimeUnit.SECONDS));
+            assertNotSame(job, get(manual, "preparation"));
+            call(owner, "cancelManualSelection");
+            finish.invoke(owner, arm);
+            assertNull(get(owner, "manualSelection"));
+            assertEquals(1, song.calls.get());
+        } finally { song.release.countDown(); }
+    }
+
+    @Test
+    void stepWhileAutomaticDeckIsClaimedCountsFromThatDeck() throws Exception {
+        try (Active active = new Active(new StubSong(), new StubSong(), new StubSong())) {
+            Constructor<?> armed = Class.forName(ownerType.getName() + "$ArmedTrack")
+                    .getDeclaredConstructor(Music.class, java.io.File.class, AudioPlayer.class,
+                            int.class, long.class, long.class);
+            armed.setAccessible(true);
+            set(owner, "skipInFlight", armed.newInstance(CloudMusic.playList.get(1), null, null, 1,
+                    session.sessionId, CloudMusic.queueRevision));
+            assertSame(CloudMusic.playList.get(2), get(active.move(1), "selectedSong"));
+        }
+    }
+
+    @Test
+    void coldBurstKeepsOneWaitingOwnerAndNoStaleStartOffset() throws Exception {
+        int index = CloudMusic.curIdx;
+        boolean priorDontAdd = CloudMusic.dontAdd;
+        boolean priorPlaying = CloudMusic.playing.get();
+        var queue = CloudMusic.playList;
+        queue.addAll(List.of(new StubSong(), new StubSong(), new StubSong(), new StubSong()));
+        Thread replacement = null;
+        Method step = ownerType.getDeclaredMethod("requestManualStep", int.class);
+        step.setAccessible(true);
+        try {
+            synchronized (CloudMusic.PLAYER_STATE_LOCK) {
+                CloudMusic.curIdx = 0;
+                CloudMusic.playThread = (Thread) owner;
+                set(owner, "pendingStartNanos", System.nanoTime());
+                set(owner, "startOffsetMillis", 9000L);
+                ((Thread) owner).start();
+                try {
+                    set(owner, "pendingStartNanos", 0L);
+                    assertEquals(true, step.invoke(owner, 1));
+                    replacement = CloudMusic.playThread;
+                    assertNotSame(owner, replacement);
+                    assertEquals(true, step.invoke(replacement, 1));
+                    assertEquals(true, step.invoke(replacement, 1));
+                    assertEquals(true, step.invoke(replacement, -1));
+                    assertSame(replacement, CloudMusic.playThread);
+                    assertSame(queue, CloudMusic.playList);
+                    assertEquals(2, CloudMusic.curIdx);
+                    assertEquals(0L, get(replacement, "startOffsetMillis"));
+                } finally {
+                    if (replacement != null) call(replacement, "cancelPlayback");
+                    call(owner, "cancelPlayback");
+                }
+            }
+            ((Thread) owner).join(3000);
+            assertFalse(((Thread) owner).isAlive());
+            replacement.join(3000);
+            assertFalse(replacement.isAlive());
+        } finally {
+            CloudMusic.curIdx = index;
+            CloudMusic.dontAdd = priorDontAdd;
+            CloudMusic.playing.set(priorPlaying);
+        }
+    }
+
+    @Test
+    void inFlightPrefetchNeverOccupiesASelectionWorkerAndFailureRetriesOnTheNormalPath() throws Exception {
+        WaitingSong song = new WaitingSong();
+        try (Active active = new Active(new StubSong(), song)) {
+            var prefetch = (com.muoniumplayer.core.ncm.music.preload.AudioPrefetch) get(owner, "audioPrefetch");
+            CountDownLatch started = new CountDownLatch(1);
+            CountDownLatch release = new CountDownLatch(1);
+            try {
+                prefetch.start(0, () -> true, attempt -> {
+                    if (!attempt.claimMiss() || !attempt.beginTransfer(song, CloudMusic.quality)) return;
+                    started.countDown();
+                    try { release.await(5, TimeUnit.SECONDS); }
+                    catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+                    finally { attempt.finishTransfer(null); }
+                });
+                assertTrue(started.await(3, TimeUnit.SECONDS));
+                assertNull(prefetch.transferring(new StubSong(), CloudMusic.quality));
+                Object pending = active.move(1);
+                Method check = ownerType.getDeclaredMethod("checkPreparation", selectionType);
+                check.setAccessible(true);
+                check.invoke(owner, pending);
+                assertNull(get(pending, "preparation"));
+                assertEquals(0, song.calls.get());
+                var result = (java.util.concurrent.CompletableFuture<?>) get(pending, "prefetch");
+                release.countDown();
+                assertNull(result.get(3, TimeUnit.SECONDS));
+                check.invoke(owner, pending);
+                assertTrue(song.entered.await(3, TimeUnit.SECONDS));
+                assertEquals(1, song.calls.get());
+            } finally { release.countDown(); }
+        } finally { song.release.countDown(); }
+    }
+
+    @Test
+    void manualStepCanTakeOverNaturalWaitWithoutDuplicatingTheTransfer() throws Exception {
+        WaitingSong song = new WaitingSong();
+        try (Active active = new Active(new StubSong(), song)) {
+            var constructor = selectionType.getDeclaredConstructor(List.class, int.class, boolean.class,
+                    PlaybackSession.class, boolean.class);
+            constructor.setAccessible(true);
+            Object natural = constructor.newInstance(CloudMusic.playList, 1, false, session, true);
+            var transfer = new java.util.concurrent.CompletableFuture<java.io.File>();
+            set(natural, "queueRevision", CloudMusic.queueRevision);
+            set(natural, "prefetch", transfer);
+            set(owner, "naturalSelection", natural);
+            Object pending = active.move(1);
+            assertSame(transfer, get(pending, "prefetch"));
+            assertNull(get(owner, "naturalSelection"));
+            assertNull(get(pending, "preparation"));
+            assertEquals(0, song.calls.get());
+            transfer.complete(null);
+            Method check = ownerType.getDeclaredMethod("checkPreparation", selectionType);
+            check.setAccessible(true);
+            check.invoke(owner, pending);
+            assertTrue(song.entered.await(3, TimeUnit.SECONDS));
+            assertEquals(1, song.calls.get());
+        } finally { song.release.countDown(); }
+    }
+
+    @Test
+    void repeatedCacheMissYieldsWorkerAndDefersOnlyTheProvider() throws Exception {
+        WaitingSong first = new WaitingSong(), second = new WaitingSong(), target = new WaitingSong();
+        try (Active active = new Active(new StubSong(), first, second, target)) {
+            Object pending = active.move(1);
+            set(pending, "requestNanos", System.nanoTime() - 80_000_000L);
+            pending = active.move(1);
+            assertTrue(second.entered.await(3, TimeUnit.SECONDS));
+            set(pending, "requestNanos", System.nanoTime() - 80_000_000L);
+            Object last = active.move(1);
+            long deadline = System.nanoTime() + 3_000_000_000L;
+            while (!Boolean.TRUE.equals(get(last, "deferred")) && System.nanoTime() < deadline) {
+                Thread.sleep(1);
+            }
+            assertEquals(true, get(last, "cacheChecked"));
+            assertNull(get(last, "preparation"));
+            assertEquals(0, target.calls.get());
+            set(last, "requestNanos", System.nanoTime() - 200_000_000L);
+            Method check = ownerType.getDeclaredMethod("checkPreparation", selectionType);
+            check.setAccessible(true);
+            check.invoke(owner, last);
+            assertTrue(target.entered.await(3, TimeUnit.SECONDS));
+            assertEquals(1, target.calls.get());
+            assertSame(active.outgoing, CloudMusic.player);
+        } finally {
+            first.release.countDown();
+            second.release.countDown();
+            target.release.countDown();
+        }
     }
 
     private static class StubSong extends Music {

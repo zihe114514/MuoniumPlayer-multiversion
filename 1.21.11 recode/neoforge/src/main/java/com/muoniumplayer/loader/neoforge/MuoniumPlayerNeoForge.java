@@ -10,6 +10,7 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.event.lifecycle.FMLClientSetupEvent;
+import net.neoforged.neoforge.client.blaze3d.validation.ValidationGpuTexture;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
@@ -62,7 +63,8 @@ public final class MuoniumPlayerNeoForge {
         gameBus.addListener(this::onRenderLevelStage);
 
         // 3D 世界歌词：装纹理宿主（DynamicTexture 注册）。
-        WorldLyricsBridge.install();
+        WorldLyricsBridge.install(texture -> texture instanceof ValidationGpuTexture checked
+                ? checked.getRealTexture() : texture);
     }
 
     /**
@@ -74,6 +76,8 @@ public final class MuoniumPlayerNeoForge {
         event.enqueueWork(() -> {
             // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
             MuoniumPlayerClient.setLoaderId("neoforge");
+            com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                    net.neoforged.fml.ModList.get().isLoaded("muoniumconfigv1"));
             MuoniumPlayerClient.getInstance().init();
         });
     }

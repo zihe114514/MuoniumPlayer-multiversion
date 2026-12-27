@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.api.enums.EnumModuleCategory;
 import com.muoniumplayer.api.features.ExtensionModule;
 import com.muoniumplayer.api.features.ExtensionWidget;
@@ -120,6 +122,14 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
     private float editorPreviewY;
     private float editorPreviewScale;
 
+    private boolean animatedHudCover;
+
+    public boolean needsContinuousHudFrames() {
+        return downloading || downloadPanelAlpha > .01f || animatedHudCover
+                || coverFadeAlpha > .001f && coverFadeAlpha < .999f
+                || musicName.isScrolling || artists.isScrolling || liquidGlassBackdrop();
+    }
+
     public void onRender() {
 
         // HUD 位置 + 缩放（HudConfig，由 GuiHudEditor 拖拽/滚轮调整）。
@@ -154,7 +164,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
         PlaybackPresentation presentation = CloudMusic.playbackPresentation();
         Music playingMusic = presentation.displayTrack;
         selectionMotion.update(presentation.displayKey(), presentation.requestNanos,
-                presentation.preparing, System.nanoTime(), SheetClock.speed());
+                presentation.preparing, HudFrameClock.nanoTime(), SheetClock.speed());
 
         boolean playing = playingMusic != null && (presentation.preparing || CloudMusic.hasLiveTrack());
 
@@ -168,6 +178,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             // 动态封面就绪时优先用它;没有(或用户关掉)时仍是静态小封面。
             Location cover = CloudMusic.preferredCoverLocation(playingMusic, playingMusic.getSmallCoverLocation());
             ITextureObject texture = TextureManager.getInstance().getTexture(cover);
+            animatedHudCover = texture instanceof com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture;
 
             double imgSpacing = 4;
 
@@ -188,6 +199,9 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             api.getGLStateManager().scale(scale, scale, 1);
             api.getGLStateManager().translate(-(posInterface.getX() + posInterface.getWidth() * .5), -(posInterface.getY() + posInterface.getHeight() * .5), 0);
 
+            // Keep the text overhang and the full device-space bloom kernel. Download
+            // labels have no fixed width and therefore keep the unbounded path.
+            if (!downloading) HudRegions.item(hudX - 24, hudY - 32, width + 48, height + 64, 52);
             api.getShaderUtil().drawWithBloom(() -> {
                 api.getGLStateManager().pushMatrix();
 
@@ -308,7 +322,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             String secondaryText;
             if (current != null) {
                 LyricLine next = CloudMusic.adjacentLyric(current, false);
-                long end = next != null ? next.timestamp : CloudMusic.positionMsNow();
+                long end = next != null ? next.timestamp : HudFrameClock.positionMillis(CloudMusic::positionMsNow);
                 cardText.scroll(artists, true, Math.max(0L, end - current.timestamp - 500));
                 secondaryText = current.getLyric();
             } else {
@@ -339,7 +353,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             } else {
                 // 未起播的记忆也有冻结进度；展示不要求音频时钟。
                 double totalTimeMillis = CloudMusic.durationMsNow();
-                double positionMillis = CloudMusic.positionMsNow();
+                double positionMillis = HudFrameClock.positionMillis(CloudMusic::positionMsNow);
                 double playbackFillWidth = 0.0;
                 if (totalTimeMillis > 0.0) {
                     double progress = Math.max(0.0,
@@ -361,6 +375,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
             }
 
+            HudRegions.endItem();
             api.getGLStateManager().popMatrix();
         }
 

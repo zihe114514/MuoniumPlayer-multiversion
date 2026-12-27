@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.qq;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.muoniumplayer.core.music.source.AudioQuality;
 import com.muoniumplayer.core.music.source.JsonExt;
 import com.muoniumplayer.core.music.source.Lyric;
@@ -775,6 +776,8 @@ public final class MuQQApi {
                 out.add(parseTrack(element.getAsJsonObject()));
             } catch (Exception ignored) {
             }
+            if (out.size() == 50 && list.size() > 100)
+                PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromMuSourceTrack);
         }
         return out;
     }
@@ -936,6 +939,8 @@ public final class MuQQApi {
         }
         if (sip.startsWith("http://")) sip = "https://" + sip.substring("http://".length());
 
+        boolean standardRequested = false;
+        boolean allStandardDenied = true;
         for (int i = 0; i < cands.size(); i++) {
             String purl = null;
             int stepResult = -1;
@@ -945,6 +950,10 @@ public final class MuQQApi {
                 if (purlEl != null && !purlEl.isJsonNull()) purl = purlEl.getAsString();
                 JsonElement resEl = info.get("result");
                 if (resEl != null && !resEl.isJsonNull()) stepResult = resEl.getAsInt();
+            }
+            if (cands.get(i).q == AudioQuality.STANDARD) {
+                standardRequested = true;
+                allStandardDenied &= stepResult == SongUrl.RESULT_NO_PERMISSION;
             }
             if (purl != null && !purl.isEmpty()) {
                 QCand cand = cands.get(i);
@@ -980,7 +989,7 @@ public final class MuQQApi {
                 reason = !needBuy && !track.getVip() ? "暂时无法播放" : "需要 QQ 音乐会员/付费";
         }
         MuLog.info("QQ vkey " + mid + ": 无 purl, result=" + result + " → " + reason);
-        return SongUrl.unavailable(quality, reason, result);
+        return SongUrl.unavailable(quality, reason, result, standardRequested && allStandardDenied);
     }
 
     // ── 歌词 ───────────────────────────────────────────────────────────────
@@ -1179,13 +1188,16 @@ public final class MuQQApi {
     /** 设置 QQ「我喜欢」；先校验曲目身份，写入后再读回确认。 */
     public boolean setLike(long songId, String mid, boolean liked) {
         if (songId <= 0L || mid == null || mid.isEmpty() || !getLoggedIn()) return false;
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.QQ);
         JsonObject detail = musicu("music.pf_song_detail_svr", "get_song_detail_yqq",
                 linked("song_type", 0, "song_mid", mid), false, null, "req", null);
         JsonObject track = JsonExt.objOrNull(detail, "track_info");
-        if (track == null || longOr(track, "id", 0L) != songId
+        if (owner.invalidated() || track == null || longOr(track, "id", 0L) != songId
                 || !mid.equals(textOrEmpty(track, "mid"))) return false;
 
-        if (readLike(mid) == liked) return true;
+        if (readLike(mid) == liked) return !owner.invalidated();
+        if (owner.invalidated()) return false;
         JsonObject song = new JsonObject();
         song.addProperty("songId", songId);
         song.addProperty("songType", 0);
@@ -1199,22 +1211,59 @@ public final class MuQQApi {
                 || (longOr(result, "dirId", -1L) == 0L && longOr(result, "tid", -1L) == 0L))) {
             return false;
         }
-        return readLike(mid) == liked;
+        return !owner.invalidated() && readLike(mid) == liked && !owner.invalidated();
     }
 
     private boolean readLike(String mid) {
+        Boolean liked = readLikes(java.util.Collections.singletonList(mid)).get(mid);
+        if (liked == null) throw new MusicApiException("QQ 未确认收藏状态", null);
+        return liked;
+    }
+
+    Map<String, Boolean> readLikes(List<String> mids) {
+        if (mids.isEmpty() || !getLoggedIn()) return java.util.Collections.emptyMap();
         JsonObject data = musicu("music.musicasset.SongFavRead", "IsSongFanByMid",
-                linked("v_songMid", java.util.Collections.singletonList(mid)),
-                false, null, "req", null);
-        JsonObject fans = JsonExt.objOrNull(data, "m_fan");
-        JsonElement value = fans == null ? null : fans.get(mid);
-        return value != null && !value.isJsonNull() && value.getAsBoolean();
+                linked("v_songMid", mids), false, null, "req", null);
+        return readMembership(JsonExt.objOrNull(data, "m_fan"), mids);
+    }
+
+    static Map<String, Boolean> readMembership(JsonObject fans, List<String> mids) {
+        Map<String, Boolean> result = new java.util.LinkedHashMap<>();
+        if (fans == null) return result;
+        for (String mid : mids) {
+            JsonElement value = fans.get(mid);
+            if (value == null || !value.isJsonPrimitive()) continue;
+            String flag = value.getAsString();
+            if ("true".equalsIgnoreCase(flag) || "1".equals(flag)) result.put(mid, true);
+            if ("false".equalsIgnoreCase(flag) || "0".equals(flag)) result.put(mid, false);
+        }
+        return result;
+    }
+
+    JsonObject likedPlaylistDirectory() {
+        return likedPlaylistDirectory(accountPlaylistDirectories());
+    }
+
+    static JsonObject likedPlaylistDirectory(JsonArray directories) {
+        if (directories == null) return null;
+        for (JsonElement item : directories) {
+            if (!item.isJsonObject()) continue;
+            JsonObject row = item.getAsJsonObject();
+            if (longOr(row, "dirId", -1L) != 201L) continue;
+            long tid = longOr(row, "tid", 0L);
+            if (tid > 0L) return row;
+        }
+        return null;
+    }
+
+    private JsonArray accountPlaylistDirectories() {
+        JsonObject data = musicu("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
+                linked("uin", musicid), false, null, "req", null);
+        return JsonExt.arrOrNull(data, "v_playlist");
     }
 
     private JsonObject findOwnedPlaylist(long tid) {
-        JsonObject data = musicu("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
-                linked("uin", musicid), false, null, "req", null);
-        JsonArray playlists = JsonExt.arrOrNull(data, "v_playlist");
+        JsonArray playlists = accountPlaylistDirectories();
         if (playlists == null) return null;
         JsonObject match = null;
         for (JsonElement item : playlists) {

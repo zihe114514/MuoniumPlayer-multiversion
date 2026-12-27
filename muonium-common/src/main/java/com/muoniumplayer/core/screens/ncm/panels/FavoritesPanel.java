@@ -60,7 +60,7 @@ public class FavoritesPanel extends NCMPanel {
     private SPlayerContentSlot contentSlot;
     private Panel listHost;
     private final PanelItemEntrance.RevealQueue revealQueue = new PanelItemEntrance.RevealQueue();
-    private ScrollPanel grid;
+    private FavoriteGrid grid;
     private PanelStateWidget state;
     /** 0 = 歌单，1 = 专辑，2 = 歌手。 */
     private int selectedTab;
@@ -70,6 +70,8 @@ public class FavoritesPanel extends NCMPanel {
     private final boolean asyncLoad;
     private volatile boolean loading;
     private long asyncGeneration;
+    private com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner;
+    private final boolean[] loadedTabs = new boolean[3];
 
     /** Distributed self-loading SPlayer Favorites page (mounts header immediately, loads data in slot). */
     public FavoritesPanel() {
@@ -122,11 +124,10 @@ public class FavoritesPanel extends NCMPanel {
         this.listHost = this.contentSlot.contentHost();
         this.state = this.contentSlot.stateWidget();
 
-        this.grid = new ScrollPanel();
+        this.grid = new FavoriteGrid();
         this.listHost.addChild(this.grid);
-        this.grid.setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
+        this.grid.setAlignment(ScrollPanel.Alignment.VERTICAL);
         this.grid.setSpacing(GRID_GAP);
-        this.grid.setIndexedVerticalLayout();
         this.grid.setBeforeRenderCallback(() -> {
             double width = Math.max(1.0, this.listHost.getWidth() - GRID_PADDING_X * 2);
             this.grid.setBounds(GRID_PADDING_X, 0, width, this.listHost.getHeight());
@@ -136,6 +137,7 @@ public class FavoritesPanel extends NCMPanel {
         });
 
         if (this.asyncLoad) {
+            java.util.Arrays.fill(loadedTabs, false);
             this.startAsyncLoad();
         } else {
             this.loading = false;
@@ -145,6 +147,17 @@ public class FavoritesPanel extends NCMPanel {
     }
 
     private void startAsyncLoad() {
+        var account = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.current();
+        if (!account.equals(owner)) {
+            owner = account;
+            playlists.clear();
+            albums.clear();
+            artists.clear();
+            java.util.Arrays.fill(loadedTabs, false);
+            java.util.Arrays.fill(tabOffsets, 0);
+            this.gridViewport = -1;
+        }
+        final int tab = selectedTab;
         final long generation = ++this.asyncGeneration;
         final long hostGeneration = NCMScreen.getInstance().getContentHostGeneration();
         this.loading = true;
@@ -153,7 +166,7 @@ public class FavoritesPanel extends NCMPanel {
             FavoritePages.FavoritesData loaded = null;
             Throwable failure = null;
             try {
-                loaded = FavoritePages.loadFavoritesData();
+                loaded = FavoritePages.loadTab(account, tab);
             } catch (Throwable throwable) {
                 failure = throwable;
                 System.err.println("[Music/Favorites] async load failed: " + throwable);
@@ -162,7 +175,8 @@ public class FavoritesPanel extends NCMPanel {
             final Throwable error = failure;
             MultiThreadingUtil.runOnMainThread(() -> {
                 NCMScreen screen = NCMScreen.getInstance();
-                if (generation != this.asyncGeneration
+                if (generation != this.asyncGeneration || account.invalidated()
+                        || account.platform() != MusicServices.getCurrentPlatform()
                         || hostGeneration != screen.getContentHostGeneration()
                         || !screen.isContentPanelActive(this)) {
                     if (generation == this.asyncGeneration) resumeLoadOnReturn(() -> {
@@ -178,12 +192,17 @@ public class FavoritesPanel extends NCMPanel {
                     this.contentSlot.showError(detail, this::startAsyncLoad);
                     return;
                 }
-                this.playlists.clear();
-                this.playlists.addAll(result.playlists);
-                this.albums.clear();
-                this.albums.addAll(result.albums);
-                this.artists.clear();
-                this.artists.addAll(result.artists);
+                loadedTabs[tab] = true;
+                if (tab == 0) {
+                    playlists.clear();
+                    playlists.addAll(result.playlists);
+                } else if (tab == 1) {
+                    albums.clear();
+                    albums.addAll(result.albums);
+                } else {
+                    artists.clear();
+                    artists.addAll(result.artists);
+                }
                 this.gridViewport = -1.0;
                 this.syncSlotAfterTabChange();
             });
@@ -192,6 +211,8 @@ public class FavoritesPanel extends NCMPanel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (asyncLoad && owner != null && (owner.invalidated()
+                || owner.platform() != MusicServices.getCurrentPlatform())) startAsyncLoad();
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.grid != null && this.grid.isScrollActive());
         super.onRender(mouseX, mouseY);
@@ -211,7 +232,14 @@ public class FavoritesPanel extends NCMPanel {
         this.selectedTab = Math.max(0, Math.min(2, index));
         // SPlayerTabs 的回调只通知不改选中：指示条与主色由调用方同步（歌手页在 renderTabs 里做同一步）。
         this.tabs.selected(this.selectedTab);
-        if (this.loading) return;
+        if (asyncLoad && !loadedTabs[selectedTab]) {
+            startAsyncLoad();
+            return;
+        }
+        if (this.loading) {
+            asyncGeneration++;
+            this.loading = false;
+        }
         this.syncSlotAfterTabChange();
     }
 
@@ -262,20 +290,7 @@ public class FavoritesPanel extends NCMPanel {
         double cardWidth = Math.max(1.0, cardUnits / GRID_QUANTUM);
         double cardHeight = cardWidth + GRID_INFO_HEIGHT;
 
-        if (this.selectedTab == 0) {
-            for (PlayList playlist : this.playlists) {
-                this.addCard(FavCard.forPlaylist(playlist, cardWidth, cardHeight));
-            }
-        } else if (this.selectedTab == 1) {
-            for (ArtistCatalogService.ArtistAlbum album : this.albums) {
-                this.addCard(FavCard.forAlbum(album, cardWidth, cardHeight));
-            }
-        } else {
-            for (ArtistCatalogService.ArtistRef artist : this.artists) {
-                this.addCard(FavCard.forArtist(artist, cardWidth, cardHeight));
-            }
-        }
-        // 子项尺寸/数量在容器之外被改动了，必须显式叫容器重排（ScrollPanel.invalidateLayout 的契约）。
+        this.grid.configure(columns, cardWidth, cardHeight, selectedTab, currentCount());
         this.grid.invalidateLayout();
         this.syncState();
     }
@@ -338,9 +353,52 @@ public class FavoritesPanel extends NCMPanel {
     // 卡片（SPlayer CoverCard：方形 = 歌单/专辑，圆形 = 歌手）
     // ------------------------------------------------------------------
 
-    private void addCard(FavCard card) {
-        card.revealWith(this.revealQueue);
-        this.grid.addChild(card);
+    /** Rows are created only for the viewport. Freeze the tab until the outgoing fade completes. */
+    private final class FavoriteGrid extends ScrollPanel {
+        private final java.util.Map<Integer, Panel> visible = new java.util.HashMap<>();
+        private int columns = 1, count, tab, first = -1;
+        private double width, height;
+
+        void configure(int columns, double width, double height, int tab, int count) {
+            this.columns = columns;
+            this.count = count;
+            this.tab = tab;
+            this.width = width;
+            this.height = height;
+            first = -1;
+            visible.clear();
+            setUniformVerticalItemHeight(height);
+        }
+
+        @Override protected int uniformRowCount() { return (count + columns - 1) / columns; }
+
+        @Override protected int prepareUniformWindow(int start, int end) {
+            if (first == start && getChildren().size() == end - start) return start;
+            first = start;
+            visible.keySet().removeIf(slot -> slot < start || slot >= end);
+            getChildren().clear();
+            for (int slot = start; slot < end; slot++) addChild(visible.computeIfAbsent(slot, this::row));
+            return start;
+        }
+
+        private Panel row(int slot) {
+            Panel row = new Panel();
+            row.setClickable(false);
+            row.setBounds(getWidth(), height);
+            for (int col = 0; col < columns; col++) {
+                int index = slot * columns + col;
+                if (index >= count) break;
+                FavCard card = switch (tab) {
+                    case 0 -> FavCard.forPlaylist(playlists.get(index), width, height);
+                    case 1 -> FavCard.forAlbum(albums.get(index), width, height);
+                    default -> FavCard.forArtist(artists.get(index), width, height);
+                };
+                card.setPosition(col * (width + GRID_GAP), 0);
+                card.revealWith(revealQueue);
+                row.addChild(card);
+            }
+            return row;
+        }
     }
 
     private static abstract class FavCard extends PanelItemEntrance.Card {
@@ -525,7 +583,7 @@ public class FavoritesPanel extends NCMPanel {
             identity = item;
             this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                 if (mouseButton != 0) return false;
-                page.get().openFromCard(this, item, artwork, cover, getParent());
+                page.get().openFromCard(this, item, artwork, cover, getParent().getParent());
                 return true;
             });
             return this;

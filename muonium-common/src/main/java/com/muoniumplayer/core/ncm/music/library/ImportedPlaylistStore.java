@@ -25,8 +25,6 @@ import java.util.Locale;
  * <p>键是 {@code 平台名:平台歌单ID} 而不是裸歌单 ID：网易云、QQ、汽水的 ID 都是十几个数字，
  * 不同平台间随时可能撞号，撞上的后果是两个平台的链接互相覆盖本地引用。</p>
  *
- * <p>首次运行时若新文件不存在，会把旧版汽水的 {@link ConfigPaths#QISHUI_PLAYLISTS} 合并进来；
- * 只在「新文件还不存在」时做一次，之后删除导入项不会因为旧存档而复活。</p>
  */
 public final class ImportedPlaylistStore {
 
@@ -104,8 +102,15 @@ public final class ImportedPlaylistStore {
         if (normalized.isEmpty()) return;
         load();
         synchronized (LOCK) {
+            var previous = new LinkedHashMap<>(PLAYLISTS);
             if (PLAYLISTS.remove(normalized) == null) return;
-            save();
+            try {
+                writeReferences();
+            } catch (java.io.IOException | RuntimeException failure) {
+                PLAYLISTS.clear();
+                PLAYLISTS.putAll(previous);
+                throw new IllegalStateException("无法移除歌单引用", failure);
+            }
         }
     }
 
@@ -128,11 +133,6 @@ public final class ImportedPlaylistStore {
                     readInto(ConfigPaths.IMPORTED_PLAYLISTS);
                     return;
                 }
-                // 旧版只有汽水一个渠道，存档键是裸歌单 ID；迁移即全部归到 qishui 名下。
-                if (ConfigPaths.QISHUI_PLAYLISTS.isFile()) {
-                    readInto(ConfigPaths.QISHUI_PLAYLISTS);
-                    save();
-                }
             } catch (Throwable ignored) {
                 // 读坏了就当没有导入过任何歌单，不能因此阻断播放器启动。
                 PLAYLISTS.clear();
@@ -150,14 +150,6 @@ public final class ImportedPlaylistStore {
             PlayList playlist = deserialize(element.getAsJsonObject());
             String key = keyOf(playlist);
             if (key != null) PLAYLISTS.put(key, playlist);
-        }
-    }
-
-    private static void save() {
-        try {
-            writeReferences();
-        } catch (java.io.IOException | RuntimeException failure) {
-            System.err.println("[Music/Library] 歌单引用未写入磁盘: " + failure);
         }
     }
 

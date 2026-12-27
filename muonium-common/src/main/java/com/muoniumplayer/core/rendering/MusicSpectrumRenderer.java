@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
 import java.util.Arrays;
 import com.muoniumplayer.core.ncm.music.AudioSpectrumAnalyzer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -100,7 +101,7 @@ public final class MusicSpectrumRenderer {
     }
     private static boolean tick() {
         if(!SkijaGfx.active() || SkijaGfx.canvas()==null) return false;
-        long now=System.nanoTime();
+        long now=HudFrameClock.nanoTime();
         double elapsed=lastFrame==0L?1.0/60.0:(now-lastFrame)/1e9;
         if(elapsed>.25) {Arrays.fill(DISPLAY,0f);reveal=0f;}
         double dt=Math.max(0,Math.min(.10,elapsed)); lastFrame=now;

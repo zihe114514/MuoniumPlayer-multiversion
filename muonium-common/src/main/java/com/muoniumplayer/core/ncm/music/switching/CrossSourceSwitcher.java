@@ -20,15 +20,16 @@ import com.muoniumplayer.party.MpPartyClient;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedList;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
@@ -46,7 +47,7 @@ import java.util.function.BooleanSupplier;
  *       比解灰链的 ±5 秒宽松一档，因为这里搜的是正版跨平台，版本差更常见；</li>
  *   <li><b>高置信提前返回</b>：任何源的搜索先完成且头部候选是「相似度 ≥0.98、时长差 ≤3 秒、
  *       验证可播」，立即收工，不等慢源；</li>
- *   <li><b>并行验证、按排名录取</b>：否则等全部源汇合，对 top-12 做 6 路并行的取流验证，
+ *   <li><b>并行验证、按排名录取</b>：搜索结果到达后即可开始取流，最多验证 12 首、同时验证 6 首，
  *       但录取顺序仍是排名顺序，避免「次优的先返回就用了次优」。</li>
  * </ol>
  *
@@ -71,7 +72,7 @@ import java.util.function.BooleanSupplier;
  * playSong，前三条触发谁也看不见它，于是预备线程对解码器真实时长做同一判定，是试听就丢掉
  * 这张牌、就地换掉队列里那一格并 bump {@code queueRevision} 让旧 deck 作废。
  * ①②③ 都在 {@code PlayThread.playSong} 上，④ 在 BackgroundWork 预备线程上，
- * 靠 {@link #AUTO_ATTEMPTED} 保证每首每进程最多试一次。</p>
+ * 成功后限时复用匹配，账号或音源设置变化时撤销旧结论。</p>
  *
  * <h3>护栏</h3>
  * <ul>
@@ -84,7 +85,7 @@ import java.util.function.BooleanSupplier;
  *       渠道才可播</b>（{@link #lxCovers}），宿主只内置了两家照抄上游 musicSdk 的搜索，
  *       没有本家取流链路 —— 脚本没启用或没声明 kw/mg 时它们根本进不了候选表。</li>
  *   <li><b>要会员的平台没会员就不试</b>（{@link #hasVipAccess}）：非会员在那些平台多半只有
- *       试听流，搜回来也验证不出完整曲目。网易云查 profile.vipType、酷狗查凭证 vip_type、
+ *       试听流，搜回来也验证不出完整曲目。网易云查 profile.vipType、酷狗查曲库权益、
  *       汽水查会员标记（都是登录时落好的状态，不碰网络），QQ 上游没有可查的会员字段、
  *       以登录为门槛；GD 音乐台与 B 站不卖会员，不受这条限制。<b>但只要 LX 自定义源启用
  *       且声明能吃下该平台（{@link #lxCovers}），没有本家会员也放行</b> —— 换过去的候选
@@ -92,9 +93,8 @@ import java.util.function.BooleanSupplier;
  *   <li>搜索响应没有时长的源（GD），或任何时长信息缺失的配对，相似度门槛抬到 0.85 才收 ——
  *       没有时长闸门兜底时宁可错杀。</li>
  *   <li>GD 有额度与健康度门（同解灰）：额度不足或处于冷却就整个跳过，不挤兑共享池。</li>
- *   <li>自动触发每首歌 10 分钟内只试一次（{@link #AUTO_ATTEMPTED}，带时间戳过期），
- *       失败结论缓存 10 分钟（{@link #NEGATIVE_CACHE}），不会每次点击都重烧整张候选表的
- *       额度，也不会把脚本转译器下载期烧掉的那一首永久焊死。</li>
+ *   <li>自动匹配成功后只记 10 分钟候选元数据。无结果冷却 30 秒，超时或过载冷却 3 秒，
+ *       取消不记失败。账号权限、换源配置变化时清除历史结论。</li>
  *   <li>一起听（官方房间）与 party 房间内不做<b>自动</b>换源：房间按曲目本体同步，
  *       本地悄悄换一首会让整房脱队。</li>
  *   <li>每个源的搜索有 6 秒硬超时，整条流水线有墙钟上限；全部网络都发生在
@@ -140,50 +140,46 @@ public final class CrossSourceSwitcher {
     /** 且绝对缺口不少于这个值（30 秒）；元数据的小误差绝不能触发换源。 */
     static final long TRIAL_CHECK_MIN_GAP_MILLIS = 30_000L;
 
-    private static final long NEGATIVE_CACHE_MILLIS = 10L * 60L * 1000L;
+    private static final long MATCH_MILLIS = 10L * 60L * 1000L;
+    private static final long NEGATIVE_CACHE_MILLIS = 30_000L;
+    private static final long TRANSIENT_MILLIS = 3_000L;
     private static final int GUARD_SET_LIMIT = 512;
-    /** 整条流水线的墙钟上限：整张候选表的搜索 + 头部验证，必须在上游直链过期前收手。 */
-    private static final long PIPELINE_DEADLINE_MILLIS = 24_000L;
-
-    private static final Map<String, Long> NEGATIVE_CACHE =
-            new ConcurrentHashMap<String, Long>();
-    /**
-     * 「这首歌本进程已经自动换过一次源」的记账，值是记账时刻。
-     *
-     * <p>必须带时间戳：脚本转译器下载（最长 10 分钟）或脚本 init 超时的场景下，第一次
-     * 点歌时整条流水线必然空手，永久记账会把这首歌到进程结束的自动换源全烧掉 ——
-     * 用户等不到「下一首自然就好了」，只能重启。按与负缓存同一个 10 分钟窗口过期，
-     * 过期后重播同一首会重新给一次机会（ автомix 预备的 isLoading 防线挡的是同一件事
-     * 的另一半：让路时不记账）。</p>
-     */
-    private static final Map<String, Long> AUTO_ATTEMPTED =
-            new ConcurrentHashMap<String, Long>();
-    /**
-     * 「这首的死流原曲 → 已验证可播的替身」成功账。
-     *
-     * <p>只记失败不记成功是半个账本：录取点把替身写进播放队列的那一格，但用户从歌单
-     * （面板列表持的还是原曲对象）重新点这首歌时，点到的仍是死流原曲 —— 官方链路对它
-     * 还是死的，自动换源又被 AUTO_ATTEMPTED/负缓存拦住（防重烧额度，本意没错），
-     * 结果就是「这首明明刚换过源，重播却报没有可用音频源」。成功账让重播直接采用
-     * 已知的替身：一次搜索服务整张歌单里的所有格。直链刻意不存 —— 它按分钟过期，
-     * 存 URL 只会让重播拿到死链；存替身本体，取流交给 {@code getPlayUrl} 重跑。
-     * 与负缓存同窗口过期，超 512 条整体清空。</p>
-     */
+    private static final long CHECK_MILLIS = 6_000L;
+    private static final long PIPELINE_DEADLINE_MILLIS = 12_000L;
+    private static final Object CACHE_LOCK = new Object();
+    private static volatile long accessRevision;
+    private static final Map<String, Long> NEGATIVE_CACHE = new ConcurrentHashMap<>();
+    private static final Map<String, Long> AUTO_ATTEMPTED = new ConcurrentHashMap<>();
     private static final Map<String, Music> KNOWN_REPLACEMENTS =
             new ConcurrentHashMap<String, Music>();
     private static final Set<String> IN_FLIGHT =
             Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
-    private static final ExecutorService POOL = Executors.newCachedThreadPool(new ThreadFactory() {
-        private final AtomicInteger counter = new AtomicInteger();
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, "CrossSourceSwitcher-" + counter.incrementAndGet());
+    private static final AtomicInteger THREADS = new AtomicInteger();
+    private static ExecutorService pool(String role, int limit) {
+        return new ThreadPoolExecutor(0, limit, 30L, TimeUnit.SECONDS, new SynchronousQueue<>(), body -> {
+            Thread thread = new Thread(body, "CrossSourceSwitcher-" + role + "-" + THREADS.incrementAndGet());
             thread.setDaemon(true);
             return thread;
+        });
+    }
+
+    private record Lookup(String key, Quality quality, long revision, boolean room) {}
+    private static final ExecutorService SEARCHES = pool("search", 24);
+    private static final ExecutorService CHECKS = pool("check", 18);
+    private static final SwitchRequests<Lookup, Match> REQUESTS = new SwitchRequests<>(pool("lookup", 4));
+
+    /** Session changes invalidate metadata, never credentials or the file cache. */
+    public static void invalidateAccess() {
+        synchronized (CACHE_LOCK) {
+            accessRevision++;
+            NEGATIVE_CACHE.clear();
+            AUTO_ATTEMPTED.clear();
+            KNOWN_REPLACEMENTS.clear();
         }
-    });
+    }
+
+    public static long accessRevision() { return accessRevision; }
 
     private CrossSourceSwitcher() {
     }
@@ -293,8 +289,7 @@ public final class CrossSourceSwitcher {
      *   <li>候选表为空（要会员的平台都没会员、脚本也没覆盖）照旧不发。</li>
      * </ul>
      *
-     * <p>{@link #AUTO_ATTEMPTED} 与 10 分钟负缓存对这条路同样生效：同一首歌本机刚搜过一遍还没找到，
-     * 房间里再搜一遍也搜不出什么，那一格的救援直接放弃更省额度。</p>
+     * <p>房间救援也遵守近期搜索的冷却时间。</p>
      */
     public static boolean canAutoSwitch(Music current, boolean allowInRoom) {
         return allowsAutomaticReplacement(current, allowInRoom) && canSearchAgain(current.getStableKey());
@@ -325,14 +320,26 @@ public final class CrossSourceSwitcher {
         return !IN_FLIGHT.contains(key);
     }
 
+    public static boolean canAdoptQueued(Music song) {
+        return allowsAutomaticReplacement(song, false);
+    }
+
+    public static boolean canRecover(Music song) {
+        return allowsAutomaticReplacement(song, false) && (canSearchAgain(song.getStableKey())
+                || KNOWN_REPLACEMENTS.containsKey(song.getStableKey()));
+    }
+
     private static boolean canSearchAgain(String key) {
-        Long attemptedAt = AUTO_ATTEMPTED.get(key);
-        if (attemptedAt != null) {
-            if (System.currentTimeMillis() - attemptedAt < NEGATIVE_CACHE_MILLIS) return false;
-            // 记账已过期（典型场景：脚本转译器下载期烧掉的那次）：重播同一首要给新机会。
-            AUTO_ATTEMPTED.remove(key, attemptedAt);
+        synchronized (CACHE_LOCK) {
+            Long expires = AUTO_ATTEMPTED.get(key);
+            long now = System.nanoTime();
+            if (expires != null) {
+                if (expires - now > 0) return false;
+                AUTO_ATTEMPTED.remove(key);
+                KNOWN_REPLACEMENTS.remove(key);
+            }
+            return !isNegativelyCached(key, now);
         }
-        return !isNegativelyCached(key, System.currentTimeMillis());
     }
 
     /**
@@ -359,30 +366,62 @@ public final class CrossSourceSwitcher {
         return SwitchSourceSettings.isEnabled();
     }
 
-    /** 自动路径：记一次「试过」，再跑流水线。只能在 {@link #canAutoSwitch} 为 true 后调用。 */
     public static Match findReplacementForAuto(Music current, Quality quality) {
-        String key = current == null ? null : current.getStableKey();
-        if (key != null && !key.isEmpty()) {
-            if (AUTO_ATTEMPTED.size() > GUARD_SET_LIMIT) AUTO_ATTEMPTED.clear();
-            AUTO_ATTEMPTED.put(key, System.currentTimeMillis());
-        }
-        Match match = findReplacement(current, quality);
-        if (!SwitchSourceSettings.isEnabled() || manualSwitchInFlight(current)) return null;
-        // 成功也要落账：重播这首歌（用户从歌单点的是原曲对象）时账本会拦住重搜，
-        // 没有这份成功账，「明明换过源的重播却报无音频源」就是必然。
-        if (match != null && key != null && !key.isEmpty()) {
-            if (KNOWN_REPLACEMENTS.size() > GUARD_SET_LIMIT) KNOWN_REPLACEMENTS.clear();
-            KNOWN_REPLACEMENTS.put(key, match.music);
-        }
-        return match;
+        return findReplacementForAuto(current, quality, () -> true);
+    }
+
+    private static Match findReplacementForAuto(Music song, Quality quality, BooleanSupplier current) {
+        if (song == null || !SwitchSourceSettings.isEnabled() || manualSwitchInFlight(song)) return null;
+        String key = song.getStableKey();
+        if (key == null || key.isEmpty()) return null;
+        Lookup lookup = new Lookup(key, quality == null ? CloudMusic.quality : quality,
+                accessRevision, MpPartyClient.inRoom());
+        BooleanSupplier valid = () -> lookup.revision == accessRevision && !manualSwitchInFlight(song)
+                && lookup.room == MpPartyClient.inRoom() && SwitchSourceSettings.isEnabled();
+        Match match = REQUESTS.resolve(lookup, () -> {
+            var outcome = search(song, lookup.quality, valid);
+            if (!valid.getAsBoolean() || Thread.currentThread().isInterrupted()) return null;
+            Match found = outcome.match();
+            synchronized (CACHE_LOCK) {
+                if (lookup.revision != accessRevision || Thread.currentThread().isInterrupted()
+                        || manualSwitchInFlight(song)) return null;
+                if (found == null) {
+                    markNegative(song, outcome.incomplete() ? TRANSIENT_MILLIS : NEGATIVE_CACHE_MILLIS);
+                    PlaybackPerformance.Count.SWITCH_MISSED.mark();
+                } else {
+                    if (KNOWN_REPLACEMENTS.size() >= GUARD_SET_LIMIT) {
+                        KNOWN_REPLACEMENTS.clear();
+                        AUTO_ATTEMPTED.clear();
+                    }
+                    NEGATIVE_CACHE.remove(key);
+                    Music metadata = found.music.queueIdentityCopy();
+                    metadata.setUnblockedSourceLabel(found.music.getUnblockedSourceLabel());
+                    KNOWN_REPLACEMENTS.put(key, metadata);
+                    AUTO_ATTEMPTED.put(key, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MATCH_MILLIS));
+                    PlaybackPerformance.Count.SWITCH_FOUND.mark();
+                }
+            }
+            return found;
+        }, () -> valid.getAsBoolean() && current.getAsBoolean());
+        if (match == null || !valid.getAsBoolean() || !current.getAsBoolean()) return null;
+        // Never share mutable row identity, labels or peer keys across two queue owners.
+        Music copy = match.music.queueIdentityCopy();
+        copy.setUnblockedSourceLabel(match.music.getUnblockedSourceLabel());
+        copy.copyResolvedPlaybackState(match.music);
+        return new Match(copy, match.url, match.score, match.platformLabel);
     }
 
     /** 正在播放和下一首预备共用一次搜索。预备只换队列身份，不提前刷新短期直链。 */
     public static Match findOrReuse(Music song, Quality quality) {
+        return findOrReuse(song, quality, null);
+    }
+
+    private static Match findOrReuse(Music song, Quality quality, BooleanSupplier current) {
         if (!allowsAutomaticReplacement(song, false)) return null;
         if (canSearchAgain(song.getStableKey())) {
             DownloadDynamicIsland.showCrossSourceSearching(song.getName());
             try {
+                if (current != null) return findReplacementForAuto(song, quality, current);
                 return findReplacementForAuto(song, quality);
             } catch (Throwable failure) {
                 System.err.println("[Music/Switch] 自动换源流水线异常 " + song.getStableKey() + ": " + failure);
@@ -396,31 +435,46 @@ public final class CrossSourceSwitcher {
 
     /** 重播时再取直链。过期播放任务不得把仍可用的替身从缓存中踢掉。 */
     public static Match resolveMissingStream(Music song, Quality quality, BooleanSupplier stillCurrent) {
-        Match match = findOrReuse(song, quality);
-        if (match == null || match.url != null) return match;
+        if (!stillCurrent.getAsBoolean()) return null;
+        long revision = accessRevision;
+        Match match = findOrReuse(song, quality, stillCurrent);
+        if (match == null || !stillCurrent.getAsBoolean() || revision != accessRevision
+                || !allowsAutomaticReplacement(song, false)) return null;
+        if (match.url != null) return match;
         Tuple<String, String> url = null;
         try {
-            url = match.music.getPlayUrl();
+            url = await(CHECKS.submit(match.music::getPlayUrl), CHECK_MILLIS,
+                    () -> revision == accessRevision && stillCurrent.getAsBoolean());
         } catch (Throwable failure) {
             System.err.println("[Music/Switch] 已知替身重新取流失败 " + match.music.getStableKey() + ": " + failure);
         }
-        if (!stillCurrent.getAsBoolean() || !allowsAutomaticReplacement(song, false)) return null;
-        if (url == null) {
-            expireKnownReplacement(match.music);
-            return null;
+        if (!stillCurrent.getAsBoolean() || !allowsAutomaticReplacement(song, false)
+                || revision != accessRevision || Thread.currentThread().isInterrupted()) return null;
+        if (url == null || match.music.isProviderPreview()) {
+            expireKnownReplacement(song, match.music);
+            return findReplacementForAuto(song, quality, stillCurrent);
         }
         return new Match(match.music, url, match.score, match.platformLabel);
     }
 
     /** 仅复用原位置已经录取的换源对象，不能把移动到这里的同曲副本当作替身。 */
     public static Match retryWithQueuedStandIn(List<Music> queue, int index, Music song) {
+        return retryWithQueuedStandIn(queue, index, song, () -> true);
+    }
+
+    public static Match retryWithQueuedStandIn(List<Music> queue, int index, Music song, BooleanSupplier current) {
+        long revision = accessRevision;
         try {
+            if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) return null;
             if (queue == null || index < 0 || index >= queue.size()) return null;
             Music cell = queue.get(index);
             if (cell == null || cell == song || !cell.isCrossSourcePeerOf(song)) return null;
             if (cell == CloudMusic.currentlyPlaying) return null;
-            Tuple<String, String> url = cell.getPlayUrl();
-            if (url == null) return null;
+            Tuple<String, String> url = await(CHECKS.submit(cell::getPlayUrl), CHECK_MILLIS,
+                    () -> revision == accessRevision && current.getAsBoolean());
+            if (url == null || revision != accessRevision || !current.getAsBoolean()
+                    || cell.isProviderPreview() || Thread.currentThread().isInterrupted()
+                    || queue.get(index) != cell || cell == CloudMusic.currentlyPlaying) return null;
             System.out.println("[Music/Switch] 手动点播撞上预备期救援：直接采用队列里的替身 "
                     + cell.getSource() + " «" + cell.getName() + "»");
             return new Match(cell, url, 1.0,
@@ -441,6 +495,11 @@ public final class CrossSourceSwitcher {
         String key = current.getStableKey();
         Music standIn = KNOWN_REPLACEMENTS.get(key);
         if (standIn == null || standIn.equals(current)) return null;
+        if (!hasVipAccess(standIn.getSource())) {
+            expireKnownReplacement(current, standIn);
+            return null;
+        }
+        PlaybackPerformance.Count.SWITCH_KNOWN.mark();
         // 缓存中的对象可能还占着另一个队列位置，不能把它再次登记为待播。
         Music copy = standIn.queueIdentityCopy();
         copy.setUnblockedSourceLabel(standIn.getUnblockedSourceLabel());
@@ -448,9 +507,12 @@ public final class CrossSourceSwitcher {
     }
 
     /** 已知替身这次也取不到流了（脚本关了/候选下架）：账过期，下次重播给一次重搜。 */
-    private static void expireKnownReplacement(Music standIn) {
-        if (standIn == null) return;
-        KNOWN_REPLACEMENTS.values().removeIf(music -> music == standIn || music.equals(standIn));
+    public static void expireKnownReplacement(Music original, Music standIn) {
+        if (original == null || standIn == null) return;
+        String key = original.getStableKey();
+        synchronized (CACHE_LOCK) {
+            if (KNOWN_REPLACEMENTS.remove(key, standIn)) AUTO_ATTEMPTED.remove(key);
+        }
     }
 
     /**
@@ -478,6 +540,7 @@ public final class CrossSourceSwitcher {
         if (IN_FLIGHT.size() > GUARD_SET_LIMIT) IN_FLIGHT.clear();
         if (!IN_FLIGHT.add(key)) return;
 
+        final long revision = accessRevision;
         DownloadDynamicIsland.showCrossSourceSearching(current.getName());
         MultiThreadingUtil.runAsync(new Runnable() {
             @Override
@@ -493,6 +556,7 @@ public final class CrossSourceSwitcher {
                     @Override
                     public void run() {
                         IN_FLIGHT.remove(key);
+                        if (revision != accessRevision) return;
                         if (result == null) {
                             DownloadDynamicIsland.showCrossSourceFailure(current.getName(),
                                     "候选源没有匹配到可播放版本");
@@ -521,141 +585,26 @@ public final class CrossSourceSwitcher {
      * @return 找到就返回替身（直链已经过验证）；没有任何合格匹配时返回 {@code null}
      */
     public static Match findReplacement(Music current, Quality quality) {
-        if (current == null) return null;
+        long revision = accessRevision;
+        return search(current, quality, () -> revision == accessRevision).match();
+    }
+
+    private static SwitchPipeline.Outcome search(Music current, Quality quality, BooleanSupplier valid) {
+        if (current == null) return new SwitchPipeline.Outcome(null, true);
         String title = TrackMatching.cleanTitle(current.getName());
-        if (title.isEmpty()) return null;
-        String artist = TrackMatching.keywordArtists(current);
-        if (artist.isEmpty()) artist = safe(current.getArtistsName()).trim();
+        if (title.isEmpty()) return new SwitchPipeline.Outcome(null, true);
+        String names = TrackMatching.keywordArtists(current);
+        String artist = names.isEmpty() ? safe(current.getArtistsName()).trim() : names;
         String keyword = TrackMatching.searchQuery(title, artist);
-        long durationMillis = current.getDuration();
-        final Quality requestedQuality = quality == null ? CloudMusic.quality : quality;
-
-        final List<MusicPlatform> platforms = candidatePlatforms(current.getSource());
-        if (platforms.isEmpty()) return null;
-
-        final long deadline = System.currentTimeMillis() + PIPELINE_DEADLINE_MILLIS;
-        List<Future<SourceHits>> futures = new ArrayList<Future<SourceHits>>();
-        for (final MusicPlatform platform : platforms) {
-            final String searchKeyword = keyword;
-            final String searchTitle = title;
-            final String searchArtist = artist;
-            final long originalDuration = durationMillis;
-            futures.add(POOL.submit(() -> {
-                List<Music> results = TrackMatching.searchPlatform(platform, searchKeyword, searchTitle, searchArtist);
-                List<Candidate> candidates = scoreCandidates(current, results, platform,
-                        originalDuration, searchTitle, searchArtist);
-                return new SourceHits(platform, candidates);
-            }));
-        }
-
-        List<Candidate> pool = new ArrayList<Candidate>();
-        // 按完成顺序收割：哪个源先回来就先拿它的头部候选做高置信判定，慢源不拖全场。
-        // 实现用「轮询全部 future」而不是按提交顺序逐个 get——原来的写法是注释的反面：
-        // 排在最前的源一慢，后面早已完成的（含高置信候选）必须干等它，
-        // 最坏把整段 deadline 烧在第一个源上。每轮小睡让出 CPU，任一源完成即处理。
-        boolean[] settled = new boolean[futures.size()];
-        int remainingCount = futures.size();
-        boolean interrupted = false;
-        while (remainingCount > 0) {
-            if (Thread.currentThread().isInterrupted()) {
-                // 调用方（旧 PlayThread 被切歌）发来的中断：这是「这首已经不用换了」，
-                // 不是「搜过了没有」。记进负缓存会把中断冒充成失败结论。
-                interrupted = true;
-                break;
-            }
-            long remaining = deadline - System.currentTimeMillis();
-            if (remaining <= 0L) break;
-            boolean progressed = false;
-            for (int index = 0; index < futures.size(); index++) {
-                if (settled[index]) continue;
-                SourceHits hits = awaitHits(futures.get(index), 0L);
-                if (hits == null) {
-                    // null 含义二义（超时未完成 / 完成但失败或空），用 isDone 区分。
-                    if (!futures.get(index).isDone()) continue;
-                    settled[index] = true;
-                    remainingCount--;
-                    progressed = true;
-                    continue;
-                }
-                settled[index] = true;
-                remainingCount--;
-                progressed = true;
-                if (hits.candidates.isEmpty()) continue;
-                sortCandidates(hits.candidates);
-                pool.addAll(hits.candidates);
-
-                Candidate best = hits.candidates.get(0);
-                if (isHighConfidence(best, durationMillis)) {
-                    Tuple<String, String> stream = tryPlayable(best.music, requestedQuality);
-                    if (stream != null) {
-                        return new Match(best.music, stream, best.score, platformLabel(best.platform));
-                    }
-                }
-            }
-            if (!progressed && remainingCount > 0) {
-                try {
-                    Thread.sleep(50L);
-                } catch (InterruptedException sleepInterrupted) {
-                    Thread.currentThread().interrupt();
-                    interrupted = true;
-                    break;
-                }
-            }
-        }
-
-        if (interrupted) return null;
-        if (pool.isEmpty()) {
-            markNegative(current);
-            return null;
-        }
-        sortCandidates(pool);
-        Match match = validateInRankOrder(pool, requestedQuality, deadline);
-        if (match == null) markNegative(current);
-        return match;
-    }
-
-    /** 汇合后的头部并行验证：验证窗口最多 6 路在途，但录取顺序仍是排名顺序。 */
-    private static Match validateInRankOrder(List<Candidate> ranked, Quality quality, long deadline) {
-        int limit = Math.min(VALIDATION_LIMIT, ranked.size());
-        List<Candidate> head = ranked.subList(0, limit);
-        Tuple<String, String>[] streams = new Tuple[limit];
-
-        LinkedList<WindowedCheck> window = new LinkedList<WindowedCheck>();
-        for (int index = 0; index < limit; index++) {
-            if (System.currentTimeMillis() > deadline) break;
-            final Music candidate = head.get(index).music;
-            window.add(new WindowedCheck(index, POOL.submit(() -> tryPlayable(candidate, quality))));
-            // 领先出队只限流并发，不改变录取：等来的结果按名次回填，最后仍从头名往后收。
-            if (window.size() > VALIDATION_PARALLELISM) {
-                settle(window.poll(), streams, deadline);
-            }
-        }
-        while (!window.isEmpty()) {
-            settle(window.poll(), streams, deadline);
-        }
-
-        for (int index = 0; index < limit; index++) {
-            if (streams[index] == null) continue;
-            Candidate winner = head.get(index);
-            return new Match(winner.music, streams[index], winner.score, platformLabel(winner.platform));
-        }
-        return null;
-    }
-
-    private static void settle(WindowedCheck check, Tuple<String, String>[] streams, long deadline) {
-        Tuple<String, String> stream = await(check.future,
-                Math.max(1L, deadline - System.currentTimeMillis()));
-        if (stream != null) streams[check.index] = stream;
-    }
-
-    private static final class WindowedCheck {
-        final int index;
-        final Future<Tuple<String, String>> future;
-
-        WindowedCheck(int index, Future<Tuple<String, String>> future) {
-            this.index = index;
-            this.future = future;
-        }
+        long duration = current.getDuration();
+        Quality requested = quality == null ? CloudMusic.quality : quality;
+        List<MusicPlatform> platforms = candidatePlatforms(current.getSource());
+        if (platforms.isEmpty()) return new SwitchPipeline.Outcome(null, true);
+        return new SwitchPipeline(SEARCHES, CHECKS, SOURCE_SEARCH_TIMEOUT_MILLIS, CHECK_MILLIS,
+                PIPELINE_DEADLINE_MILLIS).run(platforms, duration, valid,
+                platform -> scoreCandidates(current, TrackMatching.searchPlatform(platform, keyword, title, artist),
+                        platform, duration, title, artist),
+                candidate -> tryPlayable(candidate, requested));
     }
 
     /**
@@ -667,57 +616,55 @@ public final class CrossSourceSwitcher {
      * 脚本没启用 / 不覆盖该源时返回 null，这里不重复那套逻辑。</p>
      */
     private static Tuple<String, String> tryPlayable(Music candidate, Quality quality) {
+        long started = System.nanoTime();
         try {
+            if (Thread.currentThread().isInterrupted() || !hasVipAccess(candidate.getSource())) return null;
             Tuple<String, String> stream = MusicServices.getSongUrl(candidate, quality);
+            if (Thread.currentThread().isInterrupted()) return null;
+            if (candidate.isProviderPreview()) stream = null;
             if (stream != null && stream.getA() != null && !stream.getA().trim().isEmpty()) return stream;
             if (!lxCovers(candidate.getSource())) return null;
-            return candidate.resolveLxPlayUrl();
+            Tuple<String, String> result = candidate.resolveLxPlayUrl();
+            return Thread.currentThread().isInterrupted() ? null : result;
         } catch (Throwable failure) {
             // 全部候选都卡在这里时，只看日志只能知道「没匹配到」；留一行区分「取流层在抛」与「搜索无结果」。
             System.err.println("[Music/switch] 候选取流失败 " + candidate.getSource()
                     + " «" + candidate.getName() + "»: " + failure);
             return null;
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.SWITCH_CHECK, started);
         }
     }
 
-    /**
-     * 收割一个搜索 future。
-     *
-     * <p>{@code timeoutMillis <= 0} 是<b>非阻塞探测</b>：完成了返回结果，没完成立刻返回 null
-     * （调用方靠 {@code future.isDone()} 区分「还没好」与「失败」），供按完成顺序的轮询循环用。
-     * 正超时则是阻塞等待，超时即 cancel——原来的逐源串行等待语义。</p>
-     */
-    private static SourceHits awaitHits(Future<SourceHits> future, long timeoutMillis) {
+    static <T> T await(Future<T> future, long timeoutMillis) {
+        return await(future, timeoutMillis, () -> true);
+    }
+
+    static <T> T await(Future<T> future, long timeoutMillis, BooleanSupplier current) {
         if (future == null) return null;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(0, timeoutMillis));
         try {
-            return future.get(Math.max(1L, timeoutMillis), java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (java.util.concurrent.TimeoutException timedOut) {
-            // 非阻塞探测（timeout 会被 Math.max 提到 1ms）：不 cancel，交给调用方继续轮询。
-            if (timeoutMillis <= 0L) return null;
-            future.cancel(true);
-            return null;
-        } catch (java.util.concurrent.CancellationException cancelled) {
-            return null;
+            while (!Thread.currentThread().isInterrupted() && current.getAsBoolean()) {
+                long remaining = Math.max(0L, deadline - System.nanoTime());
+                try {
+                    return future.get(Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(40)), TimeUnit.NANOSECONDS);
+                } catch (java.util.concurrent.TimeoutException waiting) {
+                    if (deadline - System.nanoTime() <= 0) {
+                        PlaybackPerformance.Count.SWITCH_TIMEOUT.mark();
+                        break;
+                    }
+                }
+            }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            future.cancel(true);
-            return null;
-        } catch (java.util.concurrent.ExecutionException failed) {
-            // 同 tryPlayable：换源整体失败时得能区分「各源都没搜到」和「搜索层在抛」。
-            System.err.println("[Music/switch] 源搜索失败: " + failed.getCause());
-            return null;
+        } catch (java.util.concurrent.CancellationException | java.util.concurrent.ExecutionException failed) {
+            // A failed candidate does not invalidate other sources.
+        } finally {
+            if (!future.isDone()) future.cancel(true);
         }
+        return null;
     }
 
-    private static <T> T await(Future<T> future, long timeoutMillis) {
-        if (future == null) return null;
-        try {
-            return future.get(Math.max(1L, timeoutMillis), java.util.concurrent.TimeUnit.MILLISECONDS);
-        } catch (Throwable failure) {
-            future.cancel(true);
-            return null;
-        }
-    }
     // ── 打分与候选过滤 ──────────────────────────────────────────────────────
 
     private static List<Candidate> scoreCandidates(Music current, List<Music> results,
@@ -851,7 +798,7 @@ public final class CrossSourceSwitcher {
             return CloudMusic.profile != null && CloudMusic.profile.isVipMember();
         }
         if (platform == MusicPlatform.KUGOU) {
-            return KuGouDevice.isLoggedIn() && KuGouDevice.vipType() > 0;
+            return KuGouDevice.isLoggedIn() && com.muoniumplayer.core.ncm.kugou.KuGouMembership.unlocksCatalog();
         }
         if (platform == MusicPlatform.QQ) {
             return MusicServices.isLoggedIn(MusicPlatform.QQ);
@@ -876,7 +823,7 @@ public final class CrossSourceSwitcher {
      * <p>对 kw / mg 这一票就是生死判：它们的曲目没有本家流，脚本解不出的渠道不值得进候选。
      * 脚本<b>起失败</b>（FAILED：语法错误 / init 超时 / 中途崩溃）时同样判否 —— LOADING
      * 按映射放行赌的是「马上就好」，FAILED 是既成事实，放行只会让 kw/mg 候选白吃一轮
-     * 必死的搜索加验证（每首 6-24 秒），脚本修好前的每一首 LX-only 曲都在交这笔税。</p>
+     * 必死的搜索加验证（每首最多等待 12 秒），脚本修好前的每一首 LX-only 曲都在交这笔税。</p>
      */
     public static boolean lxCovers(MusicPlatform platform) {
         if (!LxSourceService.isEnabled()) return false;
@@ -920,25 +867,24 @@ public final class CrossSourceSwitcher {
     private static boolean isNegativelyCached(String key, long now) {
         Long expiry = NEGATIVE_CACHE.get(key);
         if (expiry == null) return false;
-        if (expiry > now) return true;
+        if (expiry - now > 0) return true;
         NEGATIVE_CACHE.remove(key, expiry);
         return false;
     }
 
-    private static void markNegative(Music current) {
+    private static void markNegative(Music current, long millis) {
         String key = current == null ? null : current.getStableKey();
         if (key == null || key.isEmpty()) return;
         if (NEGATIVE_CACHE.size() > GUARD_SET_LIMIT) {
             // 粗粒度防泄漏：整表过期太重，直接清空重新记账最多少挡几次重复尝试。
             NEGATIVE_CACHE.clear();
         }
-        NEGATIVE_CACHE.put(key, System.currentTimeMillis() + NEGATIVE_CACHE_MILLIS);
+        NEGATIVE_CACHE.put(key, System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis));
     }
 
     /** 换源失败结论的测试钩子：让单测能清账。 */
     static void clearCachesForTests() {
-        NEGATIVE_CACHE.clear();
-        AUTO_ATTEMPTED.clear();
+        invalidateAccess();
         IN_FLIGHT.clear();
     }
 
@@ -962,13 +908,4 @@ public final class CrossSourceSwitcher {
         }
     }
 
-    private static final class SourceHits {
-        final MusicPlatform platform;
-        final List<Candidate> candidates;
-
-        SourceHits(MusicPlatform platform, List<Candidate> candidates) {
-            this.platform = platform;
-            this.candidates = candidates == null ? new ArrayList<Candidate>() : candidates;
-        }
-    }
 }

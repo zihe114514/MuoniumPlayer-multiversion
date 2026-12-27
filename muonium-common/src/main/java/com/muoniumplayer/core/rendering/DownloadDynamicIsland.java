@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
+import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 
 import com.muoniumplayer.core.rendering.BounceNoticeStack.BounceRow;
@@ -321,13 +323,8 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     /** Detect an audible session change before either HUD or Screen rendering gate runs. */
-    private static void startTrackNoticeIfNeeded() {
+    private static void startTrackNoticeIfNeeded(boolean chat, boolean allowed) {
         CloudMusic.PlaybackSnapshot playback = MusicCapsuleCard.currentSnapshot();
-        IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
-        boolean chat = IslandVisibilityGate.isChatOpen();
-        boolean allowed = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
-                && !playerSurfaceTransition && IslandVisibilityGate.allowTrackNoticeOverlay(scene, chat,
-                playerSurfaceTransition);
         if (MusicCapsuleCard.trackNoticeVisible(playback)
                 && INSTANCE.trackNoticeRevision != MusicCapsuleCard.noticeRevision()) {
             INSTANCE.trackNoticeRevision = MusicCapsuleCard.noticeRevision();
@@ -363,18 +360,21 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     public static void maintainMusicCardContext() {
         if (LANDING.active()) LANDING.expire(System.nanoTime());
         MusicCapsuleCard.observePlayback();
-        startTrackNoticeIfNeeded();
+        // 同一次维护共用场景和焦点判定。下一次输入或绘制仍要重新检查换屏、失焦和 Tab。
+        IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
+        boolean chat = IslandVisibilityGate.isChatOpen();
+        boolean visible = !playerSurfaceTransition
+                && IslandVisibilityGate.allowTrackNoticeOverlay(scene, chat, playerSurfaceTransition);
+        boolean allowed = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand && visible;
+        startTrackNoticeIfNeeded(chat, allowed);
         Object screen = IslandVisibilityGate.chatScreenIdentity();
         boolean replaced = screen != INSTANCE.musicCardChatScreen;
         INSTANCE.musicCardChatScreen = screen;
-        IslandVisibilityGate.Scene scene = IslandVisibilityGate.capture();
         // HUD 判定空闲时已在缓存命中前调用这里，不能等到绘制岛时才唤醒。
         SkijaHudCache.observePlayerList(scene.playerListVisible);
-        boolean valid = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand
-                && !playerSurfaceTransition && IslandVisibilityGate.allowTrackNoticeOverlay(scene,
-                IslandVisibilityGate.isChatOpen(), playerSurfaceTransition)
-                && MusicCapsuleCard.frameHasMusic();
+        boolean valid = allowed && MusicCapsuleCard.frameHasMusic();
         if (!valid) {
+            if (INSTANCE.previousMusicCardOwnsSurface) MusicCardLayers.clear();
             INSTANCE.musicCardInteraction.reset();
             INSTANCE.cardOpen = 0.0;
             INSTANCE.cardOpenTarget = false;
@@ -408,7 +408,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             MusicCapsuleCard.INSTANCE.clearPointer();
             MusicCapsuleCard.INSTANCE.cancelConfirmation();
         }
-        if (musicCardSurfaceBlockedNow()) {
+        if (!visible || LANDING.active()) {
             INSTANCE.cardBaseWidth = -1.0;
             INSTANCE.cardBaseHeight = -1.0;
             INSTANCE.musicCardMotionBlur.reset();
@@ -496,9 +496,28 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         hudOverlayDeferred = deferred;
     }
 
+    /** Keep the notification queue, exit tail and handoff alive even with Always On disabled. */
+    public static boolean needsHudSurface() {
+        if (INSTANCE.visibility > VisibilityClock.HIDDEN || LANDING.active()
+                || AutomixTransitionAnimation.hasStandaloneOverlay()) return true;
+        if (!HudConfig.dynamicIslandEnabled) return false;
+        if (HudConfig.dynamicIslandAlwaysOn || isDownloadActive() || musicCardOwnsSurface
+                || INSTANCE.musicCardInteraction.animationActive()) return true;
+        advanceQueuedNotice(System.currentTimeMillis());
+        return noticeType != IslandNoticeType.NONE || AutomixTransitionAnimation.islandFrame() != null
+                || musicCardClaimsSurface() || getStyle() == DynamicIslandStyle.MUSIC_CAPSULE
+                && MusicCapsuleCard.rowContentActive();
+    }
+
+    public static boolean hudOverlayDeferred() {
+        return hudOverlayDeferred;
+    }
+
     /** Renders the in-game island and transition ring inside a post-composite pass. */
     public static void renderPostCompositeHudIsland() {
-        maintainMusicCardContext();
+        // The host already sampled playback before deciding whether either layer is due.
+        // Screen visibility must still be checked at the time of composition.
+        if (!HudFrameClock.active()) maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
             if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
@@ -510,7 +529,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (hudOverlayDeferred) {
             return;
         }
-        maintainMusicCardContext();
+        if (!HudFrameClock.active()) maintainMusicCardContext();
         if (!IslandVisibilityGate.capture().anyScreenOpen) {
             render();
             if (!musicCardClaimsSurface()) AutomixTransitionAnimation.render();
@@ -1578,7 +1597,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
 
         boolean enabled = HudConfig.dynamicIslandEnabled;
-        long animationNanos = System.nanoTime();
+        long animationNanos = HudFrameClock.nanoTime();
         if (LANDING.active()) {
             if (enabled && !scene.playerListVisible) LANDING.advance(animationNanos);
             else LANDING.cancel();
@@ -1748,7 +1767,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         double frameMillis = IslandVisibleClock.animationMillis(islandFrames.sampleForward(animationNanos));
         boolean surfaceBlocked = musicCardSurfaceBlockedNow();
         tickMusicCardState(surfaceBlocked, frameMillis);
-        final boolean cardOwnsFrame = musicCardClaimsSurface();
+        final boolean cardOwnsFrame = musicCardOwnsSurface;
         /*
          * 下载生命周期（上方进度插值、完成判定与动画状态机）始终读真实状态，不随场合改写。
          * 从这里起改用「本帧对岛生效」的一对标志：播放器界面里下载进度与完成停留不画
@@ -1864,6 +1883,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                         completionBubble, inferenceSuccessBubble || transcodeSuccessBubble,
                         renderedCompletionBubbleText, renderedCompletionBubbleStart,
                         renderedCompletionCapsuleRow, allowCapsuleRow, frameMillis);
+                HudRegions.endItem();
                 if (scene.playerListVisible) {
                     pauseNoticeClock();
                     completionVisibleClock.pause();
@@ -1881,9 +1901,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
                     pauseNoticeClock();
                     completionVisibleClock.pause();
                 }
-                double[] mouse = musicMouseLayout();
-                if (mouse != null && IslandVisibilityGate.isChatOpen()) {
-                    MusicCapsuleCard.INSTANCE.drawConfirmation(mouse[0], mouse[1]);
+                if (MusicCapsuleCard.INSTANCE.hasConfirmation() && IslandVisibilityGate.isChatOpen()) {
+                    double[] mouse = musicMouseLayout();
+                    if (mouse != null) MusicCapsuleCard.INSTANCE.drawConfirmation(mouse[0], mouse[1]);
                 }
                 boolean backendReady = SkijaGfx.active() && SkijaGfx.canvas() != null;
                 boolean bubbleEntranceComplete = renderedCompletionBubbleStart > 0L
@@ -1910,6 +1930,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
 
     private void resetBlockedSurface() {
+        if (previousMusicCardOwnsSurface) MusicCardLayers.clear();
         LANDING.cancel();
         visibility = 0f;
         expansion = 0.0;
@@ -2231,9 +2252,6 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             height = expandedHeight;
         }
         double centerX = screenWidth * .5;
-        MusicCardMotion.Frame anchorFrame = null;
-        MusicCardMotion.Frame cardFrame = null;
-        MusicCardMotionBlur.Sample cardMotion = MusicCardMotionBlur.Sample.STILL;
         if (cardTransitionActive) {
             // 普通岛的平滑器在后台跟踪收起终点；卡片轮廓只使用本次交接的锚点，不级联平滑。
             double anchorWidth = liveAnchorLocalWidth > 0.0 ? liveAnchorLocalWidth : width;
@@ -2252,10 +2270,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             cardBaseWidth = opening ? cardBaseWidth : DynamicIslandMath.lerp(cardReturnFromWidth, width, returnBlend);
             cardBaseHeight = opening ? cardBaseHeight : DynamicIslandMath.lerp(cardReturnFromHeight, height, returnBlend);
             previousCardOpening = opening;
-            anchorFrame = MusicCardMotion.frame(cardTransition, centerX, 0.0, cardBaseWidth, cardBaseHeight,
-                    compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
-            width = anchorFrame.anchorWidth();
-            height = anchorFrame.anchorHeight();
+            // 锚点保留交接尺寸。确定顶边后再算一次分体几何，绘制、拖影和命中共用。
+            width = cardBaseWidth;
+            height = cardBaseHeight;
         } else {
             cardBaseWidth = -1.0;
             cardBaseHeight = -1.0;
@@ -2276,9 +2293,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // 全部从 topMargin 派生，一处相加全链路一致。
         double topMargin = (bounce ? BounceIslandMath.TOP : TOP_MARGIN)
                 + DynamicIslandMath.clamp(HudConfig.dynamicIslandY, -20.0, 400.0);
-        double y = topMargin - (height + 11.0) * (1.0 - visibilityEase);
-        double anchorOriginY = y;
-        if (anchorFrame != null) y += anchorFrame.anchorY();
+        double anchorOriginY = topMargin - (height + 11.0) * (1.0 - visibilityEase);
+        MusicCardMotion.Frame cardFrame = cardTransitionActive
+                ? MusicCardMotion.frame(cardTransition, centerX, anchorOriginY, cardBaseWidth, cardBaseHeight,
+                        compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal())
+                : null;
+        double y = cardFrame == null ? anchorOriginY : cardFrame.anchorY();
 
         double entryScale = 1.0;
         if (!preview && animationStart > 0L && !LANDING.active() && !playerSurfaceTransition) {
@@ -2301,6 +2321,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean motionBlurEligible = !preview && !bounce && !liquidGlass && mixFrame == null
                 && !noticeMode && !cardTransitionActive && !playerSurfaceTransition;
         if (cardTransitionActive != previousMusicCardOwnsSurface) {
+            if (!cardTransitionActive) MusicCardLayers.clear();
             resetMotionBlur();
             musicCardMotionBlur.reset();
         }
@@ -2338,13 +2359,11 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
             LIVE_ANCHOR_BOUNDS[2] = width * renderedScale;
             LIVE_ANCHOR_BOUNDS[3] = height * renderedScale;
             LIVE_ANCHOR_BOUNDS[4] = radius * renderedScale;
-            MUSIC_CARD_ANCHOR_BOUNDS = anchorFrame == null || anchorFrame.anchorAlpha() <= .05
-                    ? null : LIVE_ANCHOR_BOUNDS.clone();
+            boolean anchorFrameVisible = cardFrame != null && cardFrame.anchorAlpha() > .05;
+            MUSIC_CARD_ANCHOR_BOUNDS = anchorFrameVisible ? LIVE_ANCHOR_BOUNDS.clone() : null;
         }
-        if (anchorFrame != null) {
-            cardFrame = MusicCardMotion.frame(cardTransition, centerX, anchorOriginY, cardBaseWidth, cardBaseHeight,
-                    compactWidth, compactHeight, cardFittedScale, musicCardInteraction.contentReveal());
-            cardMotion = musicCardMotionBlur.advance(cardFrame, System.nanoTime());
+        if (cardFrame != null) {
+            MusicCardMotionBlur.Sample cardMotion = musicCardMotionBlur.advance(cardFrame, HudFrameClock.nanoTime());
             if (cardFrame.contentReveal() > .08 && alpha > .75f) {
                 MusicCapsuleCard.tickTrackTransition((float) frameMillis);
             }
@@ -2395,6 +2414,12 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
         // 阴影保持在灵动岛自身的圆角轮廓上。之前的扩展、
         // 左移矩形看起来像一个独立的深色背景画布。
+        // The free-standing bubble, expanding card, stacked bounce rows and motion
+        // trails can extend outside the current pill. Their writes force a full composite.
+        if (!preview && !cardTransitionActive && !completionBubble && !bounce && !musicCapsule
+                && mixFrame == null && !motionBlurEligible && !LANDING.active()) {
+            HudRegions.item(x - 48, y - 36, width + 96, height + 72, 8);
+        }
         float shadowAlpha = alpha * (liquidGlass ? .15f : .19f);
         if (!bounce) {
             roundedRect(x + 1.0, y + 1.8, width, height, radius,
@@ -2821,7 +2846,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
     }
     private void drawMotionBlur(double centerX, double y, double width, double height, double radius,
                                 float alpha) {
-        long nowNanos = System.nanoTime();
+        long nowNanos = HudFrameClock.nanoTime();
         double dt = .016;
         double dx = 0.0;
         double dy = 0.0;
@@ -3634,8 +3659,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         boolean chat = IslandVisibilityGate.isChatOpen();
         boolean enabled = HudConfig.dynamicIslandEnabled && HudConfig.islandHoverExpand;
         boolean blocked = surfaceBlocked || musicCardSurfaceBlockedNow();
-        double motionDelta = !blocked && SkijaGfx.active() && SkijaGfx.canvas() != null ? deltaMillis : 0.0;
-        if (blocked || !SkijaGfx.active() || SkijaGfx.canvas() == null) musicCardInteraction.pausePresentation();
+        boolean drawable = !blocked && SkijaGfx.active() && SkijaGfx.canvas() != null;
+        double motionDelta = drawable ? deltaMillis : 0.0;
+        if (!drawable) musicCardInteraction.pausePresentation();
         MusicCapsuleCard.tick((float) motionDelta, (float) (blocked ? 0.0 : deltaMillis));
         CloudMusic.PlaybackSnapshot snapshot = MusicCapsuleCard.currentSnapshot();
         musicCardInteraction.update(enabled, chat, snapshot.music != null, blocked,
@@ -3648,9 +3674,9 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         if (!musicCardOwnsSurface) MUSIC_CARD_BOUNDS = null;
         if ((!chat && !event) || !enabled || blocked) MusicCapsuleCard.INSTANCE.cancelConfirmation();
 
-        double[] mouse = chat && !event ? musicMouseLayout() : null;
+        double[] mouse = chat && !event && musicCardInteraction.canInteract() ? musicMouseLayout() : null;
         double[] point = mouse == null ? null : MusicCardLayout.designPoint(mouse[0], mouse[1], MUSIC_CARD_BOUNDS);
-        if (musicCardInteraction.canInteract() && !snapshot.preparing && point != null) {
+        if (!snapshot.preparing && point != null) {
             MusicCapsuleCard.INSTANCE.setPointer(point[0], point[1]);
         } else {
             MusicCapsuleCard.INSTANCE.clearPointer();
@@ -3952,7 +3978,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     /** 本帧的秒级帧间隔。弹簧与底色渐变共用同一个值，所以一帧只能推进一次时间戳。 */
     private double bounceFrameSeconds() {
-        long nowNanos = System.nanoTime();
+        long nowNanos = HudFrameClock.nanoTime();
         bounceFrameDelta = BounceIslandMath.frameSeconds(nowNanos, bounceLastFrameNanos);
         bounceLastFrameNanos = nowNanos;
         return bounceFrameDelta;

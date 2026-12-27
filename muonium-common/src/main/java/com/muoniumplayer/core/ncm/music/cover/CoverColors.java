@@ -23,6 +23,10 @@ public final class CoverColors {
         int width = image.getWidth();
         int height = image.getHeight();
         int[] pixels = image.getRGB(0, 0, width, height, null, 0, width);
+        return extract(pixels, width, height);
+    }
+
+    static CoverColors extract(int[] pixels, int width, int height) {
         return new CoverColors(CoverPalette.extractPixels(pixels, 6),
                 CoverRepresentativeColors.extract(pixels, width, height, 4));
     }

@@ -30,9 +30,7 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.utils.Location;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
 import java.util.List;
 
 /**
@@ -104,7 +102,33 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 界面上的行，顺序与用户队列一致。 */
     private List<Music> localView;
-    private final List<QueueRow> rows = new ArrayList<>();
+    private final VisibleRows rows = new VisibleRows();
+    private List<Music> queueView = List.of();
+    private double maxViewport;
+
+    /** All gesture offsets are absolute, while children only cover the visible interval and its margins. */
+    private final class VisibleRows {
+        final List<QueueRow> mounted = new ArrayList<>();
+        int total, first;
+        int size() { return total; }
+        int end() { return first + mounted.size(); }
+        boolean isEmpty() { return total == 0; }
+        QueueRow get(int slot) { return slot < first || slot >= end() ? null : mounted.get(slot - first); }
+        int indexOf(QueueRow row) {
+            int index = mounted.indexOf(row);
+            return index < 0 ? -1 : first + index;
+        }
+        boolean contains(QueueRow row) { return mounted.contains(row); }
+        void remove(int index) { mounted.remove(index - first); total--; }
+        void add(int index, QueueRow row) { mounted.add(index - first, row); total++; }
+        void clear() { mounted.clear(); first = total = 0; }
+    }
+
+    int mountedCount() { return rows.mounted.size(); }
+    Music mountedTrack(int slot) {
+        QueueRow row = rows.get(slot);
+        return row == null ? null : row.music;
+    }
     /** 已经离开队列、正在淡出的行；它们不参与排位，只是别让列表凭空少一行。 */
     private final List<QueueRow> fadingRows = new ArrayList<>();
     private String flowNotice = "";
@@ -206,6 +230,7 @@ public class PlayQueuePanel extends NCMPanel {
             this.roomMode = nextRoom;
             this.scrollToTop();
         }
+        this.maxViewport = Math.max(0, maxHeight);
         this.syncRows();
         if (!canUndo()) lastRemoval = null;
         this.embeddedListHeight = viewportHeight(this.rows.size(), maxHeight);
@@ -253,7 +278,7 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         // 重开时保持阅读位置，已有行跟随整个弹层显现。
-        for (QueueRow row : this.rows) {
+        for (QueueRow row : this.rows.mounted) {
             row.hover = 0f;
             row.appearedAt = SPlayerStyle.frameNanos() / 1_000_000L - ROW_FADE_MILLIS;
         }
@@ -265,6 +290,7 @@ public class PlayQueuePanel extends NCMPanel {
         this.list.getChildren().clear();
         this.localView = null;
         this.rows.clear();
+        this.queueView = List.of();
         this.fadingRows.clear();
         this.draggingRow = null;
         this.list.scrollTarget = 0.0;
@@ -290,6 +316,7 @@ public class PlayQueuePanel extends NCMPanel {
     /** 把每一行搬到这一帧该在的位置：拖动、入场、淡出与裁剪外扩都在这一段里。 */
     private void layoutRows(double mouseX, double mouseY, double frameMs) {
         this.list.advanceScroll(mouseX, mouseY, frameMs);
+        updateWindow(false);
         this.updateDrag(mouseX, mouseY, frameMs);
         this.maybeBeginDragByLongPress();
 
@@ -299,10 +326,21 @@ public class PlayQueuePanel extends NCMPanel {
         long now = SPlayerStyle.frameNanos() / 1_000_000L;
 
         double lifted = 0.0;
-        int rowCount = this.rows.size();
-        for (int slot = 0; slot < rowCount; slot++) {
+        int rowCount = this.rows.end();
+        for (int slot = this.rows.first; slot < rowCount; slot++) {
             QueueRow row = this.rows.get(slot);
             row.slot = slot;
+            // Hidden rows outside the guard band have no visible spring or hover to update.
+            double targetY = slot * SLOT_HEIGHT;
+            double viewportY = targetY - list.scrollActual;
+            if (row != draggingRow && row.isHidden() && row.lift < .001
+                    && (viewportY < -2 * SLOT_HEIGHT || viewportY > list.getHeight() + SLOT_HEIGHT)) {
+                if (row.animation.getCurrentPosition() != targetY) {
+                    row.animation.setTargetPosition(targetY);
+                    row.animation.setPosition(targetY);
+                }
+                continue;
+            }
 
             if (row == this.draggingRow) {
                 // 拖动中的行 1:1 跟着鼠标，松手后弹簧从当前位置接着走，不会跳。
@@ -381,80 +419,92 @@ public class PlayQueuePanel extends NCMPanel {
     /** 用队列快照对齐界面上的行，尽量复用同一个行对象，动画状态才不会被重建打断。 */
     private void syncRows() {
         List<Music> queued = this.roomMode ? this.room.snapshot() : CloudMusic.queuedNextView(localView);
-        if (!roomMode && queued == localView) return;
+        boolean changed = roomMode ? !matchesRows(queued) : queued != localView;
         localView = roomMode ? null : queued;
-
-        // 拖动途中队列长度变了（比如这首歌播完了），继续按旧下标搬动就会错位，直接放手最安全。
-        // 房间模式下这条同样成立：别人点歌/撤歌都会让房间歌单变长变短。
-        if (this.draggingRow != null && queued.size() != this.rows.size()) {
-            this.cancelDrag();
-        }
-
-        if (this.matchesRows(queued)) return;
-        if (!roomMode && draggingRow != null) cancelDrag();
-
-        // 每格先按实际对象匹配。房间里同一对象可占多格，需保留每格原有动画顺序。
-        IdentityHashMap<Music, ArrayDeque<QueueRow>> reusable = new IdentityHashMap<>();
-        for (QueueRow row : rows) {
-            reusable.computeIfAbsent(row.music, ignored -> new ArrayDeque<>(1)).addLast(row);
-        }
-        List<AbstractWidget<?>> added = new ArrayList<>();
-        List<QueueRow> next = new ArrayList<>(queued.size());
-        long now = SPlayerStyle.frameNanos() / 1_000_000L;
-        boolean opening = rows.isEmpty();
-
-        for (int index = 0; index < queued.size(); index++) {
-            Music song = queued.get(index);
-            ArrayDeque<QueueRow> matches = reusable.get(song);
-            QueueRow row = matches == null ? null : matches.pollFirst();
-
-            if (row == null) {
-                row = new QueueRow(song);
-                row.appearedAt = now + (opening ? entranceDelayMillis(index) : 0L);
-                // 新行从下方稍微滑上来，插入时有一个明确的"进来了"的动作。
-                row.animation.setPosition(index * SLOT_HEIGHT + (opening ? 0 : SPlayerStyle.px(4)));
-                added.add(row);
-            }
-
-            row.slot = index;
-            next.add(row);
-        }
-
-        if (!added.isEmpty()) this.list.addChild(added);
-        for (QueueRow leftover : rows) {
-            if (reusable.get(leftover.music).peekFirst() != leftover) continue;
-            reusable.get(leftover.music).removeFirst();
-            leftover.removing = true;
-            leftover.setClickable(false);
-            if (leftover == this.draggingRow) this.cancelDrag();
-            this.fadingRows.add(leftover);
-        }
-
-        this.rows.clear();
-        this.rows.addAll(next);
+        present(queued, changed, list.scrollActual, maxViewport);
     }
 
     private boolean matchesRows(List<Music> queued) {
-        if (queued.size() != this.rows.size()) return false;
-        for (int index = 0; index < queued.size(); index++) {
-            QueueRow row = this.rows.get(index);
-            if (row.removing) return false;
-            Music song = queued.get(index);
-            if (row.music != song && (!roomMode || row.music == null || !row.music.equals(song))) return false;
+        if (queued.size() != rows.size()) return false;
+        for (int i = rows.first; i < rows.end(); i++) {
+            Music shown = rows.get(i).music;
+            if (shown != queued.get(i) && (!roomMode || !shown.equals(queued.get(i)))) return false;
         }
         return true;
     }
 
-    /**
-     * 长按抓取排序：按住一行不动超过 {@link TouchSettings#LONG_PRESS_MS} 且<b>尚未锁轴</b>
-     * （一动就会变成滚动或横向拖动，长按边沿随之作废）时，把那一行抓起来交给既有的
-     * {@link #updateDrag} 接管。之后手指怎么动都由行拖动自己消费，QueueList 的触摸滚动
-     * 见到 {@code draggingRow != null} 会主动让位。
-     *
-     * <p>抓取落点按<b>按压起点</b>换算行与抓取偏移——长按的前提是没动过，起点≈当前点，
-     * 而 updateDrag 期望的 grabOffset 语义是「指针在该行内的相对 Y」（旧点击路径里就是
-     * 点击的 relativeY）。</p>
-     */
+    private void updateWindow(boolean changed) {
+        present(queueView, changed, list.scrollActual, maxViewport);
+    }
+
+    void present(List<Music> queued, boolean changed, double offset, double viewport) {
+        queueView = queued;
+        if (changed && draggingRow != null && !matchesRows(queued)) cancelDrag();
+        int count = queued.size();
+        int capacity = Math.max(1, (int) Math.ceil(viewport / SLOT_HEIGHT));
+        int top = Math.min(Math.max(0, count - capacity), Math.max(0, (int) (offset / SLOT_HEIGHT)));
+        int first = Math.max(0, top - 2);
+        int end = Math.min(count, top + capacity + 3);
+        if (!changed && first == rows.first && end == rows.end() && count == rows.size()) return;
+        long started = System.nanoTime();
+        boolean opening = rows.isEmpty();
+        long now = SPlayerStyle.frameNanos() / 1_000_000L;
+        List<QueueRow> old = new ArrayList<>(rows.mounted);
+        List<QueueRow> next = new ArrayList<>(end - first);
+        for (int slot = first; slot < end; slot++) {
+            Music song = queueView.get(slot);
+            QueueRow match = null;
+            for (int i = 0; i < old.size(); i++) {
+                QueueRow candidate = old.get(i);
+                if (candidate.music == song || roomMode && candidate.music.equals(song)) {
+                    match = old.remove(i);
+                    break;
+                }
+            }
+            next.add(match);
+        }
+        if (draggingRow != null && old.contains(draggingRow)) cancelDrag();
+        for (int slot = first; slot < end; slot++) {
+            QueueRow row = next.get(slot - first);
+            if (row == null) {
+                Music song = queueView.get(slot);
+                if (!changed && !old.isEmpty()) {
+                    row = old.remove(old.size() - 1);
+                    row.bind(song);
+                } else {
+                    row = new QueueRow(song);
+                    list.addChild(row);
+                }
+                row.appearedAt = !changed ? now - ROW_FADE_MILLIS
+                        : now + (opening ? entranceDelayMillis(slot - first) : 0L);
+                double y = slot * SLOT_HEIGHT;
+                row.animation.setTargetPosition(y);
+                row.animation.setPosition(y + (!opening && changed ? SPlayerStyle.px(4) : 0));
+                next.set(slot - first, row);
+            }
+            row.slot = slot;
+        }
+        for (QueueRow row : old) {
+            if (!changed || row.isHidden() || fadingRows.size() >= capacity + 3) {
+                list.getChildren().remove(row);
+            } else {
+                row.removing = true;
+                row.setClickable(false);
+                fadingRows.add(row);
+            }
+        }
+        rows.first = first;
+        rows.total = count;
+        rows.mounted.clear();
+        rows.mounted.addAll(next);
+        if (draggingRow != null) {
+            list.getChildren().remove(draggingRow);
+            list.getChildren().add(draggingRow);
+        }
+        if (changed) com.muoniumplayer.core.ncm.music.PlaybackPerformance.elapsed(
+                com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric.QUEUE_PANEL, started);
+    }
+
     private void maybeBeginDragByLongPress() {
         if (!TouchSettings.ENABLED || this.draggingRow != null || !open || list.bar.active()) {
             return;
@@ -526,7 +576,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         int from = this.rows.indexOf(row);
         int target = (int) Math.round(row.dragY / SLOT_HEIGHT);
-        target = Math.max(0, Math.min(rowCount - 1, target));
+        target = Math.max(rows.first, Math.min(rows.end() - 1, target));
 
         // 本地模式每一格换位都直接写进 playList；房间模式只动暂存顺序（松手才发一条 move），
         // 但两边的返回值语义相同：顺序真的变了才让界面跟着搬行。
@@ -781,7 +831,7 @@ public class PlayQueuePanel extends NCMPanel {
     /** 队列里的一行：只负责自己的外观，位置与透明度由父面板每帧写入。 */
     private final class QueueRow extends RoundedRectWidget {
 
-        private final Music music;
+        private Music music;
         private final SpringAnimation animation = new SpringAnimation(new SpringParams(1.0, 36.0, 324.0, false));
 
         private int slot;
@@ -828,6 +878,21 @@ public class PlayQueuePanel extends NCMPanel {
             if (label.getHeight() > 0) return;
             var font = label.getFont() != null ? label.getFont() : FontManager.pf18;
             if (font != null) label.setBounds(font.getStringWidthD(label.getLabel()), font.getStringHeight(label.getLabel()));
+        }
+
+        private void bind(Music next) {
+            resetForReuse();
+            music = next;
+            coverRequested = false;
+            Location location = next.getSmallCoverLocation();
+            cover.setLocImg(() -> location);
+            cover.fadeIn();
+            name.setLabel(next.getName());
+            artist.setLabel(next.getArtistsName());
+            hover = 0;
+            lift = 0;
+            fade = 1;
+            removing = false;
         }
 
         private QueueRow(Music music) {

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.kugou;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -975,6 +976,7 @@ public final class KuGouMusicApi {
             // 上一页与本页的原始 hash 序列完全相同 = 上游在重复交回最后一页，翻到头了。
             // 页内不逐首去重：歌单里合法的重复曲目不该被吞掉。
             if (previousHashes != null && previousHashes.equals(batch.rawHashes)) break;
+            PlaylistPages.preview(result, com.muoniumplayer.core.ncm.music.dto.Music::fromKuGouTrack);
             previousHashes = batch.rawHashes;
         }
         return result;

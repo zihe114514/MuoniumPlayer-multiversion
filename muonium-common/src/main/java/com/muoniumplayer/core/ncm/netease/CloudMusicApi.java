@@ -611,6 +611,10 @@ public class CloudMusicApi {
     }
 
     public RequestUtil.RequestAnswer like(long id, boolean like) {
+        return like(id, like, OptionsUtil.createOptions("weapi"));
+    }
+
+    public RequestUtil.RequestAnswer like(long id, boolean like, RequestUtil.RequestOptions options) {
 
         Map<String, Object> data = new HashMap<>();
         data.put("alg", "itembased");
@@ -618,7 +622,7 @@ public class CloudMusicApi {
         data.put("like", like);
         data.put("time", 3);
 
-        return RequestUtil.createRequest("/api/radio/like", data, OptionsUtil.createOptions("weapi"));
+        return RequestUtil.createRequest("/api/radio/like", data, options);
     }
 
     /**
@@ -630,6 +634,10 @@ public class CloudMusicApi {
      * 而最终响应再恢复播放列表原有的歌曲顺序。</p>
      */
     public RequestUtil.RequestAnswer playlistTrackAll(long id, int s) {
+        return playlistTrackAll(id, s, null);
+    }
+
+    public RequestUtil.RequestAnswer playlistTrackAll(long id, int s, java.util.function.Consumer<JsonObject> first) {
         final int detailBatchSize = 200;
 
         Map<String, Object> data = new HashMap<>();
@@ -664,7 +672,11 @@ public class CloudMusicApi {
         // 保留完整的权益载荷，以便播放列表消费方展示提供方的
         // 标称最高音质与云盘状态，而不只是 fee/payed 标志。
         Map<Long, JsonObject> privilegesById = new HashMap<>();
+        JsonArray orderedSongs = new JsonArray();
+        JsonArray orderedPrivileges = new JsonArray();
         for (int start = 0; start < orderedIds.size(); start += detailBatchSize) {
+            songsById.clear();
+            privilegesById.clear();
             int end = Math.min(start + detailBatchSize, orderedIds.size());
             List<String> batch = new ArrayList<>(end - start);
             for (int index = start; index < end; index++) {
@@ -675,6 +687,10 @@ public class CloudMusicApi {
             detailData.put("c", "[" + String.join(",", batch) + "]");
             RequestUtil.RequestAnswer detailAnswer = RequestUtil.createRequest(
                     "/api/v3/song/detail", detailData, OptionsUtil.createOptions());
+            // Retry only the missing batch on transient server failure. Keep earlier batches intact.
+            if (detailAnswer.getStatus() >= 500 && detailAnswer.getStatus() < 600) {
+                detailAnswer = RequestUtil.createRequest("/api/v3/song/detail", detailData, OptionsUtil.createOptions());
+            }
             JsonObject detailBody = detailAnswer.toJsonObject();
             JsonArray songs = detailBody.getAsJsonArray("songs");
             if (songs == null) {
@@ -709,17 +725,20 @@ public class CloudMusicApi {
                     }
                 }
             }
-        }
-
-        JsonArray orderedSongs = new JsonArray();
-        JsonArray orderedPrivileges = new JsonArray();
-        for (Long songId : orderedIds) {
-            JsonObject song = songsById.get(songId);
-            if (song != null) {
+            for (int i = start; i < end; i++) {
+                Long songId = orderedIds.get(i);
+                JsonObject song = songsById.get(songId);
+                if (song == null) continue;
                 orderedSongs.add(song);
                 JsonObject privilege = privilegesById.get(songId);
-                // 保持 PlayList.queryMusics() 期望的歌曲/权限索引对齐。
                 orderedPrivileges.add(privilege == null ? new JsonObject() : privilege);
+            }
+            if (first != null && end < orderedIds.size() && orderedSongs.size() > 0) {
+                JsonObject prefix = new JsonObject();
+                prefix.add("songs", orderedSongs);
+                prefix.add("privileges", orderedPrivileges);
+                first.accept(prefix);
+                first = null;
             }
         }
 

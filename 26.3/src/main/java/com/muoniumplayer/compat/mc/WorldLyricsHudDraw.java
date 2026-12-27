@@ -80,6 +80,8 @@ public final class WorldLyricsHudDraw {
      * 关闭上一帧的提交窗口：有顶点但未消费才算缺席。正常空帧不算失败。
      */
     static void beginWorldFrame() {
+        com.muoniumplayer.render.skija.GlLyricBatch.discard();
+        LyricDevice.INSTANCE.discard();
         if (!HudConfig.worldLyricsEnabled || (!ShaderPackProbe.isActive() && !DxSession.ready())
                 || !HudConfig.worldLyricsHudDraw) {
             presentMisses = 0;
@@ -115,10 +117,37 @@ public final class WorldLyricsHudDraw {
     private static final Matrix4f snapBobConj = new Matrix4f();
     private static boolean snapBobConjValid;
     private static boolean snapValid;
+    private static boolean batchTarget;
+    static final com.muoniumplayer.render.skija.GlLyricBatch.Matrices MATRICES =
+            new com.muoniumplayer.render.skija.GlLyricBatch.Matrices();
+
+    // 只有上一帧到达过世界末尾、读到有效颜色附件才能切换。挂点缺席时保留原版节点。
+    static boolean takeBatchTarget() {
+        boolean ready = batchTarget;
+        batchTarget = false;
+        return ready && !ShaderPackProbe.isActive() && !captureModeThisFrame();
+    }
 
     /** 关卡投影捕获（ProjectionMatrixBufferMixin 写、worldRenderDraw 读后清）。 */
     private static final Matrix4f liveProj = new Matrix4f();
     private static boolean liveProjFresh;
+    private static final Matrix4f canvasClip = new Matrix4f();
+    private static final float[] clipElements = new float[16];
+
+    /** 收集阶段只借当前关卡投影。没有捕获到、窗口过期或眼前交叉时一律照常绘制。 */
+    static boolean outsideCanvas(Matrix4f pose, boolean capture, float x, float y, float w, float h) {
+        if (!liveProjFresh || !bobConjValid()) return false;
+        Matrix4f view = extractViewRot();
+        if (view == null) return false;
+        canvasClip.set(liveProj).mul(view).mul(pose);
+        if (!canvasClip.isFinite() || !com.muoniumplayer.core.lyrics3d.LyricSegmentBatch.outsidePlane(
+                canvasClip.get(clipElements), x, y, w, h)) return false;
+        if (!capture) return true; // 普通世界路径的 pose 已包含防抖矩阵。
+        // 采集路径到 present 才决定是否应用防抖。两种投影都在画面外才可跳过。
+        canvasClip.set(liveProj).mul(view).mul(bobConj).mul(pose);
+        return canvasClip.isFinite() && com.muoniumplayer.core.lyrics3d.LyricSegmentBatch.outsidePlane(
+                canvasClip.get(clipElements), x, y, w, h);
+    }
     /** level 实例缓存（惰性取一次；取不到 = mixin 环境异常，恒走 crs 兜底）。 */
     private static Object levelBufferInstance;
     private static boolean levelBufferSearched;
@@ -268,6 +297,7 @@ public final class WorldLyricsHudDraw {
     }
 
     public static void worldRenderDraw() {
+        batchTarget = false;
         wrActiveFrames++;
         // 诊断日志默认关：3D 歌词链路已稳定，留在 TRACE 后面按需开
         //（-Dmuonium.debug.worldLyrics=true），避免正常游玩时刷屏
@@ -306,10 +336,29 @@ public final class WorldLyricsHudDraw {
             snapBobConjValid = bobConjValid();
             if (snapBobConjValid) snapBobConj.set(bobConj);
             snapValid = true;
+            var target = mc.gameRenderer.mainRenderTarget();
+            if (target != null && target.width > 0 && target.height > 0 && SkijaImages.usesRasterTextures()
+                    && SkijaVulkanLayer.lyricsReady()) {
+                var output = target.getColorTextureView();
+                batchTarget = output != null && !output.isClosed();
+                if (batchTarget && LyricDevice.INSTANCE.pending())
+                    LyricDevice.INSTANCE.draw(proj.get(MATRICES.projection), view.get(MATRICES.view),
+                            output, target.width, target.height);
+            } else if (target != null && target.getColorTexture() instanceof com.mojang.renderpearl.backend.opengl.GlTexture color
+                    && !color.isClosed() && target.width > 0 && target.height > 0) {
+                batchTarget = true;
+                // 收集时已将 bob 共轭乘进根矩阵，不能再应用一次。
+                if (com.muoniumplayer.render.skija.GlLyricBatch.pending())
+                    com.muoniumplayer.render.skija.GlLyricBatch.draw(proj.get(MATRICES.projection),
+                            view.get(MATRICES.view), color.glId(), target.width, target.height);
+            }
         } catch (Throwable t) {
             snapValid = false;
             LyricPresentRenderer.reset();
             LyricPresentRenderer.logFailure(t);
+        } finally {
+            com.muoniumplayer.render.skija.GlLyricBatch.discard();
+            LyricDevice.INSTANCE.discard();
         }
     }
 
@@ -372,7 +421,7 @@ public final class WorldLyricsHudDraw {
                 LyricPresentRenderer.drawVulkan(color, snapProj, snapView, snapBobConjValid ? snapBobConj : null);
             } else if (gpu == null || !drawDx(gpu)) {
                 com.mojang.blaze3d.platform.Window win = mc.getWindow();
-                LyricPresentRenderer.drawToFbo0(snapProj, snapView,
+                LyricPresentRenderer.drawToFramebuffer(snapProj, snapView,
                         snapBobConjValid ? snapBobConj : null,
                         win != null ? win.getWidth() : target.width,
                         win != null ? win.getHeight() : target.height);

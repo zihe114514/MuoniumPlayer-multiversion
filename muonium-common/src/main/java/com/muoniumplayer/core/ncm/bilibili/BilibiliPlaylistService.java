@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.bilibili;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -336,6 +337,7 @@ public final class BilibiliPlaylistService {
                         BilibiliMusicService.string(archive, "cid"))));
             }
             if (archives.size() < SEASON_PAGE_SIZE) break;
+            PlaylistPages.preview(() -> tracks);
         }
         return tracks;
     }

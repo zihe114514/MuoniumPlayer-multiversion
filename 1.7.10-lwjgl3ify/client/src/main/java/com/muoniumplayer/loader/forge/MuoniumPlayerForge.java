@@ -53,7 +53,13 @@ public final class MuoniumPlayerForge {
             ClientRegistry.registerKeyBinding(key);
         }
         MuoniumPlayerClient.setLoaderId("forge-lwjgl3ify");
+        com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                cpw.mods.fml.common.Loader.isModLoaded("muoniumconfigv1"));
         MuoniumPlayerClient.getInstance().init();
+        // FML takes the --server branch immediately after finishMinecraftLoading.
+        if (!com.muoniumplayer.render.skija.SkijaNatives.status().loaded()) {
+            Minecraft.getMinecraft().setServer(null, 0);
+        }
 
         try {
             chat = java.util.ServiceLoader.load(ChatHost.class, ChatHost.class.getClassLoader()).findFirst().orElse(null);
@@ -79,11 +85,20 @@ public final class MuoniumPlayerForge {
     }
 
     @SubscribeEvent
+    public void onStartupMenu(net.minecraftforge.client.event.GuiOpenEvent event) {
+        if (event.gui instanceof net.minecraft.client.gui.GuiMainMenu
+                && com.muoniumplayer.render.skija.StartupRecovery.required()) {
+            event.gui = new com.muoniumplayer.core.screens.StartupScreen(event.gui);
+        }
+    }
+
+    @SubscribeEvent
     public void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
-        MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getMinecraft());
+        Minecraft mc = Minecraft.getMinecraft();
+        MuoniumPlayerClient.getInstance().onClientTick(mc, mc != null && ownsChatScreen(mc.currentScreen));
         if (chat != null) {
             try {
                 chat.tick();
@@ -134,6 +149,16 @@ public final class MuoniumPlayerForge {
         if (event.phase == TickEvent.Phase.END) MuoniumPlayerClient.getInstance().onCineOverlay();
     }
 
+    private boolean ownsChatScreen(net.minecraft.client.gui.GuiScreen screen) {
+        if (chat == null || screen == null) return false;
+        try {
+            return chat.ownsScreen(screen);
+        } catch (LinkageError | RuntimeException failure) {
+            disableChat(failure);
+            return false;
+        }
+    }
+
     private void disableChat(Throwable failure) {
         chat = null;
         System.getLogger("MuoniumPlayer").log(System.Logger.Level.WARNING, "IRC disabled for this session", failure);
@@ -154,7 +179,7 @@ public final class MuoniumPlayerForge {
             chatLeftDown = false;
             DownloadDynamicIsland.handleMusicCardMouseButton(0, 0);
         }
-        if (chat != null && chat.ownsScreen(event.gui)) return;
+        if (ownsChatScreen(event.gui)) return;
         MuoniumPlayerClient.getInstance().onScreenRendered(event.gui);
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(true);
     }

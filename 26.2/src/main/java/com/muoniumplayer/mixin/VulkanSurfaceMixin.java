@@ -7,6 +7,7 @@ import com.mojang.blaze3d.vulkan.VulkanDevice;
 import com.mojang.blaze3d.vulkan.VulkanGpuSurface;
 import com.muoniumplayer.compat.vulkan.VulkanProbe;
 import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
+import com.muoniumplayer.render.skija.GgtuFrame;
 import net.minecraft.client.Minecraft;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
@@ -30,6 +31,7 @@ public abstract class VulkanSurfaceMixin {
         // The loading screen blits before ShaderManager can resolve core/screenquad and core/blit_screen.
         if (!Minecraft.getInstance().isGameLoadFinished()) return;
         if (!muonium$enabled) {
+            if (GgtuFrame.handled()) return;
             if (muonium$ui == null) muonium$ui = new SkijaVulkanLayer(device);
             muonium$ui.renderUi((VulkanCommandEncoder) encoder, color);
             return;
@@ -40,13 +42,14 @@ public abstract class VulkanSurfaceMixin {
 
     @Inject(method = "present()V", at = @At("RETURN"))
     private void muonium$afterPresent(CallbackInfo ci) {
-        if (muonium$ui != null) muonium$ui.afterPresent();
+        if (muonium$ui != null && !GgtuFrame.handled()) muonium$ui.afterPresent();
         if (muonium$probe != null) muonium$probe.afterPresent();
     }
 
     @Inject(method = "close()V", at = @At("HEAD"))
     private void muonium$release(CallbackInfo ci) {
         if (muonium$probe != null) muonium$probe.close();
+        GgtuFrame.useWindow();
         if (muonium$ui != null) muonium$ui.close();
     }
 }

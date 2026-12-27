@@ -83,7 +83,9 @@ public final class GlassLiquidSurface {
                     samplePoint = coord + towardCenter * bend;
                 }
                 half4 sampled = uBackdrop.eval(samplePoint * uSample.zw + uSample.xy);
-                float3 rgb = float3(sampled.rgb) / max(float(sampled.a), 0.0001);
+                // The game already resolved the scene RGB. Opaque leaves can still write
+                // zero coverage to alpha. Only the lens opacity applies to this colour.
+                float3 rgb = float3(sampled.rgb);
                 // Reference gl_FragCoord / local UV are bottom-up; Skia is top-down.
                 // Avoid atan(0,0) and replace reversed smoothstep by its defined equivalent.
                 float angle = length(p) > 0.00001 ? atan(-p.y, p.x) : 0.0;

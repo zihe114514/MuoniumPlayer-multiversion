@@ -20,6 +20,46 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class OnlinePlaybackTest {
+    @Test void startupReserveDependsOnThroughputAndPlaybackSpeed() {
+        assertFalse(ProgressiveMusic.readyForStart(19199, 1, 1, true));
+        assertTrue(ProgressiveMusic.readyForStart(19200, 100_000_000, 1, true));
+        assertFalse(ProgressiveMusic.readyForStart(19200, 100_000_001, 1, true));
+        assertFalse(ProgressiveMusic.readyForStart(19200, 1, 1.25f, true));
+        assertFalse(ProgressiveMusic.readyForStart(19200, 1, 1, false));
+        assertTrue(ProgressiveMusic.readyForStart(28800, 500_000_000, 2, false));
+    }
+
+    @Test void cachedStartRequiresFullDurationAndOrdinaryPlayback() {
+        assertTrue(CachedStart.complete(180000, false, 179950));
+        assertFalse(CachedStart.complete(180000, false, 120000));
+        assertFalse(CachedStart.complete(30000, false, 30000));
+        assertFalse(CachedStart.complete(0, true, 90000));
+        assertFalse(CachedStart.complete(180000, false, -1));
+        var song = new Music("test", "test", "", 42, List.of(), List.of(),
+                new Album(42, "album", "", List.of()), 180000, 0L, 0L, List.of());
+        assertTrue(song.allowsCachedStart());
+        song.setVipRestricted(true);
+        assertFalse(song.allowsCachedStart());
+        song.setVipRestricted(false);
+        song.setSource(MusicPlatform.APPLE);
+        assertFalse(song.allowsCachedStart());
+        song.setSource(MusicPlatform.QQ);
+        song.setPartyStreamUrl("https://example.invalid/room");
+        assertFalse(song.allowsCachedStart());
+    }
+
+    @Test void extensionHintCannotMaskReportedTypeDeletionOrNewFile(@TempDir Path dir) throws Exception {
+        String key = "netease_42_test";
+        Path first = dir.resolve(key + ".wav");
+        byte[] wav = NativeAudioPreparationTest.wave(48000, 2, new float[48000]);
+        Files.write(first, wav);
+        assertEquals(first.toFile(), AudioCacheFiles.findCachedAudioFile(dir.toFile(), key, null));
+        Files.delete(first);
+        assertNull(AudioCacheFiles.findCachedAudioFile(dir.toFile(), key, null));
+        Files.write(first, wav);
+        assertEquals(first.toFile(), AudioCacheFiles.findCachedAudioFile(dir.toFile(), key, "wav"));
+    }
+
     @TempDir Path temp;
 
     @Test void bufferedTransfersCheckDeclaredSizeAndCancellationBetweenReads() throws Exception {
@@ -128,6 +168,24 @@ class OnlinePlaybackTest {
                 assertArrayEquals(wav, Files.readAllBytes(dest));
                 assertEquals(1, requests.get());
             }
+            var song = new Music("test", "test", "", 42, List.of(), List.of(),
+                    new Album(42, "album", "", List.of()), 6000, 0L, 0L, List.of());
+            var source = new OnlineAudio(url, Map.of(), "wav", song, "");
+            Path directory = Files.createDirectory(temp.resolve("music"));
+            var publications = new java.util.concurrent.atomic.AtomicInteger();
+            try (var owner = CacheGuard.writer(temp, song.getStableKey());
+                 var stream = ProgressiveMusic.open(source, 6000, directory, (raw, type) -> {
+                     publications.incrementAndGet();
+                     return null;
+                 })) {
+                stream.awaitDecoded();
+                assertNull(stream.failure());
+                assertNull(stream.stemSource());
+                assertEquals(0, publications.get());
+                assertEquals(2, requests.get());
+                assertNull(CacheGuard.tryWriter(temp, song.getStableKey()));
+            }
+            try (var files = Files.list(directory)) { assertEquals(0, files.count()); }
             try (var failed = ProgressiveMusic.open(url, Map.of(), 6000, temp, (raw, type) -> null)) {
                 failed.awaitDecoded();
                 assertFalse(failed.awaitingStemSource());

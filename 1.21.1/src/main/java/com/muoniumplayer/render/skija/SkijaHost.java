@@ -134,6 +134,22 @@ public final class SkijaHost {
     private static boolean inFrame;
     private static Canvas canvas;
     private static int savedFbo;
+    private static boolean ggtuLoaded;
+
+    public static void setGgtuLoaded(boolean loaded) {
+        ggtuLoaded = loaded;
+    }
+
+    /** During upscaling, the active draw binding can still point at a world pass. */
+    private static int guiFramebuffer(Minecraft client, int width, int height) {
+        if (ggtuLoaded) {
+            var main = client.getMainRenderTarget();
+            if (main != null && main.width == width && main.height == height && main.frameBufferId > 0) {
+                return main.frameBufferId;
+            }
+        }
+        return org.lwjgl.opengl.GL11.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+    }
     private static int frameGuiWidth;
     private static int frameGuiHeight;
     /** 帧缓冲像素 / GUI 单位。等价于 Minecraft 的 guiScale，但不需要业务层碰 MC 类。 */
@@ -243,8 +259,7 @@ public final class SkijaHost {
                 }
             }
 
-            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+            savedFbo = guiFramebuffer(client, pixelWidth, pixelHeight);
 
             // Minecraft 刚刚做过大量 GL 调用，Skia 对 GL 状态的缓存已经失真。
             // 不 reset 的话它会基于错误假设省略状态切换，画出来的东西随机出错。
@@ -639,10 +654,8 @@ public final class SkijaHost {
             return true;
         }
         if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
-            if (hudOffscreen != null && DxSession.immediate(true, org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING), hudOffscreen)) return true;
-            int targetFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            int targetFbo = guiFramebuffer(client, pixelWidth, pixelHeight);
+            if (hudOffscreen != null && DxSession.immediate(true, targetFbo, hudOffscreen)) return true;
             if (hudOffscreenOwned && hudOwnedTexture != 0
                     && SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
                             hudOffscreenWidth, hudOffscreenHeight)) {
@@ -668,8 +681,7 @@ public final class SkijaHost {
         Throwable hudFailure = null;
         boolean drewOk = false;
         try {
-            savedFbo = org.lwjgl.opengl.GL11.glGetInteger(
-                    org.lwjgl.opengl.GL30.GL_FRAMEBUFFER_BINDING);
+            savedFbo = guiFramebuffer(client, pixelWidth, pixelHeight);
             long frameTime = org.lwjgl.glfw.GLFW.glfwGetTime() > 0.0
                     ? Double.doubleToRawLongBits(org.lwjgl.glfw.GLFW.glfwGetTime())
                     : System.nanoTime();
@@ -1317,7 +1329,8 @@ public final class SkijaHost {
      *         就地开帧：那一刻 GuiGraphics 还没 flush，画上去会被随后的提交覆盖）
      */
     public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT || context == null || offscreen == null) {
+        // 隐藏 HUD 时，运镜可能是窗口打开或重载后的首个 Skija 请求。
+        if (overlay == null || DEBUG_DRAW_DIRECT) {
             return false;
         }
         postCompositeCineOverlay = overlay;
@@ -1337,11 +1350,8 @@ public final class SkijaHost {
     public static void drawPostCompositeCineOverlay() {
         Runnable overlay = postCompositeCineOverlay;
         postCompositeCineOverlay = null;
-        if (overlay == null || disabled || DEBUG_DRAW_DIRECT
-                || context == null || offscreen == null || inFrame) {
-            return;
-        }
-        if (beginFrame() == null) {
+        // 只在帧末初始化画布，停用后的退避重试和重入检查均由 beginFrame 负责。
+        if (overlay == null || beginFrame() == null) {
             return;
         }
         try {
@@ -1389,6 +1399,8 @@ public final class SkijaHost {
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
+        postCompositeCineOverlay = null;
+        GgtuFrame.useWindow();
         DxSession.close();
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
         // 过渡内容快照必须在离屏目标与 DirectContext 释放前关闭；调用方仍须接线退出/重载。
@@ -1396,6 +1408,7 @@ public final class SkijaHost {
         // 背景采集与折射各自持有一个绑在<b>当前</b> GL 上下文 / DirectContext 上的对象：
         // 上下文没了之后那些 id 就是别人的了，必须在这里一起丢掉（GL 还是 current 的，
         // 所以现在删才删得掉）。丢掉之后 broken 也复位，重载完成的那一帧会重新建。
+        GlLyricBatch.release();
         SkijaTrailRenderer.release();
         SkijaGlBlit.release();
         GlassLiquidSurface.release();

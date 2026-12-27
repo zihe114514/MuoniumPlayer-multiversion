@@ -255,6 +255,50 @@ public final class HuiguangMotion {
                 > progress(f, elapsedMs - TRACK_TIME_S * 1000f, ENTRY_WINDOW_MS);
     }
 
+    /** 渲染线程顺序使用。回看时刻只和行时间有关，每行只做一次除法和时间缩放。 */
+    static final class TrailSamples {
+        private final float[] phases = new float[TRACK_SAMPLES + 1];
+        private final float[] wobbleTimes = new float[TRACK_SAMPLES + 1];
+
+        void prepare(float elapsedMs, float windowMs) {
+            float duration = Math.max(1f, windowMs);
+            for (int j = 0; j <= TRACK_SAMPLES; j++) {
+                float te = Math.max(0f, elapsedMs - TRACK_OFFSETS[j]);
+                phases[j] = clamp01(te / duration);
+                wobbleTimes[j] = te * .006f;
+            }
+        }
+
+        boolean moving(Flight f) {
+            if (f == null || !f.valid) return false;
+            float d = Math.max(1e-4f, f.duration);
+            return clamp01((phases[TRACK_SAMPLES] - f.delay) / d) > clamp01((phases[0] - f.delay) / d);
+        }
+
+        float sample(Flight f, float fontPx, float[] xs, float[] ys) {
+            float d = Math.max(1e-4f, f.duration);
+            float saturation = fontPx * TRAIL_SATURATION_FONTS;
+            float len = 0f, px = 0f, py = 0f;
+            for (int j = 0; j <= TRACK_SAMPLES; j++) {
+                positionAt(f, clamp01((phases[j] - f.delay) / d), POSE);
+                float poseX = POSE[0], poseY = POSE[1];
+                // 亮度饱和后仍保留全部顶点及抖动，只有累积弧长不再影响结果。
+                if (j > 0 && len < saturation) {
+                    float dx = poseX - px, dy = poseY - py;
+                    len += (float) Math.sqrt(dx * dx + dy * dy);
+                }
+                px = poseX;
+                py = poseY;
+                float w = (float) Math.sin(j * .9f + f.wobblePhase + wobbleTimes[j]) * fontPx * TRAIL_WOBBLE;
+                xs[j] = poseX + w;
+                ys[j] = poseY - .6f * w;
+            }
+            return Math.min(1f, len / saturation);
+        }
+    }
+
+    private static final TrailSamples SINGLE_TRAIL = new TrailSamples();
+
     /**
      * 同时采样绘制用径迹与未抖动强度，避免热路径对每个字重复求值 21 点贝塞尔。
      * 输出点与 {@link #trailPoints} 完全同口径，强度与 {@link #trailPoseStrength} 同序计算。
@@ -262,29 +306,8 @@ public final class HuiguangMotion {
     public static float trailPointsAndStrength(Flight f, float elapsedMs, float windowMs,
                                                float fontPx, float[] xs, float[] ys) {
         if (f == null || !f.valid) return 0f;
-        int n = TRACK_SAMPLES;
-        float len = 0f;
-        float px = 0f, py = 0f;
-        for (int j = 0; j <= n; j++) {
-            float te = elapsedMs - TRACK_OFFSETS[j];
-            if (te < 0f) te = 0f;
-            positionAt(f, progress(f, te, windowMs), POSE);
-            float poseX = POSE[0];
-            float poseY = POSE[1];
-            if (j > 0) {
-                float dx = poseX - px;
-                float dy = poseY - py;
-                len += (float) Math.sqrt(dx * dx + dy * dy);
-            }
-            px = poseX;
-            py = poseY;
-            // 保留 trailPoints 的抖动与采样次序，绘制坐标逐位一致。
-            float w = (float) Math.sin(j * 0.9f + f.wobblePhase + te * 0.006f)
-                    * fontPx * TRAIL_WOBBLE;
-            xs[j] = poseX + w;
-            ys[j] = poseY - 0.6f * w;
-        }
-        return Math.min(1f, len / (fontPx * TRAIL_SATURATION_FONTS));
+        SINGLE_TRAIL.prepare(elapsedMs, windowMs);
+        return SINGLE_TRAIL.sample(f, fontPx, xs, ys);
     }
 
     /** 径迹强度：路径累计长度归一（含 wobble 的折线版本；强度判定请用 {@link #trailPoseStrength}）。 */

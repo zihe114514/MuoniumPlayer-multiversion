@@ -15,6 +15,7 @@ import com.muoniumplayer.core.ncm.kugou.KuGouQuality;
 import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
 import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
@@ -179,6 +180,7 @@ public class Music {
      * 播放失败归因按它说人话，不再笼统「当前账号拿不到完整版」。
      */
     private transient volatile int qqResultCode = -1;
+    private transient volatile boolean qqStandardDenied;
     /** 自由选择的 GD 曲目的 GD Studio 聚合源 key（netease/joox/...）。 */
     private transient String gdPlatform;
     private transient String gdPicId;
@@ -1012,6 +1014,11 @@ public class Music {
     }
 
     public void setQqResultCode(int code) {
+        setQqFailure(code, false);
+    }
+
+    public void setQqFailure(int code, boolean standardDenied) {
+        qqStandardDenied = standardDenied;
         qqResultCode = code;
     }
 
@@ -1038,8 +1045,40 @@ public class Music {
         return isNetease() && fee == 4;
     }
 
+    // UI and playback ticks repeatedly read the same identity. Bound storage per thread,
+    // independent of playlist length, without retaining a Music, image or texture handle.
+    private static final ThreadLocal<RecentKey> RECENT_KEY = ThreadLocal.withInitial(RecentKey::new);
+    private static final class RecentKey {
+        MusicPlatform platform;
+        Locale locale;
+        long id;
+        String key;
+        String coverKey;
+        Location main, small, blurred, dynamic;
+    }
+
     public String getStableKey() {
-        return getSource().name().toLowerCase() + '_' + Long.toUnsignedString(id);
+        RecentKey last = RECENT_KEY.get();
+        MusicPlatform platform = getSource();
+        Locale locale = Locale.getDefault();
+        if (last.platform != platform || last.id != id || last.locale != locale) {
+            last.key = platform.name().toLowerCase(locale) + '_' + Long.toUnsignedString(id);
+            last.platform = platform;
+            last.id = id;
+            last.locale = locale;
+        }
+        return last.key;
+    }
+
+    private RecentKey artwork() {
+        String key = getStableKey();
+        if (isLocal()) key = com.muoniumplayer.core.ncm.music.library.LibraryLocations.artwork(getSourceId(), key);
+        RecentKey last = RECENT_KEY.get();
+        if (!key.equals(last.coverKey)) {
+            last.coverKey = key;
+            last.main = last.small = last.blurred = last.dynamic = null;
+        }
+        return last;
     }
 
     /**
@@ -1061,19 +1100,27 @@ public class Music {
     }
 
     public final Location getCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover.png");
+        RecentKey last = artwork();
+        if (last.main == null) last.main = Location.of("muonium/textures/music/" + last.coverKey + "/cover.png");
+        return last.main;
     }
 
     public final Location getBlurredCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_blurred.png");
+        RecentKey last = artwork();
+        if (last.blurred == null) last.blurred = Location.of("muonium/textures/music/" + last.coverKey + "/cover_blurred.png");
+        return last.blurred;
     }
 
     /** 网易云提供受支持的动态图时为动画封面纹理；否则不存在。 */
     public final Location getDynamicCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_dynamic.png");
+        RecentKey last = artwork();
+        if (last.dynamic == null) last.dynamic = Location.of("muonium/textures/music/" + last.coverKey + "/cover_dynamic.png");
+        return last.dynamic;
     }
     public final Location getSmallCoverLocation() {
-        return Location.of("muonium/textures/music/" + getStableKey() + "/cover_small.png");
+        RecentKey last = artwork();
+        if (last.small == null) last.small = Location.of("muonium/textures/music/" + last.coverKey + "/cover_small.png");
+        return last.small;
     }
 
     public String getArtistsName() {
@@ -1163,8 +1210,22 @@ public class Music {
      * 走的是它自己平台的官方链路，恢复旧落点只会让徽标归因到本次根本没参与供流的平台。</p>
      */
     public Tuple<String, String> getPlayUrl() {
-        return requests().resolve(this::resolvePlayUrlWithBadge,
-                PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+        var identity = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(getSource());
+        var scope = new ResolutionScope(identity, getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
+        long started = System.nanoTime();
+        try {
+            Tuple<String, String> resolved = requests().resolve(scope, this::resolvePlayUrlWithBadge,
+                    PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+            if (!identity.invalidated() || partyStreamUrl != null && !partyStreamUrl.isBlank()) return resolved;
+            if (Thread.currentThread().isInterrupted()) return null;
+            var refreshed = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(getSource());
+            var retry = new ResolutionScope(refreshed, getSourceId(), CloudMusic.quality, partyStreamUrl, partyStreamType);
+            resolved = requests().resolve(retry, this::resolvePlayUrlWithBadge,
+                    PLAY_URL_RESOLVE_TIMEOUT_SECONDS + StreamResolver.EXTENDED_SECONDS);
+            return refreshed.invalidated() ? null : resolved;
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.URL, started);
+        }
     }
 
     // Gson 分配的对象可能没有执行字段初始化。运行态不参加序列化和数据访问器生成。
@@ -1172,6 +1233,11 @@ public class Music {
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private transient volatile PlayUrlRequests playUrlRequests;
+
+    private record ResolutionScope(com.muoniumplayer.core.ncm.music.MusicSourceIdentity platform, String id, Quality quality,
+                                   String partyUrl, String partyType) {
+        @Override public String toString() { return platform + "/" + quality; }
+    }
 
     private PlayUrlRequests requests() {
         PlayUrlRequests current = playUrlRequests;
@@ -1214,6 +1280,8 @@ public class Music {
         // 绝不显示从上一次失败解析带过来的质量徽标。
         this.playbackQuality = PlaybackQuality.UNKNOWN;
         this.kuGouPlaybackFailure = null;
+        setQqResultCode(-1);
+        this.qqTrialResolve = false;
 
         // 同理，旧徽标也绝不沿用。第三方链（脚本/解灰）成功会写一枚真实的新徽标；
         // 官方链路成功则什么都不写 —— 留着上一轮「已换源 · X」就是在把本次自己平台
@@ -1239,9 +1307,11 @@ public class Music {
         //   ② 没给出来，或只给了一段试听（无会员点 VIP 歌时官方就这么回）→ 问自定义源
         //   ③ 自定义源也没给出来 → 试听那段仍然比没歌强，交回试听；否则走灰色歌解灰
         Tuple<String, String> own = resolveOwnPlayUrl();
+        if (Thread.currentThread().isInterrupted()) return null;
         if (own != null && !ownTrialOnly) return own;
 
         Tuple<String, String> custom = resolveLxSource();
+        if (Thread.currentThread().isInterrupted()) return null;
         if (custom != null) return custom;
 
         if (own != null) return own;
@@ -1349,6 +1419,31 @@ public class Music {
     private Tuple<String, String> resolveLocalPlayUrl() {
         playbackQuality = PlaybackQuality.UNKNOWN;
         return new Tuple<>(LOCAL_PSEUDO_URL_PREFIX + Long.toUnsignedString(id), "");
+    }
+
+    /** Only for a verified in-flight match. The persistent and replay queues use metadata alone. */
+    public void copyResolvedPlaybackState(Music resolved) {
+        if (!equals(resolved)) throw new IllegalArgumentException("Playback identity changed");
+        playbackQuality = resolved.playbackQuality;
+        qishuiPlayAuth = resolved.qishuiPlayAuth;
+        qishuiActualTier = resolved.qishuiActualTier;
+    }
+
+    public boolean isProviderPreview() {
+        return isApplePreviewOnly() || isQishuiTrialResolve() || isQqTrialResolve()
+                || ownTrialOnly && nonNull(unblockedSourceLabel).isBlank();
+    }
+
+    /** Tracks whose next resolution can change entitlement, origin or the preview label need a fresh result. */
+    public boolean allowsCachedStart() {
+        return (partyStreamUrl == null || partyStreamUrl.isBlank()) && !isCloudSong()
+                && !hasVipRestriction() && !ownTrialOnly && !isQqTrialResolve() && !isQishuiTrialResolve()
+                && !isApplePreviewOnly() && !isGreyDetected() && !isCrossSourceSwitched()
+                && nonNull(unblockedSourceLabel).isBlank() && getQishuiPlayAuth().isEmpty()
+                && switch (getSource()) {
+                    case NETEASE, QQ, KUGOU, YOUTUBE, BILIBILI, QISHUI, GD, BODIAN -> true;
+                    case KUWO, MIGU, APPLE, SPOTIFY, SMTC, LOCAL -> false;
+                };
     }
 
     /** 一起听房间下发的链接，没有则返回 null（照常走本机解析链路）。 */
@@ -1827,6 +1922,12 @@ public class Music {
         return normalized == null ? Tuple.of(stream.url, "audio") : normalized;
     }
 
+    public boolean kuGouAccessDenied() {
+        return kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.LOGIN
+                || kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.VERIFICATION
+                || kuGouPlaybackFailure == KuGouMusicApi.PlaybackFailure.ACCOUNT;
+    }
+
     public String kuGouPlaybackFailureHint() {
         KuGouMusicApi.PlaybackFailure failure = kuGouPlaybackFailure;
         return (failure == null ? KuGouMusicApi.PlaybackFailure.UNAVAILABLE : failure).hint();
@@ -1857,7 +1958,10 @@ public class Music {
                 return resolveWithMuSource(requestedQuality);
             }
         }, "内置音源层 " + requestedQuality.getQuality());
-        if (result != null || requestedQuality == Quality.STANDARD) return result;
+        if (result != null || requestedQuality == Quality.STANDARD || Thread.currentThread().isInterrupted()) return result;
+        // A high-tier denial alone says nothing about the standard fallback.
+        if (isQQ() && (qqStandardDenied && qqResultCode == com.muoniumplayer.core.music.source.SongUrl.RESULT_NO_PERMISSION
+                || qqResultCode == com.muoniumplayer.core.music.source.SongUrl.RESULT_DEVICE_LIMIT)) return null;
 
         return resolveWithTimeout(new Callable<Tuple<String, String>>() {
             @Override
@@ -2050,7 +2154,11 @@ public class Music {
      * 和 {@code fileid}（后者还得先按 hash 去查），与网易云那句 {@code /api/like} 完全不是一回事。</p>
      */
     public void setLike(boolean like) {
-        if (isNetease()) CloudMusicApi.like(this.id, like);
+        if (isNetease()) {
+            if (!com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.confirmedLike(CloudMusicApi.like(this.id, like))) {
+                throw new IllegalStateException("网易云未确认收藏状态变更");
+            }
+        }
         else if (isQQ()) {
             if (!com.muoniumplayer.core.ncm.music.MusicServices.QQ.setQQLike(this, like)) {
                 throw new IllegalStateException("QQ 音乐未确认收藏状态变更");

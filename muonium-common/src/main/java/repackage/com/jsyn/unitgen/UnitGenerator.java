@@ -54,6 +54,10 @@ public abstract class UnitGenerator {
     public static final double TRUE = 1.0;
     protected SynthesisEngine synthesisEngine;
     private final LinkedHashMap<String, UnitPort> ports = new LinkedHashMap<>();
+    // Build once on the producer, in exactly the same order as the named port map.
+    private static final ConnectableInput[] NO_INPUTS = new ConnectableInput[0];
+    private volatile ConnectableInput[] inputsToPull = NO_INPUTS;
+    private boolean portsExposed;
     private Circuit circuit;
     private long lastFrameCount;
     private boolean enabled = true;
@@ -77,7 +81,15 @@ public abstract class UnitGenerator {
     public void addPort(UnitPort port) {
         port.setUnitGenerator(this);
         // 按名称存入哈希表。
-        ports.put(port.getName().toLowerCase(), port);
+        UnitPort previous = ports.put(port.getName().toLowerCase(), port);
+        if (!portsExposed && (port instanceof ConnectableInput || previous instanceof ConnectableInput)) {
+            int count = 0;
+            for (UnitPort p : ports.values()) if (p instanceof ConnectableInput) count++;
+            ConnectableInput[] inputs = count == 0 ? NO_INPUTS : new ConnectableInput[count];
+            int i = 0;
+            for (UnitPort p : ports.values()) if (p instanceof ConnectableInput input) inputs[i++] = input;
+            inputsToPull = inputs;
+        }
     }
 
     public void addPort(UnitPort port, String name) {
@@ -95,6 +107,9 @@ public abstract class UnitGenerator {
     }
 
     public Collection<UnitPort> getPorts() {
+        // Preserve the legacy mutable view, including removals through its iterator.
+        portsExposed = true;
+        inputsToPull = null;
         return ports.values();
     }
 
@@ -207,9 +222,12 @@ public abstract class UnitGenerator {
             // 首先执行此操作，以便在存在反馈循环时阻止递归。
             lastFrameCount = frameCount;
             // 然后从上游的所有单元中拉出。
-            for (UnitPort port : ports.values()) {
-                if (port instanceof ConnectableInput) {
-                    ((ConnectableInput) port).pullData(frameCount, start, limit);
+            ConnectableInput[] inputs = inputsToPull;
+            if (inputs != null) {
+                for (ConnectableInput input : inputs) input.pullData(frameCount, start, limit);
+            } else {
+                for (UnitPort port : ports.values()) {
+                    if (port instanceof ConnectableInput input) input.pullData(frameCount, start, limit);
                 }
             }
             // 最后使用上游单元的输出生成。

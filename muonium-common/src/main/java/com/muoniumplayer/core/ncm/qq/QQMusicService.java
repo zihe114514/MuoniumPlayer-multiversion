@@ -31,17 +31,19 @@ import java.util.function.Consumer;
 /** QQ 音乐的曲库、扫码与账号缓存。与跨平台入口共用同一份 API 会话和凭据存储。 */
 public final class QQMusicService {
     private final MuQQApi api;
+    private final QQFavorites favorites;
     private final MuCredentialStore credentials;
     private final Runnable initialize;
     private final MuHttp http = new MuHttp();
     private final Object lock;
-    private final AccountPlaylists playlists = new AccountPlaylists("QQ音乐", "Mu QQ Refresh");
+    private final AccountPlaylists playlists = new AccountPlaylists(com.muoniumplayer.core.ncm.music.MusicPlatform.QQ, "QQ音乐", "Mu QQ Refresh");
     private volatile long generation;
     private volatile QQUserInfo qqUserInfo;
     private boolean qqCredentialRefreshAttempted;
 
     public QQMusicService(MuQQApi api, MuCredentialStore credentials, Runnable initialize) {
         this.api = api;
+        favorites = new QQFavorites(api::readLikes);
         this.lock = credentials;
         this.credentials = credentials;
         this.initialize = initialize;
@@ -90,6 +92,7 @@ public final class QQMusicService {
 
     /** 只在 lock 内换代。旧线程不能发布资料、覆盖新凭据或清除新请求的 loading。 */
     private void invalidateAccount() {
+        favorites.reset();
         generation++;
         qqUserInfo = null;
         qqCredentialRefreshAttempted = false;
@@ -294,11 +297,18 @@ public final class QQMusicService {
         return api.updatePlaylistTrack(parseQQPlaylistId(playlistId), songId, add);
     }
 
+    public boolean isQQLiked(Music music) {
+        return music != null && api.getLoggedIn() && favorites.contains(music.getSourceMid());
+    }
+
     public boolean setQQLike(Music music, boolean liked) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QQ);
         initialize.run();
         if (!api.getLoggedIn() || music == null || !music.isQQ()) return false;
         long songId = parseQQSongId(music);
-        return api.setLike(songId, music.getSourceMid(), liked);
+        if (owner.invalidated() || !api.setLike(songId, music.getSourceMid(), liked)) return false;
+        favorites.change(owner, music.getSourceMid(), liked);
+        return !owner.invalidated();
     }
 
     private long parseQQSongId(Music music) {
@@ -485,6 +495,17 @@ public final class QQMusicService {
         return playlists.snapshot();
     }
 
+    /** 由喜欢页的后台加载器调用。201 是账号目录号，详情接口需要对应的 tid。 */
+    public PlayList likedQQPlaylist() {
+        long request = currentGeneration();
+        if (!api.getLoggedIn()) return null;
+        JsonObject row = api.likedPlaylistDirectory();
+        if (row == null || request != generation || !api.getLoggedIn()) return null;
+        return createQQPlaylist(firstString(row, "tid"), "我喜欢的音乐",
+                firstString(row, "logo", "picurl", "coverUrl"),
+                firstInt(row, "songCnt", "songNum", "song_cnt", "songnum"), "", false);
+    }
+
     /** 仅返回 QQ 明确标记为本人创建、且具有可管理数字 tid 的歌单。 */
     public List<PlayList> getQQWritableUserPlaylistsSnapshot() {
         List<PlayList> writable = new ArrayList<>();
@@ -589,6 +610,8 @@ public final class QQMusicService {
                             result.openid, result.unionid, credentials.getQqLoginType(),
                             result.expiredAt);
                 }
+                HomeRecommendations.invalidate(MusicPlatform.QQ);
+                UnifiedMusicSearchService.clearCache();
                 System.out.println("[Music/QQ] 凭证静默续期成功");
             } catch (Throwable t) {
                 System.err.println("[Music/QQ] 凭证静默续期异常: " + t.getMessage());
@@ -691,7 +714,7 @@ public final class QQMusicService {
         return object;
     }
 
-    private void appendQQAccountPlaylists(Map<String, PlayList> destination, JsonObject root,
+    void appendQQAccountPlaylists(Map<String, PlayList> destination, JsonObject root,
                                                   boolean subscribed, String... arrayNames) {
         JsonArray array = findArray(root, arrayNames);
         if (array == null) return;
@@ -699,9 +722,14 @@ public final class QQMusicService {
             if (element == null || !element.isJsonObject()) continue;
             try {
                 JsonObject object = element.getAsJsonObject();
-                String id = firstString(object, "dissid", "tid", "id", "dirid");
+                String id = firstString(object, "dissid", "tid", "id").trim();
+                if (Long.parseLong(id) <= 0L) continue;
                 String name = firstString(object, "diss_name", "dissname", "name", "title", "dirname");
-                if (isBlank(id) || isBlank(name)) continue;
+                if (isBlank(name)) continue;
+                if (!subscribed) {
+                    int dir = firstInt(object, "dirid", "dirId");
+                    if (dir >= 200 || (dir == 0 && "QZone背景音乐".equalsIgnoreCase(name.trim()))) continue;
+                }
                 String cover = firstString(object, "logo", "logoUrl", "picurl", "coverUrl", "cover");
                 int count = firstInt(object, "song_cnt", "songnum", "song_count", "trackCount");
                 String description = firstString(object, "desc", "description", "dissdesc");

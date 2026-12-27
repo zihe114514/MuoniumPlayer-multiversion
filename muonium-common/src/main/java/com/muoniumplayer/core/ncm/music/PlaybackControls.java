@@ -37,9 +37,8 @@ final class PlaybackControls {
             long revision;
             synchronized (CloudMusic.lyrics) {
                 if (!current()) return;
-                LyricDisplay.resetForSeek(CloudMusic.lyrics);
+                LyricDisplay.resetForSeek(CloudMusic.lyrics, true);
                 CloudMusic.updateCurrentLyric(positionMillis);
-                LyricDisplay.resetPositions(CloudMusic.lyrics);
                 revision = CloudMusic.lyricsRevision;
             }
             CloudMusic.postView(view -> {
@@ -151,10 +150,19 @@ final class PlaybackControls {
         if (party == 1) return PlayPauseResult.PAUSED;
         if (party == 2) return PlayPauseResult.RESUMED;
         if (party == 3) return PlayPauseResult.UNAVAILABLE;
+        PlayPauseResult result;
+        AudioPlayer active;
         synchronized (PLAYER_STATE_LOCK) {
             if (expected != null && !isExpectedPlayback(expected)) return PlayPauseResult.UNAVAILABLE;
-            return toggleLocalPlayPause();
+            active = player;
+            result = toggleLocalPlayPause();
         }
+        if (active != null && result != PlayPauseResult.UNAVAILABLE) {
+            CloudMusic.wakePlaybackOwner();
+            // Queue capture may visit hundreds of entries. Keep it outside the deck commit.
+            if (player == active) CloudMusic.notePlaybackEvent();
+        }
+        return result;
     }
 
     private static PlayPauseResult toggleLocalPlayPause() {
@@ -174,11 +182,9 @@ final class PlaybackControls {
             } else {
                 activePlayer.unpause();
             }
-            CloudMusic.notePlaybackEvent();
             return PlayPauseResult.RESUMED;
         }
         activePlayer.pause();
-        CloudMusic.notePlaybackEvent();
         return PlayPauseResult.PAUSED;
     }
 

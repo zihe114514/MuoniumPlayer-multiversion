@@ -44,6 +44,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private float readabilityStroke = 2f;
     boolean stableGlyphBatching = true;
     int stableGlyphCountLastFrame;
+    int dispersionGlyphCountLastFrame;
     private long preparedGlowKey = Long.MIN_VALUE;
     private double prewarmTime = Double.NEGATIVE_INFINITY;
     private final SonnetTextMotion.Transition transition = new SonnetTextMotion.Transition();
@@ -76,6 +77,8 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     private boolean submitRejected;
     private int introStep;
     private int warmShot, warmGlyph;
+    private SonnetProgram.Shot measuredNext;
+    private int measuredGlyph;
     private float warmStrength;
 
     SonnetCanvasRenderer(SonnetTextFonts fonts) { this.fonts = fonts; }
@@ -364,6 +367,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         trackKey = key;
         program = ready;
         introStep = 0;
+        measuredNext = null;
         warmShot = warmGlyph = 0;
         int placementSeed = SonnetTypography.hash(key == null ? "sonnet" : key);
         placementYawSign = (placementSeed & 1) == 0 ? -1 : 1;
@@ -461,6 +465,9 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         } finally {
             canvas.restore();
         }
+        // Filtered handoffs are often the last chance to prepare a whole group of incoming glyphs.
+        prewarmGlow(scene, timeMs, settings);
+        prewarmGlyphs(index, timeMs, settings);
         return surface.finish();
     }
 
@@ -484,6 +491,20 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     // 单字先于稳定批次出现。帧内有正式烘焙或已预热批次时不再分配遮罩。
     // 跨镜头只借用纯文本，不提前构造下一整幕，避免一次性量宽和建立原生字形。
     private void prewarmGlyphs(int index, double timeMs, WorldLyricsSettings settings) {
+        // 不构建下一幕或借用它的动画状态。每个稳定帧至多准备两个字，关闭辉光也生效。
+        if (index + 1 < program.shots.size()) {
+            SonnetProgram.Shot next = program.shots.get(index + 1);
+            if (next != measuredNext) {
+                measuredNext = next;
+                measuredGlyph = 0;
+            }
+            if (next.startMs - timeMs <= 1400 && timeMs < next.startMs) {
+                int end = Math.min(next.glowOrder.length, measuredGlyph + 2);
+                while (measuredGlyph < end) {
+                    fonts.geometry(next.glowOrder[measuredGlyph++].text, SonnetTypography.Role.SUPPORT);
+                }
+            }
+        }
         if (!settings.glowEnabled || settings.glowStrength <= 0.004f || !fonts.canPrewarm()) return;
         // 同一时刻可能出现十几个新字。跨帧接着上次的位置查，避免前十二个命中挡住后面的字。
         if (warmShot < index) {
@@ -563,6 +584,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
         SonnetProgram.Shot shot = scene.shot;
         float edgeWidth = readabilityStroke / Math.max(0.05f, scene.layoutScale) * 64;
         stableGlyphCountLastFrame = 0;
+        dispersionGlyphCountLastFrame = 0;
         scene.updateColors(settings.colorCustom ? settings.colorRgb & 0xFFFFFF : 0xFFFFFF,
                 settings.glowColorMode == 1 ? settings.glowColorRgb & 0xFFFFFF : -1,
                 settings.coverColorGradient, settings.coverPalette(), settings.keywordColors);
@@ -592,21 +614,37 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 for (int i = 0; i < scene.segments.size(); i++) {
                     SonnetTextScene.Segment segment = scene.segments.get(i);
                     if (segment.box.role == SonnetTypography.Role.DECORATION || segment.staff) continue;
-                    for (int glyphIndex = 0; glyphIndex < segment.glyphs.size(); glyphIndex++) {
+                    boolean emphasis = segment.box.role == SonnetTypography.Role.HERO
+                            || segment.box.role == SonnetTypography.Role.SEMI_HERO;
+                    float distance = segment.box.fontSize * (emphasis ? 0.025f : 0.01f);
+                    float strength = emphasis ? 0.8f : 0.5f;
+                    int cyan = segment.bodyRgb & 0x00FFFF;
+                    int red = (segment.bodyRgb & 0xFF0000) | ((segment.bodyRgb & 255) * 68 / 255);
+                    TextBlob blob = stableGlyphBatching ? segment.stableBlob(fonts, segment.settledPrefix) : null;
+                    int stable = 0;
+                    if (blob != null) {
+                        // The blob already includes the final rotation of each glyph. Rotate the
+                        // local red/cyan offset once, leaving all in-flight glyphs on their own CTM.
+                        float offset = distance * 0.2f;
+                        float cos = (float) Math.cos(segment.box.rotationRad);
+                        float sin = (float) Math.sin(segment.box.rotationRad);
+                        float dx = offset * (cos + sin * 0.5f);
+                        float dy = offset * (sin - cos * 0.5f);
+                        drawDispersion(canvas, segment, null, blob, -dx, -dy, cyan, strength);
+                        drawDispersion(canvas, segment, null, blob, dx, dy, red, strength);
+                        stable = segment.stableBlobCount();
+                        dispersionGlyphCountLastFrame += stable;
+                    }
+                    for (int glyphIndex = stable; glyphIndex < segment.glyphs.size(); glyphIndex++) {
                         SonnetTextScene.Glyph glyph = segment.glyphs.get(glyphIndex);
                         if (glyph.alpha <= 0) continue;
                         canvas.save();
                         try {
                             glyphTransform(canvas, glyph);
-                            boolean emphasis = segment.box.role == SonnetTypography.Role.HERO
-                                    || segment.box.role == SonnetTypography.Role.SEMI_HERO;
-                            float offset = segment.box.fontSize * (emphasis ? 0.025f : 0.01f)
-                                    * (float) (1 - SonnetTextMotion.inOut(glyph.progress) * 0.8);
-                            float alpha = glyph.alpha * (emphasis ? 0.8f : 0.5f);
-                            int cyan = segment.bodyRgb & 0x00FFFF;
-                            int red = (segment.bodyRgb & 0xFF0000) | ((segment.bodyRgb & 255) * 68 / 255);
-                            drawDispersion(canvas, segment, glyph, -offset, offset * 0.5f, cyan, alpha);
-                            drawDispersion(canvas, segment, glyph, offset, -offset * 0.5f, red, alpha);
+                            float offset = distance * (float) (1 - SonnetTextMotion.inOut(glyph.progress) * 0.8);
+                            float alpha = glyph.alpha * strength;
+                            drawDispersion(canvas, segment, glyph, null, -offset, offset * 0.5f, cyan, alpha);
+                            drawDispersion(canvas, segment, glyph, null, offset, -offset * 0.5f, red, alpha);
                         } finally { canvas.restore(); }
                     }
                 }
@@ -617,8 +655,11 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 boolean decor = role == SonnetTypography.Role.DECORATION;
                 if (decor && !settings.sonnetGlyphEffects) continue;
                 int stableCount = 0;
-                TextBlob blob = stableGlyphBatching && !segment.staff
-                        ? segment.stableBlob(fonts, segment.settledPrefix) : null;
+                TextBlob blob = null;
+                if (stableGlyphBatching && !segment.staff) {
+                    blob = settings.sonnetGlyphEffects && !decor ? segment.settledBlob()
+                            : segment.stableBlob(fonts, segment.settledPrefix);
+                }
                 if (blob != null) {
                     stableCount = segment.stableBlobCount();
                     stableGlyphCountLastFrame += stableCount;
@@ -659,7 +700,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                             outline.setColor(argb(segment.accentRgb, glyph.alpha * 0.2f));
                             outline.setStrokeWidth(segment.outlineWidth);
                             SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
-                            fonts.drawVector(canvas, glyph, role, outline);
+                            fonts.drawStroke(canvas, glyph, role, outline);
                             continue;
                         }
                         if (settings.sonnetGlyphEffects && role == SonnetTypography.Role.SEMI_HERO) {
@@ -671,7 +712,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                         // sky, snow and dark terrain, without a background panel or permanent blur.
                         readableEdge.setColor(argb(segment.edgeRgb, glyph.alpha * 0.86f));
                         readableEdge.setStrokeWidth(edgeWidth / segment.box.fontSize);
-                        fonts.drawVector(canvas, glyph, role, readableEdge);
+                        fonts.drawStroke(canvas, glyph, role, readableEdge);
                         fill.setColor(argb(segment.bodyRgb, glyph.alpha));
                         fonts.drawVector(canvas, glyph, role, fill);
                     } finally { canvas.restore(); }
@@ -714,13 +755,14 @@ final class SonnetCanvasRenderer implements AutoCloseable {
     }
 
     private void drawDispersion(Canvas canvas, SonnetTextScene.Segment segment,
-                                SonnetTextScene.Glyph glyph, float x, float y, int rgb, float alpha) {
+                                SonnetTextScene.Glyph glyph, TextBlob blob, float x, float y, int rgb, float alpha) {
         canvas.save();
         try {
             canvas.translate(x, y);
             screen.setColor(argb(rgb, alpha));
             SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
-            fonts.drawVector(canvas, glyph, segment.box.role, screen);
+            if (blob != null) canvas.drawTextBlob(blob, 0, 0, screen);
+            else fonts.drawVector(canvas, glyph, segment.box.role, screen);
         } finally { canvas.restore(); }
     }
 
@@ -743,7 +785,7 @@ final class SonnetCanvasRenderer implements AutoCloseable {
                 outline.setColor(argb(segment.glowRgb, glyph.alpha * envelope * (layer == 0 ? 0.3f : 0.16f)));
                 outline.setStrokeWidth(segment.outlineWidth);
                 SonnetTextFonts.toVectorSpace(canvas, segment.box.fontSize);
-                fonts.drawVector(canvas, glyph, segment.box.role, outline);
+                fonts.drawStroke(canvas, glyph, segment.box.role, outline);
             } finally { canvas.restore(); }
         }
     }

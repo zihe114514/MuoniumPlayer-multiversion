@@ -99,10 +99,14 @@ public class MuoniumPlayerEventHandler implements EventHandler {
 
     @Override
     public void onRender2D(EventRender2D event) {
-        Interpolations.calcFrameDelta();
+        // The cached host already installed elapsed time for this layer.
+        if (!com.muoniumplayer.render.skija.HudFrameClock.active()) Interpolations.calcFrameDelta();
+        com.muoniumplayer.core.ncm.music.PlaybackPerformance.frame(com.muoniumplayer.core.ncm.music.CloudMusic.player != null);
         PlayerWarmup.prepareHud();
 
         MusicSpectrumRenderer.renderHud();
+        // The host owns the post-composite callback. Do not enqueue a second, unguarded copy.
+        if (DownloadDynamicIsland.hudOverlayDeferred()) return;
         Runnable islandOverlay = () -> {
             DownloadDynamicIsland.renderHudOverlay();
             // 卡点运镜的转场遮罩/黑边不在常规 HUD 路:26.3 的 Hud.extractRenderState

@@ -46,9 +46,13 @@ import net.minecraft.resources.Identifier;
  * {@code writeToTexture} 会被 {@code inRenderPass} 拒掉；本类的调用点都在
  * {@code endBatch(RenderType)} 之间，与原版 FontTexture 懒烘焙同一时机。</p>
  */
-final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
+final class LyricGlyphAtlasBridge implements com.muoniumplayer.render.skija.GlLyricBatch.Atlas {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
+
+    @Override public int texture(Object page) {
+        return WorldLyricsBridge.textureId(((PageHandle) page).texture.getTexture());
+    }
 
     private static final String RL_PREFIX = "worldlyrics_glyph_page_";
     private static int rlCounter;

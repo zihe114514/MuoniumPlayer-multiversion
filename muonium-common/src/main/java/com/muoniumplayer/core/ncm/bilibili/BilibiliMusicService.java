@@ -84,9 +84,14 @@ public final class BilibiliMusicService {
      * 而查询失败必须保持 {@code null}，否则一次网络抖动就会把这个账号永久钉成「非会员」，
      * 高质量档位再也回不来。
      */
-    private static volatile Boolean vipAccountCache;
-    /** 缓存归属的账号；换账号（含登出）时必须作废。 */
-    private static volatile String vipAccountCacheOwner;
+    private record VipState(BilibiliSessionStore.Session owner, boolean vip, long expiresAt) {
+        boolean valid(BilibiliSessionStore.Session session) {
+            return session == owner && expiresAt - System.nanoTime() > 0;
+        }
+    }
+
+    private static volatile VipState vipAccountCache;
+    private static final long VIP_TTL = java.util.concurrent.TimeUnit.MINUTES.toNanos(5);
 
     private BilibiliMusicService() {
     }
@@ -230,6 +235,7 @@ public final class BilibiliMusicService {
             // Bilibili 纯音频 DASH 是分片 MP4；返回来源提示，真实容器由统一 native 核心探测。
             return new ResolveResult(urlValue, "mp4", bandwidth, track);
         } catch (Throwable throwable) {
+            synchronized (VIEWS) { VIEWS.remove(new PageKey(direct.bvid, direct.page)); }
             System.err.println("[Music/Bilibili] Song URL failed for " + nonBlank(sourceId) + ": "
                     + describe(throwable));
             return null;
@@ -374,10 +380,33 @@ public final class BilibiliMusicService {
         return tracks;
     }
 
+    // Only page metadata is shared. Every resolution still requests a fresh playurl.
+    private record PageKey(String id, int page) {}
+    private record ViewEntry(Track track, long at) {}
+    private static final java.util.LinkedHashMap<PageKey, ViewEntry> VIEWS = new java.util.LinkedHashMap<>();
+    private static long viewGeneration;
+
     private static Track loadVideo(String videoId, int page) throws Exception {
+        if (Thread.currentThread().isInterrupted()) return null;
+        PageKey key = new PageKey(videoId, page);
+        long generation;
+        synchronized (VIEWS) {
+            generation = viewGeneration;
+            ViewEntry entry = VIEWS.get(key);
+            if (entry != null && System.nanoTime() - entry.at < 60_000_000_000L) return entry.track;
+        }
         JsonObject response = getJson(API_ROOT + "/view?" + viewIdQuery(videoId));
         requireSuccessful(response, "view");
-        return trackFromViewData(object(response, "data"), videoId, page);
+        Track track = trackFromViewData(object(response, "data"), videoId, page);
+        if (Thread.currentThread().isInterrupted()) return null;
+        synchronized (VIEWS) {
+            if (generation != viewGeneration) return null;
+            if (track != null && !track.aid.isBlank() && !track.cid.isBlank()) {
+                VIEWS.put(key, new ViewEntry(track, System.nanoTime()));
+                if (VIEWS.size() > 64) VIEWS.remove(VIEWS.keySet().iterator().next());
+            }
+        }
+        return track;
     }
 
     static Track trackFromViewData(JsonObject data, String videoId, int page) {
@@ -680,7 +709,8 @@ public final class BilibiliMusicService {
 
     /** 扫码成功后拉一次 {@code nav}，把昵称/头像/会员写进凭据文件。失败时安静返回。 */
     public static void refreshProfile() {
-        if (!isLoggedIn()) return;
+        var owner = BilibiliSessionStore.snapshot();
+        if (!owner.loggedIn) return;
         try {
             JsonObject data = object(getJson(API_ROOT + "/nav", true), "data");
             if (data == null) return;
@@ -688,12 +718,16 @@ public final class BilibiliMusicService {
             String name = firstNonBlank(string(data, "uname"), string(data, "nickname"));
             String face = normalizeCover(string(data, "face"));
             JsonObject vip = object(data, "vip");
-            int vipType = (int) longValue(vip == null ? data : vip, "vipType");
-            int vipStatus = (int) longValue(vip == null ? data : vip, "vipStatus");
-            boolean isVip = longValue(data, "isLogin") == 1L && vipStatus == 1 && vipType > 0;
-            invalidateVipCache();
-            BilibiliSessionStore.saveProfile(mid, name, face, isVip, vipType,
+            int vipType = (int) longValue(vip != null && vip.has("vipType") && vip.has("vipStatus")
+                    ? vip : data, "vipType");
+            Boolean isVip = navMembership(data);
+            if (isVip == null || mid.isBlank() || "0".equals(mid)) return;
+            var updated = BilibiliSessionStore.saveProfile(owner, mid, name, face, isVip, vipType,
                     isVip ? "大会员" : "");
+            if (updated != null) {
+                invalidateVipCache();
+                vipAccountCache = new VipState(updated, isVip, System.nanoTime() + VIP_TTL);
+            }
         } catch (Throwable throwable) {
             System.err.println("[Music/Bilibili] Profile failed: " + describe(throwable));
         }
@@ -708,28 +742,27 @@ public final class BilibiliMusicService {
      * 上游的会员状态；取流前的判定用 {@link #queryVipAccount()}。</p>
      */
     public static boolean isVipAccount() {
-        return BilibiliSessionStore.snapshot().vip;
+        var session = BilibiliSessionStore.snapshot();
+        VipState cache = vipAccountCache;
+        return session.loggedIn && (cache != null && cache.valid(session) ? cache.vip : session.vip);
     }
 
     /**
-     * 取流前的会员判定：结果按账号缓存，直到登录态变化。
+     * 取流前的会员判定：按会话缓存五分钟，换账号立即失效。
      *
      * <p>查询失败时返回 {@code false} 但<b>不写缓存</b>：否则一次超时就会把高解析档位
      * 永久钉死，直到用户手动退出重登。</p>
      */
     static boolean queryVipAccount() {
-        if (!isLoggedIn()) return false;
-        String owner = getAccountId();
-        Boolean cached = vipAccountCache;
-        if (cached != null && owner.equals(vipAccountCacheOwner)) return cached;
+        var owner = BilibiliSessionStore.snapshot();
+        if (!owner.loggedIn) return false;
+        VipState cached = vipAccountCache;
+        if (cached != null && cached.valid(owner)) return cached.vip;
         try {
             JsonObject data = object(getJson(API_ROOT + "/nav", true), "data");
-            if (data == null) return false;
-            int vipType = (int) longValue(object(data, "vip"), "vipType");
-            int vipStatus = (int) longValue(object(data, "vip"), "vipStatus");
-            boolean isVip = longValue(data, "isLogin") == 1L && vipStatus == 1 && vipType > 0;
-            vipAccountCache = isVip;
-            vipAccountCacheOwner = owner;
+            Boolean isVip = navMembership(data);
+            if (isVip == null || owner != BilibiliSessionStore.snapshot()) return false;
+            vipAccountCache = new VipState(owner, isVip, System.nanoTime() + VIP_TTL);
             return isVip;
         } catch (Throwable throwable) {
             System.err.println("[Music/Bilibili] VIP check failed: " + describe(throwable));
@@ -737,10 +770,30 @@ public final class BilibiliMusicService {
         }
     }
 
+    /** Missing status is not a negative entitlement response. nav uses JSON booleans for isLogin. */
+    static Boolean navMembership(JsonObject data) {
+        if (data == null || !data.has("isLogin") || !data.get("isLogin").isJsonPrimitive()) return null;
+        var flag = data.getAsJsonPrimitive("isLogin");
+        String value = flag.getAsString();
+        if ("false".equalsIgnoreCase(value) || "0".equals(value)) return false;
+        if (!"true".equalsIgnoreCase(value) && !"1".equals(value)) return null;
+        JsonObject vip = object(data, "vip");
+        if (vip == null || !vip.has("vipStatus") || !vip.has("vipType")) vip = data;
+        if (!vip.has("vipStatus") || !vip.has("vipType") || !vip.get("vipStatus").isJsonPrimitive()
+                || !vip.get("vipType").isJsonPrimitive()) return null;
+        try {
+            int status = Integer.parseInt(vip.get("vipStatus").getAsString());
+            int type = Integer.parseInt(vip.get("vipType").getAsString());
+            return status == 1 && type > 0;
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+    }
+
     /** 换账号或退出登录时作废会员缓存，避免新账号沿用旧账号的档位判断。 */
     static void invalidateVipCache() {
+        synchronized (VIEWS) { viewGeneration++; VIEWS.clear(); }
         vipAccountCache = null;
-        vipAccountCacheOwner = "";
     }
 
     /** 退出登录：只清 B 站自己的凭据与缓存，不碰网易云/QQ 的。 */

@@ -23,7 +23,6 @@ import com.muoniumplayer.core.utils.Location;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * 搜索结果页，按 SPlayer 的四个分类分组。切换音源时保留本页并按新音源自动重新搜索，
@@ -37,7 +36,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             UnifiedMusicSearchService.Category.values();
 
     private final String keyword;
-    private final ScrollPanel results = new ScrollPanel() {
+    private final SongResultsWindow results = new SongResultsWindow() {
         @Override
         protected boolean acceptsTouchInput() {
             return isClickable() && super.acceptsTouchInput();
@@ -67,7 +66,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     private boolean loadMoreFailed;
     private boolean retryOnReturn;
     private int total;
-    private long requestTicket;
+    private volatile long requestTicket;
     private String status = "";
     /**
      * 整页状态：首次加载 / 失败 / 无结果，对应 SPlayer 搜索页正文那一块居中的转子、警示与空结果。
@@ -209,7 +208,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         }
         PageRequest request = new PageRequest(++this.requestTicket, NCMScreen.getInstance().getContentHostGeneration());
         final int offset = replace ? 0 : this.items.size();
-        new SearchQuery(requestedPlatform, requestedCategory, keyword, offset).execute((result, error) -> {
+        new SearchQuery(requestedPlatform, requestedCategory, keyword, offset).execute(
+                () -> request.generation() == requestTicket, (result, error) -> {
             NCMScreen screen = NCMScreen.getInstance();
             PageRequest.Action action = request.action(requestTicket, screen.getContentHostGeneration(),
                     screen.isContentPanelActive(this));
@@ -266,7 +266,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             PlayList list = new PlayList(0L, this.keyword, "", 0, 0L, null, "搜索结果", 0L);
             list.setSearchMode(true);
             list.setSearchResultList(true);
-            list.musics = new CopyOnWriteArrayList<>();
+            // Owned by this panel. playFromSearchSelection takes its own snapshot before dispatch.
+            list.musics = new ArrayList<>();
             list.musicsQueried = true;
             list.musicsLoaded = true;
             this.songList = list;
@@ -295,13 +296,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         }
         if (item.song == null) return;
         this.songList.musics.add(item.song);
-        // CopyOnWriteArrayList 没有下标写入，add 之后的号就是 size - 1。
-        int songIndex = this.songList.musics.size() - 1;
-        MusicWidget row = new MusicWidget(item.song, this.songList, songIndex,
+    }
+
+    private MusicWidget songRow(int songIndex) {
+        MusicWidget row = new MusicWidget(this.songList.musics.get(songIndex), this.songList, songIndex,
                 MusicWidget.RowLayout.COMPACT);
         row.setContextMenuHost(this.trackMenu);
         row.setEntranceAnimation(this.revealQueue);
-        this.results.addChild(row);
+        return row;
     }
 
     /** 首次加载，或换了分类 / 音源之后：整表从头建。 */
@@ -309,6 +311,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         // 此时旧网格还未卸下，下一帧由新布局按真实内容高度夹取。
         this.results.actualScrollOffset = this.results.targetScrollOffset = restoreOffset;
         this.results.setClickable(true);
+        this.results.resetRows();
         this.results.getChildren().clear();
         this.catalogCards.clear();
         this.catalogLayout = this.category != UnifiedMusicSearchService.Category.SONG;
@@ -350,9 +353,15 @@ public final class MusicSearchResultsPanel extends NCMPanel {
      * 正在往后翻 → 行内小转子 +「加载中」；往后翻失败 → 一行提示，滚到底会再试；
      * 没有更多 →「没有更多了 ~」；还有下一页 → 什么都不画，滚到底自动加载下一页。
      */
+    private void footerRow(FooterRow row) {
+        if (catalogLayout) results.addChild(row);
+        else results.footer(row, PanelLoadingWidget.INLINE_HEIGHT, 0);
+    }
+
     private void renderFooter() {
         this.results.getChildren().removeIf(child -> child instanceof FooterRow);
-        if (this.loading) this.results.addChild(new FooterRow(this.results, this.footerSpinner));
+        if (!catalogLayout) results.songs(songList, this::songRow, "");
+        if (this.loading) footerRow(new FooterRow(this.results, this.footerSpinner));
         else if (this.loadMoreFailed) {
             FooterRow retry = new FooterRow(this.results, "加载失败，点击或滚回底部重试");
             retry.setClickable(true);
@@ -362,9 +371,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 this.load(false);
                 return true;
             });
-            this.results.addChild(retry);
+            footerRow(retry);
         }
-        else if (!this.hasMore) this.results.addChild(new FooterRow(this.results, "没有更多了 ~"));
+        else if (!this.hasMore) footerRow(new FooterRow(this.results, "没有更多了 ~"));
+        else if (!catalogLayout) results.footer(null, 0, 0);
         this.results.invalidateLayout();
     }
 
@@ -465,6 +475,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         // 保留原视口直到淡出结束。状态页不持有旧控件，快速返回的结果由 swapContent 接手。
         if (this.contentSlot.contentHost().isHidden()) {
             if (this.items.isEmpty() && !this.results.getChildren().isEmpty()) {
+                this.results.resetRows();
                 this.results.getChildren().clear();
                 this.catalogCards.clear();
                 this.results.clearIndexedVerticalLayout();

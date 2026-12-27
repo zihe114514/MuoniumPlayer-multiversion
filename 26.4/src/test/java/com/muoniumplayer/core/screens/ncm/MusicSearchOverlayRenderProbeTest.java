@@ -11,6 +11,7 @@ import com.muoniumplayer.api.interfaces.render.GLStateManager;
 import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
@@ -77,10 +78,12 @@ class MusicSearchOverlayRenderProbeTest {
 
     private static Field minecraftSingleton;
     private static Object previousMinecraft;
+    private static CFontRenderer previousAtlasFont;
 
     /** 与 SPlayerSettingsRenderProbeTest 同一做法：给 NCMScreen 的类初始化塞一个最小 Minecraft。 */
     @BeforeAll
     static void seedScreenHost() throws Exception {
+        previousAtlasFont = FontManager.pf25bold;
         Unsafe unsafe = unsafe();
         for (Field field : Minecraft.class.getDeclaredFields()) {
             if (Modifier.isStatic(field.getModifiers()) && field.getType() == Minecraft.class) {
@@ -109,6 +112,8 @@ class MusicSearchOverlayRenderProbeTest {
     /** 还回测试前那一格 OpenAPI 与 SharedConstants.api：进程级单例不还原会污染后面的类。 */
     @AfterAll
     static void restoreApiHost() {
+        // 测试可能被 Gradle 调到歌词测试之前，不能留下预先加载的图集字体。
+        FontManager.pf25bold = previousAtlasFont;
         if (apiSeeded) ApiHost.restore(previousApi);
     }
 
@@ -124,6 +129,10 @@ class MusicSearchOverlayRenderProbeTest {
                 .getDeclaredConstructor();
         constructor.setAccessible(true);
         AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();
+        // SidebarHeader 首帧先绑定平台和账号状态，再按实际内容测宽和绘制。
+        Method refresh = account.getClass().getDeclaredMethod("refresh");
+        refresh.setAccessible(true);
+        refresh.invoke(account);
         Method preferred = account.getClass().getDeclaredMethod("preferredWidthFor", double.class);
         preferred.setAccessible(true);
         double width = (double) preferred.invoke(account, 24.0);
@@ -920,12 +929,14 @@ class MusicSearchOverlayRenderProbeTest {
     /** 最小宿主：矩阵栈转给 Skija，其余能力这个探针用不到。 */
     private static void seedApi() {
         OpenAPI stub = new OpenAPI() {
+            // 账号按钮可能首先初始化歌词设置，值对象需要真实的内存注册表。
+            private final ValueManager values = new com.muoniumplayer.api.impl.ValueManagerImpl();
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}
             public void displayScreen(ExtensionScreen screen) {}
             public void printMessage(String message) {}
-            public ValueManager getValueManager() { return null; }
+            public ValueManager getValueManager() { return values; }
             public GLStateManager getGLStateManager() { return new ProbeGl(); }
             public ShaderUtil getShaderUtil() { return null; }
             public FontUtil getFontUtil() { return null; }

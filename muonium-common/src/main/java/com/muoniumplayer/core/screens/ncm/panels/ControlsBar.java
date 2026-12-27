@@ -690,7 +690,7 @@ public class ControlsBar extends NCMPanel {
                 // 它同时覆盖内部暂停与外部暂停两种情况。SIconSwap：播放/暂停两枚图标交叉交换。
                 .iconSwap(SPlayerIcons.PAUSE, () -> playback.audible())
                 // SPlayer 的 loading：切歌准备中原曲继续播放，播放键换成旋转的 SLoading 圆弧。
-                .loading(() -> presentation.preparing)
+                .loading(() -> presentation.preparing && !presentation.waitingForResume)
                 .disabled(() -> presentation.displayTrack == null && !presentation.preparing)
                 .iconSize(SPlayerStyle.px(22));
         SPlayerButton next = SPlayerButton.icon(SPlayerIcons.SKIP_FORWARD, SPlayerButton.Variant.GHOST)
@@ -1052,7 +1052,10 @@ public class ControlsBar extends NCMPanel {
             String title = empty ? EMPTY_TITLE : presentation.title;
             String sub;
             if (empty) sub = EMPTY_SUBTITLE;
+            else if (presentation.waitingForResume) sub = "已暂停 · 点击播放继续切歌";
             else if (presentation.preparing) sub = "准备播放 · " + presentation.artists + " · 原曲继续播放";
+            else if (playback.clock() != null && playback.clock().player != null
+                    && playback.clock().player.waitingForNetwork()) sub = "缓冲中 · " + presentation.artists;
             else sub = presentation.album.isEmpty() ? presentation.artists
                     : presentation.artists + " - " + presentation.album;
             // 歌名右侧给喜欢键让位（支持时）。「⋮」已挪到右段工具条，不再占歌名旁边的宽度。
@@ -1248,7 +1251,8 @@ public class ControlsBar extends NCMPanel {
 
             float total = (float) playback.durationMs();
             boolean seekable = playback.seekable();
-            double pointer = Math.max(0.0, Math.min(1.0, (mouseX - x) / Math.max(1.0, width)));
+            double pointer = playback.fractionAt(mouseX - x, width);
+            boolean releasedPreview = false;
             boolean blocked = dragBlocked(mouseX, mouseY);
             if (blocked || !seekable || (this.pressed && !playback.continues(pressFrame))) {
                 // 模态浮层（歌词选词、建单、导入等）压在界面上时这一帧的鼠标状态不属于播放条：
@@ -1266,7 +1270,7 @@ public class ControlsBar extends NCMPanel {
                 this.dragFraction = pointer;
                 // 统一走 CloudMusic.seekToMillis()：里面既有一起听房间的拦截，
                 // 也负责 seek 后按真实音频时钟对齐歌词与进度。
-                CloudMusic.seekToMillis((float) (this.dragFraction * total), pressFrame.expectedSession());
+                releasedPreview = CloudMusic.seekToMillis((float) (this.dragFraction * total), pressFrame.expectedSession());
                 pressFrame = null;
             }
 
@@ -1279,8 +1283,17 @@ public class ControlsBar extends NCMPanel {
             // 显示不过音频时钟闸：恢复态（上次会话的快照）没有可操作的时钟，但冻结的进度照样要画出来；
             // 只有「能不能拖」才问时钟。
             double position = total > 0f ? playback.positionMs() / total : 0.0;
+            // A successful release has committed a newer position than this frame's clock.
+            if (releasedPreview) position = this.dragFraction;
             double fraction = this.pressed ? this.dragFraction : Math.max(0.0, Math.min(1.0, position));
             SPlayerStyle.fill(x, lineY - track * .5, width, track, 0, SPlayerStyle.a(onSurface, .12, alpha));
+            if (total > 0 && playback.clock() != null && playback.clock().player != null) {
+                double buffered = Math.min(1.0, playback.clock().player.bufferedPrefixMillis() / (double) total);
+                if (buffered > fraction) {
+                    SPlayerStyle.fill(x, lineY - track * .5, width * buffered, track, 0,
+                            SPlayerStyle.a(onSurface, .18, alpha));
+                }
+            }
             if (fraction > 0) {
                 SPlayerStyle.fill(x, lineY - track * .5, width * fraction, track, 0, SPlayerStyle.a(primary, 1.0, alpha));
             }

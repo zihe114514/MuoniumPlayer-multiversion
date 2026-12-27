@@ -45,4 +45,15 @@ class MusicDownloadCancellationTest {
         assertThrows(InterruptedIOException.class, () -> MusicDownloadService.writeTo(source, target));
         assertEquals(0, target.size());
     }
+
+    @Test void aTrickleAndAnOverBudgetTransferCannotPublishTheirLastBlock() {
+        for (long elapsed : new long[]{45_000_000_000L, 180_000_000_000L}) {
+            var time = new java.util.concurrent.atomic.AtomicLong();
+            var target = new ByteArrayOutputStream();
+            var source = new ByteArrayInputStream(new byte[elapsed > 45_000_000_000L ? 32768 : 5]);
+            assertThrows(java.net.SocketTimeoutException.class, () ->
+                    MusicDownloadService.writeTo(source, target, 0, () -> time.getAndAdd(elapsed)));
+            assertEquals(0, target.size());
+        }
+    }
 }

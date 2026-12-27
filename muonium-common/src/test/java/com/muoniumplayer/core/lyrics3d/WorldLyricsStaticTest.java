@@ -25,6 +25,33 @@ class WorldLyricsStaticTest {
     }
 
     @Test
+    @DisplayName("HUD 未重绘时也必须在世界渲染的禁用分支前推进合批资源回收")
+    void idleCleanupRunsBeforeDisabledWorldPassReturns() throws IOException {
+        for (String lane : java.util.List.of("1.7.10-lwjgl3ify/client", "1.20.1 recode", "1.21.1",
+                "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4")) {
+            String bridge = read(ProjectPaths.repoRoot().resolve(lane).resolve(
+                    "src/main/java/com/muoniumplayer/compat/mc/WorldLyricsBridge.java"));
+            int disabled = bridge.indexOf("if (!HudConfig.worldLyricsEnabled)");
+            int gl = bridge.indexOf("GlLyricBatch.releaseIfIdle(System.nanoTime())");
+            assertTrue(gl >= 0 && gl < disabled, lane);
+            if (bridge.contains("LyricDevice.INSTANCE.collect(")) {
+                int device = bridge.indexOf("LyricDevice.INSTANCE.heartbeat()");
+                assertTrue(device >= 0 && device < disabled, lane);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("Vulkan 每行与淡出合成提交独立矩阵，防止游戏缓存复用上一行的切片")
+    void vulkanSubmissionsSnapshotTheReusedUniformArray() throws IOException {
+        for (String lane : java.util.List.of("26.2", "26.3", "26.4")) {
+            String device = read(ProjectPaths.repoRoot().resolve(lane).resolve(
+                    "src/main/java/com/muoniumplayer/compat/mc/LyricDevice.java"));
+            assertTrue(device.contains("writeTransform(new Matrix4f().set(uniforms))"), lane);
+        }
+    }
+
+    @Test
     void legacyHudOnlyAcknowledgesACompletedDrawAndFlush() throws IOException {
         for (String lane : java.util.List.of("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode")) {
             Path java = ProjectPaths.repoRoot().resolve(lane).resolve("src/main/java/com/muoniumplayer");

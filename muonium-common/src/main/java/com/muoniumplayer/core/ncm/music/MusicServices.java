@@ -98,46 +98,51 @@ public final class MusicServices {
     }
 
     public static List<Music> search(String keyword, int limit) {
-        if (isBlank(keyword)) {
-            return Collections.emptyList();
-        }
+        return searchSelected(MusicSourceIdentity.current(), keyword, limit);
+    }
+
+    static List<Music> searchSelected(MusicSourceIdentity source, String keyword, int limit) {
+        if (isBlank(keyword) || source.invalidated()) return Collections.emptyList();
+        MusicPlatform selected = source.platform();
         // 自定义源（LX 脚本）先答一次。没搜到就安静地落回下面的内置链路，而且连
         // initialize() 都不必跑 —— 脚本能答上时不需要网易云会话。
-        List<Music> fromScript = searchViaLxSource(keyword, limit);
+        List<Music> fromScript = source.equals(MusicSourceIdentity.current())
+                ? searchViaLxSource(keyword, limit, source)
+                : Collections.emptyList();
         if (!fromScript.isEmpty()) return fromScript;
         initialize(OptionsUtil.getCookie());
-        if (currentPlatform == MusicPlatform.GD) {
-            return searchGd(keyword, limit);
+        if (selected == MusicPlatform.GD) {
+            return searchGd(keyword, limit, source.subSource());
         }
-        if (currentPlatform == MusicPlatform.KUGOU) {
+        if (selected == MusicPlatform.KUGOU) {
             return KuGouMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.YOUTUBE) {
+        if (selected == MusicPlatform.YOUTUBE) {
             return searchYouTube(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.BILIBILI) {
+        if (selected == MusicPlatform.BILIBILI) {
             return searchBilibili(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.QISHUI) {
+        if (selected == MusicPlatform.QISHUI) {
             return searchQishui(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.KUWO) {
+        if (selected == MusicPlatform.KUWO) {
             return KuwoMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.MIGU) {
+        if (selected == MusicPlatform.MIGU) {
             return MiguMusicService.search(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.SPOTIFY) {
+        if (selected == MusicPlatform.SPOTIFY) {
             return searchSpotify(keyword, limit);
         }
-        if (currentPlatform == MusicPlatform.APPLE) {
+        if (selected == MusicPlatform.APPLE) {
             return searchApple(keyword, limit);
         }
         try {
-            List<Track> tracks = SERVICE.search(currentPlatform.toMuSource(), keyword.trim(), Math.max(1, limit));
+            List<Track> tracks = SERVICE.search(selected.toMuSource(), keyword.trim(), Math.max(1, limit));
             return adaptTracks(tracks);
         } catch (Throwable throwable) {
-            System.err.println("[Music/Netease] Search failed for " + currentPlatform + ": " + throwable.getMessage());
+            System.err.println("[Music/Netease] Search failed for " + selected + ": " + throwable.getMessage());
             return Collections.emptyList();
         }
     }
@@ -176,12 +181,12 @@ public final class MusicServices {
      * <p>与取流一致，这里失败一律返回空列表让调用方继续走内置链路 —— 一份坏脚本
      * 不该让人搜不到东西。</p>
      */
-    private static List<Music> searchViaLxSource(String keyword, int limit) {
+    private static List<Music> searchViaLxSource(String keyword, int limit, MusicSourceIdentity source) {
         if (!com.muoniumplayer.core.ncm.lxsource.LxSourceService.isEnabled()) {
             return Collections.emptyList();
         }
         String sourceKey = com.muoniumplayer.core.ncm.lxsource.LxSourceService
-                .sourceKeyFor(currentPlatform.name(), GdStudioSourceSettings.getPlatform());
+                .sourceKeyFor(source.platform().name(), source.subSource());
         if (sourceKey == null) return Collections.emptyList();
         // 只接能反查回本播放器的源（wy / tx / kg / kw / mg）：kw 与 mg 的曲目取流只认
         // 自定义源，脚本自己能搜自己就能播，闭环成立；反查不回来的 key（local 等）丢掉。
@@ -204,8 +209,7 @@ public final class MusicServices {
         return out;
     }
 
-    private static List<Music> searchGd(String keyword, int limit) {
-        String platform = GdStudioSourceSettings.getPlatform();
+    private static List<Music> searchGd(String keyword, int limit, String platform) {
         if (platform.isEmpty()) return Collections.emptyList();
         // GD API 文档默认每页 20 条；保持在该范围内可避免过大的载荷。
         // searchWithFallback 总是先试选中的源，仅在该源真正失败时才把查询
@@ -310,6 +314,11 @@ public final class MusicServices {
             Quality effectiveQuality = requestedQuality == null ? Quality.STANDARD : requestedQuality;
             QishuiMusicService.ResolveResult result =
                     QishuiMusicService.getSongUrl(music.getSourceId(), effectiveQuality);
+            if (result != null) {
+                music.setQishuiPlayAuth(result.playAuth);
+                music.setQishuiActualTier(result.actualTier);
+                music.setQishuiTrialResolve(!result.full);
+            }
             return result == null ? null : new Tuple<>(result.url, result.format);
         }
         if (music.isBodian()) {
@@ -364,7 +373,7 @@ public final class MusicServices {
             if (result == null || !result.getAvailable() || isBlank(result.getUrl())) {
                 // 失败归因留给播放层读：result 码落行上（104003/104004/104013 分级文案）。
                 if (result != null && track.getSource() == MusicSource.QQ) {
-                    music.setQqResultCode(result.getResultCode());
+                    music.setQqFailure(result.getResultCode(), result.standardDenied());
                     music.setQqTrialResolve(false);
                 }
                 return null;
@@ -600,7 +609,15 @@ public final class MusicServices {
         }
     }
 
+    private static boolean hasAccount(MusicPlatform platform) {
+        return platform != null && switch (platform) {
+            case NETEASE, QQ, KUGOU, BILIBILI, YOUTUBE, QISHUI, BODIAN, APPLE, SPOTIFY -> true;
+            case LOCAL, KUWO, MIGU, GD, SMTC -> false;
+        };
+    }
+
     public static synchronized void logout(MusicPlatform platform) {
+        if (!hasAccount(platform)) return;
         com.muoniumplayer.core.settings.AccountStorage.beginLogout();
         logoutSession(platform);
         if (com.muoniumplayer.core.settings.AccountStorage.rejectedLogout())
@@ -664,6 +681,7 @@ public final class MusicServices {
     }
 
     public static boolean isLoggedIn(MusicPlatform platform) {
+        if (!hasAccount(platform)) return false;
         if (platform == MusicPlatform.YOUTUBE) return YouTubeSessionStore.isLoggedIn();
         if (platform == MusicPlatform.BILIBILI) return BilibiliMusicService.isLoggedIn();
         if (platform == MusicPlatform.QISHUI) return QishuiMusicService.isLoggedIn();
@@ -677,10 +695,6 @@ public final class MusicServices {
         if (platform == MusicPlatform.APPLE) {
             return com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn();
         }
-        // 本地文件没有账号态；挡在这里避免为它初始化网易云会话。
-        if (platform == MusicPlatform.LOCAL) {
-            return false;
-        }
         initializeIfNeeded();
         if (platform == MusicPlatform.QQ) {
             return SERVICE.getQq().getLoggedIn();
@@ -689,6 +703,7 @@ public final class MusicServices {
     }
 
     public static String getAccountName(MusicPlatform platform) {
+        if (!hasAccount(platform)) return "无需登录";
         if (platform == MusicPlatform.YOUTUBE) {
             // 匿名能搜能播，所以「未登录」不是错误状态，只是能力受限：歌词与私人歌单要登录。
             if (!YouTubeSessionStore.isLoggedIn()) return "无需登录（匿名）";
@@ -721,6 +736,7 @@ public final class MusicServices {
      * 而两处必须请出<b>同一个</b>地址：贴图位置是按账号定的，两处若请求不同尺寸就会互相覆盖。</p>
      */
     public static String getAccountAvatarUrl(MusicPlatform platform) {
+        if (!hasAccount(platform)) return "";
         if (platform == MusicPlatform.YOUTUBE) return YouTubeSessionStore.snapshot().avatarUrl;
         if (platform == MusicPlatform.BILIBILI) return BilibiliMusicService.getAvatarUrl();
         if (platform == MusicPlatform.QISHUI) return QishuiMusicService.getAvatarUrl();
@@ -751,6 +767,7 @@ public final class MusicServices {
      * 就绪判断交给 {@link com.muoniumplayer.core.rendering.texture.AccountAvatar}。</p>
      */
     public static Location getAccountAvatarLocation(MusicPlatform platform) {
+        if (!hasAccount(platform)) return null;
         if (platform == MusicPlatform.YOUTUBE) return null;
         if (platform == MusicPlatform.APPLE) return null; // 无头像可下，走字母头像兜底。
         if (platform == MusicPlatform.SPOTIFY) {

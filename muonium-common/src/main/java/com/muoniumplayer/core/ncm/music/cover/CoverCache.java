@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music.cover;
 
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
+import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
@@ -34,6 +35,7 @@ final class CoverCache {
         final byte[] encoded;
         final BufferedImage image;
         private CoverColors colors;
+        private Textures.Pixels pixels;
         private CompletableFuture<BufferedImage> blurred;
 
         Cover(byte[] encoded, BufferedImage image) {
@@ -41,8 +43,13 @@ final class CoverCache {
             this.image = image;
         }
 
+        synchronized Textures.Pixels pixels() {
+            if (pixels == null) pixels = Textures.Pixels.read(image);
+            return pixels;
+        }
+
         synchronized CoverColors colors() {
-            if (colors == null) colors = CoverColors.extract(image);
+            if (colors == null) colors = CoverColors.extract(pixels().argb(), image.getWidth(), image.getHeight());
             return colors;
         }
 

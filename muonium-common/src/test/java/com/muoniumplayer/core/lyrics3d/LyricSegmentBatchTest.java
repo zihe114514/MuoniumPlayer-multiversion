@@ -33,6 +33,37 @@ class LyricSegmentBatchTest {
         return batch.compact(vertices, pages, additive, starts, sizes, count, matrix, 100, 100);
     }
 
+    @Test void onlyRejectWholePlanesOutsideOneSideWithValidProjection() {
+        assertTrue(LyricSegmentBatch.outsidePlane(matrix, 2, 0, 3, 4));
+        assertTrue(LyricSegmentBatch.outsidePlane(matrix, -4, 0, 2, 4));
+        assertTrue(LyricSegmentBatch.outsidePlane(matrix, 0, 2, 4, 1));
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, 1.01f, 0, 3, 4));
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, -.2f, -.2f, 10, 10));
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, -4, -4, 8, 8));
+        matrix[15] = -1;
+        assertTrue(LyricSegmentBatch.outsidePlane(matrix, -4, -4, 8, 8));
+        matrix[3] = 1;
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, -2, 20, 4, 1));
+        matrix[3] = 0;
+        matrix[15] = .001f;
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, 2, 2, 4, 1));
+        matrix[15] = 1;
+        matrix[12] = Float.NaN;
+        assertFalse(LyricSegmentBatch.outsidePlane(matrix, 2, 2, 4, 1));
+    }
+
+    @Test void preservesTheUnmovedPrefixAndCopiesARunEndingAtBit63() {
+        float[] v = new float[64 * 36];
+        for (int i = 0; i < 64; i++) quad(v, i, i == 12 ? .5f : -.5f, .1f);
+        int[] start = {0, 12, 13}, size = {12, 1, 51};
+        int groups = batch.compact(v, new Object[]{"a", "b", "a"}, new boolean[3],
+                start, size, 3, matrix, 320, 180);
+        assertEquals(2, groups);
+        assertEquals(63, size[0]);
+        for (int i = 0; i < 64; i++)
+            assertEquals(i < 12 ? i : i == 63 ? 12 : i + 1, (int) v[i * 36 + 8]);
+    }
+
     @Test void groupsOnlyDisjointRunsAndKeepsCompleteQuads() {
         for (int i = 0; i < 5; i++) quad(i, additive[i] ? .4f : -.4f);
         assertEquals(2, compact(5));

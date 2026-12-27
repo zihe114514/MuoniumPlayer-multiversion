@@ -183,35 +183,23 @@ class PlaylistImportStaticTest {
     // ──────────────────────────── 侧栏分区与面板接线 ────────────────────────────
 
     @Test
-    @DisplayName("侧栏：本地歌单栏在账号歌单之上，且账号栏已改名")
+    @DisplayName("侧栏：资料库在账号歌单之上，且账号栏已改名")
     void sidebarSectionsAreOrdered() throws IOException {
         String source = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "screens", "ncm", "panels")),
                 "SidebarSections.java");
-        // 这一栏后来扩成了「Mu本地歌单」：上面几张是用户自建的（曲目存本机），下面几张才是粘贴链接
-        // 带进来的引用。分区顺序没变，所以这一条仍然归在这里测（建单/移除那条链见 LocalPlaylistStaticTest）。
-        int importLabel = source.indexOf("\"Mu本地歌单\"");
-        int accountLabel = source.indexOf("\"我的账号歌单\"");
-        int playlistSource = source.indexOf("SidebarLibrary library = SidebarLibrary.load(platform,");
-        assertTrue(importLabel >= 0, "侧栏没有「Mu本地歌单」栏");
-        assertTrue(accountLabel >= 0, "「我的歌单」没改成「我的账号歌单」");
-        int local = source.indexOf("addLocalPlaylists();");
+        int library = source.indexOf("addHomeAndStats();");
         int account = source.indexOf("addAccountPlaylists(platform);");
-        assertTrue(local >= 0 && account > local, "装配时本地栏应先于账号栏");
-        assertTrue(importLabel < accountLabel, "本地歌单栏没有排在账号歌单之上");
-        assertTrue(accountLabel < playlistSource, "账号歌单标题与账号歌单列表被拆开了");
-        assertFalse(source.contains("\"我的歌单\""), "还残留旧栏名");
-
-        assertTrue(source.contains("ImportedPlaylistStore.list()"), "侧栏未渲染本地导入歌单");
-        assertTrue(source.contains("setOnSecondaryClick"), "导入项未挂右键移除");
-        assertTrue(source.contains("removeImportedPlaylist"), "缺少移除逻辑");
-        assertTrue(source.contains("removeLocalPlaylist"), "自建单没有自己的移除逻辑（删的和导入的不是同一件事）");
-        // 「＋」是 SPlayer 分组头那颗 26px 的圆按钮，里面是 lucide 的 plus 矢量，不是文字字符。
-        assertTrue(source.contains(".withAction(SPlayerIcons.PLUS, () -> NCMScreen.getInstance().openPlaylistCreate())"),
-                "「＋」又退回成一个文字字符（那不是图标），或没有接上建单入口");
-        // 「＋」挂在「Mu本地歌单」标题行，且不再按平台分支：所有渠道都有入口。
-        int plusRow = source.indexOf("new NavigateBar.SectionHeader(\"Mu本地歌单\", true)");
-        assertTrue(plusRow > 0, "「＋」没有并进「Mu本地歌单」标题行");
+        assertTrue(library >= 0 && account > library);
+        assertTrue(source.contains("nav:library") && source.contains("我的账号歌单"));
+        assertFalse(source.contains("section:local"));
+        assertTrue(source.indexOf("我的账号歌单") < source.indexOf("SidebarLibrary library = SidebarLibrary.load(platform,"));
+        Path panels = ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/screens/ncm/panels");
+        String page = read(panels, "LibraryPanel.java");
+        assertTrue(page.contains("SPlayerIcons.PLUS") && page.contains("openPlaylistCreate()"));
+        assertTrue(page.contains("openPlaylistImport()") && page.contains("ImportedPlaylistStore.remove(list)"));
+        assertTrue(read(panels, "LibraryRows.java").contains("button == 1"));
+        assertTrue(read(panels, "LibraryQuery.java").contains("ImportedPlaylistStore.list()"));
         assertFalse(source.contains("\"加\""), "旧的整行「加」导入条目还留在侧栏里");
         // 栏名与「＋」共用同一条行中线：栏名按墨迹居中画在 rowTop + 20，按钮在 40 高的行里垂直居中。
         String header = read(ProjectPaths.sharedJava()
@@ -249,12 +237,12 @@ class PlaylistImportStaticTest {
     }
 
     @Test
-    @DisplayName("ConfigPaths 注册了跨平台导入存档，并保留旧汽水存档做一次性迁移")
+    @DisplayName("ConfigPaths 注册了跨平台导入存档，与旧文件隔离")
     void configPathsRegistered() throws IOException {
         String source = read(ProjectPaths.sharedJava()
                 .resolve(Path.of("com", "muoniumplayer", "core", "settings")), "ConfigPaths.java");
         assertTrue(source.contains("IMPORTED_PLAYLISTS"), "未注册跨平台导入歌单路径常量");
-        assertTrue(source.contains("imported_playlists.json"), "导入歌单文件名不符");
-        assertTrue(source.contains("qishui_playlists.json"), "旧汽水存档常量被删掉了，历史导入会凭空消失");
+        assertTrue(source.contains("library_imported_playlists.json"), "导入歌单文件名不符");
+        assertTrue(source.contains("library_local_playlists.json"));
     }
 }

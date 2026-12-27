@@ -37,6 +37,8 @@ import org.lwjgl.opengl.GL13;
  * </ol>
  */
 public final class WorldLyricsBridge {
+    private static final com.muoniumplayer.render.skija.GlLyricBatch.Matrices MATRICES =
+            new com.muoniumplayer.render.skija.GlLyricBatch.Matrices();
 
     private static final Logger logger = LogManager.getLogger("MuoniumPlayer/WorldLyrics");
 
@@ -110,6 +112,8 @@ public final class WorldLyricsBridge {
      * 无论从哪处进入，延迟到 HUD 的决定和回退均由本桥负责。</p>
      */
     public static void worldRenderEnd() {
+        // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
+        com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
         if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
         if (broken || !HudConfig.worldLyricsEnabled) {
             hudCameraValid = false;
@@ -484,14 +488,28 @@ public final class WorldLyricsBridge {
                 mc.renderBuffers().bufferSource(),
                 cameraAccess.eyeX(), cameraAccess.eyeY(), cameraAccess.eyeZ());
         try {
+            var target = mc.getMainRenderTarget();
+            var projection = RenderSystem.getProjectionMatrix();
+            int color = target == null ? 0 : target.getColorTextureId();
+            boolean direct = color > 0 && projection != null && isFinite(projection)
+                    && !ShaderPackProbe.isActive() && target.width > 0 && target.height > 0;
+            if (direct) projection.get(MATRICES.projection);
+            var host = direct ? com.muoniumplayer.render.skija.GlLyricBatch.collect(WorldBillboard.INSTANCE,
+                    settings, basePose.get(MATRICES.base), LyricGlyphAtlasBridge.INSTANCE) : WorldBillboard.INSTANCE;
             boolean rendered = WorldLyricsRenderer.render(WorldLyricsState.get(), cameraAccess, settings,
-                    WorldBillboard.INSTANCE, System.nanoTime());
+                    host, System.nanoTime());
+            // Camera rotation already belongs to basePose. Consume before restoring the projection.
+            if (rendered && direct && com.muoniumplayer.render.skija.GlLyricBatch.pending()) {
+                com.muoniumplayer.render.skija.GlLyricBatch.draw(MATRICES.projection, null,
+                        color, target.width, target.height);
+            }
             if (rendered && TRACE && !tracedRendered) {
                 tracedRendered = true;
                 System.out.println("[WorldLyrics/trace] 首次 update+render 编排完成（active/fading 组帧）");
             }
             return rendered;
         } finally {
+            com.muoniumplayer.render.skija.GlLyricBatch.discard();
             WorldBillboard.INSTANCE.end();
         }
     }

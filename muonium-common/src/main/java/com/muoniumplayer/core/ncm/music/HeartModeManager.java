@@ -66,11 +66,15 @@ public final class HeartModeManager {
             onDone.accept(new Result(false, "先收藏几首喜欢的歌曲，才有种子可推荐"));
             return;
         }
+        MusicSourceIdentity owner = MusicSourceIdentity.current();
+        long account = com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.currentGeneration();
+        long intent = RecommendationIntent.invalidate();
         requesting = true;
         MultiThreadingUtil.runAsync(() -> {
+            List<Music> tracks = new ArrayList<>();
             Result result;
             try {
-                result = fetch(playlistId, seedId);
+                result = fetch(playlistId, seedId, tracks);
             } catch (Throwable failure) {
                 MultiThreadingUtil.LOGGER.catching(failure);
                 result = new Result(false, "心动模式进入失败：" + failure.getMessage());
@@ -78,6 +82,12 @@ public final class HeartModeManager {
             final Result done = result;
             MultiThreadingUtil.runOnMainThread(() -> {
                 requesting = false;
+                if (!RecommendationIntent.matches(intent, owner)
+                        || account != com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.currentGeneration()) {
+                    PlaybackPerformance.Count.FM_STALE.mark();
+                    return;
+                }
+                if (done.success) CloudMusic.playHeartMode(tracks);
                 onDone.accept(done);
             });
         }).whenComplete((unused, failure) -> {
@@ -85,7 +95,7 @@ public final class HeartModeManager {
         });
     }
 
-    private static Result fetch(long playlistId, long seedId) {
+    private static Result fetch(long playlistId, long seedId, List<Music> tracks) {
         CloudMusicApi.HeartModeResult parsed = CloudMusicApi
                 .parseHeartModeResponse(CloudMusicApi.playmodeIntelligence(seedId, playlistId));
         if (!parsed.isSuccess()) return new Result(false, parsed.getMessage());
@@ -93,7 +103,6 @@ public final class HeartModeManager {
         if (ids.isEmpty()) return new Result(false, "网易云没有返回推荐曲目");
 
         // 智能播放只给 id；歌名、歌手、封面要再取一次详情，与云盘/歌单补尾用的是同一个接口。
-        List<Music> tracks = new ArrayList<>();
         JsonObject details = CloudMusicApi.songDetail(ids).toJsonObject();
         JsonArray songs = array(details, "songs", "data");
         if (songs != null) {
@@ -112,7 +121,6 @@ public final class HeartModeManager {
         }
         if (tracks.isEmpty()) return new Result(false, "推荐曲目的详情读取失败");
 
-        CloudMusic.playHeartMode(tracks);
         return new Result(true, "已进入心动模式");
     }
 

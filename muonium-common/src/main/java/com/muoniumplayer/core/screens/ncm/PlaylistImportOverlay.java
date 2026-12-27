@@ -15,7 +15,7 @@ import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.ui.PartyIcons;
 
 /**
- * 全渠道歌单导入面板（侧栏「导入歌单」标题行的「＋」打开）。
+ * 全渠道歌单导入面板（资料库的「添加」菜单打开）。
  *
  * 输入框可自由编辑，Ctrl+V 原生粘贴、回车即导入，另有一颗「粘贴」按钮把剪贴板内容填进来
  * （长链接里常带空格/中文文案，先看见再确认比盲读剪贴板稳妥）。</p>
@@ -206,7 +206,7 @@ public final class PlaylistImportOverlay extends NcmSheet {
             input.setColor(palette.text());
             input.setDisabledTextColor(palette.muted());
         });
-        NcmExpressive.label(host, () -> "保存为 Mu 本地歌单引用，不会下载全部歌曲。",
+        NcmExpressive.label(host, () -> "在资料库保存歌单链接，不会下载全部歌曲。",
                 NcmExpressive.bodyFont(), () -> INSET, () -> 152,
                 () -> host.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().muted());
         NcmExpressive.label(host, () -> "网易云 / QQ / 酷狗 / B 站 / 汽水 / YouTube / Apple Music",
@@ -246,7 +246,7 @@ public final class PlaylistImportOverlay extends NcmSheet {
                 () -> host.getWidth() * .5, () -> 111, () -> host.getWidth() - INSET * 2 - 24,
                 () -> NcmExpressivePalette.readableColor(NcmExpressivePalette.live().text(),
                         NcmExpressivePalette.live().primaryContainer()));
-        NcmExpressive.centered(host, () -> "只扫描这一层的音频，不递归子目录", NcmExpressive.captionFont(),
+        NcmExpressive.centered(host, () -> "添加到资料库，包含所有子目录", NcmExpressive.captionFont(),
                 () -> host.getWidth() * .5, () -> 151, () -> host.getWidth() - INSET * 2 - 24,
                 () -> NcmExpressivePalette.readableColor(NcmExpressivePalette.live().muted(),
                         NcmExpressivePalette.live().primaryContainer()));

@@ -618,4 +618,260 @@ public final class RawGl {
     public static void glGetIntegeri_v(int target, int index, int[] data) {
         try { MH_GL_GET_INTEGERI_V.invokeExact(target, index, data); } catch (Throwable t) { throw rethrow(t); }
     }
+
+    /** 按 LWJGL 3.4.3 的实际声明延迟链接。未使用歌词绘制时不初始化这一组。 */
+    private static final class LyricCalls {
+        private static MethodHandle bind(String type, String name, Class<?> result, Class<?>... params) {
+            try {
+                return MethodHandles.publicLookup().findStatic(Class.forName(GL_PKG + type), name,
+                        MethodType.methodType(result, params));
+            } catch (ReflectiveOperationException error) {
+                throw new ExceptionInInitializerError(error);
+            }
+        }
+
+        static final MethodHandle BLEND_EQUATION_ARB = bind("ARBDrawBuffersBlend", "glBlendEquationSeparateiARB",
+                void.class, int.class, int.class, int.class);
+        static final MethodHandle BLEND_FUNC_ARB = bind("ARBDrawBuffersBlend", "glBlendFuncSeparateiARB",
+                void.class, int.class, int.class, int.class, int.class, int.class);
+        static final MethodHandle COPY_IMAGE = bind("ARBCopyImage", "glCopyImageSubData",
+                void.class, int.class, int.class, int.class, int.class, int.class, int.class,
+                int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class);
+        static final MethodHandle TEXTURE_LEVEL_PARAM = bind("ARBDirectStateAccess", "glGetTextureLevelParameteri",
+                int.class, int.class, int.class, int.class);
+        static final MethodHandle TEXTURE_PARAM = bind("ARBDirectStateAccess", "glGetTextureParameteri",
+                int.class, int.class, int.class);
+        static final MethodHandle GL_BLEND_EQUATION = bind("GL14", "glBlendEquation",
+                void.class, int.class);
+        static final MethodHandle GL_BLEND_EQUATION_SEPARATEI = bind("GL40", "glBlendEquationSeparatei",
+                void.class, int.class, int.class, int.class);
+        static final MethodHandle GL_BLEND_FUNC = bind("GL11", "glBlendFunc",
+                void.class, int.class, int.class);
+        static final MethodHandle GL_BLEND_FUNC_SEPARATEI = bind("GL40", "glBlendFuncSeparatei",
+                void.class, int.class, int.class, int.class, int.class, int.class);
+        static final MethodHandle GL_BUFFER_DATA_BUFFER = bind("GL15", "glBufferData",
+                void.class, int.class, ByteBuffer.class, int.class);
+        static final MethodHandle GL_BUFFER_DATA_ARRAY = bind("GL15", "glBufferData",
+                void.class, int.class, int[].class, int.class);
+        static final MethodHandle GL_CLEAR_BUFFERFV = bind("GL30", "glClearBufferfv",
+                void.class, int.class, int.class, float[].class);
+        static final MethodHandle GL_CLIENT_WAIT_SYNC = bind("GL32", "glClientWaitSync",
+                int.class, long.class, int.class, long.class);
+        static final MethodHandle GL_DELETE_BUFFERS = bind("GL15", "glDeleteBuffers",
+                void.class, int.class);
+        static final MethodHandle GL_DELETE_SAMPLERS = bind("GL33", "glDeleteSamplers",
+                void.class, int.class);
+        static final MethodHandle GL_DELETE_SYNC = bind("GL32", "glDeleteSync",
+                void.class, long.class);
+        static final MethodHandle GL_DRAW_ARRAYS_INSTANCED = bind("GL31", "glDrawArraysInstanced",
+                void.class, int.class, int.class, int.class, int.class);
+        static final MethodHandle GL_DRAW_ELEMENTS = bind("GL11", "glDrawElements",
+                void.class, int.class, int.class, int.class, long.class);
+        static final MethodHandle GL_ENABLE_VERTEX_ATTRIB_ARRAY = bind("GL20", "glEnableVertexAttribArray",
+                void.class, int.class);
+        static final MethodHandle GL_FENCE_SYNC = bind("GL32", "glFenceSync",
+                long.class, int.class, int.class);
+        static final MethodHandle GL_FLUSH = bind("GL11", "glFlush",
+                void.class);
+        static final MethodHandle GL_GEN_BUFFERS = bind("GL15", "glGenBuffers",
+                int.class);
+        static final MethodHandle GL_GEN_SAMPLERS = bind("GL33", "glGenSamplers",
+                int.class);
+        static final MethodHandle GL_GET_ATTRIB_LOCATION = bind("GL20", "glGetAttribLocation",
+                int.class, int.class, CharSequence.class);
+        static final MethodHandle GL_SAMPLER_PARAMETERI = bind("GL33", "glSamplerParameteri",
+                void.class, int.class, int.class, int.class);
+        static final MethodHandle GL_TEX_IMAGE2D = bind("GL11", "glTexImage2D",
+                void.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int.class, int[].class);
+        static final MethodHandle GL_UNIFORM1F = bind("GL20", "glUniform1f",
+                void.class, int.class, float.class);
+        static final MethodHandle GL_UNIFORM2F = bind("GL20", "glUniform2f",
+                void.class, int.class, float.class, float.class);
+        static final MethodHandle GL_UNIFORM4F = bind("GL20", "glUniform4f",
+                void.class, int.class, float.class, float.class, float.class, float.class);
+        static final MethodHandle GL_UNIFORM4FV_BUFFER = bind("GL20", "glUniform4fv",
+                void.class, int.class, java.nio.FloatBuffer.class);
+        static final MethodHandle GL_UNIFORM4FV_ARRAY = bind("GL20", "glUniform4fv",
+                void.class, int.class, float[].class);
+        static final MethodHandle GL_UNIFORM4UIV = bind("GL30", "glUniform4uiv",
+                void.class, int.class, IntBuffer.class);
+        static final MethodHandle GL_UNIFORM_MATRIX4FV = bind("GL20", "glUniformMatrix4fv",
+                void.class, int.class, boolean.class, float[].class);
+        static final MethodHandle GL_VERTEX_ATTRIB_POINTER = bind("GL20", "glVertexAttribPointer",
+                void.class, int.class, int.class, int.class, boolean.class, int.class, long.class);
+    }
+
+    public static void glBlendEquation(int mode) {
+        try { LyricCalls.GL_BLEND_EQUATION.invokeExact(mode); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendEquationSeparateiARB(int index, int rgb, int alpha) {
+        try { LyricCalls.BLEND_EQUATION_ARB.invokeExact(index, rgb, alpha); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendFuncSeparateiARB(int index, int source, int dest, int sourceAlpha, int destAlpha) {
+        try { LyricCalls.BLEND_FUNC_ARB.invokeExact(index, source, dest, sourceAlpha, destAlpha); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glCopyImageSubData(int source, int sourceTarget, int sourceLevel, int sx, int sy, int sz,
+                                          int target, int targetType, int targetLevel, int x, int y, int z,
+                                          int width, int height, int depth) {
+        try {
+            LyricCalls.COPY_IMAGE.invokeExact(source, sourceTarget, sourceLevel, sx, sy, sz,
+                    target, targetType, targetLevel, x, y, z, width, height, depth);
+        } catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGetTextureLevelParameteri(int texture, int level, int param) {
+        try { return (int) LyricCalls.TEXTURE_LEVEL_PARAM.invokeExact(texture, level, param); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGetTextureParameteri(int texture, int param) {
+        try { return (int) LyricCalls.TEXTURE_PARAM.invokeExact(texture, param); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendEquationSeparatei(int index, int rgb, int alpha) {
+        try { LyricCalls.GL_BLEND_EQUATION_SEPARATEI.invokeExact(index, rgb, alpha); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendFunc(int source, int dest) {
+        try { LyricCalls.GL_BLEND_FUNC.invokeExact(source, dest); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBlendFuncSeparatei(int index, int source, int dest, int sourceAlpha, int destAlpha) {
+        try { LyricCalls.GL_BLEND_FUNC_SEPARATEI.invokeExact(index, source, dest, sourceAlpha, destAlpha); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBufferData(int target, ByteBuffer data, int usage) {
+        try { LyricCalls.GL_BUFFER_DATA_BUFFER.invokeExact(target, data, usage); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBufferData(int target, int[] data, int usage) {
+        try { LyricCalls.GL_BUFFER_DATA_ARRAY.invokeExact(target, data, usage); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glClearBufferfv(int buffer, int index, float[] values) {
+        try { LyricCalls.GL_CLEAR_BUFFERFV.invokeExact(buffer, index, values); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glClientWaitSync(long sync, int flags, long timeout) {
+        try { return (int) LyricCalls.GL_CLIENT_WAIT_SYNC.invokeExact(sync, flags, timeout); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteBuffers(int id) {
+        try { LyricCalls.GL_DELETE_BUFFERS.invokeExact(id); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteSamplers(int id) {
+        try { LyricCalls.GL_DELETE_SAMPLERS.invokeExact(id); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDeleteSync(long sync) {
+        try { LyricCalls.GL_DELETE_SYNC.invokeExact(sync); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDrawArraysInstanced(int mode, int first, int count, int instances) {
+        try { LyricCalls.GL_DRAW_ARRAYS_INSTANCED.invokeExact(mode, first, count, instances); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glDrawElements(int mode, int count, int type, long offset) {
+        try { LyricCalls.GL_DRAW_ELEMENTS.invokeExact(mode, count, type, offset); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glEnableVertexAttribArray(int index) {
+        try { LyricCalls.GL_ENABLE_VERTEX_ATTRIB_ARRAY.invokeExact(index); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static long glFenceSync(int condition, int flags) {
+        try { return (long) LyricCalls.GL_FENCE_SYNC.invokeExact(condition, flags); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glFlush() {
+        try { LyricCalls.GL_FLUSH.invokeExact(); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGenBuffers() {
+        try { return (int) LyricCalls.GL_GEN_BUFFERS.invokeExact(); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGenSamplers() {
+        try { return (int) LyricCalls.GL_GEN_SAMPLERS.invokeExact(); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static int glGetAttribLocation(int program, CharSequence name) {
+        try { return (int) LyricCalls.GL_GET_ATTRIB_LOCATION.invokeExact(program, name); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glSamplerParameteri(int sampler, int name, int value) {
+        try { LyricCalls.GL_SAMPLER_PARAMETERI.invokeExact(sampler, name, value); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glTexImage2D(int target, int level, int internal, int width, int height, int border, int format, int type, int[] data) {
+        try { LyricCalls.GL_TEX_IMAGE2D.invokeExact(target, level, internal, width, height, border, format, type, data); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform1f(int location, float value) {
+        try { LyricCalls.GL_UNIFORM1F.invokeExact(location, value); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform2f(int location, float x, float y) {
+        try { LyricCalls.GL_UNIFORM2F.invokeExact(location, x, y); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform4f(int location, float x, float y, float z, float w) {
+        try { LyricCalls.GL_UNIFORM4F.invokeExact(location, x, y, z, w); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform4fv(int location, java.nio.FloatBuffer values) {
+        try { LyricCalls.GL_UNIFORM4FV_BUFFER.invokeExact(location, values); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform4fv(int location, float[] values) {
+        try { LyricCalls.GL_UNIFORM4FV_ARRAY.invokeExact(location, values); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniform4uiv(int location, IntBuffer values) {
+        try { LyricCalls.GL_UNIFORM4UIV.invokeExact(location, values); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glUniformMatrix4fv(int location, boolean transpose, float[] matrix) {
+        try { LyricCalls.GL_UNIFORM_MATRIX4FV.invokeExact(location, transpose, matrix); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glVertexAttribPointer(int index, int size, int type, boolean normalized, int stride, long offset) {
+        try { LyricCalls.GL_VERTEX_ATTRIB_POINTER.invokeExact(index, size, type, normalized, stride, offset); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
 }

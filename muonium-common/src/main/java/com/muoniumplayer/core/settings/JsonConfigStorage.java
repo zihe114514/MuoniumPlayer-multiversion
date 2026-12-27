@@ -39,7 +39,7 @@ public final class JsonConfigStorage {
         // 时，直接覆盖写会留下截断的 JSON，下次读取按空状态处理，用户丢设置。
         Path target = file.toPath();
         if (AccountStorage.protectedFile(target)) AccountStorage.save(target, gson.toJson(object));
-        else if (UserStorage.shared(target)) UserStorage.write(target, gson, object);
+        else if (UserStorage.managed(target)) UserStorage.write(target, gson, object);
         else UserStorage.publish(target.toAbsolutePath(), gson.toJson(object).getBytes(StandardCharsets.UTF_8));
     }
 }

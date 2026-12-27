@@ -264,6 +264,25 @@ class PlaybackResumeStoreTest {
     }
 
     @Test
+    void randomOrderRoundTripKeepsOriginalRanksBeyondTheWindow() throws Exception {
+        pointStoreAt(temp.resolve("random.json").toFile());
+        List<Music> songs = new ArrayList<>();
+        for (int id = 1; id <= 100; id++) songs.add(makeMusic("NETEASE", id, "track " + id));
+        var shuffled = new com.muoniumplayer.core.ncm.music.queue.PlaybackQueue(songs);
+        shuffled.shuffle(39, 0, null);
+        PlaybackResumeStore.requestSave(shuffled, 0, 85_000L, CloudMusic.PlayMode.Random, null, 0L);
+        PlaybackResumeStore.flushPending();
+        var window = PlaybackResumeStore.readWindow();
+        var full = PlaybackResumeStore.complete(window);
+        assertNotNull(full);
+        assertEquals(85_000L, full.positionMillis);
+        var restored = new com.muoniumplayer.core.ncm.music.queue.PlaybackQueue(full.queue);
+        restored.restoreOrder(full.order);
+        assertEquals(39, restored.sequential(0, 0));
+        assertEquals(songs, restored);
+    }
+
+    @Test
     void queuedWritesKeepTheLatestIntentAndClearWinsOverEarlierSaves() throws Exception {
         java.io.File file = temp.resolve("queued.json").toFile();
         pointStoreAt(file);
@@ -325,6 +344,140 @@ class PlaybackResumeStoreTest {
     }
 
     // ─────────────────────────── 工具 ───────────────────────────
+
+    @Test
+    void tenThousandTracksKeepOrderAndOnlyProgressChanges() throws Exception {
+        var file = temp.resolve("playback_resume.json");
+        pointStoreAt(file.toFile());
+        List<Music> songs = new ArrayList<>();
+        for (int i = 1; i <= 10000; i++) songs.add(makeMusic("NETEASE", i, "song " + i));
+        var queue = new PlaybackQueue(songs);
+        var archives = PlaybackPerformance.Count.QUEUE_WRITES;
+        long before = archives.total();
+        PlaybackResumeStore.noteTrackEvent(queue, 6223, 83000, CloudMusic.PlayMode.Random, null);
+        var preview = PlaybackResumeStore.readWindow();
+        assertNotNull(preview);
+        assertTrue(preview.queue.size() <= 9);
+        var full = PlaybackResumeStore.complete(preview);
+        assertNotNull(full);
+        assertSame(preview.queue.get(preview.index), full.queue.get(full.index));
+        assertEquals(6223, full.index);
+        assertEquals(10000, full.queue.size());
+        assertEquals(CloudMusic.PlayMode.Random, full.playMode);
+        for (int i = 0; i < full.queue.size(); i++) assertEquals(i + 1, full.queue.get(i).getId());
+        long previous = PlaybackPerformance.Count.RESUME_BYTES.total();
+        PlaybackResumeStore.noteTrackEvent(queue, 6223, 88000, CloudMusic.PlayMode.Random, null);
+        assertTrue(PlaybackPerformance.Count.RESUME_BYTES.total() - previous < 10000);
+        assertEquals(before + 1, archives.total());
+        assertEquals(88000, PlaybackResumeStore.read().positionMillis);
+        byte[] stable = Files.readAllBytes(file);
+        PlaybackResumeStore.noteTrackEvent(queue, 6223, 88000, CloudMusic.PlayMode.Random, null);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(stable, Files.readAllBytes(file));
+        java.util.Collections.swap(queue, 0, 1);
+        PlaybackResumeStore.noteTrackEvent(queue, 6223, 89000, CloudMusic.PlayMode.Random, null);
+        assertEquals(before + 2, archives.total());
+        assertEquals(2L, PlaybackResumeStore.read().queue.get(0).getId());
+        PlaybackResumeStore.clear();
+        assertFalse(Files.exists(file));
+        assertFalse(Files.exists(temp.resolve("playback_resume.json.queue0")));
+        assertFalse(Files.exists(temp.resolve("playback_resume.json.queue1")));
+    }
+
+    @Test
+    void invalidRowsDoNotTransferAnOffsetToTheNextSong() throws Exception {
+        var file = temp.resolve("playback_resume.json");
+        pointStoreAt(file.toFile());
+        var queue = List.of(makeMusic("NETEASE", 1, "A"), makeMusic("NETEASE", 2, "B"), makeMusic("NETEASE", 3, "C"));
+        PlaybackResumeStore.noteTrackEvent(queue, 1, 75000, CloudMusic.PlayMode.Sequential, null);
+        JsonObject head = GSON.fromJson(Files.readString(file), JsonObject.class);
+        var tracks = head.getAsJsonArray("queue");
+        tracks.set(0, com.google.gson.JsonNull.INSTANCE);
+        Files.writeString(file, GSON.toJson(head));
+        var intact = PlaybackResumeStore.read();
+        assertEquals(2L, intact.queue.get(intact.index).getId());
+        assertEquals(75000, intact.positionMillis);
+        tracks.set(1, com.google.gson.JsonNull.INSTANCE);
+        Files.writeString(file, GSON.toJson(head));
+        var damaged = PlaybackResumeStore.read();
+        assertEquals(3L, damaged.queue.get(damaged.index).getId());
+        assertEquals(0, damaged.positionMillis);
+        head.remove("active");
+        Files.writeString(file, GSON.toJson(head));
+        assertEquals(0, PlaybackResumeStore.read().positionMillis);
+    }
+
+    @Test
+    void emptyExitAndFmDoNotReplaceAnExistingQueue() throws Exception {
+        var file = temp.resolve("playback_resume.json");
+        pointStoreAt(file.toFile());
+        var queue = List.of(makeMusic("NETEASE", 1, "A"));
+        PlaybackResumeStore.noteTrackEvent(queue, 0, 23000, CloudMusic.PlayMode.Sequential, null);
+        PlaybackResumeStore.noteTrackEvent(List.of(), 0, 0, CloudMusic.PlayMode.Sequential, null);
+        assertEquals(23000, PlaybackResumeStore.read().positionMillis);
+        CloudMusic.enterPersonalFmSession();
+        try {
+            PlaybackResumeStore.noteTrackEvent(queue, 0, 0, CloudMusic.PlayMode.Sequential, null);
+        } finally {
+            CloudMusic.exitPersonalFmSession();
+        }
+        assertEquals(23000, PlaybackResumeStore.read().positionMillis);
+    }
+
+    @Test
+    void anotherInstancesArchiveAndMismatchedSongCannotInheritPosition() throws Exception {
+        var file = temp.resolve("playback_resume.json");
+        pointStoreAt(file.toFile());
+        var songs = new ArrayList<Music>();
+        for (int i = 1; i <= 50; i++) songs.add(makeMusic("NETEASE", i, "Song"));
+        PlaybackResumeStore.noteTrackEvent(songs, 29, 47000, CloudMusic.PlayMode.Sequential, null);
+        var json = GSON.fromJson(Files.readString(file), JsonObject.class);
+        json.addProperty("queueId", "different");
+        Files.writeString(file, GSON.toJson(json));
+        var preview = PlaybackResumeStore.read();
+        assertEquals(9, preview.queue.size());
+        assertEquals(30, preview.queue.get(preview.index).getId());
+        PlaybackResumeStore.noteTrackEvent(songs, 29, 55555, CloudMusic.PlayMode.Sequential, null);
+        assertEquals(47000, PlaybackResumeStore.read().positionMillis);
+        json.addProperty("active", "QQ/30/30");
+        Files.writeString(file, GSON.toJson(json));
+        assertEquals(0, PlaybackResumeStore.read().positionMillis);
+    }
+
+    @Test
+    void repeatedTracksAndQueuedSubstitutionsRestoreAsSeparateEntries() throws Exception {
+        var file = temp.resolve("playback_resume.json");
+        pointStoreAt(file.toFile());
+        var song = makeMusic("NETEASE", 55, "A");
+        var replacement = makeMusic("KUGOU", 78, "B");
+        com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.propagateUnblockLabel(song, replacement);
+        var queue = new PlaybackQueue(List.of(song, replacement, replacement.queueIdentityCopy(), song));
+        var old = CloudMusic.playList;
+        int current = CloudMusic.curIdx;
+        var playing = CloudMusic.currentlyPlaying;
+        var ledger = CloudMusic.playNextLedger;
+        var previous = ledger.pending(old, current);
+        try {
+            CloudMusic.playList = queue;
+            CloudMusic.curIdx = 0;
+            CloudMusic.currentlyPlaying = song;
+            ledger.restore(queue, 0, 2);
+            PlaybackResumeStore.noteTrackEvent(queue, 0, 14000, CloudMusic.PlayMode.Sequential, null);
+            var back = PlaybackResumeStore.read();
+            assertEquals(2, back.pendingCount);
+            ledger.restore(back.queue, back.index, back.pendingCount);
+            assertEquals(2, ledger.pendingRun(back.queue, back.index));
+            assertTrue(back.queue.get(1).isCrossSourcePeerOf(back.queue.get(0)));
+            assertTrue(back.queue.get(1) != back.queue.get(2));
+            assertTrue(ledger.remove(back.queue, 0, 1));
+            assertEquals(1, ledger.pendingRun(back.queue, 0));
+        } finally {
+            CloudMusic.playList = old;
+            CloudMusic.curIdx = current;
+            CloudMusic.currentlyPlaying = playing;
+            ledger.clear();
+            for (Music track : previous) ledger.remember(track);
+        }
+    }
 
     private static Music makeMusic(String source, long id, String name) {
         Music music = new Music(name, name, "", id, java.util.Collections.emptyList(),

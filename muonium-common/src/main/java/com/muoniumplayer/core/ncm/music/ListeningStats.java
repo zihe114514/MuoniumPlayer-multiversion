@@ -45,6 +45,17 @@ public final class ListeningStats {
     private static final int HOURS_PER_DAY = 24;
 
     private static final Object LOCK = new Object();
+    private static final Object SESSION_LOCK = new Object();
+    private static final java.util.concurrent.ScheduledThreadPoolExecutor HISTORY =
+            new java.util.concurrent.ScheduledThreadPoolExecutor(1, work -> {
+                Thread thread = new Thread(work, "muonium-listening-history");
+                thread.setDaemon(true);
+                thread.setPriority(Thread.MIN_PRIORITY);
+                return thread;
+            });
+    static { HISTORY.setRemoveOnCancelPolicy(true); }
+    private static java.util.concurrent.ScheduledFuture<?> scheduled;
+    private static volatile long savedRevision;
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
     private static final File FILE = ConfigPaths.LISTENING_STATS;
 
@@ -65,6 +76,12 @@ public final class ListeningStats {
     /** 合格播放会话开始时的本地小时；旧统计文件没有这组历史数据。 */
     private static final int[] PLAY_COUNTS_BY_HOUR = new int[HOURS_PER_DAY];
     private static Session session;
+
+    private static long activeSeconds() {
+        synchronized (SESSION_LOCK) {
+            return session == null ? 0 : session.playedNanos / 1_000_000_000L;
+        }
+    }
 
     private ListeningStats() {
     }
@@ -175,7 +192,7 @@ public final class ListeningStats {
     /** 音频真正起播后开始一次会话；上一首若没有正常收尾，先按「被替换」结掉。 */
     public static void start(Music song, AudioPlayer player) {
         if (song == null || player == null) return;
-        synchronized (LOCK) {
+        synchronized (SESSION_LOCK) {
             finishLocked(null);
             session = new Session(song, player, System.nanoTime(), LocalTime.now().getHour());
         }
@@ -184,14 +201,14 @@ public final class ListeningStats {
     /** 采样正在播放的会话；暂停期间不累计。 */
     public static void observe(AudioPlayer player) {
         if (player == null) return;
-        synchronized (LOCK) {
+        synchronized (SESSION_LOCK) {
             if (session != null && session.player == player) sampleLocked(session, System.nanoTime());
         }
     }
 
     /** 结束会话：把这次的收听时长记到今天，够阈值就给这首歌记一次播放。 */
     public static void finish(AudioPlayer player) {
-        synchronized (LOCK) {
+        synchronized (SESSION_LOCK) {
             finishLocked(player);
         }
     }
@@ -209,7 +226,7 @@ public final class ListeningStats {
     private static void adjustLikes(int delta) {
         if (delta == 0) return;
         final String day = today();
-        MultiThreadingUtil.runAsync(() -> {
+        HISTORY.execute(() -> {
             synchronized (LOCK) {
                 loadLocked();
                 int next = Math.max(0, NEW_LIKES.getOrDefault(day, 0) + delta);
@@ -226,7 +243,7 @@ public final class ListeningStats {
             if (onReady != null) MultiThreadingUtil.runOnMainThread(onReady);
             return;
         }
-        synchronized (LOCK) {
+        synchronized (LOAD_CALLBACKS) {
             if (loaded) {
                 if (onReady != null) MultiThreadingUtil.runOnMainThread(onReady);
                 return;
@@ -235,10 +252,10 @@ public final class ListeningStats {
             if (loading) return;
             loading = true;
         }
-        MultiThreadingUtil.runAsync(() -> {
+        HISTORY.execute(() -> {
             List<Runnable> callbacks;
-            synchronized (LOCK) {
-                loadLocked();
+            synchronized (LOCK) { loadLocked(); }
+            synchronized (LOAD_CALLBACKS) {
                 loading = false;
                 callbacks = new ArrayList<>(LOAD_CALLBACKS);
                 LOAD_CALLBACKS.clear();
@@ -272,23 +289,45 @@ public final class ListeningStats {
         session = null;
         long playedMillis = active.playedNanos / 1_000_000L;
         if (playedMillis < 1_000L) return;
+        CompletedListen completed = new CompletedListen(active.song, active.startedHour, playedMillis,
+                System.currentTimeMillis());
+        HISTORY.execute(() -> {
+            synchronized (LOCK) {
+                recordEnded(completed);
+                if (saveAsync) scheduleSaveLocked();
+                else saveRevision++;
+            }
+        });
+    }
+
+    /** Queue a completed listen without keeping the old decoder or output device alive. */
+    private record CompletedListen(Music song, int startedHour, long playedMillis, long ended) {}
+
+    private static void recordEnded(CompletedListen active) {
+        Music song = active.song;
+        long playedMillis = active.playedMillis;
+        long ended = active.ended;
         loadLocked();
-        LISTEN_SECONDS.merge(today(), playedMillis / 1_000L, Long::sum);
-        long duration = active.song.getDuration();
+        String day = java.time.Instant.ofEpochMilli(ended).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString();
+        LISTEN_SECONDS.merge(day, playedMillis / 1_000L, Long::sum);
+        long duration = song.getDuration();
         long threshold = duration > 0 ? Math.min(COUNT_THRESHOLD_MILLIS, duration / 2) : COUNT_THRESHOLD_MILLIS;
         if (playedMillis >= threshold) {
             PLAY_COUNTS_BY_HOUR[active.startedHour]++;
-            String key = active.song.getStableKey();
+            String key = song.getStableKey();
             if (key != null && !key.isEmpty()) {
                 TrackRecord record = TRACKS.remove(key);
-                if (record == null) record = new TrackRecord(active.song, 0, 0L);
+                if (record == null) record = new TrackRecord(song, 0, 0L);
                 record.count++;
-                record.lastPlayed = System.currentTimeMillis();
+                record.lastPlayed = ended;
+                if (song.isLocal()) {
+                    com.muoniumplayer.core.ncm.music.library.MusicLibrary.instance().rules()
+                            .listened(song.getSourceId(), record.count, ended);
+                }
                 // 重新插到末尾：LinkedHashMap 的顺序就是「最近一次播放」的顺序，截断时用得上。
                 TRACKS.put(key, record);
             }
         }
-        if (saveAsync) scheduleSaveLocked();
     }
 
     /** A null result means the existing off-thread file read has not completed yet. */
@@ -314,7 +353,7 @@ public final class ListeningStats {
 
         long retainedSeconds = 0L;
         for (long seconds : LISTEN_SECONDS.values()) retainedSeconds += Math.max(0L, seconds);
-        if (session != null) retainedSeconds += session.playedNanos / 1_000_000_000L;
+        retainedSeconds += activeSeconds();
 
         return new StatisticsSnapshot(records.size(), rankings.albumCount(), rankings.artistCount(), rankings.plays(),
                 retainedSeconds, daily, PLAY_COUNTS_BY_HOUR,
@@ -333,8 +372,7 @@ public final class ListeningStats {
             for (Map.Entry<String, Long> day : LISTEN_SECONDS.tailMap(monday, true).entrySet()) {
                 seconds += day.getValue();
             }
-            Session active = session;
-            if (active != null) seconds += active.playedNanos / 1_000_000_000L;
+            seconds += activeSeconds();
             return seconds / 3600.0;
         }
     }
@@ -400,7 +438,7 @@ public final class ListeningStats {
     private static long secondsOn(LocalDate day) {
         Long seconds = LISTEN_SECONDS.get(day.toString());
         long value = seconds == null ? 0L : seconds;
-        if (day.equals(LocalDate.now()) && session != null) value += session.playedNanos / 1_000_000_000L;
+        if (day.equals(LocalDate.now())) value += activeSeconds();
         return value;
     }
 
@@ -467,29 +505,60 @@ public final class ListeningStats {
         }
     }
 
+    private static volatile long saveRevision;
+
     private static void scheduleSaveLocked() {
-        trimLocked();
-        final JsonObject snapshot = snapshotLocked();
-        MultiThreadingUtil.runAsync(() -> writeSnapshot(snapshot));
+        ++saveRevision;
+        if (scheduled != null && !scheduled.isDone()) return;
+        // Bounded coalescing: a continuous stream of actions cannot postpone the write indefinitely.
+        scheduled = HISTORY.schedule(() -> {
+            HistorySnapshot snapshot;
+            long revision;
+            synchronized (LOCK) {
+                scheduled = null;
+                if (savedRevision == saveRevision) return;
+                trimLocked();
+                snapshot = snapshotLocked();
+                revision = saveRevision;
+            }
+            writeSnapshot(snapshot, revision);
+        }, 750, java.util.concurrent.TimeUnit.MILLISECONDS);
     }
 
-    /** 退出钩子使用：把当前播放会话和最后一份快照同步写完，避免退出时丢最后一笔。 */
     public static void flush() {
-        synchronized (LOCK) {
-            if (!loaded) return;
+        java.util.concurrent.Future<?> barrier;
+        synchronized (SESSION_LOCK) {
             finishLocked(null, false);
-            trimLocked();
-            writeSnapshot(snapshotLocked());
+            barrier = HISTORY.submit(() -> {
+                synchronized (LOCK) {
+                    if (scheduled != null) scheduled.cancel(false);
+                    scheduled = null;
+                    if (!loaded || savedRevision == saveRevision) return;
+                    trimLocked();
+                    writeSnapshot(snapshotLocked(), ++saveRevision);
+                }
+            });
+        }
+        try {
+            barrier.get();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException failure) {
+            System.err.println("[Music] Listening history flush failed: " + failure.getCause().getClass().getSimpleName());
         }
     }
 
-    private static void writeSnapshot(JsonObject snapshot) {
-        synchronized (FILE) {
-            try {
-                JsonConfigStorage.writeObject(FILE, GSON, snapshot);
-            } catch (Exception failure) {
-                System.err.println("[MuoniumPlayer] 收听统计保存失败: " + failure);
-            }
+    private static void writeSnapshot(HistorySnapshot snapshot, long revision) {
+        if (revision != saveRevision) return;
+        long start = System.nanoTime();
+        try {
+            JsonConfigStorage.writeObject(FILE, GSON, encode(snapshot));
+            savedRevision = revision;
+            PlaybackPerformance.Count.HISTORY_WRITES.mark();
+        } catch (Exception failure) {
+            System.err.println("[MuoniumPlayer] 收听统计保存失败: " + failure);
+        } finally {
+            PlaybackPerformance.elapsed(PlaybackPerformance.Metric.HISTORY_SAVE, start);
         }
     }
 
@@ -505,17 +574,29 @@ public final class ListeningStats {
         }
     }
 
-    private static JsonObject snapshotLocked() {
+    private record HistorySnapshot(Map<String, Long> listen, Map<String, Integer> likes,
+                                   List<TrackRecord> tracks, int[] hours) {}
+
+    private static HistorySnapshot snapshotLocked() {
+        List<TrackRecord> tracks = new ArrayList<>(TRACKS.size());
+        for (TrackRecord record : TRACKS.values()) {
+            tracks.add(new TrackRecord(record.music, record.count, record.lastPlayed));
+        }
+        return new HistorySnapshot(new TreeMap<>(LISTEN_SECONDS), new TreeMap<>(NEW_LIKES),
+                tracks, PLAY_COUNTS_BY_HOUR.clone());
+    }
+
+    private static JsonObject encode(HistorySnapshot snapshot) {
         JsonObject root = new JsonObject();
         root.addProperty("version", 2);
         JsonObject listen = new JsonObject();
-        for (Map.Entry<String, Long> entry : LISTEN_SECONDS.entrySet()) listen.addProperty(entry.getKey(), entry.getValue());
+        for (Map.Entry<String, Long> entry : snapshot.listen.entrySet()) listen.addProperty(entry.getKey(), entry.getValue());
         root.add("listen", listen);
         JsonObject likes = new JsonObject();
-        for (Map.Entry<String, Integer> entry : NEW_LIKES.entrySet()) likes.addProperty(entry.getKey(), entry.getValue());
+        for (Map.Entry<String, Integer> entry : snapshot.likes.entrySet()) likes.addProperty(entry.getKey(), entry.getValue());
         root.add("likes", likes);
         JsonArray tracks = new JsonArray();
-        for (TrackRecord record : TRACKS.values()) {
+        for (TrackRecord record : snapshot.tracks) {
             JsonObject item = new JsonObject();
             item.add("music", LibraryTrackJson.serializeTrack(record.music));
             item.addProperty("count", record.count);
@@ -524,7 +605,7 @@ public final class ListeningStats {
         }
         root.add("tracks", tracks);
         JsonArray hours = new JsonArray();
-        for (int count : PLAY_COUNTS_BY_HOUR) hours.add(Math.max(0, count));
+        for (int count : snapshot.hours) hours.add(Math.max(0, count));
         root.add("hours", hours);
         return root;
     }
@@ -533,7 +614,7 @@ public final class ListeningStats {
     static void resetForTest() {
         synchronized (LOCK) {
             loaded = false;
-            session = null;
+            synchronized (SESSION_LOCK) { session = null; }
             LISTEN_SECONDS.clear();
             NEW_LIKES.clear();
             TRACKS.clear();

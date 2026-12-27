@@ -5,6 +5,8 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.LocalPlaylistStore;
 import com.muoniumplayer.core.ncm.netease.NeteaseLibrary;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountSession;
+import com.muoniumplayer.core.ncm.music.library.PlaylistChanges;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -123,10 +125,8 @@ public final class TrackBatch {
     public void playNext(List<Music> all) {
         List<Music> chosen = this.selectedIn(all);
         if (chosen.isEmpty()) return;
-        for (Music music : chosen) CloudMusic.playNext(music);
+        CloudMusic.playNextBatch(chosen);
         this.exit();
-        DownloadDynamicIsland.showModelOperationResult("批量操作",
-                "已把 " + chosen.size() + " 首排到当前曲目之后", true);
     }
 
     /**
@@ -144,36 +144,67 @@ public final class TrackBatch {
                 && this.playlist.getCreator().getId() == CloudMusic.profile.getId();
     }
 
+    static void removed(PlayList playlist, Music music, boolean ok) {
+        com.muoniumplayer.core.rendering.DownloadDynamicIsland.showModelOperationResult("本地歌单",
+                ok ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
+                        : "移除失败，请刷新后重试", ok);
+        if (ok) refreshLocal(playlist);
+    }
+
+    static void refreshLocal(PlayList playlist) {
+        NCMScreen screen = NCMScreen.getInstance();
+        screen.markDirty();
+        if (screen.getCurrentPanel() instanceof PlaylistPanel page && page.playList == playlist)
+            page.refreshTracks();
+    }
+
     /** 从所在歌单移除选中的歌。本地单即时生效；网易云等上游逐首确认。 */
     public void remove(List<Music> all, Done done) {
         final List<Music> chosen = this.selectedIn(all);
         if (chosen.isEmpty() || this.playlist == null) return;
         if (this.playlist.isLocalPlaylist()) {
-            int removed = LocalPlaylistStore.removeTracks(this.playlist, chosen);
-            this.exit();
-            NCMScreen.getInstance().markDirty();
-            NCMScreen.getInstance().reloadCurrentPanel();
-            done.done("已从「" + this.playlist.getName() + "」移除 " + removed + " 首", removed > 0);
+            PlayList target = this.playlist;
+            LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTracks(target, chosen), (removed, failure) -> {
+                boolean ok = failure == null && removed > 0;
+                if (ok) {
+                    if (this.playlist == target) this.exit();
+                    refreshLocal(target);
+                }
+                done.done(ok ? "已从「" + target.getName() + "」移除 " + removed + " 首" : "移除失败，请重试", ok);
+            });
             return;
         }
-        final long playlistId = this.playlist.getId();
-        final List<Long> ids = new ArrayList<>();
+        PlayList target = this.playlist;
+        if (!canRemove()) return;
+        long owner = NeteaseAccountSession.currentGeneration();
+        Set<Music> songs = new LinkedHashSet<>();
+        Set<Long> ids = new LinkedHashSet<>();
         for (Music music : chosen) {
-            if (music.isNetease() && music.getId() > 0L) ids.add(music.getId());
+            if (music.isNetease() && music.getId() > 0L && ids.add(music.getId())) songs.add(music);
         }
+        PlaylistChanges change = PlaylistChanges.beginRemoval(target, songs);
+        if (change == null) return;
+        boolean favorites = target.getId() == NeteaseLibrary.likedNeteasePlaylistId();
         MultiThreadingUtil.runAsync(() -> {
-            final String error = NeteaseLibrary.manipulateNeteasePlaylistTracks(playlistId, ids, false);
-            MultiThreadingUtil.runOnMainThread(() -> {
-                boolean ok = error.isEmpty();
-                if (ok) {
-                    this.exit();
-                    NCMScreen.getInstance().markDirty();
-                    if (NCMScreen.getInstance().getCurrentPanel() instanceof PlaylistPanel page
-                            && page.playList == this.playlist) page.refreshTracks();
-                }
-                done.done(ok ? "已从「" + this.playlist.getName() + "」移除 " + ids.size() + " 首"
-                        : "移除失败：" + error, ok);
-            });
+            String failure = "服务器未确认移除";
+            try {
+                if (change.current() && owner == NeteaseAccountSession.currentGeneration())
+                    failure = NeteaseLibrary.manipulateNeteasePlaylistTracks(target.getId(), new ArrayList<>(ids), false);
+            } finally {
+                String error = failure;
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    boolean current = owner == NeteaseAccountSession.currentGeneration();
+                    boolean ok = current && error.isEmpty();
+                    if (!change.finish(ok, false) || !current) return;
+                    if (ok) {
+                        if (favorites) NeteaseAccountSession.removeLikes(owner, ids);
+                        if (this.playlist == target) this.exit();
+                        NCMScreen.getInstance().markDirty();
+                    }
+                    done.done(ok ? "已从「" + target.getName() + "」移除 " + ids.size() + " 首"
+                            : "移除失败：" + error, ok);
+                });
+            }
         }).whenComplete((unused, failure) -> {
             if (failure != null) MultiThreadingUtil.LOGGER.catching(failure);
         });

@@ -218,6 +218,7 @@ public final class KuGouDevice {
             }
             vipType = newVipType;
             vipExpiresAt = KuGouSign.nonNull(expiresAt);
+            com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.invalidateAccess();
             persist();
         }
     }

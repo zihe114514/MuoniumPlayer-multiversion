@@ -148,6 +148,22 @@ class LiveStreamPlayerTest {
         assertTrue(backend.plans.stream().allMatch(p -> p.closed && p.sink.closed));
     }
 
+    @Test void repeatedSingleBlockDisconnectsCannotLoopForever() throws Exception {
+        Backend backend = new Backend();
+        for (int i = 0; i < 5; i++) {
+            Plan shortStream = backend.add();
+            shortStream.data(1);
+            shortStream.eof();
+        }
+        AtomicInteger started = new AtomicInteger(), ended = new AtomicInteger();
+        LiveStreamPlayer player = player(backend, listener(started, ended), 2, 0);
+        player.start();
+        assertTrue(player.awaitTermination(3000));
+        assertEquals(5, backend.opens.get());
+        assertEquals(1, started.get());
+        assertEquals(1, ended.get());
+    }
+
     @Test void acceptedAudioResetsConsecutiveFailureBudget() throws Exception {
         Backend backend = new Backend(); backend.add().eof();
         Plan recovered = backend.add(); recovered.data(1); recovered.eof(); backend.add().eof();

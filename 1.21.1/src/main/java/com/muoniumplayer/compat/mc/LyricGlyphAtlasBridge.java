@@ -41,9 +41,13 @@ import org.lwjgl.opengl.GL12;
  * {@link NativeImage#upload} 只发子矩形、且上传前要 {@code bind()} 自己
  * （_upload 不自行绑定，javap 核对）。全部方法只在世界渲染事件（渲染线程）里被图集调用。</p>
  */
-final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
+final class LyricGlyphAtlasBridge implements com.muoniumplayer.render.skija.GlLyricBatch.Atlas {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
+
+    @Override public int texture(Object page) {
+        return ((PageHandle) page).texture.getId();
+    }
 
     private static final String RL_PREFIX = "worldlyrics_glyph_page_";
     private static int rlCounter;

@@ -88,6 +88,36 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 
 在 Minecraft 视频设置选 Vulkan 并重启。启动目标客户端时给游戏 JVM 传 `-Dmuonium.vulkan.probe=true`，可加 `-Dmuonium.vulkan.probe.resize=true` 在第 60 帧切换窗口尺寸，`-Dmuonium.vulkan.probe.exit=true` 在回读完成后退出。默认均关闭。核对日志显示实际使用 Vulkan 和 `[Muonium/VulkanProbe] PASS checked=120 mismatches=0 presented=120`，要求缩放时还需 `resized=true`。检查的是最终 blit 之前主颜色纹理的局部 RGB 和 present 返回次数。普通 JUnit、构建及 OpenGL 启动均不能代替这项验证。
 
+### 3D 歌词换句与局部颜色转换（2026-12-26）
+
+本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对了实际游戏 JAR。两端的 `com.mojang.renderpearl.api.commands.RenderPass.enableScissor(int,int,int,int)` 返回 void。FrontendRenderPass 校验正尺寸与区域边界，VulkanRenderPass.setScissor 将偏移和尺寸原序传给 VkRect2D。若升级后改变原点或窗口翻转逻辑，须重新验证源图与直通 alpha 目标的坐标。
+
+花信由 WorldBillboard 在当前渲染线程同步调用 BlossomDraw，借用 OpenGL 或 Vulkan 的 Skia 表面。两端分别核对了 AbstractTexture.getTexture() 返回 GpuTexture、GlTexture.glId() 返回 int、VulkanCommandEncoder.submit() 返回 void。沿用原纹理所有者、批末提交和同帧覆盖前的提交顺序。直绘前清除该槽的 Picture 命中与就绪标记，拒绝或在提交世界几何前报告 DrawFailed 时当帧回到录制路径。DX12 仍走 Picture。
+
+花信预订只复用 WorldBillboard.ensureTrailTarget 的容量分配，与可见绘制共享纹理注册及退役队列。VulkanLyricCanvas.prepareSource 只对新源图执行一次初始化和提交，不更新内容命中或最后绘制帧。同帧再次覆盖仍要提交前次读取。批内共用 CommandEncoder、CompiledRenderPipeline 和最近点采样器，不跨批缓存，资源重载后重新取得。两加载器实际游戏 JAR 均核对了 TextureManager.register(Identifier, AbstractTexture) 返回 void、FrontendGpuDevice.createCommandEncoder() 返回已有的 CommandEncoder、RenderSystem.getCompiledPipeline(RenderPipeline) 返回 CompiledRenderPipeline、SamplerCache.getClampToEdge(FilterMode) 返回 GpuSampler。直通转换在透明和不透明处原值写回，半透明像素沿用整数反预乘。直绘预热依赖 Skija 0.143.17 的 Surface.makeSurface(int, int) 及 Canvas.drawImage(Image, float, float)，不得借用宿主可见区域当临时画布。
+
+VulkanLyricCanvas 在入队前记下花信直绘返回的保守整数范围，或从花信、绘光的当前 Picture 取得范围，批末不读取已关闭的 Picture。局部转换先清空旧目标，采样范围与输出纹理容量保持原样。整图、辉光与无有效范围时继续按完整尺寸处理。批末失败也要清掉暂存区域。对照须从同一张 Skia 源纹理分别转换全图和局部，交替长短句、移动位置并比较整张 RGBA，包括旧笔迹区域。普通窗口探针只覆盖合成和呈现，不能单独证明歌词像素一致。
+
+花信首次采样用的 8×1 表面从本槽源图按需派生。OpenGL 随 SkijaTrailRenderer.Target，Vulkan 随 VulkanLyricCanvas 管理，关闭时先释放采样表面再释放源图。两端只在直绘前消费已就绪的遮罩键，调用 WorldLyricsRenderer.BlossomDraw.primeMasks(Surface, Surface) 后必须保存返回的 Surface，不能把跨上下文的临时表面放进共享字体缓存。空批次不新建表面。
+
+### 绘光拖尾提交与预热（2026-12-26）
+
+26.3 Fabric Loader 0.19.5（Fabric API 0.161.0+26.3）和 NeoForge 26.3.0.16-beta 沿用下节的收集阶段。WorldBillboard 实现 StrokeHost，同步消费一行数据后才能返回。分块绘制直接写直通 RGBA。通用画笔路径保留原来的暂存和转换，不能把笔画数组交给延迟执行的几何回调。绘光仍使用原来的文字混合方式，花信的透明度规则只用于花信。
+
+两端分别核对了本树解析的游戏、加载器和 API 字节码。Fabric 在 ClientModInitializer.onInitializeClient() 中用可访问的 RenderPipelines.registerOptional(RenderPipeline) 登记，返回 RenderPipeline。NeoForge 里该方法私有，由 Minecraft 构造期间的 ClientHooks.initClientHooks → RenderPipelines.registerCustomPipelines → ModLoader.postEvent 在模组总线派发 RegisterRenderPipelinesEvent，使用 registerOptionalPipeline(RenderPipeline) 返回 void。两个入口只登记描述。ShaderManager 在资源加载时编译可选管线，绘制通过 RenderSystem.getCompiledPipelineNullable(RenderPipeline) 取当前的 CompiledRenderPipeline，重载后不能复用老句柄。
+
+分块着色器位于本树 assets/muonium/shaders/core/lyric_trails.fsh。两端 CommandEncoder.transientMemory() 的 allocateGpuMapped(long,long,int) 返回 GpuBufferSlice.MappedView。以 DeviceLimits.minUniformOffsetAlignment() 对齐，写入后关闭映射，RenderPass.setUniform(String,GpuBufferSlice) 绑定当前批次。两块 std140 缓冲分别为 14352 和 16384 字节。分块绘制只使用输出纹理，不改变源纹理布局。只有通用画笔、花信和辉光按需建立 Ganesh 源图。同槽再次绘制必须先处理之前待转换的内容。
+
+Vulkan 在窗口呈现前经 SkijaVulkanLayer.renderUi 和 WorldBillboard.releaseIdleVulkanCanvases 进入菜单预热。只在游戏已加载、没有世界、已选绘光且启用世界歌词时推进。分块路径借用辉光暂存图绘制一块透明样本。分块管线失败后当前窗口使用原画笔，可用 -Dmuonium.lyrics3d.vulkanTiles=false 对照。预热不分配图集格、不发布世界行槽。窗口销毁时清理暂存图和预热进度。
+
+### 3D 歌词可见性与墨格交接（2026-12-26）
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的游戏字节码分别核对。GameRenderer.renderLevel() 调用 ProjectionMatrixBuffer.getBuffer(Matrix4f) 后进入 LevelRenderer.render，视图乘入模型视图栈后进入 submitFeatures。Fabric rendering-v1 27.0.14 的 LevelRendererMixin 在该方法返回时触发 COLLECT_SUBMITS，NeoForge 由该方法派发 SubmitCustomGeometryEvent。沿用现有投影捕获和收集入口，不新增注入。
+
+WorldBillboard 在 pushBillboard 后使用 PoseStack.last().pose() 的 Matrix4f。WorldLyricsHudDraw.outsideCanvas 使用 liveProjFresh、bobConjValid 和 CameraRenderState.viewRotationMatrix 校验本帧矩阵。普通世界姿态已经含防抖，最终合成采集则分别按有无防抖检查，任一可能可见时均绘制。光影启用且未走采集时不做此判断。JOML 1.10.9 的 Matrix4f.set(Matrix4fc)、mul(Matrix4fc) 返回 Matrix4f，get(float[]) 按列主序输出，isFinite() 返回 boolean。矩阵临时区仅限渲染线程同步借用。客户端合成探针不能代替真实世界转身、第三人称和光影包验证。
+
+LyricGlyphAtlasBridge 仅因 PageTexture.uploadSub 在返回前已将输入写入独立 NativeImage 和页镜像，才声明 acceptsBorrowedPixels()。若改成延迟读取数组，必须同时撤销该能力或在返回前复制。异步墨格任务不得接触 MC 纹理、页句柄或上传入口。
+
 ### 商籁文字平面验证（2026-12-19）
 
 商籁主体位于共享 `core/lyrics3d/Sonnet*`。正常渲染为透明 Skija Picture，经 `drawSonnetCanvas` 送进 3D 平面，与绘光拖尾使用不同的纹理槽。GPU 画布不可用或提交失败时走逐字商籁，不在渲染线程回放整幅 CPU 位图。不新增背景或 MC 挂点。
@@ -108,3 +138,35 @@ ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_N
 旧 Skija 设置中心的六个适配触点、`mixin/configskija/ConfigToastMouseMixin`、两侧 `muonium.mixins.json` 的对应注册项以及 `MConfigHudRenderProbeTest` 已随旧界面移除，不再登记。`MuoniumPlayerClient` 里不再有 H 键分派、`dev_open_hud` 触发器或 `SkijaConfigService` 的 tick/HUD/屏幕回调；`isHudEditorScreen` 只认 `HudStudioScreen`。
 
 `WorldBillboardCanvasPictureCacheTest` 依赖本树 `WorldBillboard` 包可见嵌套类型 `CanvasPictureCache`（其他六树未定义），按版本差异测试登记 OPTIONAL_TEST；它与设置界面无关。
+
+## Gnetum 与独立 HUD（2026-12-26）
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 及 NeoForge 26.3.0.16-beta 分别核对了解析的游戏 JAR。两端 HudFrameMixin 只在 Gui.extractRenderState(DeltaTracker, boolean, boolean) 内围绕 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 登记一次 Skija 请求，保留原版 HUD 事件的故障提示。NeoForge 外壳的 HudLayerGateMixin 在 GuiLayerManager.render 入口先按取消处理，通过 Pre 后在 renderInner 的调用前放行。追帧以最后一次进入的分支为准。不得用元素回调计数代替真实帧，不再调用 GnetumCompat 或写其配置。
+
+两端使用各自加载器判断是否同装 Gnetum。开启快速启动且无启动修复页时，StartupGateMixin 将原版初始任务经 Minecraft.schedule(Runnable) 入队，等初始化尾部的元素收集结束后再进世界。NeoForge 客户端停止事件在模组类加载器关闭前运行原有播放器收尾，JVM 钩子保留为一次性后备。验证要覆盖全新配置快速进世界、正常进世界、隐藏 HUD、暂停拖动、切屏和退出。双后端的图层顺序与缓存条件见 GUI 渲染实现约定。
+
+### HUD 局部合成（2026-12-26）
+
+两端按本树 GUI 约定共用 HudRegions。只在可证实边界且窗口大小一致时限制最终混合区域。GL 批内一次性恢复游戏状态，Vulkan 在同一个 RenderPass 内按区域采样，Skia 交还与玻璃采集同帧时合并命令缓冲。不得把合并录入解释为取消图形队列依赖。新组件绘制需验证阴影、叠层、移动旧位置、变换矩阵及未知扩展回退。使用 HudRegionsTest、真实 GL 探针及双加载器双后端游戏回读对照，计时与读回分开运行。
+
+### 第四阶段 HUD 动画时钟（2026-12-26）
+
+26.3 两端使用 HudFrameClock。在本帧提取时采样时间，按基础层和延后绘制的玻璃岛分别判断到期，分别从本层上次实际绘制计算动画时间。缓存命中仍要向当前游戏画面合成。只有实际绘制的作用域可以复用一次播放毫秒读数，不能把暂停、拖动、切歌前的值传到下一帧。全局选行、歌词偏移、音频线程和镜像外推继续遵守既有播放约定。普通玻璃可复用 Skia 自管目标，OpenGL 实时玻璃保持逐帧采集。Vulkan 顶层独立刷新时要使最终合成层同时失效。回归覆盖 HudFrameClockTest、SkijaHudCacheTest 与四个游戏组合，分开比较默认实时与普通采集。
+
+### HUD 缓存合成开销（2026-12-26）
+
+尺寸和边界可信时保持局部合成，正式路径不做运行时 GPU 竞速。HudRegions 在收集和合并矩形时更新面积，重置时清零。SkijaGlBlit 只切换和恢复实际需要改变的 GL 状态，保留原有上下文状态快照。用 HudRegionsTest 和真实 GL 状态恢复探针回归，双端分别核对 OpenGL 与 Vulkan 的像素覆盖和歌词时间。
+
+### 26.3 内嵌 IRC 与 HUD 合成（2026-12-27）
+
+IRC 的 PlayerFrameUnderIrc 通过 SkijaHost.compositeFrame(int) 传入本次提前合成的目标帧缓冲。26.3 专用 PlayerFrameTargetMixin 围绕 composeLayers(I)V 保留底图采集、世界歌词顺序与合成结束清理。开发运行未必加载嵌套库。改合成流程后须核对两个加载器最终 JAR 中的 IRC 注入目标，并用内嵌包进游戏检查首帧。旧库和修复库都标为 2.8.1，不能只凭版本号判断。
+
+### 3D 歌词世界合批与绘光网格（2026-12-27）
+
+普通 OpenGL 优先使用共享 `GlLyricBatch`。世界收集只写入数值，`WorldLyricsHudDraw` 在同帧 `GameRendererRenderLevelMixin` 的关卡绘制后回调，从 `gameRenderer.mainRenderTarget()` 借用 RenderPearl 颜色目标。检查视图和投影，不能跨帧保留借用的模型、纹理或画布。光影采集和商籁仍经原宿主。以下原版节点网格适用于宿主提交路径。要恢复改动前的绘光对照，需同时关闭 `muonium.lyrics3d.batch`、`muonium.lyrics3d.ribbon` 和 `muonium.lyrics3d.vertexGlow`。
+
+26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的普通世界绘制支持两项独立对照。启动参数 `-Dmuonium.lyrics3d.ribbon=false` 恢复行画布，`-Dmuonium.lyrics3d.vertexGlow=false` 恢复逐亮度烘焙。Vulkan 经 `LyricDevice` 使用 RenderPearl 的 VertexFormat、组合图像采样器和已编译管线。DX12、光影包和最终合成采集沿用既有路径。上述开关不改持久化设置。
+
+两端分别核对编译类路径中的游戏字节码。CustomFeatureRenderer.buildGroup 调用 SubmitNodeCollector.CustomGeometryRenderer.render(PoseStack.Pose, VertexConsumer)，读取 Pose.pose() 的 Matrix4f。VertexConsumer.addVertex(Matrix4fc,float,float,float) 与 setColor(int)、setUv(float,float)、setUv2(int,int)、setNormal(float,float,float)、setUv1(int,int) 都返回 VertexConsumer。继续经现有 LyricOnTopSubmitter 提交，回调只能捕获不可变行快照，不能持有同步借用的 Strokes。复用保留弱透明度的文字管线，独立 RenderSetup 不调用 sortOnUpload，以保持同一行内的笔画及三角形顺序。
+
+纹理由 NativeImage(Format,int,int,boolean) 和 setPixelABGR(int,int,int) 写入，DynamicTexture(Supplier<String>,NativeImage) 建图，TextureManager.register(Identifier,AbstractTexture) 接管。close 时撤销材质引用。仅本树的 HuiguangRibbonGpuTest 依赖 SkijaTrailGpuTest.Gpu 提供的 SDL3 夹具，测试 JVM 需启用 `muonium.test.gpuTrails=true` 和原生 Skija，计时另开 `muonium.test.ribbonBenchmark=true`。离屏测量与实际游戏帧间隔分别报告。

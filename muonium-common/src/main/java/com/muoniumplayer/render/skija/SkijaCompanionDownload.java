@@ -13,6 +13,9 @@ import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -81,8 +84,20 @@ final class SkijaCompanionDownload {
     /** 同一会话内最多尝试几次：网络断了不该每 20 秒重评都打一次。 */
     private static final int MAX_ATTEMPTS = 5;
 
-/** 两次尝试之间的冷却：给网络恢复留时间，也避免频繁重试刷日志。 */
-    private static final long RETRY_COOLDOWN_NANOS = 3L * 60L * 1_000_000_000L;
+    /** 两次尝试之间的冷却：给网络恢复留时间，也避免频繁重试刷日志。 */
+    static long retryDelayNanos(int attempt) {
+        return (10L << Math.max(0, Math.min(3, attempt - 1))) * 1_000_000_000L;
+    }
+
+    static void retryNow() {
+        synchronized (LOCK) {
+            if (inFlight || restartRequired || SkijaNatives.status().loaded()) return;
+            repairRequested = true;
+            attempts = 0;
+            nextAttemptAtNanos = System.nanoTime();
+        }
+        onNoCandidates(SkijaNatives.status().mappedPlatform());
+    }
 
     /** 暂存目录前缀。扫描层对「点开头」的目录一律不看，两边靠这个约定对齐。 */
     private static final String INCOMING_PREFIX = ".incoming-";
@@ -140,6 +155,8 @@ final class SkijaCompanionDownload {
     private static final Object LOCK = new Object();
     private static volatile State state = new State(Phase.IDLE, 0, null);
     private static boolean inFlight;
+    // A previous install stamp does not prove that the library can still be linked.
+    private static volatile boolean repairRequested;
     private static volatile int attempts;
     private static volatile long nextAttemptAtNanos;
 
@@ -174,7 +191,7 @@ final class SkijaCompanionDownload {
 
     /** 当前（或最近一次）的下载状态；提示层每帧读它，永远不会为 null。 */
     static String retryHint() {
-        if (attempts >= MAX_ATTEMPTS) return "自动尝试已用完，可手动安装或重启后重试";
+        if (attempts >= MAX_ATTEMPTS) return "自动尝试已用完，请点重新下载或手动安装";
         long seconds = Math.max(0L, (nextAttemptAtNanos - System.nanoTime() + 999_999_999L) / 1_000_000_000L);
         return seconds > 0 ? "下次自动检查最早在 " + seconds + " 秒后" : "等待下一次自动检查";
     }
@@ -223,13 +240,12 @@ final class SkijaCompanionDownload {
                 return;
             }
             long now = System.nanoTime();
-            if (now < nextAttemptAtNanos) {
+            if (attempts > 0 && now - nextAttemptAtNanos < 0) {
                 return;
             }
             attempts++;
             state = new State(Phase.DOWNLOADING, -1, null);
             inFlight = true;
-            nextAttemptAtNanos = now + RETRY_COOLDOWN_NANOS;
         }
         Thread worker = new Thread(() -> run(pack), "MuoniumPlayer-SkijaCompanion");
         worker.setDaemon(true);
@@ -246,7 +262,7 @@ final class SkijaCompanionDownload {
         File root = SkijaNatives.nativeRoot();
         try (var lease = com.muoniumplayer.core.download.ComponentStorage.lock(root, "skija")) {
             File completed = new File(root, "." + pack.fileName() + ".installed");
-            if (completed.isFile()) {
+            if (!repairRequested && completed.isFile()) {
                 try {
                     verifyExtracted(root, pack);
                     state = new State(Phase.DONE, 100, null);
@@ -261,13 +277,16 @@ final class SkijaCompanionDownload {
 
             state = new State(Phase.INSTALLING, 100, null);
             deleteStaleIncoming(root);
-            File incoming = new File(root, INCOMING_PREFIX + Long.toHexString(System.nanoTime()));
-            unzip(archive, incoming);
-            verifyExtracted(incoming, pack);
-            copyTree(incoming, root);
-            verifyExtracted(root, pack);
-            Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
-            deleteRecursively(incoming);
+            File incoming = Files.createTempDirectory(root.toPath().toRealPath(), INCOMING_PREFIX).toFile();
+            try {
+                unzip(archive, incoming);
+                verifyExtracted(incoming, pack);
+                copyTree(incoming, root);
+                verifyExtracted(root, pack);
+                Files.writeString(completed.toPath(), pack.fileName(), StandardCharsets.UTF_8);
+            } finally {
+                deleteRecursively(incoming);
+            }
             Files.deleteIfExists(archive.toPath());
 
             state = new State(Phase.DONE, 100, null);
@@ -277,6 +296,7 @@ final class SkijaCompanionDownload {
                     + "；等待自动重启（回主菜单后 15 秒倒计时，ESC 可取消）");
         } catch (Throwable failure) {
             boolean installing = state.phase() == Phase.INSTALLING;
+            nextAttemptAtNanos = System.nanoTime() + retryDelayNanos(attempts);
             state = new State(Phase.FAILED, 0, (installing ? "安装失败 · " : "下载或校验失败 · ") + safeMessage(failure));
             log("自动下载失败：" + describe(failure));
         } finally {
@@ -306,7 +326,7 @@ final class SkijaCompanionDownload {
             for (String mirror : MIRRORS) {
                 urls.add(mirror + pack.fileName());
             }
-            HttpDownloadRace.fetch(urls, pack.bytes(), pack.sha256(), archive, percent ->
+            HttpDownloadRace.fetch("skija", urls, pack.bytes(), pack.sha256(), archive, percent ->
                     state = new State(Phase.DOWNLOADING, percent, null));
             verify(archive, pack);
             return;
@@ -503,39 +523,37 @@ final class SkijaCompanionDownload {
         for (File child : children) {
             File target = new File(to, child.getName());
             if (child.isDirectory()) {
-                Files.createDirectories(target.toPath());
-                copyTree(child, target);
+                copyTree(child, childDirectory(to.toPath().toRealPath(), child.getName()).toFile());
             } else {
                 Files.copy(child.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
         }
     }
 
-    /** 解压（自带 zip-slip 防护，与 Folia 的安装器同款形状）。 */
-    private static void unzip(File archive, File target) throws Exception {
-        if (!target.exists() && !target.mkdirs() && !target.isDirectory()) {
-            throw new IOException("无法创建暂存目录: " + target);
-        }
-        String root = target.getCanonicalPath() + File.separator;
-        try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
+    // Resolve the existing staging root once. An entry may have parents that do not exist yet.
+    static void unzip(File archive, File target) throws IOException {
+        Path root = target.toPath().toRealPath();
+        try (var zip = new ZipInputStream(new BufferedInputStream(new FileInputStream(archive)))) {
             ZipEntry entry;
-            byte[] buffer = new byte[64 * 1024];
             while ((entry = zip.getNextEntry()) != null) {
-                File out = new File(target, entry.getName());
-                if (!out.getCanonicalPath().startsWith(root)) {
-                    throw new IOException("不安全的压缩包条目: " + entry.getName());
+                String name = entry.getName();
+                if (name.isEmpty() || name.startsWith("/") || name.contains("\\") || name.contains(":")) {
+                    throw new IOException("不安全的压缩包条目: " + name);
                 }
-                if (entry.isDirectory()) {
-                    out.mkdirs();
-                } else {
-                    File parent = out.getParentFile();
-                    if (parent != null) {
-                        parent.mkdirs();
+                String[] parts = name.split("/", -1);
+                Path parent = root;
+                for (int i = 0; i < parts.length; i++) {
+                    String part = parts[i];
+                    if (part.isEmpty() && i == parts.length - 1 && entry.isDirectory()) break;
+                    if (part.isEmpty() || part.endsWith(".") || part.endsWith(" ") || part.indexOf(0) >= 0) {
+                        throw new IOException("不安全的压缩包条目: " + name);
                     }
-                    try (FileOutputStream output = new FileOutputStream(out)) {
-                        int read;
-                        while ((read = zip.read(buffer)) >= 0) {
-                            output.write(buffer, 0, read);
+                    if (i < parts.length - 1) {
+                        parent = childDirectory(parent, part);
+                    } else {
+                        try (var output = Files.newOutputStream(parent.resolve(part), StandardOpenOption.CREATE_NEW,
+                                StandardOpenOption.WRITE)) {
+                            zip.transferTo(output);
                         }
                     }
                 }
@@ -544,11 +562,26 @@ final class SkijaCompanionDownload {
         }
     }
 
+    private static Path childDirectory(Path parent, String name) throws IOException {
+        Path child = parent.resolve(name);
+        if (Files.notExists(child, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(child);
+        if (!Files.isDirectory(child, LinkOption.NOFOLLOW_LINKS) || !child.toRealPath().equals(child)) {
+            throw new IOException("伴生包目录发生重定向: " + name);
+        }
+        return child;
+    }
+
     private static void deleteRecursively(File file) {
         if (file == null) {
             return;
         }
-        if (file.isDirectory()) {
+        if (Files.isDirectory(file.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                Path path = file.toPath().toAbsolutePath().normalize();
+                if (!path.toRealPath().equals(path)) return;
+            } catch (IOException inaccessible) {
+                return;
+            }
             File[] children = file.listFiles();
             if (children != null) {
                 for (File child : children) {

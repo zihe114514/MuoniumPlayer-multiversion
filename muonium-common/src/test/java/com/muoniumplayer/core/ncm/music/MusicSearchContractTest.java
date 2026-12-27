@@ -11,6 +11,35 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MusicSearchContractTest {
+    @Test void clearingDuringARequestCannotRepopulateAnOldCache() {
+        var identity = MusicSourceIdentity.capture(MusicPlatform.QQ);
+        UnifiedMusicSearchService.clearCache();
+        var song = new com.muoniumplayer.core.ncm.music.dto.Music("Hello", "Hello", "", 73,
+                java.util.List.of(), java.util.List.of(), null, 12000L, 0L, 0L, java.util.List.of());
+        var page = UnifiedMusicSearchService.songPage(java.util.List.of(song), 0, 30);
+        UnifiedMusicSearchService.cached(identity, "test", () -> {
+            UnifiedMusicSearchService.clearCache();
+            return page;
+        });
+        assertEquals(0, UnifiedMusicSearchService.cacheSize());
+        UnifiedMusicSearchService.cached(identity, "test", () -> page);
+        assertEquals(page, UnifiedMusicSearchService.cached(identity, "test", () -> {
+            throw new AssertionError("cache hit repeated the request");
+        }));
+        UnifiedMusicSearchService.clearCache();
+    }
+
+    @Test void completedEmptySearchBindsImmediatelyWithoutPlaylistLookup() {
+        var list = new com.muoniumplayer.core.ncm.music.dto.PlayList(0L, "test", "", 0, 0, null, "", 0);
+        list.setSearchMode(true);
+        list.setSearchResultList(true);
+        list.musicsLoaded = true;
+        int[] calls = {0};
+        list.loadMusicsWithCallback(tracks -> { assertTrue(tracks.isEmpty()); ++calls[0]; });
+        assertEquals(1, calls[0]);
+        assertFalse(list.musicsQueried);
+    }
+
     @Test
     void searchHistoryTrimsDeduplicatesAndKeepsNewestEntriesWithinLimit() {
         List<String> input = new ArrayList<>(Arrays.asList("  Song  ", "Song", "Artist", "", null));

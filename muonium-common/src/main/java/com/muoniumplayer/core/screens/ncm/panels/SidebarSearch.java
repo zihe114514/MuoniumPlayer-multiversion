@@ -466,17 +466,6 @@ final class SidebarSearch {
             playList.musics = new CopyOnWriteArrayList<>();
             PlaylistPanel panel = new PlaylistPanel(playList).setSearchQuery(query);
             screen.setCurrentPanel(panel);
-            final long ticket = screen.beginContentRequest();
-            MultiThreadingUtil.runAsync(() -> {
-                List<Music> search = CloudMusic.search(query);
-                MultiThreadingUtil.runOnMainThread(() -> {
-                    if (!screen.isContentRequestCurrent(ticket)
-                            || MusicServices.getCurrentPlatform() != searchPlatform) return;
-                    playList.musics.clear();
-                    playList.musics.addAll(search);
-                    panel.onInit();
-                });
-            });
         }
     }
 

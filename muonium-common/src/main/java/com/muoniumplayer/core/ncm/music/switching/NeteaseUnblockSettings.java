@@ -49,6 +49,7 @@ public final class NeteaseUnblockSettings {
         synchronized (LOCK) {
             if (enabled == value) return;
             enabled = value;
+            CrossSourceSwitcher.invalidateAccess();
             saveLocked();
         }
     }

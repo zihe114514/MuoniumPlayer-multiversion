@@ -25,6 +25,30 @@ public final class SkijaHudCache {
     private static long lastDrawNanos;
     private static long idleSinceNanos;
     private static boolean playerListVisible;
+
+    /** Render-thread observation only. Never adjust the playback or lyric clock. */
+    public static final class Activity {
+        private long session, song, revision, position;
+        private boolean initialized, playing, island, live;
+
+        public void observe(long session, long song, long revision, long position,
+                            boolean playing, boolean island, boolean live) {
+            if (!initialized || this.session != session || this.song != song || this.revision != revision
+                    || this.playing != playing || this.island != island || this.live != live
+                    || (!playing && this.position != position)) {
+                idleSinceNanos = 0L;
+                markDirty();
+            }
+            initialized = true;
+            this.session = session;
+            this.song = song;
+            this.revision = revision;
+            this.position = position;
+            this.playing = playing;
+            this.island = island;
+            this.live = live;
+        }
+    }
     private static int cachedWidth;
     private static int cachedHeight;
     private static boolean valid;
@@ -91,23 +115,24 @@ public final class SkijaHudCache {
 
     static boolean shouldRedrawAt(boolean bypassThrottle, boolean idle, int width, int height,
                                   boolean hasSurface, long nowNanos) {
-        if (HUD_INTERVAL_NANOS <= 0L) {
-            return true;
-        }
+        return shouldRedrawAt(bypassThrottle, idle, width, height, hasSurface, nowNanos, null);
+    }
+
+    static boolean shouldRedrawAt(boolean bypassThrottle, boolean idle, int width, int height,
+                                  boolean hasSurface, long nowNanos, HudFrameClock clock) {
         if (!idle) {
             idleSinceNanos = 0L;
         } else if (idleSinceNanos == 0L) {
             idleSinceNanos = nowNanos;
         }
-        if (bypassThrottle || !valid || dirty || !hasSurface
-                || width != cachedWidth || height != cachedHeight) {
-            return true;
-        }
+        boolean forced = HUD_INTERVAL_NANOS <= 0L || bypassThrottle || !valid || dirty || !hasSurface
+                || width != cachedWidth || height != cachedHeight;
         long interval = HUD_INTERVAL_NANOS;
         if (idle && idleSinceNanos != 0L && (nowNanos - idleSinceNanos) >= IDLE_HOLD_NANOS) {
             interval = Math.max(interval, IDLE_INTERVAL_NANOS);
         }
-        return (nowNanos - lastDrawNanos) >= interval;
+        if (clock != null) return clock.baseDue(nowNanos, interval, forced);
+        return forced || (nowNanos - lastDrawNanos) >= interval;
     }
 
     /**

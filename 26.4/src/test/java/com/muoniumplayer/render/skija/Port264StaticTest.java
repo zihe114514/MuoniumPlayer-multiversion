@@ -48,7 +48,7 @@ class Port264StaticTest {
     }
 
     @Test
-    @DisplayName("双加载器各注册一个 Vulkan 窗口，正常界面与可选探针互斥")
+    @DisplayName("两端 Vulkan 和 DXGI 窗口共用帧末合成，正常界面与可选探针互斥")
     void vulkanProbeIsolation() throws IOException {
         assertTrue(read(MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
         assertTrue(read(NEOFORGE_MIXIN_CONFIG).contains("\"VulkanSurfaceMixin\""));
@@ -61,7 +61,11 @@ class Port264StaticTest {
         assertTrue(prepare >= 0 && prepare < layer.indexOf("SkijaHost.attachVulkan(context)"),
                 "原生库暂时缺失要保留重试窗口，不能当作设备故障");
         assertTrue(layer.contains("pass.setUniform(\"InSampler\", view,"));
-        assertTrue(mixin.contains("@Mixin(VulkanGpuSurface.class)"));
+        assertTrue(mixin.contains("@Mixin({VulkanGpuSurface.class, D3D12GpuSurface.class})"));
+        assertTrue(mixin.contains("((FrontendDeviceAccessor) RenderSystem.getDevice()).muonium$backend()"));
+        assertFalse(mixin.contains("@Shadow"), "两个窗口的设备字段不同，不能共享字段重命名");
+        assertTrue(mixin.contains("method = \"present()V\", at = @At(\"RETURN\")"));
+        assertTrue(mixin.contains("method = \"close()V\", at = @At(\"HEAD\")"));
         assertTrue(mixin.contains("Boolean.getBoolean(\"muonium.vulkan.probe\")"));
         int normal = mixin.indexOf("if (!muonium$enabled) {");
         int render = mixin.indexOf("muonium$ui.renderUi(", normal);
@@ -115,13 +119,16 @@ class Port264StaticTest {
     }
 
     @Test
-    @DisplayName("合成目标是写死的窗口默认帧缓冲，不是「当前绑定」")
+    @DisplayName("原版合成固定到窗口，GGTU 显式传递目标，均不读取当前绑定")
     void 合成目标不读当前绑定() throws IOException {
         String host = stripComments(read(SKIJA_HOST));
         assertTrue(host.contains("private static final int WINDOW_FRAMEBUFFER = 0;"),
                 "合成目标必须是常量。每个 render pass 结束时 GlCommandEncoder#closePass() 都会把绑定重置成 0，"
                         + "「当前绑定」在帧末不携带任何有用信息");
-        assertTrue(host.contains("composite(WINDOW_FRAMEBUFFER)"),
+        assertTrue(host.contains("compositeFrame(WINDOW_FRAMEBUFFER);")
+                        && host.contains("void compositeFrame(int targetFbo)")
+                        && host.contains("composeLayers(targetFbo);")
+                        && host.contains("composite(targetFbo);"),
                 "compositeFrame 必须把目标显式传给 composite(int)");
         // 只看 composite(int) 的方法体：beginDirect（A/B 对比用的调试路径）仍然合法地用 savedFbo。
         int begin = host.indexOf("private static void composite(int targetFbo)");

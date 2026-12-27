@@ -415,6 +415,9 @@ public final class AppleNativeEngine {
                 return null;
             }
             fmp4 = readBounded(body, maximumBytes);
+            if (fmp4 != null && declared > 0 && fmp4.length != declared) {
+                throw new java.io.EOFException("Incomplete authorized media");
+            }
         }
         if (fmp4 == null) {
             recordFailure("媒体文件超出内存播放上限");
@@ -434,7 +437,10 @@ public final class AppleNativeEngine {
         ByteArrayOutputStream output = new ByteArrayOutputStream(Math.min(maximumBytes, 64 * 1024));
         byte[] buffer = new byte[32 * 1024];
         int total = 0;
-        for (int read; (read = input.read(buffer)) != -1; ) {
+        while (true) {
+            if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException("Media cancelled");
+            int read = input.read(buffer);
+            if (read == -1) break;
             if (total > maximumBytes - read) return null;
             output.write(buffer, 0, read);
             total += read;

@@ -46,7 +46,7 @@ class SkijaTrailGpuTest {
     private static final float[] XS = {12f, 20f, 38f, 51f, 73f, 94f};
     private static final float[] YS = {11f, 18f, 9f, 32f, 38f, 24f};
 
-    private static final class Gpu implements AutoCloseable {
+    static final class Gpu implements AutoCloseable {
         long window, gl;
         DirectContext context;
         int texture, fbo, capacityWidth = 2048, capacityHeight = 1024;
@@ -253,6 +253,30 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void glyphUploadRebindsPageAfterRawOffscreenChanges() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            SkijaHost.beginOffscreenBatch();
+            try {
+                assertTrue(SkijaHost.renderOffscreen(() -> {
+                    com.mojang.renderpearl.backend.opengl.GlStateManager._activeTexture(GL13.GL_TEXTURE0);
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0);
+                    com.mojang.renderpearl.backend.opengl.GlStateManager._bindTexture(gpu.texture);
+                    GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
+                    GL13.glActiveTexture(GL13.GL_TEXTURE0 + 2);
+                }));
+                SkijaHost.prepareGlyphUpload();
+                SkijaHost.markOffscreenStateDirty();
+                com.mojang.renderpearl.backend.opengl.GlStateManager._bindTexture(gpu.texture);
+                assertEquals(GL13.GL_TEXTURE0, GL11.glGetInteger(GL13.GL_ACTIVE_TEXTURE));
+                assertEquals(gpu.texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
+                assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+            } finally {
+                SkijaHost.endOffscreenBatch();
+            }
+        }
+    }
+
+    @Test
     void multipleGroupsPreserveOutputAcrossTextureAndStateChanges() throws Exception {
         try (Gpu gpu = new Gpu();
              Picture first = recording(113f, 57f, XS, YS, 0xF08030, .75f, false);
@@ -334,6 +358,40 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void straightAlphaPassPreservesEveryChannelAndAlphaPair() throws Exception {
+        try (Gpu gpu = new Gpu(); var pass = new SkijaTrailRenderer.WorkerPass()) {
+            var src = pass.targets[0];
+            SkijaTrailRenderer.ensureTarget(gpu.context, src, 256, 256);
+            var bytes = ByteBuffer.allocateDirect(256 * 256 * 4);
+            for (int a = 255; a >= 0; a--) {
+                for (int c = 0; c < 256; c++) {
+                    bytes.put((byte) c).put((byte) (255 - c)).put((byte) 0).put((byte) a);
+                }
+            }
+            GL11.glPixelStorei(GL11.GL_UNPACK_ROW_LENGTH, 0);
+            GL11.glBindTexture(GL11.GL_TEXTURE_2D, src.texture);
+            GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, 0, 0, 256, 256,
+                    GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, bytes.flip());
+            int output = pass.resolve(0, 256, 256);
+            try {
+                GL11.glBindTexture(GL11.GL_TEXTURE_2D, output);
+                GL11.glPixelStorei(GL11.GL_PACK_ROW_LENGTH, 0);
+                GL11.glGetTexImage(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, bytes.clear());
+                for (int a = 0; a < 256; a++) {
+                    for (int c = 0; c < 256; c++) {
+                        int offset = (a * 256 + c) * 4;
+                        int expected = a == 0 ? c : Math.min(255, (c * 255 + a / 2) / a);
+                        assertEquals(expected, bytes.get(offset) & 255);
+                        assertEquals(a, bytes.get(offset + 3) & 255);
+                    }
+                }
+            } finally {
+                GL11.glDeleteTextures(output);
+            }
+        }
+    }
+
+    @Test
     void gpuGlowWritesColoredRowAndOffsetAtlasCell() throws Exception {
         try (Gpu gpu = new Gpu();
              var file = getClass().getResourceAsStream("/muonium/fonts/sfbold.otf")) {
@@ -404,6 +462,28 @@ class SkijaTrailGpuTest {
                                     gpu.capacityWidth, gpu.capacityHeight));
                             assertEquals(hit, gpu.read(256, 128), "分步预热必须与同步烘焙逐像素一致");
                             assertFalse(SkijaTrailRenderer.needsGlyphWarmup());
+                        }
+                        // Drive the borrowed-context branch on this GL fixture. It exercises the
+                        // interrupted pyramid, not the Vulkan layout transitions or image copies.
+                        for (int steps = 1; steps <= 9; steps++) {
+                            SkijaTrailRenderer.release();
+                            int count = steps;
+                            // gpu.read changes GL bindings. Unlike a real Vulkan context this
+                            // test device needs the host's GL handoff before starting Skia.
+                            assertTrue(SkijaHost.renderOffscreen(() -> {
+                                boolean previous = SkijaImages.usesRasterTextures();
+                                try {
+                                    SkijaImages.useRasterTextures(true);
+                                    for (int i = 0; i < count; i++) assertTrue(SkijaTrailRenderer.prepareFirstGlyph(glow));
+                                    if (count == 9) assertFalse(SkijaTrailRenderer.prepareFirstGlyph(glow));
+                                } finally {
+                                    SkijaImages.useRasterTextures(previous);
+                                }
+                            }));
+                            assertEquals(hit, gpu.read(256, 128), "预热不应接触图集");
+                            assertTrue(SkijaTrailRenderer.renderGlow(recolored, gpu.texture, x, y,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertEquals(hit, gpu.read(256, 128), "在第 " + steps + " 步转正式绘制仍应逐像素一致");
                         }
                     }
                     System.out.println("[GpuGlow] variant=" + variant + " row=" + row + " alpha=" + coverage + " warm=" + warm);
@@ -507,6 +587,49 @@ class SkijaTrailGpuTest {
     }
 
     @Test
+    void ggtuBorrowsOnlyTheRealColorAndRestoresSeparateBindings() throws Exception {
+        try (Gpu gpu = new Gpu()) {
+            gpu.read(1, 1);
+            GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+            int[] borrowed = {0};
+            try {
+                GgtuFrame.compositeGl(gpu.texture, fbo -> {
+                    borrowed[0] = fbo;
+                    assertNotEquals(0, fbo);
+                    assertNotEquals(gpu.fbo, fbo);
+                    assertEquals(fbo, GgtuFrame.destination());
+                    GL11.glClearColor(1f, 0f, 1f, 1f);
+                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                });
+                assertTrue(GgtuFrame.handled(), "mid-frame swaps must leave the next HUD alone");
+                assertEquals(0, GgtuFrame.destination());
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                ByteBuffer pixel = gpu.read(1, 1);
+                assertEquals(255, pixel.get(0) & 255);
+                assertEquals(0, pixel.get(1));
+                assertEquals(255, pixel.get(2) & 255);
+                assertThrows(IllegalStateException.class, () -> GgtuFrame.compositeGl(gpu.texture, fbo -> {
+                    GL30.glBindFramebuffer(GL30.GL_FRAMEBUFFER, 0);
+                    throw new IllegalStateException("aborted draw");
+                }));
+                assertEquals(0, GgtuFrame.destination());
+                assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, borrowed[0]);
+                assertEquals(GL11.GL_NONE, GL30.glGetFramebufferAttachmentParameteri(
+                        GL30.GL_READ_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
+                        GL30.GL_FRAMEBUFFER_ATTACHMENT_OBJECT_TYPE));
+                GgtuFrame.compositeGl(0, fbo -> fail("missing texture must fall back"));
+                assertFalse(GgtuFrame.handled());
+            } finally {
+                GgtuFrame.release();
+            }
+            assertFalse(GL30.glIsFramebuffer(borrowed[0]));
+            assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+        }
+    }
+
+    @Test
     void cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild() throws Exception {
         try (Gpu gpu = new Gpu()) {
             int source = GL11.glGenTextures();
@@ -534,6 +657,36 @@ class SkijaTrailGpuTest {
                     assertEquals(gpu.texture, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
                     ByteBuffer pixel = gpu.read(1, 1);
                     for (int i = 0; i < 4; i++) assertEquals(color.get(i), pixel.get(i));
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                }
+
+                HudRegions regions = new HudRegions();
+                regions.reset(16, 8);
+                float[] identity = {1,0,0, 0,1,0, 0,0,1};
+                regions.include(identity, 1, 0, 4, 2, 0);
+                regions.include(identity, 9, 4, 3, 3, 0);
+                for (boolean enabled : new boolean[]{true, false}) {
+                    GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                    GL11.glClearColor(0, 0, 0, 0);
+                    GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                    GL11.glScissor(4, 3, 2, 1);
+                    if (enabled) GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                    assertTrue(SkijaGlBlit.blitPremul(source, gpu.fbo, 16, 8, regions));
+                    int[] box = new int[4];
+                    GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, box);
+                    assertArrayEquals(new int[]{4,3,2,1}, box);
+                    assertEquals(enabled, GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                    ByteBuffer pixels = gpu.read(16, 8);
+                    for (int y = 0; y < 8; y++) {
+                        for (int x = 0; x < 16; x++) {
+                            boolean covered = (x >= 1 && x < 5 && y >= 6)
+                                    || (x >= 9 && x < 12 && y >= 1 && y < 4);
+                            for (int c = 0; c < 4; c++) {
+                                assertEquals(covered ? color.get(c) & 255 : 0,
+                                        pixels.get((16*y+x)*4+c) & 255, x + "/" + y + "/" + c);
+                            }
+                        }
+                    }
                     assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                 }
             } finally {
@@ -832,6 +985,38 @@ class SkijaTrailGpuTest {
                         assertEquals(reference, gpu.read(w * variants.length, h));
                         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                     }
+                    // 同一次交接中的三张单色晕格，尺寸和字形各异，逆序领取也不能串格。
+                    var singles = new GpuTextGlow[3];
+                    for (int i = 0; i < singles.length; i++) {
+                        singles[i] = new GpuTextGlow(font, String.valueOf((char) ('B' + i)),
+                                w - 3 * i, h - i, pad, 1.3f, variants[i].strength(), variants[i].rgb(), false);
+                        assertTrue(SkijaTrailRenderer.renderGlow(singles[i], gpu.texture, i * w, 0,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                    }
+                    ByteBuffer grouped = gpu.read(w * singles.length, h);
+                    awaitGpu(() -> (next[0] = GlGlyphWorker.submitSingles(singles)) != null);
+                    try (var ticket = next[0]) {
+                        ticket.target(page);
+                        awaitGpu(ticket::ready);
+                        assertEquals(3, ticket.glyphCount());
+                        assertFalse(GlGlyphWorker.copy(requests[0], gpu.texture, 0, 0,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                        for (int i = singles.length - 1; i >= 0; i--) {
+                            // 先清掉将要覆盖的有效区域，保留不同尺寸间的空隙。
+                            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                            GL11.glScissor(i * w, 0, singles[i].width(), singles[i].height());
+                            GL11.glClearColor(0f, 0f, 0f, 0f);
+                            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                            assertTrue(GlGlyphWorker.copy(singles[i], gpu.texture, i * w, 0,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertFalse(GlGlyphWorker.copy(singles[i], gpu.texture, i * w, 0,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                        }
+                        assertEquals(3, ticket.copies());
+                        assertEquals(grouped, gpu.read(w * singles.length, h));
+                        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                    }
                     GlGlyphWorker.stop();
                     assertFalse(GlGlyphWorker.available());
                 }
@@ -880,6 +1065,72 @@ class SkijaTrailGpuTest {
             assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
         } finally {
             HuiguangTrailCanvas.close();
+        }
+    }
+
+    @Test
+    void tiledTrailsMatchInstancedBlendingAndKeepIndependentGlState() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        try (Gpu gpu = new Gpu()) {
+            int w = 256, h = 128;
+            for (int count : new int[]{32, 2, 17, 1}) {
+                assertTrue(HuiguangTrailCanvas.beginRecording(w / 2f, h / 2f, 0, 0));
+                for (int n = 0; n < count; n++) {
+                    float[] xs = new float[21], ys = new float[21];
+                    for (int i = 0; i <= 20; i++) {
+                        xs[i] = -4.25f + i * 6.95f;
+                        ys[i] = 2.375f + n * 1.875f + (float) Math.sin(i * .31 + n) * 9f;
+                    }
+                    HuiguangTrailCanvas.strokeTrail(xs, ys, 21, (0xd46619 * (n + 1)) & 0xffffff,
+                            .28f + n * .018f, 10f);
+                }
+                try (Picture picture = HuiguangTrailCanvas.finishRecording()) {
+                    var strokes = HuiguangTrailCanvas.strokes(picture, w, h);
+                    assertNotNull(strokes);
+                    assertEquals(count, strokes.count());
+                    gpu.render(picture, w, h, 0);
+                    var expected = gpu.read(w, h);
+                    GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, 0);
+                    GL30.glEnablei(GL11.GL_BLEND, 0);
+                    GL30.glDisablei(GL11.GL_BLEND, 1);
+                    GL30.glColorMaski(0, false, true, false, true);
+                    GL30.glColorMaski(1, true, false, true, false);
+                    GL11.glViewport(3, 4, 53, 49);
+                    GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                    GL11.glScissor(12, 14, 20, 23);
+                    GL11.glEnable(GL11.GL_CULL_FACE);
+                    GL11.glEnable(GL11.GL_COLOR_LOGIC_OP);
+                    int program = GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM);
+                    int vao = GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING);
+                    SkijaHost.beginOffscreenBatch();
+                    try {
+                        assertTrue(SkijaTrailRenderer.renderCanvas(strokes, w, h, gpu.texture,
+                                gpu.capacityWidth, gpu.capacityHeight, 0, gpu));
+                    } finally {
+                        SkijaHost.endOffscreenBatch();
+                    }
+                    assertEquals(program, GL11.glGetInteger(org.lwjgl.opengl.GL20.GL_CURRENT_PROGRAM));
+                    assertEquals(vao, GL11.glGetInteger(GL30.GL_VERTEX_ARRAY_BINDING));
+                    assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
+                    assertEquals(0, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
+                    assertTrue(GL30.glIsEnabledi(GL11.GL_BLEND, 0));
+                    assertFalse(GL30.glIsEnabledi(GL11.GL_BLEND, 1));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_CULL_FACE));
+                    assertTrue(GL11.glIsEnabled(GL11.GL_COLOR_LOGIC_OP));
+                    int[] values = new int[4];
+                    GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, values);
+                    assertArrayEquals(new int[]{0, 1, 0, 1}, values);
+                    GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 1, values);
+                    assertArrayEquals(new int[]{1, 0, 1, 0}, values);
+                    GL11.glGetIntegerv(GL11.GL_VIEWPORT, values);
+                    assertArrayEquals(new int[]{3, 4, 53, 49}, values);
+                    GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, values);
+                    assertArrayEquals(new int[]{12, 14, 20, 23}, values);
+                    assertEquals(expected, gpu.read(w, h), "笔画顺序或反预乘发生变化，笔数 " + count);
+                    assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                }
+            }
         }
     }
 

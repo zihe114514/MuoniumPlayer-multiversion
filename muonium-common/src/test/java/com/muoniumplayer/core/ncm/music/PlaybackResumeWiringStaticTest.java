@@ -48,15 +48,18 @@ class PlaybackResumeWiringStaticTest {
     }
 
     @Test
-    @DisplayName("restore 挂在 initNCM 的 warmLikedSongsAsync 之后（在登录收尾 onStop 之后执行）")
+    @DisplayName("本地账号准备和播放恢复均早于远端资料加载")
     void restoreHookComesAfterLoginCleanup() throws Exception {
         String cloud = shared("com.muoniumplayer.core.ncm.music", "CloudMusic.java");
         int warm = cloud.indexOf("KuGouMusicService.warmLikedSongsAsync();");
         int restore = cloud.indexOf("restoreLastSession();");
         assertTrue(warm >= 0, "找不到 warmLikedSongsAsync 锚点（initNCM 重构过？同步本测试）");
-        assertTrue(restore > warm,
-                "restoreLastSession() 必须挂在 initNCM 最末（warmLikedSongsAsync 之后）——"
-                        + "放它前面会被 loadNCM 的 onStop() 清掉恢复结果");
+        assertTrue(restore > warm);
+        assertTrue(cloud.contains("NeteaseAccountSession.loadNCM(cookie, CloudMusic::restoreLocalPlayback)"));
+        String session = shared("com.muoniumplayer.core.ncm.netease", "NeteaseAccountSession.java");
+        int callback = session.indexOf("localReady.run();");
+        int cleanup = session.indexOf("clearAccount();");
+        assertTrue(cleanup >= 0 && callback > cleanup && callback < session.indexOf("NeteaseAccountRepository.getUserProfile()"));
     }
 
     @Test

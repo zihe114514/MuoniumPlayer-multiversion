@@ -1,5 +1,9 @@
 # 1.21.11 车道补充规范
 
+## 3D 歌词世界合批（2026-12-27）
+
+沿用 `Camera.xRot()` / `yRot()` 的根姿态。只在 `bobFreeApply` 为世界写入纯透视时缓存本帧矩阵，恢复后失效。NeoForge 21.11.45 的 `ValidationGpuTexture.getRealTexture()` 仅在加载器入口接线，主目标和字形页都由 `WorldLyricsBridge.textureId` 解析。Fabric 的 `GlTexture` 可直接借用，未知纹理退回原宿主。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > `recode` 是目录名的一部分，不改变 Minecraft 版本号。
 

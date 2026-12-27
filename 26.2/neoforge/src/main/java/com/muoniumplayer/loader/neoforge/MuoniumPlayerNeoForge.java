@@ -51,6 +51,7 @@ public final class MuoniumPlayerNeoForge {
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
+        gameBus.addListener(this::onClientStopping);
         gameBus.addListener(this::onRenderGui);
         gameBus.addListener(this::onScreenRendered);
         gameBus.addListener(this::onScreenInit);
@@ -69,6 +70,8 @@ public final class MuoniumPlayerNeoForge {
         event.enqueueWork(() -> {
             // 加载器 id 必须在 init() 之前登记：更新检查按「MC 版本 + 加载器」查清单。
             MuoniumPlayerClient.setLoaderId("neoforge");
+            com.muoniumplayer.render.skija.StartupRecovery.initialize(
+                    net.neoforged.fml.ModList.get().isLoaded("muoniumconfigv1"));
             MuoniumPlayerClient.getInstance().init();
         });
     }
@@ -91,6 +94,11 @@ public final class MuoniumPlayerNeoForge {
     /** 对应 Fabric 的 END_CLIENT_TICK：Post 是这一 tick 的末尾。 */
     private void onClientTick(ClientTickEvent.Post event) {
         MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getInstance());
+    }
+
+    /** FML closes the module before the JVM shutdown hook can load deferred playback classes. */
+    private void onClientStopping(net.neoforged.neoforge.client.event.lifecycle.ClientStoppingEvent event) {
+        com.muoniumplayer.core.ncm.music.CloudMusic.shutdownPlayback();
     }
 
     /** 对应 Fabric 的 HudRenderCallback：原版 HUD 全部画完之后。 */

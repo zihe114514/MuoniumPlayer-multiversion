@@ -4,6 +4,9 @@ import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.AudioPlayer;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance.Count;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance.Metric;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 import repackage.com.jsyn.engine.AudioDiagnostics;
@@ -47,6 +50,8 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     private double reloadLeft, reloadTop, reloadWidth;
     private double closeLeft, closeTop, closeWidth;
     private double debugLeft, debugWidth;
+    private double statsLeft, statsWidth;
+    private boolean showStats;
     private List<Section> readings;
     private long nextRefresh;
     private AudioPlayer measured;
@@ -56,7 +61,74 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     }
     private Source source;
 
+    private static Field timing(String label, Metric metric) {
+        var s = metric.summary();
+        return new Field(label, s.count() == 0 ? "—" :
+                String.format(Locale.ROOT, "%.1f / %.1f", s.medianMs(), s.p95Ms()));
+    }
+
+    private List<Section> playbackStats() {
+        long now = System.nanoTime();
+        if (readings != null && now < nextRefresh) return readings;
+        nextRefresh = now + 500_000_000L;
+        readings = List.of(new Section("近期中位数 / P95 · 毫秒 · 每项最多 128 次", List.of(
+                timing("起播到首帧", Metric.START), timing("手动切歌", Metric.SWITCH),
+                timing("自然换曲间隔", Metric.GAP), timing("HUD 帧间隔", Metric.FRAME),
+                timing("普通预备", Metric.PREPARE), timing("自动混音", Metric.ARM),
+                timing("缓存准备", Metric.CACHE), timing("取址", Metric.URL),
+                timing("整曲下载", Metric.DOWNLOAD), timing("文件解码", Metric.DECODE),
+                timing("流式就绪", Metric.STREAM), timing("封面上传", Metric.COVER),
+                timing("歌词交付", Metric.LYRICS), new Field("堆峰值", PlaybackPerformance.peakHeapMiB() + " MiB"))),
+                new Section("启动与界面 · 中位数 / P95 · 毫秒", List.of(
+                timing("本地服务", Metric.SERVICES), timing("播放记忆", Metric.RESTORE),
+                timing("冷开首帧", Metric.OPEN), timing("重开首帧", Metric.REOPEN),
+                timing("交互就绪", Metric.INTERACTIVE), timing("首页首批", Metric.HOME),
+                timing("换页完成", Metric.PAGE), timing("纹理上传批次", Metric.UPLOAD))),
+                new Section("搜索与曲库 · 中位数 / P95 · 毫秒", List.of(
+                timing("搜索返回", Metric.SEARCH), timing("列表布局", Metric.LIST_LAYOUT),
+                timing("歌单首批", Metric.PLAYLIST_FIRST), timing("完整歌单", Metric.PLAYLIST_FULL),
+                timing("本地编辑提交", Metric.LIBRARY_EDIT), timing("本地写入", Metric.LIBRARY_SAVE),
+                new Field("分页搜索命中 / 查询", Count.SEARCH_HIT.total() + " / " + Count.SEARCH_PROBE.total()),
+                new Field("在线歌单命中 / 查询", Count.LIST_HIT.total() + " / " + Count.LIST_PROBE.total()),
+                new Field("请求合并 · 搜索 / 歌单", Count.SEARCH_JOIN.total() + " / " + Count.LIST_JOIN.total()))),
+                new Section("收藏与歌单 · 中位数 / P95 · 毫秒", List.of(
+                timing("收藏索引", Metric.FAVORITE_LOAD), timing("红心操作", Metric.FAVORITE_WRITE),
+                timing("歌单操作", Metric.PLAYLIST_WRITE),
+                timing("批量排队", Metric.QUEUE_BATCH), timing("待播列表更新", Metric.QUEUE_PANEL),
+                timing("队列补齐", Metric.QUEUE_MERGE), timing("私人 FM", Metric.FM_LOAD),
+                new Field("批量排队 / 首数", Count.QUEUE_BATCHES.total() + " / " + Count.QUEUE_INSERTED.total()),
+                new Field("补齐 / 已跳过", Count.QUEUE_MERGED.total() + " / " + Count.QUEUE_SKIPPED.total()),
+                new Field("预加载复用 / 推荐过期", Count.QUEUE_REUSED.total() + " / " + Count.FM_STALE.total()),
+                new Field("索引完成 / 待重试", Count.FAVORITE_LOADED.total() + " / " + Count.FAVORITE_RETRY.total()),
+                new Field("收藏成功 / 失败", Count.FAVORITE_OK.total() + " / " + Count.FAVORITE_FAILED.total()),
+                new Field("歌单成功 / 失败", Count.PLAYLIST_OK.total() + " / " + Count.PLAYLIST_FAILED.total()),
+                new Field("重复点击 / 过期回调", Count.FAVORITE_JOINED.total() + " / " + Count.LIBRARY_STALE.total()))),
+                new Section("播放记忆 · 中位数 / P95 · 毫秒", List.of(
+                timing("捕获进度", Metric.RESUME_CAPTURE), timing("后台存档", Metric.RESUME_WRITE),
+                timing("完整队列恢复", Metric.RESTORE_QUEUE), timing("收听历史保存", Metric.HISTORY_SAVE),
+                new Field("进度 / 完整队列写入", Count.RESUME_WRITES.total() + " / " + Count.QUEUE_WRITES.total()),
+                new Field("跳过 / 写入失败", Count.RESUME_SKIPPED.total() + " / " + Count.RESUME_FAILURES.total()),
+                new Field("存档累计写入", Count.RESUME_BYTES.total() / 1024L + " KiB"))),
+                new Section("换源与恢复 · 中位数 / P95 · 毫秒", List.of(
+                timing("换源全程", Metric.SWITCH_LOOKUP), timing("候选验证", Metric.SWITCH_CHECK),
+                new Field("匹配成功 / 未匹配", Count.SWITCH_FOUND.total() + " / " + Count.SWITCH_MISSED.total()),
+                new Field("请求合并 / 复用", Count.SWITCH_JOINED.total() + " / " + Count.SWITCH_KNOWN.total()),
+                new Field("取消 / 超时 / 繁忙", Count.SWITCH_CANCELLED.total() + " / "
+                        + Count.SWITCH_TIMEOUT.total() + " / " + Count.SWITCH_BUSY.total()),
+                new Field("权限受限 / 恢复就绪", Count.ACCESS_DENIED.total() + " / " + Count.SOURCE_RECOVERED.total()))),
+                new Section("本次运行 · 次数", List.of(
+                new Field("缓存命中 / 探测", Count.CACHE_HIT.total() + " / " + Count.CACHE_PROBE.total()),
+                new Field("预备 / 直连", Count.PREPARED.total() + " / " + Count.DIRECT.total()),
+                new Field("复用 / 接管", Count.REUSED.total() + " / " + Count.JOINED.total()),
+                new Field("取消 / 失败", Count.CANCELLED.total() + " / " + Count.FAILED.total()),
+                new Field("重缓冲 / 重连成功 / 尝试", Count.REBUFFER.total() + " / "
+                        + Count.RECOVERED.total() + " / " + Count.RECONNECT.total()),
+                new Field("连切合并 / 跳转加速", Count.MERGED.total() + " / " + Count.RANGE_READY.total()))));
+        return readings;
+    }
+
     private List<Section> sections() {
+        if (showStats) return playbackStats();
         AudioDiagnostics meter = AudioDiagnostics.current();
         if (meter == null) return OutputInfo.sections();
         AudioPlayer player = CloudMusic.player;
@@ -113,7 +185,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
 
     @Override
     protected double measureHeight() {
-        List<OutputInfo.Card> cards = AudioDiagnostics.current() == null ? OutputInfo.cards() : List.of();
+        List<OutputInfo.Card> cards = !showStats && AudioDiagnostics.current() == null ? OutputInfo.cards() : List.of();
         List<OutputInfo.Section> sections = sections();
         double title = TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
         double height = title;
@@ -146,8 +218,15 @@ public final class OutputInfoOverlay extends SPlayerDialog {
     protected void clickDialog(double mouseX, double mouseY, int mouseButton) {
         double x = mouseX - getX();
         double y = mouseY - getY();
+        if (mouseButton == 0 && statsWidth > 0 && x >= statsLeft && x <= statsLeft + statsWidth
+                && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
+            showStats = !showStats;
+            readings = null;
+            return;
+        }
         if (mouseButton == 0 && x >= debugLeft && x <= debugLeft + debugWidth
                 && y >= reloadTop && y <= reloadTop + BUTTON_HEIGHT) {
+            showStats = false;
             AudioDiagnostics.setEnabled(AudioDiagnostics.current() == null);
             readings = null;
             source = null;
@@ -176,12 +255,12 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         double width = right - left;
 
         boolean debug = AudioDiagnostics.current() != null;
-        SPlayerStyle.text(SPlayerStyle.textLg(), debug ? "音频诊断 · 关闭窗口后继续计量" : "输出信息", left, dialogY() + TITLE_TOP + TITLE_LINE * .5,
+        SPlayerStyle.text(SPlayerStyle.textLg(), showStats ? "播放统计 · 首帧按引擎读头计时" : debug ? "音频诊断 · 关闭窗口后继续计量" : "输出信息", left, dialogY() + TITLE_TOP + TITLE_LINE * .5,
                 width - SPlayerStyle.px(32), SPlayerStyle.a(palette.text(), 1.0, alpha));
 
         double y = dialogY() + TITLE_TOP + TITLE_LINE + TITLE_BOTTOM;
 
-        List<OutputInfo.Card> cards = debug ? List.of() : OutputInfo.cards();
+        List<OutputInfo.Card> cards = debug || showStats ? List.of() : OutputInfo.cards();
         if (!cards.isEmpty()) {
             drawCards(palette, alpha, left, right, y, cards);
             y += cardHeight() + GAP;
@@ -205,7 +284,13 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         this.reloadWidth = SPlayerStyle.px(88);
         this.reloadLeft = this.closeLeft - SPlayerStyle.px(8) - this.reloadWidth;
         debugLeft = left;
-        debugWidth = Math.max(0, Math.min(SPlayerStyle.px(88), reloadLeft - left - SPlayerStyle.px(8)));
+        debugWidth = Math.max(0, Math.min(SPlayerStyle.px(88), (reloadLeft - left - SPlayerStyle.px(16)) * .5));
+        statsLeft = left + debugWidth + SPlayerStyle.px(8);
+        statsWidth = debugWidth;
+        SPlayerStyle.fill(statsLeft, reloadTop, statsWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
+                SPlayerStyle.a(palette.primary(), showStats ? .24 : .10, alpha));
+        SPlayerStyle.textCentered(SPlayerStyle.textSm(false), showStats ? "返回" : "播放统计", statsLeft,
+                reloadTop + BUTTON_HEIGHT * .5, statsWidth, SPlayerStyle.a(palette.primary(), 1.0, alpha));
         SPlayerStyle.fill(debugLeft, reloadTop, debugWidth, BUTTON_HEIGHT, BUTTON_RADIUS,
                 SPlayerStyle.a(palette.primary(), debug ? .24 : .10, alpha));
         SPlayerStyle.textCentered(SPlayerStyle.textSm(false), debug ? "停止诊断" : "音频诊断", debugLeft,

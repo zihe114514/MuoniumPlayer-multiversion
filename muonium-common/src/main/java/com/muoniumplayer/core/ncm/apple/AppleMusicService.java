@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.apple;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -353,68 +354,36 @@ public final class AppleMusicService {
     // ── 账号 ────────────────────────────────────────────────────────────────
 
     /** 本人歌单的侧栏快照（资料库歌曲虚拟单排最前）。语义与 Spotify 那份一致：异步加载 + 失败冷却。 */
-    private static final Object PLAYLIST_LOCK = new Object();
-    private static final long PLAYLIST_RETRY_DELAY_MS = 15_000L;
-    private static volatile List<PlayList> userPlaylistsSnapshot = Collections.emptyList();
-    private static volatile boolean userPlaylistsLoaded;
-    private static volatile boolean userPlaylistsLoading;
-    private static volatile long userPlaylistsLastAttempt;
-    private static final Set<String> likedTrackIds = Collections.synchronizedSet(new HashSet<>());
+    private static final com.muoniumplayer.core.ncm.music.library.AccountPlaylists PLAYLISTS =
+            new com.muoniumplayer.core.ncm.music.library.AccountPlaylists(
+                    com.muoniumplayer.core.ncm.music.MusicPlatform.APPLE, "Apple Music", "Apple Account");
+    private static final com.muoniumplayer.core.ncm.music.library.FavoriteIndex LIKES =
+            new com.muoniumplayer.core.ncm.music.library.FavoriteIndex(
+                    com.muoniumplayer.core.ncm.music.MusicPlatform.APPLE);
 
-    public static List<PlayList> getUserPlaylistsSnapshot() {
-        return new ArrayList<>(userPlaylistsSnapshot);
-    }
+    public static List<PlayList> getUserPlaylistsSnapshot() { return PLAYLISTS.snapshot(); }
+    public static boolean areUserPlaylistsLoaded() { return PLAYLISTS.loaded(); }
+    public static boolean areUserPlaylistsLoading() { return PLAYLISTS.loading(); }
 
-    public static boolean areUserPlaylistsLoaded() {
-        return userPlaylistsLoaded;
-    }
-
-    public static boolean areUserPlaylistsLoading() {
-        return userPlaylistsLoading;
-    }
-
-    /** 回调运行在后台线程；UI 调用方要自己切回主线程。 */
     public static void ensureUserPlaylistsAsync(final Runnable callback) {
         if (!isLoggedIn()) {
             clearPlaylistCache();
             if (callback != null) callback.run();
             return;
         }
-        long now = System.currentTimeMillis();
-        synchronized (PLAYLIST_LOCK) {
-            if (userPlaylistsLoading) return;
-            if (userPlaylistsLoaded) {
-                if (callback != null) callback.run();
-                return;
-            }
-            // 失败后短时间内不重试：cookies 失效时每次开面板都重打一次请求毫无意义。
-            if (now - userPlaylistsLastAttempt < PLAYLIST_RETRY_DELAY_MS) return;
-            userPlaylistsLoading = true;
-            userPlaylistsLastAttempt = now;
-        }
-        Thread thread = new Thread(() -> {
-            try {
-                refreshUserPlaylists();
-            } catch (Throwable throwable) {
-                System.err.println("[Music/Apple] 本人歌单加载失败: " + throwable.getMessage());
-            } finally {
-                synchronized (PLAYLIST_LOCK) {
-                    userPlaylistsLoading = false;
-                }
-                if (callback != null) {
-                    try {
-                        callback.run();
-                    } catch (Throwable ignored) {
-                    }
-                }
-            }
-        }, "Apple Account");
-        thread.setDaemon(true);
-        thread.start();
+        PLAYLISTS.refresh(false, AppleMusicService::fetchPlaylists, result -> {
+            if (callback != null) callback.run();
+        });
     }
 
-    /** 强制重拉账号歌单（侧栏刷新按钮用）。结果在后台线程落快照。助手优先。 */
     public static void refreshUserPlaylists() {
+        if (isLoggedIn()) PLAYLISTS.reload(AppleMusicService::fetchPlaylists);
+        else clearPlaylistCache();
+    }
+
+    private static List<PlayList> fetchPlaylists() throws IOException {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.APPLE);
         List<PlayList> cards = new ArrayList<>();
         // 资料库歌曲虚拟单排最前（与 Spotify「喜欢的歌」同位）；没有账号态时整个流程不进门。
         Playlist librarySongs = new Playlist();
@@ -425,6 +394,7 @@ public final class AppleMusicService {
 
         int offset = 0;
         while (offset < 500) {
+            if (owner.invalidated()) throw new IOException("Apple Music session changed");
             Map<String, String> query = new LinkedHashMap<>();
             query.put("limit", "100");
             query.put("offset", String.valueOf(offset));
@@ -433,7 +403,7 @@ public final class AppleMusicService {
                 payload = AppleApiClient.getAccount(catalogPath("/v1/me/library/playlists", query));
             } catch (IOException | AppleApiClient.AppleApiException throwable) {
                 System.err.println("[Music/Apple] Java 本人歌单失败: " + throwable.getMessage());
-                break;
+                throw new IOException("Apple Music playlist request failed", throwable);
             }
             List<Playlist> page = readResourcePlaylists(payload);
             if (page.isEmpty()) break;
@@ -443,41 +413,36 @@ public final class AppleMusicService {
             }
             offset += page.size();
         }
-        userPlaylistsSnapshot = cards;
-        userPlaylistsLoaded = true;
+        if (owner.invalidated()) throw new IOException("Apple Music session changed");
         AppleApiClient.markAccountValid();
+        return cards;
     }
 
     private static void clearPlaylistCache() {
-        userPlaylistsSnapshot = Collections.emptyList();
-        userPlaylistsLoaded = false;
-        likedTrackIds.clear();
+        PLAYLISTS.clear();
+        LIKES.clear();
     }
 
-    /** Apple account favorite state is kept locally so LikeButton never performs per-frame I/O. */
     public static boolean isTrackLiked(String trackId) {
-        return trackId != null && likedTrackIds.contains(trackId.trim());
+        return trackId != null && LIKES.contains(trackId.trim());
     }
 
     public static void noteTrackLikedLocal(String trackId, boolean liked) {
-        if (trackId == null || trackId.trim().isEmpty()) return;
-        if (liked) likedTrackIds.add(trackId.trim());
-        else likedTrackIds.remove(trackId.trim());
+        if (trackId != null) LIKES.change(com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.APPLE), trackId.trim(), liked);
     }
 
-    /**
-     * Catalog-song favorite writeback. Apple accepts the catalog id in the favorites collection;
-     * library-upload ids are deliberately left to the native MusicKit route.
-     */
     public static boolean setTrackLiked(String trackId, boolean liked) {
         String id = trackId == null ? "" : trackId.trim();
         if (!isLoggedIn() || id.isEmpty() || !DIGITS.matcher(id).matches()) return false;
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.APPLE);
         String path = "/v1/me/favorites?ids%5Bsongs%5D=" + urlEncode(id);
         try {
             if (liked) AppleApiClient.postAccount(path);
             else AppleApiClient.deleteAccount(path);
-            noteTrackLikedLocal(id, liked);
-            return true;
+            LIKES.change(owner, id, liked);
+            return !owner.invalidated();
         } catch (IOException | AppleApiClient.AppleApiException failure) {
             System.err.println("[Music/Apple] 收藏变更失败: " + failure.getMessage());
             return false;
@@ -649,6 +614,7 @@ public final class AppleMusicService {
         readTracksInto(out, tracksData.getAsJsonArray());
         String next = text(tracksRelationship, "next");
         while (!next.isEmpty() && out.size() < max) {
+            PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             JsonObject page = AppleApiClient.getCatalog(next.startsWith("/") ? next : "/" + next);
             JsonArray pageData = page.getAsJsonArray("data");
             if (pageData == null || pageData.size() == 0) break;
@@ -678,6 +644,7 @@ public final class AppleMusicService {
             // 按「过滤后增量」推进 offset 会在中途截断后续页 —— 歌单越靠后越缺歌。
             offset += data.size();
             if (data.size() < limit) break;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             if (offset >= 2000) break; // 安全阀：JSON 分页异常时别无限拉。
         }
         return out;
@@ -698,6 +665,7 @@ public final class AppleMusicService {
             readTracksInto(out, data);
             offset += data.size();
             if (data.size() < limit) break;
+            if (out.size() < max) PlaylistPages.preview(out, com.muoniumplayer.core.ncm.music.dto.Music::fromAppleTrack);
             if (offset >= 2000) break;
         }
         return out;

@@ -133,8 +133,8 @@ final class PlaybackHudSection {
                 String detail = FoliaModelManager.chooseDirectory();
                 DownloadDynamicIsland.showCacheSweep(detail, true);
             }),
-            button("恢复默认模型位置", "把模型位置改回默认的 config/muonium/models。", () -> FoliaModelManager.resetDirectory()),
-            button("删除所有模型", "删掉上面装的所有模型，腾出空间。歌曲缓存不会删。", HudSettingsModel::deleteModels));
+            button("恢复默认模型位置", "恢复当前存储模式的默认模型目录。", () -> FoliaModelManager.resetDirectory()),
+            button("删除所有模型", "再次点击确认，全部实例退出后下次启动卸载受管模型。保留自定义目录和歌曲缓存。", HudSettingsModel::deleteModels));
     }
 
     private static Group focus() {

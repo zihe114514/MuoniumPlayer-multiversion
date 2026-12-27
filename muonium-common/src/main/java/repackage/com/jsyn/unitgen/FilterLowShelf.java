@@ -42,6 +42,8 @@ public class FilterLowShelf extends UnitFilter {
      * 已从图形中间块中删除-已进入。
      */
     private int cachedRate;
+    private int slewFrames;
+    private double slew;
 
     private double b0 = 1.0, b1, b2, a1, a2;
     private double x1, x2, y1, y2;
@@ -101,8 +103,15 @@ public class FilterLowShelf extends UnitFilter {
 
         // 一极转向目标，每个区块评估一次：区块是
         // 毫秒，因此每个样本的插值只会花费周期。
-        double coefficient = 1.0 - Math.exp(-frames / (SLEW_SECONDS * rate));
-        this.currentGainDb += (target - this.currentGainDb) * coefficient;
+        if (target == 0.0 && currentGainDb == 0.0) {
+            System.arraycopy(inputs, start, outputs, start, frames);
+            return;
+        }
+        if (frames != slewFrames) {
+            slewFrames = frames;
+            slew = 1.0 - Math.exp(-frames / (SLEW_SECONDS * rate));
+        }
+        this.currentGainDb += (target - this.currentGainDb) * slew;
         if (Math.abs(target - this.currentGainDb) < GAIN_EPSILON_DB) {
             this.currentGainDb = target;
         }

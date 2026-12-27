@@ -83,6 +83,20 @@ final class PlayerMotionPaint {
         }
     }
 
+    static void prepareHomeText() {
+        var label = SPlayerStyle.textSm(false);
+        label.prepareText("正在加载…");
+        label.prepareText("为你量身定制的歌单精选");
+        SPlayerStyle.textBase(true).prepareText("推荐歌单");
+    }
+
+    static void prepareClockText() {
+        var clock = SPlayerStyle.textXs(false);
+        clock.prepareText("0123456789:/ -");
+        var music = com.muoniumplayer.core.ncm.music.CloudMusic.currentlyPlaying;
+        if (music != null && music.getName() != null) SPlayerStyle.textBase(true).prepareText(music.getName());
+    }
+
     static void prepareSurface() {
         Canvas target = SkijaGfx.canvas();
         PlayerIslandMotion.Sample outline = new PlayerIslandMotion.Sample();

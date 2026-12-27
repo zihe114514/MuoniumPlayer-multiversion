@@ -24,6 +24,10 @@ public record MusicSourceIdentity(MusicPlatform platform, String subSource, long
                 || platform == MusicPlatform.GD && !subSource.equals(GdStudioSourceSettings.getPlatform());
     }
 
+    public static long revisionOf(MusicPlatform platform) {
+        return REVISIONS.get(platform.ordinal());
+    }
+
     static void invalidate(MusicPlatform platform) {
         REVISIONS.incrementAndGet(platform.ordinal());
     }

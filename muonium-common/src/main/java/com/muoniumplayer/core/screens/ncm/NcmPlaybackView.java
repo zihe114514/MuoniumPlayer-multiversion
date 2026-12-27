@@ -14,7 +14,7 @@ public final class NcmPlaybackView implements PlaybackView {
     @Override
     public void libraryChanged() {
         NCMScreen screen = NCMScreen.getInstance();
-        screen.markDirty();
+        screen.markLibraryDirty();
         screen.reloadCurrentPanel();
     }
 
@@ -30,8 +30,7 @@ public final class NcmPlaybackView implements PlaybackView {
 
     @Override
     public void lyricsChanged() {
-        MusicLyricsPanel.updateLyricPositionsImmediate(
-                NCMScreen.getInstance().getPanelWidth() * MusicLyricsPanel.getLyricWidthFactor());
+        MusicLyricsPanel.timelineChanged();
     }
 
     @Override

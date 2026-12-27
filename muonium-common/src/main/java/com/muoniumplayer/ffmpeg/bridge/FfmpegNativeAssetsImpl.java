@@ -158,7 +158,7 @@ public final class FfmpegNativeAssetsImpl {
             synchronized (guard) { if (running[0]) owner.interrupt(); }
         }, 3, TimeUnit.MINUTES);
         try {
-            HttpDownloadRace.fetch(archive.urls(), archive.bytes(), archive.sha256(), target.toFile(), progress);
+            HttpDownloadRace.fetch("ffmpeg-native", archive.urls(), archive.bytes(), archive.sha256(), target.toFile(), progress);
         } finally {
             synchronized (guard) { running[0] = false; deadline.cancel(false); }
         }
@@ -318,6 +318,11 @@ public final class FfmpegNativeAssetsImpl {
                 for (var archive : pack.archives()) {
                     checkCancelled();
                     Path target = work.resolve(archive.fileName());
+                    if (embeddedArchive == null && local == null) {
+                        Path partials = version.resolve(".downloads-" + pack.platform());
+                        ensureDirectory(partials);
+                        target = partials.resolve(archive.fileName());
+                    }
                     if (embeddedArchive != null) {
                         // Same pinned archive the downloader would fetch, read from the runtime JAR.
                         copyBounded(embeddedArchive, target, archive.bytes());
@@ -328,7 +333,9 @@ public final class FfmpegNativeAssetsImpl {
                         copyBounded(source, target, archive.bytes());
                     } else {
                         long completed = done;
-                        transport.fetch(archive, target, percent -> {
+                        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
+                                || !com.muoniumplayer.core.download.ComponentStorage.verified(target, archive.bytes(), archive.sha256()))
+                            transport.fetch(archive, target, percent -> {
                             synchronized (slot) {
                                 if (slot.flight != flight || flight.isDone()) return;
                                 FfmpegNativeAssets.Snapshot old = state;
@@ -371,6 +378,7 @@ public final class FfmpegNativeAssetsImpl {
                     throw failure;
                 }
                 deleteQuietly(previous);
+                for (Path archive : archives) deleteQuietly(archive);
                 return directory;
             } finally {
                 deleteQuietly(work);

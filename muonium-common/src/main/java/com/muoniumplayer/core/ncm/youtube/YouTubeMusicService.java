@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.youtube;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.Quality;
 
@@ -50,8 +51,8 @@ public final class YouTubeMusicService {
     private static final String USER_AGENT =
             "com.google.android.youtube/20.10.38 (Linux; U; Android 15) gzip";
     private static final String SEARCH_VIDEO_PARAMS = "EgIQAQ%3D%3D";
-    private static final Set<String> likedTrackIds = java.util.Collections.synchronizedSet(new HashSet<>());
-    private static volatile boolean likedTrackIdsLoaded;
+    private static final com.muoniumplayer.core.ncm.music.library.FavoriteIndex LIKES =
+            new com.muoniumplayer.core.ncm.music.library.FavoriteIndex(com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
     private static final int MAX_BYTES = 4 * 1024 * 1024;
     /**
      * 元数据响应的上限。{@link #MAX_BYTES} 是按「搜索 / 取流」那种小响应定的，
@@ -61,6 +62,7 @@ public final class YouTubeMusicService {
     private static final int METADATA_MAX_BYTES = 24 * 1024 * 1024;
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int REQUEST_TIMEOUT_MS = 25_000;
+    private static final int SEARCH_TIMEOUT_MS = 8_000;
     /**
      * 一段音频的响应头超时。1 MiB 走代理可能要十几秒，比 JSON 那一档宽松。
      *
@@ -387,7 +389,15 @@ public final class YouTubeMusicService {
         private long waitedMillis;
         /** 当前在这一段的档位上（0 = 最大档），被拒就往下缩。 */
         private int windowStep;
-        private InputStream current;
+        private final byte[] single = new byte[1];
+        private volatile boolean closed;
+        private volatile InputStream current;
+
+        private void checkOpen() throws IOException {
+            if (closed || Thread.currentThread().isInterrupted()) {
+                throw new java.io.InterruptedIOException("YouTube transfer cancelled");
+            }
+        }
 
         ChunkedAudioStream(String videoId, int itag, String url, long total) {
             this.videoId = videoId;
@@ -398,7 +408,6 @@ public final class YouTubeMusicService {
 
         @Override
         public int read() throws IOException {
-            byte[] single = new byte[1];
             int read = read(single, 0, 1);
             return read < 0 ? -1 : (single[0] & 0xFF);
         }
@@ -407,12 +416,14 @@ public final class YouTubeMusicService {
         public int read(byte[] buffer, int off, int length) throws IOException {
             if (length == 0) return 0;
             while (true) {
-                if (current == null || windowLeft <= 0) {
+                checkOpen();
+                InputStream window = current;
+                if (window == null || windowLeft <= 0) {
                     if (!nextWindow()) return -1;
                     continue;
                 }
                 int wanted = (int) Math.min((long) length, windowLeft);
-                int read = current.read(buffer, off, wanted);
+                int read = window.read(buffer, off, wanted);
                 if (read < 0) {
                     // 这一段还没读完服务端就先断了：换下一条链接从当前偏移续，不算失败。
                     closeWindow();
@@ -431,6 +442,7 @@ public final class YouTubeMusicService {
 
         @Override
         public void close() throws IOException {
+            closed = true;
             closeWindow();
         }
 
@@ -451,12 +463,14 @@ public final class YouTubeMusicService {
 
             IOException last = null;
             for (int attempt = 0; attempt <= MAX_WINDOW_WAITS; attempt++) {
+                checkOpen();
                 try {
                     openWindow(high);
                     // 这一段拿到了：下一段重新从最大档试起，反正余额又攒回来一点了。
                     windowStep = 0;
                     return true;
                 } catch (IOException rejected) {
+                    checkOpen();
                     last = rejected;
                     if (attempt == MAX_WINDOW_WAITS) break;
                     if (windowStep < WINDOW_LADDER.length - 1) {
@@ -481,6 +495,7 @@ public final class YouTubeMusicService {
                         throw new IOException("YouTube 字节窗口太慢（已等 " + waitedMillis / 1000
                                 + " 秒，读到 " + offset + " 字节），交给跨源换轨", rejected);
                     }
+                    checkOpen();
                     String refreshed = refreshStreamUrl(videoId, itag);
                     if (refreshed.isEmpty()) throw rejected;
                     url = refreshed;
@@ -511,17 +526,21 @@ public final class YouTubeMusicService {
             byte[] body = response.body() == null ? new byte[0] : response.body();
             String range = response.headers().firstValue("content-range").orElse("");
             long declared = contentRangeTotal(range);
+            if (!matchesWindow(status, offset, total, range, body.length)) {
+                throw new IOException("YouTube 音频分段位置或长度变化");
+            }
             if (declared > 0) total = declared;
             if (status == 200 && total <= 0) total = offset + body.length;
             if (body.length == 0) throw new IOException("YouTube 音频段是空的 (offset " + offset + ")");
+            checkOpen();
             current = new ByteArrayInputStream(body);
             windowLeft = body.length;
         }
 
         private void closeWindow() throws IOException {
             windowLeft = 0;
-            if (current == null) return;
             InputStream stream = current;
+            if (stream == null) return;
             current = null;
             stream.close();
         }
@@ -538,6 +557,15 @@ public final class YouTubeMusicService {
     static int availableTotal(long total) {
         if (total <= 0L) return 0;
         return (int) Math.min(total, (long) Integer.MAX_VALUE);
+    }
+
+    static boolean matchesWindow(int status, long offset, long total, String range, int length) {
+        if (length <= 0 || offset < 0) return false;
+        if (status == 200) return offset == 0 && (total <= 0 || length == total);
+        if (status != 206 || range == null) return false;
+        long declared = contentRangeTotal(range);
+        return declared >= offset + length && (total <= 0 || total == declared)
+                && ("bytes " + offset + "-" + (offset + length - 1) + "/" + declared).equalsIgnoreCase(range.trim());
     }
 
     /** {@code Content-Range: bytes 0-1048575/4524128} 里的总长度；解析不出时为 0。 */
@@ -714,9 +742,18 @@ public final class YouTubeMusicService {
      * 否则超过 100 首的歌单会静默缺尾。</p>
      */
     public static Playlist getPlaylist(String playlistIdOrUrl, int limit) {
+        return getPlaylist(playlistIdOrUrl, limit, null);
+    }
+
+    private static Playlist getPlaylist(String playlistIdOrUrl, int limit,
+            com.muoniumplayer.core.ncm.music.library.FavoriteIndex.Load membership) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
         String id = normalizePlaylistId(playlistIdOrUrl);
         if (id.isEmpty()) return new Playlist("", "", "", 0, List.of());
-        int cap = limit <= 0 ? MAX_TRACKS : Math.min(MAX_TRACKS, limit);
+        boolean library = "LM".equals(id);
+        int maximum = library ? 25_000 : MAX_TRACKS;
+        int cap = limit <= 0 ? maximum : Math.min(maximum, limit);
 
         List<Track> tracks = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -727,7 +764,15 @@ public final class YouTubeMusicService {
             JsonObject body = new JsonObject();
             body.addProperty("browseId", "LM".equals(id) ? "LM" : PLAYLIST_PREFIX + id);
             String continuation = null;
-            for (int page = 0; page < MAX_PAGES; page++) {
+            Set<String> cursors = new HashSet<>();
+            int pages = library ? 500 : MAX_PAGES;
+            for (int page = 0; page < pages; page++) {
+                if (owner.invalidated() || Thread.currentThread().isInterrupted()
+                        || membership != null && !membership.current()) {
+                    PlaylistPages.interrupted();
+                    return membership == null ? new Playlist(id, "", "", 0, List.of()) : null;
+                }
+                int first = tracks.size();
                 JsonObject response = continuation == null
                         ? postMusic("browse", body, MUSIC_CLIENT_NAME)
                         : postMusic("browse", continuationBody(continuation), MUSIC_CLIENT_NAME);
@@ -753,18 +798,36 @@ public final class YouTubeMusicService {
                     Track track = parseListItem(row);
                     if (track == null || !seen.add(track.videoId)) continue;
                     tracks.add(track);
-                    if (tracks.size() >= cap) {
-                        return new Playlist(id, name, cover, declared, tracks);
-                    }
+                    if (tracks.size() >= cap) break;
                 }
 
+                if (membership != null) {
+                    List<String> ids = new ArrayList<>(tracks.size() - first);
+                    for (int i = first; i < tracks.size(); i++) ids.add(tracks.get(i).videoId);
+                    if (!membership.page(ids)) return null;
+                }
                 continuation = findContinuationToken(response);
-                if (continuation == null || continuation.isEmpty()) break;
+                if (tracks.size() >= cap && membership == null) return new Playlist(id, name, cover, declared, tracks);
+                if (continuation == null || continuation.isEmpty()) {
+                    if (membership != null && tracks.isEmpty() && name.isEmpty()) return null;
+                    if (membership != null && declared > tracks.size()) membership.reachedLimit();
+                    return new Playlist(id, name, cover, declared, tracks);
+                }
+                if (membership != null && (tracks.size() >= cap || page + 1 == pages)) {
+                    membership.reachedLimit();
+                    return new Playlist(id, name, cover, declared, tracks);
+                }
+                if (!cursors.add(continuation)) {
+                    PlaylistPages.interrupted();
+                    break;
+                }
+                PlaylistPages.preview(tracks, com.muoniumplayer.core.ncm.music.dto.Music::fromYouTubeMusicTrack);
             }
         } catch (Throwable throwable) {
+            PlaylistPages.interrupted();
             System.err.println("[Music/YouTube] Playlist failed for " + id + ": " + describe(throwable));
         }
-        return new Playlist(id, name, cover, declared, tracks);
+        return membership == null ? new Playlist(id, name, cover, declared, tracks) : null;
     }
 
     /**
@@ -983,9 +1046,7 @@ public final class YouTubeMusicService {
         int cap = Math.max(1, Math.min(100, limit));
         Playlist liked = getPlaylist("LM", 100);
         if (liked == null || liked.tracks.isEmpty()) return java.util.Collections.emptyList();
-        likedTrackIds.clear();
-        for (Track track : liked.tracks) likedTrackIds.add(track.videoId);
-        likedTrackIdsLoaded = true;
+        // Recommendation seeds are a partial page, never an authoritative library snapshot.
 
         List<Track> result = new ArrayList<>();
         Set<String> seen = new HashSet<>();
@@ -1002,19 +1063,19 @@ public final class YouTubeMusicService {
     }
 
     public static boolean isTrackLiked(String videoId) {
-        if (videoId == null || videoId.trim().isEmpty()) return false;
-        return likedTrackIdsLoaded && likedTrackIds.contains(videoId.trim());
+        if (videoId == null || videoId.isBlank()) return false;
+        LIKES.ensure(load -> YouTubeSessionStore.isLoggedIn() && getPlaylist("LM", 0, load) != null);
+        return LIKES.contains(videoId.trim());
     }
 
     public static void noteTrackLikedLocal(String videoId, boolean liked) {
-        if (videoId == null || videoId.trim().isEmpty()) return;
-        if (liked) likedTrackIds.add(videoId.trim());
-        else likedTrackIds.remove(videoId.trim());
-        likedTrackIdsLoaded = true;
+        if (videoId != null) LIKES.change(com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE), videoId.trim(), liked);
     }
 
-    /** Authenticated like/unlike action used by the common heart button. */
     public static boolean setTrackLiked(String videoId, boolean liked) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
         if (!YouTubeSessionStore.isLoggedIn() || videoId == null || videoId.trim().isEmpty()) return false;
         try {
             JsonObject target = new JsonObject();
@@ -1022,8 +1083,8 @@ public final class YouTubeMusicService {
             JsonObject body = new JsonObject();
             body.add("target", target);
             postMusic(liked ? "like/like" : "like/removelike", body, MUSIC_CLIENT_NAME);
-            noteTrackLikedLocal(videoId, liked);
-            return true;
+            LIKES.change(owner, videoId.trim(), liked);
+            return !owner.invalidated();
         } catch (Throwable throwable) {
             System.err.println("[Music/YouTube] Like update failed: " + describe(throwable));
             return false;
@@ -1452,15 +1513,16 @@ public final class YouTubeMusicService {
         // （Precondition check failed），实测就是电台那一跳踩到的。搜索与取流本来就自带，
         // 所以这里只在没有时补上，不去改动已经跑通的那两类的请求字节。
         if (!body.has("context")) body.add("context", clientContext());
+        int timeout = "search".equals(endpoint) ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
         HttpRequest request = HttpRequest.newBuilder(URI.create(API_ENDPOINT + endpoint + "?prettyPrint=false"))
-                .timeout(Duration.ofMillis(REQUEST_TIMEOUT_MS))
+                .timeout(Duration.ofMillis(timeout))
                 .header("Accept", "application/json")
                 .header("Content-Type", "application/json")
                 .header("Origin", "https://www.youtube.com")
                 .header("User-Agent", USER_AGENT)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toString().getBytes(StandardCharsets.UTF_8)))
                 .build();
-        return send(request, maxBytes);
+        return send(request, maxBytes, timeout);
     }
 
     /**
@@ -1511,7 +1573,12 @@ public final class YouTubeMusicService {
 
     private static JsonObject send(HttpRequest request, int maxBytes)
             throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = exchange(request, maxBytes, REQUEST_TIMEOUT_MS);
+        return send(request, maxBytes, REQUEST_TIMEOUT_MS);
+    }
+
+    private static JsonObject send(HttpRequest request, int maxBytes, long timeout)
+            throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = exchange(request, maxBytes, timeout);
         byte[] raw = response.body() == null ? new byte[0] : response.body();
         String text = new String(raw, StandardCharsets.UTF_8);
         if (response.statusCode() < 200 || response.statusCode() >= 300) {

@@ -1,5 +1,16 @@
 # 1.7.10（lwjgl3ify）车道补充规范
 
+## 中文输入与候选框（2026-12-27）
+
+- Forge 10.13.4.1614 的 `Minecraft.displayGuiScreen` 先派发 `GuiOpenEvent`，再关闭旧界面并初始化新界面。lwjgl3ify 3.0.42 的 `ClientProxy.onGuiChange` 在界面变化时调用 `TextFieldHandler.resetTextInput()`。输入深度归零后保留原始按键字符，关闭时跳过递减，下一帧再申请输入。
+- `HostGuiScreen` 用界面实例持有输入，IRC 保留无参接口。Forge 在客户端 tick 结束时用 `ChatHost.ownsScreen` 判断 IRC 前台界面。聊天时保留输入，仍采样快捷键按下沿并抑制派发。
+- 在 Skija 帧内成对调用 `TextInputFocus.beginFrame()/endFrame()`。设备像素经 `MainThreadExec.runOnMainThread(BooleanSupplier)` 在 SDL 主线程按 `SDLVideo.SDL_GetWindowPixelDensity(long)` 换算，调用 LWJGL 3.4.3 的 `SDLKeyboard.nSDL_SetTextInputArea(long,long,int)`。仅对成功设置的区域去重，失焦、更换持有者和重新申请输入时失效。无 SDL3 的旧环境不能依赖候选框定位。
+- 运行 `:client:test` 核对 `Lwjgl3ifyTextInputTest`。游戏验收另测播放器搜索、Ctrl+F、窗口缩放、IRC 与原版聊天切换及快捷键。
+
+## 3D 歌词世界合批（2026-12-27）
+
+`WorldLyricsBridge` 在原世界矩阵生效时读取兼容层的模型视图和投影，使用 `Minecraft.getFramebuffer()` 返回的颜色纹理及尺寸。仅帧缓冲可用的普通 GL 世界走合批。`GlLyric*`、`GlFlowerAtlas`、`GlGlyphWorker`、`GlTrailStrokes` 和 `LyricWglContext` 中实际 GPU 操作要经 `RawGl` 精确描述符重路由，含本链路使用的三个 ARB 扩展。保留 Angelica 的固定管线恢复。矩阵查询仍需看到游戏的模拟矩阵。
+
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-12-22。
 > 本文快照不代替配置；变更依赖时同步核对并更新本文。
 

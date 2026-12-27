@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.ncm.qishui;
 
+import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -875,10 +876,16 @@ public final class QishuiMusicService {
     /** 红心集合的本地缓存:LikeButton 每帧只读它,绝不发请求。 */
     private static volatile Set<String> likedTrackIds = Collections.emptySet();
     private static volatile boolean likedTrackIdsLoadAttempted;
+    private static final Object LIKES_LOCK = new Object();
+    private static volatile com.muoniumplayer.core.ncm.music.MusicSourceIdentity likesOwner =
+            com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QISHUI);
+    private static volatile long likesRetryAt;
+    private static Map<String, Boolean> likesDuringLoad;
 
 
     /** 喜欢/取消喜欢:POST /luna/pc/me/collection/media(/delete)。 */
     public static boolean setTrackLiked(String trackId, boolean liked) {
+        var owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QISHUI);
         String id = nonBlank(trackId);
         if (id.isEmpty() || !QishuiSessionStore.isLoggedIn()) return false;
         try {
@@ -894,12 +901,15 @@ public final class QishuiMusicService {
                     : "/luna/pc/me/collection/media/delete";
             requirePcStatus(QishuiBackend.signedPc(path, Collections.emptyMap(), payload.toString()),
                     liked ? "红心" : "取消红心");
-            noteTrackLikedLocal(id, liked);
+            synchronized (LIKES_LOCK) {
+                if (owner.invalidated()) return false;
+                noteTrackLikedLocal(id, liked);
+            }
             return true;
         } catch (Throwable error) {
             System.err.println("[Music/Qishui] Set track liked failed for " + id + ": "
                     + describe(error));
-            if (looksLikeAuthRejection(error)) handleAuthRejection();
+            if (!owner.invalidated() && looksLikeAuthRejection(error)) handleAuthRejection();
             return false;
         }
     }
@@ -1558,40 +1568,70 @@ public final class QishuiMusicService {
 
     /** 登录后异步拉一次「我喜欢的音乐」歌单,把红心集合装进本地缓存。 */
     public static void ensureLikedTrackIdsLoaded() {
-        if (likedTrackIdsLoadAttempted || !QishuiSessionStore.isLoggedIn()) return;
-        likedTrackIdsLoadAttempted = true;
+        if (!likesOwner.invalidated() && likedTrackIdsLoadAttempted) return;
+        if (!QishuiSessionStore.isLoggedIn()) return;
+        final com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner;
+        synchronized (LIKES_LOCK) {
+            if (likesOwner.invalidated()) clearLikes();
+            if (likedTrackIdsLoadAttempted || likesRetryAt != 0 && System.nanoTime() - likesRetryAt < 0) return;
+            likedTrackIdsLoadAttempted = true;
+            owner = likesOwner;
+            likesDuringLoad = new java.util.HashMap<>();
+        }
         MultiThreadingUtil.runAsync(() -> {
+            Set<String> result = null;
             try {
+                if (owner.invalidated()) return;
                 PlayList liked = findLikedAccountPlaylist();
-                if (liked != null) {
-                    List<Music> tracks = accountPlaylistTracks(
-                            stripAccountPrefix(liked.getPlatformPlaylistId()), 500);
-                    Set<String> ids = new HashSet<>();
-                    for (Music music : tracks) ids.add(music.getSourceId());
-                    likedTrackIds = ids;
-                    System.out.println("[Music/Qishui] 红心集合已加载: " + ids.size() + " 首");
-                    return;
+                if (liked == null || owner.invalidated()) return;
+                List<Music> tracks = accountPlaylistTracks(
+                        stripAccountPrefix(liked.getPlatformPlaylistId()), 500, owner);
+                if (tracks == null) return;
+                Set<String> ids = new HashSet<>();
+                for (Music music : tracks) ids.add(music.getSourceId());
+                result = ids;
+            } finally {
+                synchronized (LIKES_LOCK) {
+                    if (owner == likesOwner && !owner.invalidated()) {
+                        if (result != null) {
+                            for (var edit : likesDuringLoad.entrySet()) {
+                                if (edit.getValue()) result.add(edit.getKey());
+                                else result.remove(edit.getKey());
+                            }
+                            likedTrackIds = result;
+                        } else {
+                            likesRetryAt = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(15);
+                            likedTrackIdsLoadAttempted = false;
+                        }
+                        likesDuringLoad = null;
+                    }
                 }
-                System.out.println("[Music/Qishui] 账号歌单里未找到『我喜欢的音乐』,红心状态不可用");
-            } catch (Throwable error) {
-                likedTrackIdsLoadAttempted = false; // 这次失败,下次再试
-                System.err.println("[Music/Qishui] 红心集合加载失败: " + describe(error));
             }
         });
     }
 
-    /** LikeButton 的只读本地判定;集合没加载完时按未红心处理。 */
     public static boolean isTrackLikedLocal(String trackId) {
-        return likedTrackIds.contains(nonBlank(trackId));
+        return !likesOwner.invalidated() && likedTrackIds.contains(nonBlank(trackId));
     }
 
     public static void noteTrackLikedLocal(String trackId, boolean liked) {
         String id = nonBlank(trackId);
         if (id.isEmpty()) return;
-        Set<String> updated = new HashSet<>(likedTrackIds);
-        if (liked) updated.add(id);
-        else updated.remove(id);
-        likedTrackIds = updated;
+        synchronized (LIKES_LOCK) {
+            if (likesOwner.invalidated()) clearLikes();
+            if (likesDuringLoad != null) likesDuringLoad.put(id, liked);
+            Set<String> updated = new HashSet<>(likedTrackIds);
+            if (liked) updated.add(id); else updated.remove(id);
+            likedTrackIds = updated;
+        }
+    }
+
+    private static void clearLikes() {
+        likedTrackIds = Collections.emptySet();
+        likedTrackIdsLoadAttempted = false;
+        likesRetryAt = 0;
+        likesDuringLoad = null;
+        likesOwner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QISHUI);
     }
     /**
      * 汽水发现页推荐歌单。接口为公开 App 流，返回卡片所需的最小元数据。
@@ -1847,6 +1887,11 @@ public final class QishuiMusicService {
      * 也别把已经点开的面板变成一片空白。</p>
      */
     private static List<Music> accountPlaylistTracks(String playlistId, int limit) {
+        return accountPlaylistTracks(playlistId, limit, null);
+    }
+
+    private static List<Music> accountPlaylistTracks(String playlistId, int limit,
+            com.muoniumplayer.core.ncm.music.MusicSourceIdentity indexOwner) {
         // 调用方给的 limit 来自 count_tracks，而这个字段实测会偏小（标 186 首、游标翻完 238 首）：
         // 拿它当上限，「歌单里歌曲数量不全」就还在。这里只把 MAX_PAGES 当闸门，收尾交给 has_more。
         int target = MAX_PAGES * PAGE_SIZE;
@@ -1854,6 +1899,7 @@ public final class QishuiMusicService {
         String cursor = "";
         Set<String> cursors = new HashSet<>();
         for (int page = 0; page < MAX_PAGES && unique.size() < target; page++) {
+            if (indexOwner != null && (indexOwner.invalidated() || indexOwner != likesOwner)) return null;
             try {
                 JsonObject response;
                 if (QishuiBackend.isAvailable()) {
@@ -1869,17 +1915,24 @@ public final class QishuiMusicService {
                             QishuiSessionStore.getCookieHeader(), pcHeaders()), "歌单详情");
                 }
                 collectFeedTracks(array(response, "media_resources"), unique, target);
+                if (indexOwner != null && !truthy(response, "has_more")) {
+                    return array(response, "media_resources") == null ? null : new ArrayList<>(unique.values());
+                }
                 if (!truthy(response, "has_more")) break;
                 String next = string(response, "next_cursor");
                 if (next.isEmpty() || next.equals(cursor) || !cursors.add(next)) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = next;
             } catch (Throwable error) {
+                if (indexOwner != null) return null;
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Account playlist detail failed for "
                         + playlistId + ": " + describe(error));
                 if (looksLikeAuthRejection(error)) handleAuthRejection();
                 break;
             }
         }
+        if (indexOwner != null) return null;
         if (!unique.isEmpty()) return new ArrayList<>(unique.values());
         return anonymousPlaylistTracks(playlistId, limit);
     }
@@ -1912,9 +1965,11 @@ public final class QishuiMusicService {
                 String nextSession = string(response, "session_id");
                 if (nextCursor.isEmpty()
                         || (nextCursor.equals(cursor) && nextSession.equals(sessionId))) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = nextCursor;
                 sessionId = nextSession;
             } catch (Throwable error) {
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Playlist detail failed for " + id + ": " + describe(error));
                 break;
             }
@@ -2070,8 +2125,10 @@ public final class QishuiMusicService {
                 collectFeedTracks(array(response, "items"), unique, target);
                 String nextCursor = firstNonBlank(string(response, "next_cursor"), string(response, "cursor"));
                 if (nextCursor.isEmpty() || nextCursor.equals(cursor)) break;
+                PlaylistPages.preview(() -> new ArrayList<>(unique.values()));
                 cursor = nextCursor;
             } catch (Throwable error) {
+                if (!unique.isEmpty()) PlaylistPages.interrupted();
                 System.err.println("[Music/Qishui] Radio tracks failed for " + id + ": " + describe(error));
                 break;
             }
@@ -2192,7 +2249,7 @@ public final class QishuiMusicService {
     }
 
     // ── 我的歌单（快照 + 异步，与 QQ / 酷狗侧栏同一套加载形态） ──────────────
-    private static final AccountPlaylists ACCOUNT_PLAYLISTS = new AccountPlaylists("汽水", "Qishui Account");
+    private static final AccountPlaylists ACCOUNT_PLAYLISTS = new AccountPlaylists(com.muoniumplayer.core.ncm.music.MusicPlatform.QISHUI, "汽水", "Qishui Account");
 
     public static List<PlayList> getUserPlaylistsSnapshot() {
         return ACCOUNT_PLAYLISTS.snapshot();
@@ -2234,8 +2291,13 @@ public final class QishuiMusicService {
      */
     public static void clearUserPlaylistsCache() {
         ACCOUNT_PLAYLISTS.clear();
-        likedTrackIds = Collections.emptySet();
-        likedTrackIdsLoadAttempted = false;
+        synchronized (LIKES_LOCK) {
+            likedTrackIds = Collections.emptySet();
+            likedTrackIdsLoadAttempted = false;
+            likesRetryAt = 0;
+            likesDuringLoad = null;
+            likesOwner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(MusicPlatform.QISHUI);
+        }
     }
 
     /**

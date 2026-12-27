@@ -53,6 +53,21 @@ final class PlaylistSearchIndex {
         count = songs.size();
     }
 
+    // Share only completed immutable field tables and permutations across worker requests.
+    PlaylistSearchIndex derive(Sort prior, Sort requested, String text) {
+        PlaylistSearchIndex next = new PlaylistSearchIndex(songs);
+        if (prepared == songs.size() && locale.equals(next.locale)) {
+            next.fields = fields;
+            next.prepared = prepared;
+        }
+        if (prior == requested) {
+            next.order = order;
+            next.rank = rank;
+        } else next.sort(requested);
+        next.filter(text);
+        return next;
+    }
+
     int size() { return count; }
 
     int original(int row) {

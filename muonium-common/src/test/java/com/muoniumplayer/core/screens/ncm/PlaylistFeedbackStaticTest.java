@@ -166,9 +166,14 @@ class PlaylistFeedbackStaticTest {
     }
 
     @Test
-    void localBooleanIsImmediateAndFalseDoesNotPretendToBeVerifiedAlreadyExists() throws IOException {
+    void localFeedbackWaitsForCommitAndFalseDoesNotPretendToBeVerifiedAlreadyExists() throws IOException {
         MethodTree local = screen("AddToPlaylistOverlay").method("submitToLocal");
-        IfTree branch = branches(local).stream().filter(candidate -> hasCall(candidate.getCondition(), "addTrack")).findFirst().orElseThrow();
+        assertTrue(compact(local).contains("LocalPlaylistStore.edit(()->LocalPlaylistStore.addTrack(playlist,music),"));
+        assertTrue(compact(local).indexOf("FeedbackState.PROCESSING") >= 0);
+        assertTrue(compact(local).indexOf("FeedbackState.PROCESSING") < compact(local).indexOf("LocalPlaylistStore.edit("));
+        IfTree branch = branches(local).stream().filter(candidate -> candidate.getElseStatement() != null
+                && compact(candidate.getCondition()).contains("Boolean.TRUE.equals(added)")).findFirst().orElseThrow();
+        assertTrue(compact(branch.getElseStatement()).contains("failure==null"));
         assertTrue(compact(branch.getThenStatement()).contains("FeedbackState.SUCCESS"));
         assertTrue(compact(branch.getElseStatement()).contains("FeedbackState.ERROR"));
         assertFalse(compact(branch.getElseStatement()).contains("FeedbackState.ALREADY_EXISTS"));

@@ -1,6 +1,8 @@
 package com.muoniumplayer.render.skija;
 
 import com.muoniumplayer.core.lyrics3d.HuiguangTrailCanvas;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.BlossomDraw;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.CanvasDraw;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import io.github.humbleui.skija.BackendRenderTarget;
 import io.github.humbleui.skija.Canvas;
@@ -60,10 +62,15 @@ public final class SkijaTrailRenderer {
                 // Skia FBO: bottom-left. NativeImage/world UV: first row is the top.
                 ivec2 p = ivec2(gl_FragCoord.xy) - uOffset;
                 p.y = uHeight - 1 - p.y;
-                ivec4 q = ivec4(floor(texelFetch(uSource, p, 0) * 255.0 + 0.5));
+                vec4 sampleColor = texelFetch(uSource, p, 0);
+                if (sampleColor.a == 0.0 || sampleColor.a == 1.0) {
+                    fragColor = sampleColor;
+                    return;
+                }
+                // Partial coverage uses exactly the same byte rounding as the CPU and Vulkan paths.
+                ivec4 q = ivec4(floor(sampleColor * 255.0 + 0.5));
                 ivec3 rgb = q.rgb;
-                // Match readPixelsAbgr's integer rounding before LINEAR world sampling.
-                if (q.a > 0 && q.a < 255) rgb = min(ivec3(255), (rgb * 255 + q.a / 2) / q.a);
+                rgb = min(ivec3(255), (rgb * 255 + q.a / 2) / q.a);
                 fragColor = vec4(vec3(rgb), float(q.a)) / 255.0;
             }
             """;
@@ -71,15 +78,18 @@ public final class SkijaTrailRenderer {
     static final class Target {
         int texture, fbo, width, height;
         int output, x, y, w, h;
-        boolean glyph;
+        boolean glyph, direct;
         HuiguangTrailCanvas.InkBounds ink;
         Object pendingOwner;
         java.lang.ref.WeakReference<Object> checkedOwner;
         int checkedTexture;
         BackendRenderTarget backend;
         Surface surface;
+        Surface blossomScratch;
 
         void close() {
+            if (blossomScratch != null) blossomScratch.close();
+            blossomScratch = null;
             if (surface != null) surface.close();
             if (backend != null) backend.close();
             if (fbo != 0) GL30.glDeleteFramebuffers(fbo);
@@ -107,6 +117,11 @@ public final class SkijaTrailRenderer {
         return ENABLED && SkijaHost.context() != null && !SkijaHost.isDisabled() && !SkijaHost.inFrame();
     }
 
+    /** A Vulkan window lends its context to SkijaHost. Private D3D and worker contexts never qualify. */
+    public static boolean isVulkanWindow(DirectContext context) {
+        return context != null && SkijaImages.usesRasterTextures() && context == SkijaHost.context();
+    }
+
     /** Replay synchronously. The caller owns the Picture and may close it immediately. */
     public static void replay(Surface surface, Picture picture, int width, int height) {
         var canvas = surface.getCanvas();
@@ -118,6 +133,43 @@ public final class SkijaTrailRenderer {
         } finally {
             canvas.restoreToCount(save);
         }
+    }
+
+    /** Both devices keep the original pixel grid. Never let a glyph transform escape the row. */
+    public static HuiguangTrailCanvas.InkBounds drawCanvas(Surface surface, CanvasDraw draw, int width, int height) {
+        Canvas canvas = surface.getCanvas();
+        int save = canvas.save();
+        try {
+            canvas.clipRect(Rect.makeWH(width, height));
+            canvas.clear(0);
+            return draw.draw(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
+    public static boolean renderCanvas(CanvasDraw draw, int width, int height, int texture,
+                                       int textureWidth, int textureHeight, int slot, Object textureOwner) {
+        if (!available() || DxSession.active()) return false;
+        // 分块合成没有纹理输入，也不调用 Ganesh。只有本批尚无 Skia 工作时才能独立交接状态。
+        // 已经排队的混合批次仍由 renderRegion 统一处理，不能跨过同槽的待提交写入。
+        if (!batching && primer == null && draw instanceof HuiguangTrailCanvas.Strokes strokes
+                && slot >= 0 && slot < SONNET_SLOT && texture > 0
+                && width > 0 && height > 0 && width <= textureWidth && height <= textureHeight
+                && width == HuiguangTrailCanvas.canvasWidth() && height == HuiguangTrailCanvas.canvasHeight()
+                && GL.getCapabilities().OpenGL32 && (owner == null || owner == SkijaHost.context())) {
+            bindContext(SkijaHost.context());
+            int tiles = GlTrailStrokes.tileProgram(strokes.count());
+            if (tiles > 0) {
+                ensureProgram();
+                conversionPending = false;
+                GlTrailStrokes.drawTiles(strokes, width, height, outputFbo, vao, texture, textureOwner);
+                trailStarted = true;
+                return true;
+            }
+        }
+        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, null, draw,
+                width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
     }
 
     /** False means the caller must replay the Picture through the CPU fallback this frame. */
@@ -133,7 +185,7 @@ public final class SkijaTrailRenderer {
         if (DxSession.page(picture, null, texture, 0, 0, width, height)) return true;
         DirectContext context = SkijaHost.context();
         try {
-            return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null,
+            return SkijaHost.renderOffscreen(() -> renderRegion(context, picture, null, null,
                     width, height, texture, textureWidth, textureHeight, slot, 0, 0, null, textureOwner));
         } catch (Throwable failure) {
             unavailable = true;
@@ -177,7 +229,7 @@ public final class SkijaTrailRenderer {
     /** Optional phase timings are supplied only by the native GPU test probe. */
     static void renderOn(DirectContext context, Picture picture, int width, int height,
                          int texture, int textureWidth, int textureHeight, int slot, long[] phaseNanos) {
-        renderRegion(context, picture, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos, null);
+        renderRegion(context, picture, null, null, width, height, texture, textureWidth, textureHeight, slot, 0, 0, phaseNanos, null);
     }
 
     /** Render to an existing MC dynamic texture, including a subrectangle of a glyph page. */
@@ -185,7 +237,7 @@ public final class SkijaTrailRenderer {
         if (!available() || !GpuTextGlow.enabled()) return false;
         if (DxSession.page(null, glow, texture, x, y, glow.width(), glow.height())) return true;
         if (GlGlyphWorker.copy(glow, texture, x, y, capacityW, capacityH)) return true;
-        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow,
+        return SkijaHost.renderOffscreen(() -> renderRegion(SkijaHost.context(), null, glow, null,
                 glow.width(), glow.height(), texture, capacityW, capacityH, 0, x, y, null, null));
     }
 
@@ -204,7 +256,9 @@ public final class SkijaTrailRenderer {
     }
 
     public static boolean needsGlyphWarmup() {
-        return !glyphPipelineStarted && GpuTextGlow.enabled() && available() && !DxSession.ready();
+        if (glyphPipelineStarted || !GpuTextGlow.enabled()) return false;
+        if (SkijaImages.usesRasterTextures()) return canReplayPicture();
+        return available() && !DxSession.ready();
     }
 
     public static boolean needsWindowPreparation(boolean trails) {
@@ -263,13 +317,22 @@ public final class SkijaTrailRenderer {
     }
 
 
-    /** Only a deferred GL glyph already in this batch can share a submission with a second tint. */
+    /** Vulkan alternates two glyph targets. GL needs a small glyph as the first job of the batch. */
     public static boolean canPairGlyph() {
+        if (SkijaImages.usesRasterTextures()) return canReplayPicture();
         return batching && queued == 1 && group[0].glyph && group[0].w <= 1024 && group[0].h <= 512;
     }
 
     public static boolean prepareFirstGlyph(GpuTextGlow glow) {
         try {
+            // The first mask and blur stages only use Skia-owned surfaces. On Vulkan the
+            // borrowed window context submits them without entering any OpenGL state guard.
+            if (SkijaImages.usesRasterTextures()) {
+                if (!needsGlyphWarmup()) return false;
+                boolean step = glow.prepareFirstGlyph(SkijaHost.context());
+                if (!step) glyphPipelineStarted = true;
+                return step;
+            }
             cancelWindowPreparation();
             if (!needsGlyphWarmup() || !canPrepare(glow.width(), glow.height())) return false;
             if (prepareTarget(glow.width(), glow.height())) return true;
@@ -317,11 +380,13 @@ public final class SkijaTrailRenderer {
         });
     }
 
-    private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, int width, int height,
+    private static void renderRegion(DirectContext context, Picture picture, GpuTextGlow glow, CanvasDraw draw,
+                                     int width, int height,
                                      int texture, int textureWidth, int textureHeight, int slot,
                                      int x, int y, long[] phaseNanos, Object textureOwner) {
-        if (context == null || (picture == null && glow == null) || texture <= 0 || slot < 0 || slot > SONNET_SLOT
-                || width <= 0 || height <= 0 || width > (glow == null ? 1600 : 2048) || height > 1600
+        if (context == null || (picture == null && glow == null && draw == null)
+                || texture <= 0 || slot < 0 || slot > SONNET_SLOT
+                || width <= 0 || height <= 0 || width > 2048 || height > 1600
                 || x < 0 || y < 0 || textureWidth < width + x || textureHeight < height + y
                 || phaseNanos != null && phaseNanos.length < 3) {
             throw new IllegalArgumentException("Invalid GPU trail target");
@@ -330,7 +395,10 @@ public final class SkijaTrailRenderer {
         bindContext(context);
         cancelWindowPreparation();
         ensureProgram();
-        if (queued > 0 && (queued == group.length || width > 1024 || height > 512 || phaseNanos != null)) {
+        // 快歌换句可同时有两行淡出和一行入场。只对花信的第三行按需扩容，避免行间提交并重置上下文。
+        boolean largeRow = (queued == 1 || (queued == 2 && draw instanceof BlossomDraw && !group[1].glyph))
+                && glow == null && slot < SONNET_SLOT && !group[0].glyph && height <= 1024;
+        if (queued > 0 && (queued == group.length || (!largeRow && (width > 1024 || height > 512)) || phaseNanos != null)) {
             submitGroup();
             context.resetAll();
         }
@@ -339,7 +407,19 @@ public final class SkijaTrailRenderer {
         target.ink = picture != null && slot < SONNET_SLOT
                 ? HuiguangTrailCanvas.inkBounds(picture, width, height) : null;
         long phaseStart = phaseNanos == null ? 0 : System.nanoTime();
-        if (glow != null) {
+        target.direct = false;
+        if (draw != null) {
+            if (draw instanceof HuiguangTrailCanvas.Strokes strokes && GlTrailStrokes.draw(target, strokes)) {
+                target.direct = true;
+                target.ink = strokes.inkBounds();
+                context.resetAll();
+            } else {
+                if (draw instanceof BlossomDraw)
+                    target.blossomScratch = BlossomDraw.primeMasks(target.surface, target.blossomScratch);
+                target.ink = drawCanvas(target.surface, draw, width, height);
+            }
+            if (draw instanceof HuiguangTrailCanvas.Strokes) trailStarted = true;
+        } else if (glow != null) {
             glow.drawGl(context, target.surface);
             if (!glow.row()) glyphPipelineStarted = true;
         }
@@ -347,6 +427,7 @@ public final class SkijaTrailRenderer {
         else {
             if (slot < SONNET_SLOT && GlTrailStrokes.draw(target, picture, width, height)) {
                 // The next Skia draw must not inherit bindings from the direct pass.
+                target.direct = true;
                 context.resetAll();
             } else {
                 replay(target.surface, picture, width, height);
@@ -366,7 +447,7 @@ public final class SkijaTrailRenderer {
         }
         if (phaseNanos != null) phaseNanos[0] = System.nanoTime() - phaseStart;
         phaseStart = phaseNanos == null ? 0 : System.nanoTime();
-        context.flushAndSubmit(target.surface);
+        if (!target.direct) context.flushAndSubmit(target.surface);
         if (phaseNanos != null) {
             phaseNanos[1] = System.nanoTime() - phaseStart;
             phaseStart = System.nanoTime();
@@ -409,6 +490,10 @@ public final class SkijaTrailRenderer {
         if (sourceUniform >= 0) GL20.glUniform1i(sourceUniform, 0);
     }
 
+    static void attachTrailOutput(int texture, Object textureOwner) {
+        attachOutput(TARGET, texture, textureOwner);
+    }
+
     private static void attachOutput(Target target, int texture, Object textureOwner) {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, texture, 0);
@@ -424,7 +509,7 @@ public final class SkijaTrailRenderer {
         }
     }
 
-    private static void detachOutput() {
+    static void detachOutput() {
         GL30.glFramebufferTexture2D(GL30.GL_FRAMEBUFFER, GL30.GL_COLOR_ATTACHMENT0,
                 GL11.GL_TEXTURE_2D, 0, 0);
     }
@@ -454,8 +539,8 @@ public final class SkijaTrailRenderer {
         GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
     }
 
-    // Only deferred 26.2/26.3 world renderers opt in. Small jobs share one submission,
-    // larger jobs use the original grow-only target. At most 3 extra 1024x512 RGBA8 textures.
+    // Deferred batches share one submission. Beyond the primary surface the grow-only
+    // RGBA8 targets are bounded by two 2048x1024 and one 1024x512 surfaces.
     private static final Target[] group = {TARGET, new Target(), new Target(), new Target()};
     private static boolean batching;
     private static int queued;
@@ -511,9 +596,12 @@ public final class SkijaTrailRenderer {
     private static void convertGroup(int count) {
         long[] times = batchTimings;
         long start = times == null ? 0 : System.nanoTime();
-        owner.flush();
+        // 纯 GL 描边已按队列顺序写到私有 FBO。混有 Skia 回放或光晕时仍要整批提交。
+        boolean skia = false;
+        for (int i = 0; i < count; i++) skia |= !group[i].direct;
+        if (skia) owner.flush();
         long flushed = times == null ? 0 : System.nanoTime();
-        if (!owner.submit(false)) throw new IllegalStateException("GL lyric submit failed");
+        if (skia && !owner.submit(false)) throw new IllegalStateException("GL lyric submit failed");
         long submitted = times == null ? 0 : System.nanoTime();
         prepareConversion();
         int attached = 0;
@@ -658,7 +746,11 @@ public final class SkijaTrailRenderer {
     }
 
     static int linkProgram(String source) {
-        int vertex = shader(GL20.GL_VERTEX_SHADER, VERTEX);
+        return linkProgram(VERTEX, source);
+    }
+
+    static int linkProgram(String vertexSource, String source) {
+        int vertex = shader(GL20.GL_VERTEX_SHADER, vertexSource);
         int fragment = 0, program = 0;
         try {
             fragment = shader(GL20.GL_FRAGMENT_SHADER, source);

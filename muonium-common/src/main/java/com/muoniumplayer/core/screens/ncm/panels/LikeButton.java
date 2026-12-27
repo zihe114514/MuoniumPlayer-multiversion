@@ -8,12 +8,14 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.kugou.KuGouLikedCache;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.netease.NeteaseAccountSession;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.ncm.apple.AppleMusicService;
-import com.muoniumplayer.core.ncm.spotify.SpotifyAuthStore;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
+import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
@@ -26,9 +28,7 @@ import com.muoniumplayer.core.screens.ncm.PlayerIconAssets;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
-import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.function.DoubleSupplier;
 
@@ -60,7 +60,8 @@ public final class LikeButton {
 
     private final ThemedTextureIconWidget outline;
     private final AnimatedSvgWidget solid;
-    private final boolean likeable;
+    private boolean likeable;
+    private long permissions = Long.MIN_VALUE;
     private Music music;
 
     /**
@@ -117,6 +118,7 @@ public final class LikeButton {
     /** Row pools match favourite capability before rebinding. Never carry a burst to another song. */
     void rebind(Music target) {
         music = target;
+        permissions = Long.MIN_VALUE;
         outline.setAlpha(1f);
         solid.setHidden(true);
         solid.resetPlayback();
@@ -130,13 +132,27 @@ public final class LikeButton {
         return outline.getRelativeX();
     }
 
+    void syncPermissions() {
+        if (music == null) return;
+        long current = MusicSourceIdentity.revisionOf(music.getSource());
+        if (permissions == current && !music.isSpotify() && !music.isNetease()) return;
+        permissions = current;
+        boolean allowed = canFavourite(music);
+        if (allowed == likeable) return;
+        likeable = allowed;
+        outline.setHidden(!allowed);
+        outline.setClickable(allowed);
+        solid.setClickable(allowed);
+        if (!allowed) solid.setHidden(true);
+    }
+
     boolean isLikeable() {
         return likeable;
     }
 
     /** 同一首歌的曲行、FM 与灵动岛共用请求占位和确认票据。 */
     private static final PendingLikes PENDING = new PendingLikes();
-    private static final Set<String> QQ_LIKED = new HashSet<>();
+
 
     @FunctionalInterface
     public interface ConfirmationHost {
@@ -157,11 +173,15 @@ public final class LikeButton {
      */
     public static boolean toggleLiked(Music music, Runnable onLiked, ConfirmationHost confirmation) {
         if (!canFavourite(music)) return false;
-        String key = music.getStableKey();
-        if (PENDING.isPending(key)) return true;
+        long owner = account(music);
+        String key = requestKey(music, owner);
+        if (PENDING.isPending(key)) {
+            PlaybackPerformance.Count.FAVORITE_JOINED.mark();
+            return true;
+        }
         if (!isLiked(music)) {
             Object request = PENDING.begin(key, null);
-            if (request != null) changeLiked(music, key, request, true, onLiked);
+            if (request != null) changeLiked(music, key, owner, request, true, onLiked);
             return true;
         }
 
@@ -175,30 +195,44 @@ public final class LikeButton {
                         : "取消后，这首歌曲将从“我喜欢的音乐”中移除。",
                 "取消收藏",
                 () -> {
-                    if (!key.equals(music.getStableKey()) || !canFavourite(music) || !isLiked(music)) return;
+                    if (!currentRequest(music, key, owner) || !canFavourite(music) || !isLiked(music)) return;
                     Object request = PENDING.begin(key, ticket);
-                    if (request != null) changeLiked(music, key, request, false, null);
+                    if (request != null) changeLiked(music, key, owner, request, false, null);
                 });
         return true;
     }
 
-    private static void changeLiked(Music music, String key, Object request, boolean liked, Runnable onLiked) {
+    private static long account(Music music) {
+        return music.isNetease() ? NeteaseAccountSession.currentGeneration()
+                : MusicSourceIdentity.revisionOf(music.getSource());
+    }
+
+    private static String requestKey(Music music, long owner) {
+        return music.getStableKey() + "/" + owner;
+    }
+
+    private static boolean currentRequest(Music music, String key, long owner) {
+        return owner == account(music) && key.equals(requestKey(music, owner));
+    }
+
+    private static void changeLiked(Music music, String key, long owner, Object request, boolean liked, Runnable onLiked) {
         boolean submitted = false;
         try {
             if (onLiked != null) onLiked.run();
-            noteLiked(music, liked);
-            // 主页「本周新增收藏」只数用户发起收藏的这一下；失败回滚走 finishLiked，不在这里。
-            if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.noteLiked();
+            var netease = music.isNetease() ? NeteaseAccountSession.prepareLike(owner, music.getId(), liked) : null;
+            PENDING.display(key, request, liked);
+            if (music.isNetease()) NeteaseAccountSession.updateLike(owner, music.getId(), liked);
             MultiThreadingUtil.runAsync(() -> {
                 boolean completed = false;
                 try {
-                    completed = writeLiked(music, liked);
+                    if (!currentRequest(music, key, owner)) return;
+                    completed = netease != null ? netease.getAsBoolean() : writeLiked(music, liked);
                     if (!completed) {
                         MultiThreadingUtil.LOGGER.warn("Favourite request failed for {} (liked={})", key, liked);
                     }
                 } finally {
                     boolean rollback = !completed;
-                    MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, request, liked, rollback));
+                    MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, owner, request, liked, rollback));
                 }
             }).whenComplete((unused, failure) -> {
                 if (failure != null) MultiThreadingUtil.LOGGER.catching(failure);
@@ -207,17 +241,13 @@ public final class LikeButton {
         } finally {
             // 动画、乐观写入或提交任务抛错也不能留下永久占位；原异常继续向调用方传播。
             if (!submitted) {
-                MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, request, liked, true));
+                MultiThreadingUtil.runOnMainThread(() -> finishLiked(music, key, owner, request, liked, true));
             }
         }
     }
 
-    /** 这里只表示没有已知失败；网易云的 void 入口不能证明上游确认成功。 */
+    /** 网易云在提交前单独固定账号，其余来源由各自服务确认。 */
     private static boolean writeLiked(Music music, boolean liked) {
-        if (music.isNetease()) {
-            music.setLike(liked);
-            return true;
-        }
         if (music.isQQ()) return MusicServices.QQ.setQQLike(music, liked);
         if (music.isQishui()) return QishuiMusicService.setTrackLiked(music.getSourceId(), liked);
         if (music.isBodian()) return BodianMusicService.setTrackLiked(music.getSourceId(), liked);
@@ -230,53 +260,43 @@ public final class LikeButton {
     }
 
     /** 仅由客户端线程执行；回滚仍须属于这次请求，且不能覆盖已改变的本地判断。 */
-    private static void finishLiked(Music music, String key, Object request, boolean liked, boolean rollback) {
+    private static void finishLiked(Music music, String key, long owner, Object request, boolean liked, boolean rollback) {
         if (!PENDING.owns(key, request)) return;
         try {
-            if (rollback && key.equals(music.getStableKey()) && isLiked(music) == liked) {
-                noteLiked(music, !liked);
-                if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.rollbackLiked();
+            if (!currentRequest(music, key, owner)) {
+                PlaybackPerformance.Count.LIBRARY_STALE.mark();
+                return;
+            }
+            if (rollback) {
+                PlaybackPerformance.Count.FAVORITE_FAILED.mark();
+                if (music.isNetease()) NeteaseAccountSession.updateLike(owner, music.getId(), !liked);
+            } else {
+                PlaybackPerformance.Count.FAVORITE_OK.mark();
+                if (music.isNetease()) NeteaseAccountSession.updateLike(owner, music.getId(), liked);
+                com.muoniumplayer.core.ncm.music.library.PlaylistChanges.favorite(music, liked);
+                if (liked) com.muoniumplayer.core.ncm.music.ListeningStats.noteLiked();
             }
         } finally {
             PENDING.finish(key, request);
         }
     }
 
-    private static void noteLiked(Music music, boolean liked) {
-        if (music.isNetease()) {
-            var likes = CloudMusic.likeList;
-            if (likes != null) {
-                if (liked) {
-                    if (!likes.contains(music.getId())) likes.add(music.getId());
-                } else {
-                    likes.remove(music.getId());
-                }
-            }
-        } else if (music.isQQ()) {
-            synchronized (QQ_LIKED) {
-                if (liked) QQ_LIKED.add(music.getStableKey());
-                else QQ_LIKED.remove(music.getStableKey());
-            }
-        } else if (music.isQishui()) {
-            QishuiMusicService.noteTrackLikedLocal(music.getSourceId(), liked);
-        } else if (music.isBilibili()) {
-            noteBilibiliFavoured(music, liked);
-        } else if (music.isKuGou()) {
-            noteKuGouLiked(music, liked);
-        } else if (music.isBodian()) {
-            BodianMusicService.noteTrackLikedLocal(music.getSourceId(), liked);
-        } else if (music.isSpotify()) {
-            SpotifyMusicService.noteTrackLikedLocal(music.getSourceId(), liked);
-        } else if (music.isYouTube()) {
-            YouTubeMusicService.noteTrackLikedLocal(music.getSourceId(), liked);
-        } else if (music.getSource() == MusicPlatform.APPLE) {
-            AppleMusicService.noteTrackLikedLocal(music.getSourceId(), liked);
-        }
-    }
-
-    /** 确认框可取消而没有通知，因此弱持有票据；只有实际请求才占 pending。 */
+    /** In-flight UI feedback stays separate from the provider's confirmed membership. */
     static final class PendingLikes {
         private final Map<String, Object> pending = new HashMap<>();
+        private final Map<String, Boolean> desired = new HashMap<>();
+        private final Map<String, Long> started = new HashMap<>();
+
+        synchronized void display(String key, Object request, boolean liked) {
+            if (!owns(key, request)) return;
+            desired.put(key, liked);
+            started.put(key, System.nanoTime());
+        }
+
+        synchronized Boolean displayed(Music music) {
+            return desired.isEmpty() ? null : desired.get(requestKey(music, account(music)));
+        }
+
         private final Map<Object, String> confirmations = new WeakHashMap<>();
 
         synchronized boolean isPending(String key) {
@@ -305,7 +325,10 @@ public final class LikeButton {
         }
 
         synchronized void finish(String key, Object request) {
-            pending.remove(key, request);
+            if (!pending.remove(key, request)) return;
+            desired.remove(key);
+            Long start = started.remove(key);
+            if (start != null) PlaybackPerformance.elapsed(PlaybackPerformance.Metric.FAVORITE_WRITE, start);
         }
     }
 
@@ -317,17 +340,16 @@ public final class LikeButton {
      */
     public static boolean isLiked(Music music) {
         if (music == null) return false;
+        Boolean desired = PENDING.displayed(music);
+        if (desired != null) return desired;
         if (music.isNetease()) {
-            return CloudMusic.likeList != null && CloudMusic.likeList.contains(music.getId());
+            var likes = CloudMusic.likeList;
+            return likes != null && likes.contains(music.getId());
         }
         if (music.isKuGou()) {
             return KuGouLikedCache.contains(music.getStableKey());
         }
-        if (music.isQQ()) {
-            synchronized (QQ_LIKED) {
-                return QQ_LIKED.contains(music.getStableKey());
-            }
-        }
+        if (music.isQQ()) return MusicServices.QQ.isQQLiked(music);
         if (music.isQishui()) {
             QishuiMusicService.ensureLikedTrackIdsLoaded();
             return QishuiMusicService.isTrackLikedLocal(music.getSourceId());
@@ -361,8 +383,7 @@ public final class LikeButton {
         }
         if (music.isQQ()) return MusicServices.isLoggedIn(MusicPlatform.QQ);
         if (music.isSpotify()) {
-            return SpotifyMusicService.isLoggedIn()
-                    && SpotifyAuthStore.snapshot().hasLibraryModifyScope();
+            return SpotifyMusicService.canChangeFavorites();
         }
         if (music.isYouTube()) return YouTubeSessionStore.isLoggedIn();
         if (music.getSource() == MusicPlatform.APPLE) return AppleMusicService.isLoggedIn();
@@ -372,21 +393,5 @@ public final class LikeButton {
         if (music.isNetease()) return CloudMusic.likeList != null;
         if (music.isKuGou()) return KuGouMusicService.isLoggedIn();
         return music.isBilibili() && BilibiliMusicService.isLoggedIn();
-    }
-
-    /** 记录/撤销 B 站红心的本地判断，语义同 {@link #noteKuGouLiked}。 */
-    private static void noteBilibiliFavoured(Music music, boolean favoured) {
-        if (music == null) return;
-        BilibiliFavoriteService.rememberFavoured(music.getSourceId(), favoured);
-    }
-
-    /** 记录/撤销「已经在「我喜欢」里」这个本地判断。失败回滚用得到。 */
-    private static void noteKuGouLiked(Music music, boolean liked) {
-        if (music == null) return;
-        if (liked) {
-            KuGouLikedCache.add(music.getStableKey());
-        } else {
-            KuGouLikedCache.remove(music.getStableKey());
-        }
     }
 }

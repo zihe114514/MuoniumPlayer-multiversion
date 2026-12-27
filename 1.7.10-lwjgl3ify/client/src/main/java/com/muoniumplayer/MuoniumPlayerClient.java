@@ -56,7 +56,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.0.0";
+    public static final String MOD_VERSION = "3.1.0";
     public static final String MC_VERSION = "1.7.10";
 
     private static volatile String loaderId = "forge-lwjgl3ify";
@@ -178,12 +178,16 @@ public final class MuoniumPlayerClient {
         return this.api != null;
     }
 
-    public void onClientTick(Minecraft mc) {
+    public void onClientTick(Minecraft mc, boolean chatScreen) {
         if (this.api == null || mc == null) {
             return;
         }
-        if (!(mc.currentScreen instanceof HostGuiScreen)) {
-            Lwjgl3ifyTextInput.release();
+        if (com.muoniumplayer.core.screens.StartupScreen.hold(mc)) {
+            com.muoniumplayer.core.update.GameRestart.tick(mc::shutdown, true);
+            return;
+        }
+        if (!chatScreen && !(mc.currentScreen instanceof HostGuiScreen)) {
+            Lwjgl3ifyTextInput.releaseAll();
         }
 
         com.muoniumplayer.compat.mc.CineProbe.tick(mc);
@@ -194,7 +198,7 @@ public final class MuoniumPlayerClient {
                     KeyBinding.resetKeyBindingArrayAndHash();
                     mc.gameSettings.saveOptions();
                 });
-        MusicKeyPolling.poll(mc);
+        MusicKeyPolling.poll(mc, chatScreen);
         MusicKeybindDispatch.drain();
         // 消费原版 KeyBinding 计数，避免其它逻辑读到残留点击
         for (KeyBinding key : playbackKeyBindings()) {
@@ -302,6 +306,7 @@ public final class MuoniumPlayerClient {
     }
 
     public void onRenderLayerNotice(boolean onScreen) {
+        if (onScreen && Minecraft.getMinecraft().currentScreen instanceof com.muoniumplayer.core.screens.StartupScreen) return;
         if (noticeRenderDisabled) {
             return;
         }

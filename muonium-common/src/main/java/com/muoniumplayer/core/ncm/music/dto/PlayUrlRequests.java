@@ -9,6 +9,8 @@ import java.util.function.Supplier;
 /** 每个曲目实例只合并同一时刻的取流请求。短效地址不跨请求缓存，取消也不代表没有音源。 */
 final class PlayUrlRequests {
     private static final class Request {
+        final Object scope;
+        Request(Object scope) { this.scope = scope; }
         final CountDownLatch finished = new CountDownLatch(1);
         Tuple<String, String> result;
         boolean cancelled;
@@ -17,12 +19,16 @@ final class PlayUrlRequests {
     private Request active;
 
     Tuple<String, String> resolve(Supplier<Tuple<String, String>> resolver, long waitSeconds) {
-        while (true) {
+        return resolve(null, resolver, waitSeconds);
+    }
+
+    Tuple<String, String> resolve(Object scope, Supplier<Tuple<String, String>> resolver, long waitSeconds) {
+        while (!Thread.currentThread().isInterrupted()) {
             Request request;
             boolean owner;
             synchronized (this) {
                 owner = active == null;
-                if (owner) active = new Request();
+                if (owner) active = new Request(scope);
                 request = active;
             }
             if (owner) return run(request, resolver);
@@ -32,8 +38,10 @@ final class PlayUrlRequests {
                 Thread.currentThread().interrupt();
                 return null;
             }
-            if (!request.cancelled) return request.result;
+            // Different quality / room requests share no result, but must serialize writes to this Music.
+            if (!request.cancelled && java.util.Objects.equals(scope, request.scope)) return request.result;
         }
+        return null;
     }
 
     private Tuple<String, String> run(Request request, Supplier<Tuple<String, String>> resolver) {

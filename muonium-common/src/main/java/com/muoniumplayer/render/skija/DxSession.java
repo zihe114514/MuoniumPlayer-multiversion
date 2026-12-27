@@ -196,7 +196,7 @@ public final class DxSession {
                              DirectContext gl) {
         if (capture == null || dx == null) return false;
         int layers = (hud ? DxCapture.HUD : 0) | (main ? DxCapture.MAIN : 0);
-        if (dx.ready(w, h) && dx.composite(capture, layers, 0)) return true;
+        if (dx.ready(w, h) && dx.composite(capture, layers, GgtuFrame.destination())) return true;
         if (capture.needsReplay(layers)) {
             SkijaHost.renderOffscreen(() -> {
                 capture.replay(layers, hudTarget, mainTarget);
@@ -260,7 +260,7 @@ public final class DxSession {
     static void present(boolean screen, boolean hud, boolean main, boolean redraw, Runnable top,
                         Consumer<DxGpu> lyricsPass) {
         try {
-            backdrop(0, live.width, live.height, screen);
+            backdrop(GgtuFrame.destination(), live.width, live.height, screen);
             if (lyricsPass != null) lyricsPass.accept(live);
             Surface lyrics = live.world(), a = hud ? live.hud() : null, b = main ? live.main() : null;
             int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (lyrics != null ? 8 : 0);

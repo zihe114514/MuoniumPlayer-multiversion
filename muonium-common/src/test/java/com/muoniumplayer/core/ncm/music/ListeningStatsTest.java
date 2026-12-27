@@ -114,7 +114,11 @@ class ListeningStatsTest {
                         java.nio.file.Paths.get("com", "muoniumplayer", "core", "ncm", "music", "ListeningStats.java")));
         assertTrue(source.contains("Runtime.getRuntime().addShutdownHook"));
         assertTrue(source.contains("finishLocked(null, false)"));
-        assertTrue(source.contains("writeSnapshot(snapshotLocked())"));
+        int finish = source.indexOf("finishLocked(null, false)");
+        int write = source.indexOf("writeSnapshot(snapshotLocked(), ++saveRevision)", finish);
+        assertTrue(write > finish, "退出时先结束当前会话，再用最新修订同步保存");
+        assertTrue(source.contains("if (revision != saveRevision) return;"),
+                "后台旧快照不能覆盖退出时的最终快照");
     }
 
     @Test

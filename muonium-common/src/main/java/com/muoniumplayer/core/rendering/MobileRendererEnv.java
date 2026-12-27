@@ -131,6 +131,14 @@ public final class MobileRendererEnv {
         }
         // 2. org.lwjgl.opengl.libname：GL 门库名，覆盖所有内置渲染器与插件渲染器。
         String gl = basename(properties.getProperty("org.lwjgl.opengl.libname", ""));
+        // FCL 可在包装库下沿用 Zink 的 POJAV_RENDERER，真正的后端由 SFPEW_EGL 选择。
+        if ("libSimpleFPEWrapper.so".equals(gl)) {
+            String backend = basename(env.get("SFPEW_EGL"));
+            if ("libMobileGL.so".equals(backend) || "libmobileglues.so".equals(backend)) {
+                return "SFPEW_EGL:" + backend;
+            }
+            return "opengl.libname:" + gl;
+        }
         if ("libmobileglues.so".equals(gl)) {
             return "opengl.libname:" + gl;
         }
@@ -169,8 +177,11 @@ public final class MobileRendererEnv {
     private static Kind kindOf(String hit, Properties properties, Map<String, String> env,
                                String osName) {
         String value = hit.substring(hit.indexOf(':') + 1);
-        if (hit.startsWith("POJAVEXEC_EGL:") || hit.startsWith("opengl.libname:")) {
+        if (hit.startsWith("POJAVEXEC_EGL:") || hit.startsWith("opengl.libname:")
+                || hit.startsWith("SFPEW_EGL:")) {
             switch (value.toLowerCase(Locale.ROOT)) {
+                case "libsimplefpewrapper.so":
+                    return Kind.UNKNOWN;
                 case "libmobileglues.so":
                     return Kind.MOBILEGLUES;
                 case "libmobilegl.so":

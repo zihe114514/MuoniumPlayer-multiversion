@@ -41,6 +41,11 @@ ytmusicapi
   MIT
   YouTube Music 链路的协议实现参考，未内嵌其代码。
 
+YousaHere / YousaLove
+  YousaHay，Apache License 2.0。
+  花信的动效、花叶图形、译文动画与测试，以及极光天幕的场景和着色器
+  改编自该项目。这里适配了 MuoniumPlayer 的字形画布、音频频谱和世界渲染管线。
+
 folia-major
   https://github.com/chthollyphile/folia-major
   作者：chthollyphile 及 Folia 贡献者。

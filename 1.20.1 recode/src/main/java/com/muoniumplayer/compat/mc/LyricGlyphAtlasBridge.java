@@ -48,9 +48,13 @@ import org.lwjgl.opengl.GL12;
  * （DynamicTexture(int,int,boolean)、NativeImage.setPixelRGBA / 9 参 upload、
  * AbstractTexture.setFilter/load/close、TextureManager.register/release）与 1.21.1 同名同参。</p>
  */
-final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
+final class LyricGlyphAtlasBridge implements com.muoniumplayer.render.skija.GlLyricBatch.Atlas {
 
     static final LyricGlyphAtlasBridge INSTANCE = new LyricGlyphAtlasBridge();
+
+    @Override public int texture(Object page) {
+        return ((PageHandle) page).texture.getId();
+    }
 
     private static final String RL_PREFIX = "worldlyrics_glyph_page_";
     private static int rlCounter;

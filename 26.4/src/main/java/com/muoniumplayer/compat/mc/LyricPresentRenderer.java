@@ -29,7 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * （billboard 矩阵三行全取 —— z 是深度行，丢 z 顶点全贴相机平面，透视近平面
  * 整帧裁剪）；quad 按纹理页分连续段。缓冲是双份大数组 + 帧计数复用（零逐帧分配）。
  *
- * <p>落屏端在 {@link #drawToFbo0}（GlSurface.present() 入口裸 GL 直画 FBO 0，
+ * <p>落屏端在 {@link #drawToFramebuffer}（GlSurface.present() 入口裸 GL 直画 FBO 0，
  * 画面已定、交换未发生 —— 物理上不可能再被任何渲染/后处理加工）。</p>
  */
 final class LyricPresentRenderer {
@@ -339,7 +339,7 @@ final class LyricPresentRenderer {
         return true;
     }
 
-    static void drawToFbo0(org.joml.Matrix4f projection, org.joml.Matrix4f viewRotation,
+    static void drawToFramebuffer(org.joml.Matrix4f projection, org.joml.Matrix4f viewRotation,
                            org.joml.Matrix4f bobConjugate,
                            int windowW, int windowH) {
         if (FAILED.get()) return;
@@ -377,8 +377,9 @@ final class LyricPresentRenderer {
 
             try {
                 if (!ensureGlResources()) return;
-                // 目标恒为窗口默认帧缓冲：此刻画面已 blit 进来，只差交换
-                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER, 0);
+                // 与播放器共用同一目标，GGTU 插帧前借用游戏主颜色附件。
+                org.lwjgl.opengl.GL30.glBindFramebuffer(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER,
+                        com.muoniumplayer.render.skija.GgtuFrame.destination());
                 org.lwjgl.opengl.GL11.glViewport(0, 0, windowW, windowH);
                 // Only Sampler0 is used by this shader.
                 org.lwjgl.opengl.GL33.glBindSampler(0, 0);

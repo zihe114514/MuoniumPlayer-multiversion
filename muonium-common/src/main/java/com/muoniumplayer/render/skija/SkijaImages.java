@@ -335,6 +335,7 @@ public final class SkijaImages {
 
     /** 渲染层整体关闭 / GL 上下文重建时清空。 */
     public static void clear() {
+        com.muoniumplayer.core.rendering.MusicCardLayers.clear();
         com.muoniumplayer.core.rendering.texture.AnimatedCoverTexture.releaseFrameCaches();
         mirrorSizes.clear();
         mirroredBytes = 0;

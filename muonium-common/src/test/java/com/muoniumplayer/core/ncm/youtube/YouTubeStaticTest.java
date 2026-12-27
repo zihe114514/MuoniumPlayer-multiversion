@@ -496,6 +496,12 @@ class YouTubeStaticTest {
     @Test
     @DisplayName("Content-Range 两个数都要读对，读错就把进度和停止条件一起搞坏")
     void contentRangeHeaderParsing() {
+        assertTrue(YouTubeMusicService.matchesWindow(200, 0, 20, "", 20));
+        assertFalse(YouTubeMusicService.matchesWindow(200, 10, 20, "", 20));
+        assertTrue(YouTubeMusicService.matchesWindow(206, 10, 20, "bytes 10-19/20", 10));
+        assertFalse(YouTubeMusicService.matchesWindow(206, 10, 20, "bytes 0-9/20", 10));
+        assertFalse(YouTubeMusicService.matchesWindow(206, 10, 20, "bytes 10-19/25", 10));
+        assertFalse(YouTubeMusicService.matchesWindow(206, 10, 20, "bytes 10-19/20", 9));
         assertEquals(4524128L, YouTubeMusicService.contentRangeTotal("bytes 0-1048575/4524128"));
         assertEquals(1048576L, YouTubeMusicService.contentRangeLength("bytes 0-1048575/4524128"));
         assertEquals(262144L, YouTubeMusicService.contentRangeLength("bytes 1048576-1310719/4657929"));

@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.spotify;
 
 import com.muoniumplayer.core.ncm.music.HomeRecommendations;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
@@ -31,6 +32,12 @@ public final class SpotifyAuthStore {
     private static final Object LOCK = new Object();
     private static Data data;
     private static boolean loaded;
+    private static volatile Session published;
+
+    /** Non-blocking view for the render path. Cold credentials are restored off-thread. */
+    public static Session currentSession() {
+        return published;
+    }
     /** 静测模式：只活在内存里，绝不碰磁盘（测试进程的「当前目录」不是用户配置目录）。 */
     private static boolean diskless;
 
@@ -39,6 +46,7 @@ public final class SpotifyAuthStore {
 
     public static final class Session {
         public final boolean loggedIn;
+        private final boolean libraryModify;
         public final String accessToken;
         public final String refreshToken;
         /** token 声明的过期时刻（epoch 毫秒）；0 表示未知，按已过期处理。 */
@@ -56,6 +64,7 @@ public final class SpotifyAuthStore {
             this.refreshToken = nonBlank(source.refreshToken);
             this.expiresAt = source.expiresAt;
             this.scope = nonBlank(source.scope);
+            this.libraryModify = hasGrantedScope("user-library-modify");
             this.accountName = nonBlank(source.accountName);
             this.accountId = nonBlank(source.accountId);
             this.avatarUrl = nonBlank(source.avatarUrl);
@@ -95,7 +104,7 @@ public final class SpotifyAuthStore {
         }
 
         public boolean hasLibraryModifyScope() {
-            return hasGrantedScope("user-library-modify");
+            return libraryModify;
         }
 
         public boolean hasRecentPlaybackScope() {
@@ -112,9 +121,11 @@ public final class SpotifyAuthStore {
     }
 
     public static Session snapshot() {
+        Session session = published;
+        if (session != null) return session;
         synchronized (LOCK) {
             ensureLoaded();
-            return new Session(data);
+            return published = new Session(data);
         }
     }
 
@@ -130,9 +141,21 @@ public final class SpotifyAuthStore {
      * 之后用 {@link #updateProfile} 单独补。</p>
      */
     public static void saveTokenResponse(JsonObject payload) {
+        saveTokenResponse(payload, true);
+    }
+
+    static void ifCurrent(MusicSourceIdentity owner, Runnable change) throws IOException {
+        synchronized (LOCK) {
+            if (owner.invalidated()) throw new IOException("Spotify session changed");
+            change.run();
+        }
+    }
+
+    static void saveTokenResponse(JsonObject payload, boolean login) {
         if (payload == null) return;
         synchronized (LOCK) {
             ensureLoaded();
+            if (login) data = new Data();
             String access = text(payload, "access_token");
             if (!access.isEmpty()) data.accessToken = access;
             String refresh = text(payload, "refresh_token");
@@ -144,7 +167,7 @@ public final class SpotifyAuthStore {
             if (!scope.isEmpty()) data.scope = scope;
             data.reauthRequired = false;
             data.authorizedAt = System.currentTimeMillis();
-            HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
+            if (login) HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -190,6 +213,7 @@ public final class SpotifyAuthStore {
             data.reauthRequired = true;
             data.accessToken = "";
             data.refreshToken = "";
+            HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             data.updatedAt = System.currentTimeMillis();
             persistLocked();
         }
@@ -207,6 +231,7 @@ public final class SpotifyAuthStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            published = new Session(data);
             HomeRecommendations.invalidate(MusicPlatform.SPOTIFY);
             if (diskless) return;
             try {
@@ -226,6 +251,7 @@ public final class SpotifyAuthStore {
             data.refreshToken = refreshToken == null ? "" : refreshToken;
             data.expiresAt = expiresAt;
             loaded = true;
+            published = new Session(data);
             diskless = true;
         }
     }
@@ -234,6 +260,7 @@ public final class SpotifyAuthStore {
         synchronized (LOCK) {
             data = new Data();
             loaded = true;
+            published = new Session(data);
             diskless = true;
         }
     }
@@ -255,9 +282,11 @@ public final class SpotifyAuthStore {
             System.err.println("[Music/Spotify] 凭据读取失败，按未登录处理: " + throwable);
         }
         loaded = true;
+        published = new Session(data);
     }
 
     private static void persistLocked() {
+        published = new Session(data);
         if (diskless) return;
         try {
             java.io.File file = ConfigPaths.SPOTIFY_AUTH;

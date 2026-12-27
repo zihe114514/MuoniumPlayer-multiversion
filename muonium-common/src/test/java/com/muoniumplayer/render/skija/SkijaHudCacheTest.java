@@ -90,4 +90,27 @@ class SkijaHudCacheTest {
         // Activity resumes: immediately uses 60Hz interval again
         assertTrue(SkijaHudCache.shouldRedrawAt(false, false, 1920, 1080, true, tIdle + 50_000_000L));
     }
+
+    @Test
+    void pausedSeekResumeAndLayerEdgesWakeWithoutBypassingNormalPlaybackCap() {
+        var a = new SkijaHudCache.Activity();
+        long now = 2_000_000_000L;
+        a.observe(1, 2, 3, 400, true, false, true);
+        for (int step = 0; step < 8; step++) {
+            SkijaHudCache.beginDrawAt(800, 600, 1, now);
+            SkijaHudCache.markValid();
+            switch (step) {
+                case 0 -> a.observe(1, 2, 3, 401, true, false, true);
+                case 1 -> a.observe(1, 2, 3, 401, false, false, true);
+                case 2 -> a.observe(1, 2, 3, 401, false, false, true);
+                case 3 -> a.observe(1, 2, 3, 900, false, false, true);
+                case 4 -> a.observe(1, 2, 3, 900, true, false, true);
+                case 5 -> a.observe(1, 2, 4, 900, true, false, true);
+                case 6 -> a.observe(1, 2, 4, 900, true, true, true);
+                case 7 -> a.observe(2, 2, 4, 900, true, true, true);
+            }
+            assertEquals(step != 0 && step != 2, SkijaHudCache.shouldRedrawAt(
+                    false, step == 1 || step == 2 || step == 3, 800, 600, true, ++now), "step " + step);
+        }
+    }
 }

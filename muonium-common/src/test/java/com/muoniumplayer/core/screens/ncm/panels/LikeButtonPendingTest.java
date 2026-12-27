@@ -10,6 +10,36 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** 只驱动共享动作的请求/确认协调，不启动 UI、客户端队列或网络。 */
 class LikeButtonPendingTest {
     @Test
+    void failedNeteaseActionRollsBackOnlyTheOwningLogin() throws Exception {
+        var track = new com.muoniumplayer.core.ncm.music.dto.Music("test", "test", "", 401L, java.util.List.of(),
+                java.util.List.of(), null, 200000L, 0L, 0L, java.util.List.of());
+        track.setSource(com.muoniumplayer.core.ncm.music.MusicPlatform.NETEASE);
+        var prior = com.muoniumplayer.core.ncm.music.CloudMusic.likeList;
+        var field = LikeButton.class.getDeclaredField("PENDING");
+        field.setAccessible(true);
+        var pending = (LikeButton.PendingLikes) field.get(null);
+        var finish = LikeButton.class.getDeclaredMethod("finishLiked", track.getClass(), String.class, long.class,
+                Object.class, boolean.class, boolean.class);
+        finish.setAccessible(true);
+        long generation = com.muoniumplayer.core.ncm.netease.NeteaseAccountSession.currentGeneration();
+        String key = track.getStableKey() + "/" + generation;
+        try {
+            com.muoniumplayer.core.ncm.music.CloudMusic.likeList = java.util.List.of(401L);
+            String expired = track.getStableKey() + "/" + (generation - 1);
+            finish.invoke(null, track, expired, generation - 1, pending.begin(expired, null), true, true);
+            org.junit.jupiter.api.Assertions.assertTrue(LikeButton.isLiked(track));
+            org.junit.jupiter.api.Assertions.assertFalse(pending.isPending(expired));
+            finish.invoke(null, track, key, generation, pending.begin(key, null), true, true);
+            org.junit.jupiter.api.Assertions.assertFalse(LikeButton.isLiked(track));
+            finish.invoke(null, track, key, generation, pending.begin(key, null), false, true);
+            org.junit.jupiter.api.Assertions.assertTrue(LikeButton.isLiked(track));
+            org.junit.jupiter.api.Assertions.assertFalse(pending.isPending(key));
+        } finally {
+            com.muoniumplayer.core.ncm.music.CloudMusic.likeList = prior;
+        }
+    }
+
+    @Test
     void listAndIslandShareTheSamePendingIdentity() {
         LikeButton.PendingLikes state = new LikeButton.PendingLikes();
         String listKey = "netease_42";

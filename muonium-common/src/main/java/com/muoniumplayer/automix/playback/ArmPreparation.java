@@ -8,9 +8,15 @@ import java.util.function.Function;
 
 /** 一次预备的两个后台任务。分析线程领取前，取消和拒绝都只能归还本次尚未移交的对象。 */
 public final class ArmPreparation {
+    private final long startedNanos = System.nanoTime();
+    public long startedNanos() { return startedNanos; }
+
     private volatile boolean cancelled;
     private volatile FutureTask<Void> transfer;
     private volatile CompletableFuture<Void> analysis;
+
+    /** The transfer can be promoted only before ownership passes to analysis. */
+    public FutureTask<Void> transferTask() { return transfer; }
 
     public boolean cancelled() { return cancelled; }
 

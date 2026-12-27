@@ -12,6 +12,20 @@ import java.util.concurrent.Callable;
  * 退出、换号或写操作后的主动重拉都会使旧任务失效，包括它的失败和收尾回调。
  */
 public final class AccountPlaylists {
+    private com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner;
+
+    public AccountPlaylists(com.muoniumplayer.core.ncm.music.MusicPlatform platform, String label, String threadName) {
+        this(label, threadName);
+        owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(platform);
+    }
+
+    private void checkOwner() {
+        if (owner != null && owner.invalidated()) {
+            owner = com.muoniumplayer.core.ncm.music.MusicSourceIdentity.capture(owner.platform());
+            clear();
+        }
+    }
+
     private static final long RETRY_DELAY_MS = 15_000L;
 
     private final String label;
@@ -36,11 +50,12 @@ public final class AccountPlaylists {
     }
 
     public synchronized List<PlayList> snapshot() {
+        checkOwner();
         return new ArrayList<>(snapshot);
     }
 
-    public synchronized boolean loaded() { return loaded; }
-    public synchronized boolean loading() { return loading; }
+    public synchronized boolean loaded() { checkOwner(); return loaded; }
+    public synchronized boolean loading() { checkOwner(); return loading; }
 
     public synchronized void clear() {
         revision++;
@@ -56,6 +71,7 @@ public final class AccountPlaylists {
         long start = System.currentTimeMillis();
         PlaylistRefreshResult immediate = null;
         synchronized (this) {
+            checkOwner();
             if (loading) {
                 if (!force) return;
                 immediate = PlaylistRefreshResult.failure(0, label + "歌单正在刷新中");
@@ -74,6 +90,7 @@ public final class AccountPlaylists {
             submit.accept(() -> load(request, start, fetch, callback));
         } catch (RuntimeException failure) {
             synchronized (this) {
+                checkOwner();
                 if (request == revision) loading = false;
             }
             throw failure;
@@ -85,6 +102,7 @@ public final class AccountPlaylists {
         long start = System.currentTimeMillis();
         long request;
         synchronized (this) {
+            checkOwner();
             request = begin(start);
         }
         load(request, start, fetch, null);
@@ -99,6 +117,7 @@ public final class AccountPlaylists {
     private void load(long request, long start, Callable<List<PlayList>> fetch,
                       Consumer<PlaylistRefreshResult> callback) {
         synchronized (this) {
+            checkOwner();
             if (request != revision) return;
         }
         List<PlayList> result = null;
@@ -109,6 +128,7 @@ public final class AccountPlaylists {
             System.err.println("[Music] " + label + "账号歌单刷新失败: " + failure.getMessage());
         } finally {
             synchronized (this) {
+                checkOwner();
                 if (request == revision) {
                     loading = false;
                     loaded = result != null;
@@ -117,6 +137,7 @@ public final class AccountPlaylists {
             }
         }
         synchronized (this) {
+            checkOwner();
             if (request != revision) return;
         }
         if (callback != null) {

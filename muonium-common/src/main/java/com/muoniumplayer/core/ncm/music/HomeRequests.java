@@ -63,6 +63,14 @@ public final class HomeRequests {
             });
         }
 
+        /** A closed view may reuse its widgets only for the identical completed snapshot. */
+        public boolean ownsComplete(List<com.muoniumplayer.core.ncm.music.dto.PlayList> cards) {
+            synchronized (HomeRequests.this) {
+                return !slot.invalid && slots.get(platform) == slot && slot.request == null
+                        && slot.cached != null && slot.cached.complete() && slot.cached.playlists() == cards;
+            }
+        }
+
         public boolean invalidated() { return slot.invalid; }
 
         @Override

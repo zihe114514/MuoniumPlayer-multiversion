@@ -36,6 +36,15 @@ class PlaybackBarFrameTest {
         assertFalse(live.seekable());
     }
 
+    @Test void releaseUsesLatestCoordinateAndStaysInsideTheTrack() {
+        var frame = PlaybackBarFrame.from(visible, clock, true, false, false, true);
+        assertEquals(.2, frame.fractionAt(20, 100));
+        assertEquals(.9, frame.fractionAt(90, 100));
+        assertEquals(0, frame.fractionAt(-3, 100));
+        assertEquals(1, frame.fractionAt(102, 100));
+        assertEquals(0, frame.fractionAt(50, 0));
+    }
+
     @Test void sameTrackNewSessionAndMirrorChangesCancelTheDrag() {
         var press = PlaybackBarFrame.from(visible, clock, true, false, false, false);
         assertTrue(press.continues(press));

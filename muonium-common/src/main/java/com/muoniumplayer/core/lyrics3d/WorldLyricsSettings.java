@@ -59,6 +59,39 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public int glowTier = TextGlow.GLOW_TIER_DEFAULT;
     /** 发光形态（WorldLyricsState.GLOW_*）：0 经典（逐字晕格）/ 1 辉光（行级金字塔）。 */
     public int glowMode = WorldLyricsState.GLOW_CLASSIC;
+
+    // 宿主逐帧声明，不能写入设置或从上一帧继承。只有逐字加色且能调节顶点 alpha 时可用。
+    private boolean vertexGlow;
+    private boolean glowBasis;
+
+    public void useVertexGlow(boolean supported) {
+        vertexGlow = supported && styleModern && (huiguang || cadenza) && !sonnet && !blossom
+                && glowEnabled && glowMode == WorldLyricsState.GLOW_CLASSIC && glowTier == TextGlow.GLOW_TIER_ULTRA;
+        glowBasis = false;
+    }
+
+    boolean vertexGlow() { return vertexGlow; }
+
+    /** Only a pass that decodes the coefficient texture can opt in, even on the same device. */
+    public void useGlowBasis(boolean supported) { glowBasis = vertexGlow && supported; }
+    boolean glowBasis() { return glowBasis; }
+
+    int glowBakeColor(int rgb, float requested) {
+        return glowBasis && requested > .004f && requested <= .5f && (rgb & 0xffffff) != 0
+                ? TextGlow.BLOOM_BASIS : rgb & 0xffffff;
+    }
+
+    /** 同色暗、亮、飞行三个档共用一格。保留截止值和强光的原始饱和行为。 */
+    public float glowBakeStrength(float requested) {
+        return vertexGlow && requested > .004f && requested <= .5f ? .5f : requested;
+    }
+
+    public int glowVertexAlpha(float alpha, float requested) {
+        float baked = glowBakeStrength(requested);
+        if (requested == baked) return (int) (alpha * 255f) & 255;
+        return Math.round(255f * Math.min(1f, Math.max(0f, alpha * requested / baked)));
+    }
+
     public int glowColorRgb = 0xFFFFFF;
     /** 发光颜色来源档：0 = 跟随字色（逐字联动文字色/渐变/关键字） / 1 = 自定义色板。 */
     public int glowColorMode = 1;
@@ -71,8 +104,10 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean cadenza;
     /** 绘光动效模式（仅现代化引擎生效）：换句逐字飞行重排 + 径迹拖尾 + 卡拉OK点亮。 */
     public boolean huiguang;
+    public boolean huiguangTrails = true;
     /** 商籁文字 PV：海报构图、词块动入场、字面回声与 hero 闪点；不绘制背景。 */
     public boolean sonnet;
+    public boolean blossom;
     /** 商籁文字装饰：词块引导线、丝带和粒子。 */
     public boolean sonnetDecorations = true;
     /** 商籁字形特效：描边装饰字、空心回声与色散边缘。 */
@@ -189,7 +224,9 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         s.textFlash = HudConfig.worldLyricsTextFlash;
         s.cadenza = HudConfig.worldLyricsCadenza;
         s.huiguang = HudConfig.worldLyricsHuiguang;
+        s.huiguangTrails = HudConfig.worldLyricsHuiguangTrails;
         s.sonnet = HudConfig.worldLyricsSonnet;
+        s.blossom = HudConfig.worldLyricsBlossom && !s.sonnet && !s.huiguang && !s.cadenza;
         s.sonnetDecorations = HudConfig.worldLyricsSonnetDecorations;
         s.sonnetGlyphEffects = HudConfig.worldLyricsSonnetGlyphEffects;
         s.stayOnScreen = HudConfig.worldLyricsStayOnScreen;

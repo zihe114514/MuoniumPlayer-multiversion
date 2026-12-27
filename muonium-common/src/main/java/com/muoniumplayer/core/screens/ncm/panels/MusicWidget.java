@@ -65,6 +65,7 @@ public class MusicWidget extends RoundedRectWidget {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
+        if (like != null) like.syncPermissions();
         super.onRender(mouseX, mouseY);
         // 父行的 isHovering 在按钮接管鼠标时为 false。用整行矩形保持操作区连续。
         boolean over = testHovered(mouseX, mouseY);
@@ -238,12 +239,17 @@ public class MusicWidget extends RoundedRectWidget {
                 return true;
             }
             if (i == 0) {
+                var tracks = playList.playableTracks();
+                if (playList.isLocalPlaylist() && (index < 0 || index >= tracks.size()
+                        || tracks.get(index) != music)) return true;
                 CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
                 if (playList.isPersonalFm()) {
                     CloudMusic.playFm(playList.getMusics(), index);
                 } else if (playList.isSearchResultList()) {
                     // 搜索结果不顺着搜索排序往下播，改为接用户的"最近播放"。
                     CloudMusic.playFromSearchSelection(this.music, playList.getMusics(), index);
+                } else if (playList.hasPreview()) {
+                    CloudMusic.playPlaylist(playList, index);
                 } else {
                     CloudMusic.play(playList.getMusics(), index);
                 }
@@ -264,7 +270,7 @@ public class MusicWidget extends RoundedRectWidget {
             return true;
         });
 
-        coverLocation = music.getSmallCoverLocation();
+        coverLocation = LibraryCovers.location(music);
         cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
         this.addChild(cover);
         cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
@@ -274,7 +280,7 @@ public class MusicWidget extends RoundedRectWidget {
             cover.setBounds(24, 24);
             cover.centerVertically();
             cover.setPosition(this.coverLeftInset, cover.getRelativeY());
-            if (this.playList != null && this.playList.isSearchResultList() && cover.getWidgetAlpha() < .99f) {
+            if ((this.music.isLocal() || this.playList != null && this.playList.isSearchResultList()) && cover.getWidgetAlpha() < .99f) {
                 SPlayerStyle.fill(cover.getX(), cover.getY(), 24, 24, SPlayerStyle.RADIUS_MD,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .07, getAlpha()));
                 SPlayerIcons.draw(SPlayerIcons.MUSIC, cover.getX() + 12, cover.getY() + 12, 11,
@@ -424,7 +430,7 @@ public class MusicWidget extends RoundedRectWidget {
         // ===== 收藏：歌曲喜欢/取消喜欢 + 加入歌单 =====
         // 酷狗也走这两个按钮。原先它们被写死成 music.isNetease()，所以切到酷狗后整排收藏控件
         // 直接消失——不是"点了没反应"，是根本没画出来。现在改成"当前源是否支持收藏"。
-        final boolean likeable = style.likeable;
+
         final boolean playlistAddable = style.addable;
         // 红心那一颗（描边与实心红心两态、爆心、取消收藏的二次确认）整个交给 {@link LikeButton}，
         // 私人 FM 的 hero 卡用的是同一份。这里只报位置：挂在固定的时长槽位左边缘上，而不是时长
@@ -476,7 +482,7 @@ public class MusicWidget extends RoundedRectWidget {
             // 隐藏的控件位置不可靠（B 站就只有收藏没有加入歌单，全不支持的源两个都没有），
             // 回退到固定的时长槽位会让下一首图标压到红心身上。
             double anchorX = playlistAddable ? btnAddToPlaylist.getRelativeX()
-                    : likeable ? like.getRelativeX()
+                    : like.isLikeable() ? like.getRelativeX()
                     : actionsAnchorX(lblMusicDuration);
             btnPlayNext.setPosition(anchorX - ACTION_GAP - btnPlayNext.getWidth(), btnPlayNext.getRelativeY());
         });
@@ -504,28 +510,12 @@ public class MusicWidget extends RoundedRectWidget {
             btnRemoveFromList.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 if (playList.isLocalPlaylist()) {
-                    if (!LocalPlaylistStore.removeTrack(playList, music)) return true;
-                    NCMScreen.getInstance().markDirty();
-                    DownloadDynamicIsland.showModelOperationResult("本地歌单",
-                            "已从「" + playList.getName() + "」移除《" + music.getName() + "》", true);
-                    NCMScreen.getInstance().reloadCurrentPanel();
+                    Music target = music;
+                    LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTrack(playList, target),
+                            (removed, failure) -> TrackBatch.removed(playList, target, Boolean.TRUE.equals(removed)));
                     return true;
                 }
-                Music removal = this.music;
-                MultiThreadingUtil.runAsync(() -> {
-                    boolean removed = BodianMusicService.removeTrackFromPlaylist(
-                            playList.getPlatformPlaylistId(), removal.getSourceId());
-                    MultiThreadingUtil.runOnMainThread(() -> {
-                        DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
-                                removed ? "已从「" + playList.getName() + "」移除《" + removal.getName() + "》"
-                                        : "移除失败：上游未确认写入", removed);
-                        if (removed) {
-                            NCMScreen.getInstance().markDirty();
-                            if (NCMScreen.getInstance().getCurrentPanel() instanceof PlaylistPanel page
-                                    && page.playList == playList) page.refreshTracks();
-                        }
-                    });
-                });
+                TrackMenu.removeBodianTrack(this.music, playList);
                 return true;
             });
         }
@@ -579,7 +569,7 @@ public class MusicWidget extends RoundedRectWidget {
         resetForReuse();
         music = song;
         index = sourceIndex;
-        coverLocation = song.getSmallCoverLocation();
+        coverLocation = LibraryCovers.location(song);
         coverLoaded = false;
         cover.fadeIn();
         updateIndexLabel();
@@ -775,10 +765,11 @@ public class MusicWidget extends RoundedRectWidget {
 
     private boolean loadCover() {
         TextureManager textureManager = TextureManager.getInstance();
-        Location coverLoc = this.music.getSmallCoverLocation();
+        Location coverLoc = coverLocation;
         if (textureManager.getTexture(coverLoc) != null)
             return true;
 
+        if (music.isLocal()) return LibraryCovers.request(music, coverLoc);
         String url = music.getCoverUrl(64);
         if (url == null || url.trim().isEmpty()) {
             // GD 封面仍在异步预取中：返回 false，下一帧重新尝试，避免对空串发起无效下载。
