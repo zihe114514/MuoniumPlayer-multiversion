@@ -17,21 +17,24 @@ import java.util.concurrent.locks.LockSupport;
 public final class CompositionWorker implements AutoCloseable {
     public static final boolean PROBE = Boolean.getBoolean("muonium.dx12.composition.probe");
     private static final boolean STATS = PROBE || Boolean.getBoolean("muonium.dx12.composition.stats");
+    private static final int LIVE = 4;
     private record Scene(CompositionCanvas.Frame hud, CompositionCanvas.Frame main,
-                         OverlaySnapshot cine) implements AutoCloseable {
+                         D3DDevice.Layer layer, OverlaySnapshot cine) implements AutoCloseable {
         public void close() {
             if (hud != null) hud.close();
             if (main != null) main.close();
+            if (layer != null) layer.close();
         }
     }
 
     private final AtomicReference<Scene> pending = new AtomicReference<>();
     private final Thread thread;
-    private final long hwnd;
+    private final long hwnd, preferred;
     private final int width, height;
     private volatile boolean stopping, ready;
     private volatile Throwable failure;
     private volatile long presents;
+    private long adapter;
     private volatile long animationPresents;
     private long sampledAnimation;
     // Host counters only. No scheduling dependency on Minecraft swaps.
@@ -42,7 +45,23 @@ public final class CompositionWorker implements AutoCloseable {
     private boolean fallback;
 
     public CompositionWorker(long hwnd, int width, int height) {
+        this(hwnd, width, height, 0);
+    }
+
+    /** Only the GL window thread may look up the optional LUID. */
+    public static CompositionWorker forWindow(long hwnd, int width, int height) {
+        long adapter = 0;
+        try {
+            adapter = GlExchange.adapter();
+        } catch (RuntimeException | LinkageError unavailable) {
+            if (STATS) System.out.println("[Muonium/DComp] No GL device hint: " + unavailable);
+        }
+        return new CompositionWorker(hwnd, width, height, adapter);
+    }
+
+    private CompositionWorker(long hwnd, int width, int height, long preferred) {
         this.hwnd = hwnd;
+        this.preferred = preferred;
         this.width = width;
         this.height = height;
         thread = new Thread(this::run, "Muonium-DXGI-Present");
@@ -56,6 +75,7 @@ public final class CompositionWorker implements AutoCloseable {
     public boolean ready() { return ready && !stopping && failure == null; }
     public boolean alive() { return thread.isAlive(); }
     public Throwable failure() { return failure; }
+    public long adapter() { return ready() ? adapter : 0; }
     long presentCount() { return presents; }
 
     /** Never expose borrowed GL textures or execute a game callback on the presentation thread. */
@@ -63,7 +83,7 @@ public final class CompositionWorker implements AutoCloseable {
         if (!ready()) return false;
         boolean compatible = !blocked && layers != 0 && capture != null && capture.canSubmit(layers);
         boolean useHost = layers != 0 && !compatible;
-        if (fallback != useHost) {
+        if (fallback != useHost || visibleLayers == LIVE) {
             fallback = useHost;
             RenderMode.composition(width, height, fallback);
         }
@@ -73,19 +93,38 @@ public final class CompositionWorker implements AutoCloseable {
         if (next != visibleLayers || !java.util.Objects.equals(lastCine, cine)
                 || (compatible && capture.changed(next))) {
             Scene scene = new Scene(compatible ? capture.acquire(next, DxCapture.HUD) : null,
-                    compatible ? capture.acquire(next, DxCapture.MAIN) : null, cine);
-            Scene dropped = pending.getAndSet(scene);
-            if (dropped != null) dropped.close();
+                    compatible ? capture.acquire(next, DxCapture.MAIN) : null, null, cine);
+            if (!offer(scene)) return false;
             if (compatible) capture.submitted();
             visibleLayers = next;
             lastCine = cine;
-            if (dropped == null) LockSupport.unpark(thread);
-            if (!ready()) {
-                discardPending();
-                return false;
-            }
         }
         return compatible;
+    }
+
+    public boolean repeatingLive(OverlaySnapshot cine) {
+        return visibleLayers == LIVE && java.util.Objects.equals(lastCine, cine);
+    }
+
+    /** Takes ownership in every outcome, including a stop racing with publication. */
+    public void submitLayer(D3DDevice.Layer layer, OverlaySnapshot cine) {
+        if (!offer(new Scene(null, null, layer, cine))) return;
+        if (visibleLayers != LIVE) {
+            RenderMode.liveComposition(width, height);
+            System.out.println("[Muonium/DComp] GPU layer handoff " + width + "x" + height);
+        }
+        visibleLayers = LIVE;
+        lastCine = cine;
+        fallback = false;
+    }
+
+    private boolean offer(Scene scene) {
+        Scene dropped = pending.getAndSet(scene);
+        if (dropped != null) dropped.close();
+        else LockSupport.unpark(thread);
+        if (ready()) return true;
+        discardPending();
+        return false;
     }
 
     public void afterSwap() {
@@ -115,10 +154,11 @@ public final class CompositionWorker implements AutoCloseable {
     private void run() {
         try {
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
-            try (D3DDevice device = D3DDevice.composition(DxLibrary.resolve(), hwnd, width, height);
+            try (D3DDevice device = D3DDevice.composition(DxLibrary.resolve(), hwnd, width, height, preferred);
                  DirectContext context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
                  DxWorker.Targets targets = new DxWorker.Targets()) {
                 targets.create(device, context, width, height);
+                adapter = device.compositionAdapter();
                 try {
                     render(device, context, targets);
                 } finally {
@@ -141,6 +181,7 @@ public final class CompositionWorker implements AutoCloseable {
         long deadline = System.nanoTime(), epoch = deadline;
         boolean loggedScene = false;
         boolean animate = false;
+        int initialized = 0;
         try (Paint brush = new Paint()) {
             while (!stopping) {
                 if (ready && !PROBE && !animate && pending.get() == null) {
@@ -177,7 +218,18 @@ public final class CompositionWorker implements AutoCloseable {
                     if (!context.submit(false)) throw new IllegalStateException("Composition warmup failed");
                     if (stopping) break;
                 }
-                canvas.clear(0);
+                boolean live = current != null && current.layer != null;
+                if (live) {
+                    // Ganesh starts with a COMMON state on the first use of each wrapped
+                    // buffer. Subsequent nextBuffer calls restore RENDER_TARGET directly.
+                    if ((initialized & (1 << index)) == 0) {
+                        canvas.clear(0);
+                        context.flush(surface);
+                        if (!context.submit(false)) throw new IllegalStateException("Composition buffer setup failed");
+                    }
+                    device.copy(index, current.layer);
+                } else canvas.clear(0);
+                initialized |= 1 << index;
                 animate = false;
                 if (current != null && current.hud != null) animate |= current.hud.draw(canvas, brush, now);
                 if (current != null && current.main != null) animate |= current.main.draw(canvas, brush, now);
@@ -192,8 +244,10 @@ public final class CompositionWorker implements AutoCloseable {
                     canvas.drawCircle(x, 52, 18, brush.setColor(0xc040caff));
                     canvas.drawCircle(18, 18, 9, brush.setColor((presents & 1) == 0 ? 0xff00ff00 : 0xffff00ff));
                 }
-                context.flush(surface);
-                if (!context.submit(false)) throw new IllegalStateException("Composition submit failed");
+                if (!live || current.cine != null || PROBE) {
+                    context.flush(surface);
+                    if (!context.submit(false)) throw new IllegalStateException("Composition submit failed");
+                }
                 device.present(index);
                 if (STATS && interpolated) animationPresents++;
                 presents++;

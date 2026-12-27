@@ -27,14 +27,21 @@ public final class DxSession {
         }
     }
 
-    static boolean deferCine() { return output != null && output.deferCine(); }
+    static boolean deferCine(boolean hasIsland) { return output != null && output.deferCine(hasIsland); }
+
+    static boolean canAppendOverlay(int width, int height, int targetFbo) {
+        return output != null && live == null && RenderMode.eligible() && output.recording(width, height)
+                && (targetFbo == 0 || targetFbo == GgtuFrame.destination()) && !GlassBackdrop.wanted();
+    }
     private static DxCapture capture;
     private static DxGpu live;
     private static boolean drawing, presenting, requestLive, world, used, loggedGlass;
     private static long lastLiveUse;
     private static int width, height, displayed, immediateLayers;
 
-    public static boolean ready() { return live != null; }
+    /** World lyrics never enter the independent UI plane, even with glass enabled. */
+    public static boolean ready() { return output == null && live != null; }
+    static boolean liveUi() { return live != null; }
 
     /** Only the live main canvas can replay device-local player pixels. Never the portable recorder. */
     public static DirectContext playerContext() {
@@ -66,7 +73,7 @@ public final class DxSession {
     public static boolean page(io.github.humbleui.skija.Picture picture,
                                com.muoniumplayer.core.rendering.font.GpuTextGlow glow,
                                int texture, int x, int y, int w, int h) {
-        if (SkijaHost.inFrame() || !RenderMode.eligible()) return false;
+        if (output != null || SkijaHost.inFrame() || !RenderMode.eligible()) return false;
         requestWorld();
         return live != null && live.renderPage(picture, glow, texture, x, y, w, h);
     }
@@ -85,7 +92,9 @@ public final class DxSession {
         width = w;
         height = h;
         if (output != null) {
+            if (live != null && (live.width != w || live.height != h)) closeLive();
             output.begin(w, h, top, target);
+            requestLive = top;
             return;
         }
         if (dx == null && !DxOverlay.PROBE && !world && !used && !top) return;
@@ -101,12 +110,23 @@ public final class DxSession {
 
     public static void end(int destination) {
         presenting = false;
+        if (output != null) {
+            boolean sampled = (capture != null && capture.needsInput()) || (live != null && live.hasSamples());
+            requestLive = sampled || (used || requestLive) && GlassBackdrop.wanted();
+        }
         used = world = false;
         immediateLayers = 0;
         if (capture != null) capture.endPresent();
         if (output != null) {
-            if (RenderMode.eligible()) output.end();
-            else close(true);
+            output.end();
+            if (!RenderMode.eligible()) close(true);
+            else {
+                try { maintainInput(); }
+                catch (RuntimeException | LinkageError failure) {
+                    closeLive();
+                    output.disableInput(failure);
+                }
+            }
             return;
         }
         if (dx == null) return;
@@ -129,6 +149,20 @@ public final class DxSession {
         }
     }
 
+    private static void maintainInput() {
+        if (live != null) live.endFrame();
+        if (!output.recording(width, height)) {
+            closeLive();
+            return;
+        }
+        if (requestLive) {
+            lastLiveUse = System.nanoTime();
+            if (live == null && output.inputAdapter() != 0) openLive();
+        } else if (live != null && System.nanoTime() - lastLiveUse > 1_000_000_000L) {
+            closeLive();
+        }
+    }
+
     public static void afterSwap() {
         if (output != null) output.afterSwap();
         if (dx != null && DxOverlay.PROBE) dx.afterSwap();
@@ -148,14 +182,15 @@ public final class DxSession {
         try {
             if (capture != null) capture.close();
             capture = null;
-            dx.pauseWorker();
+            if (dx != null) dx.pauseWorker();
             reset();
-            live = new DxGpu(DxLibrary.ready(), width, height);
+            live = new DxGpu(DxLibrary.ready(), width, height, output == null ? 0 : output.inputAdapter());
             SkijaImages.setExternalSource(live::texture);
-            RenderMode.running(width, height, true);
+            if (output == null) RenderMode.running(width, height, true);
             System.out.println("[Muonium/DX12] Live " + width + "x" + height);
         } catch (RuntimeException | LinkageError failure) {
-            fail(failure);
+            if (output != null) output.disableInput(failure);
+            else fail(failure);
         }
     }
 
@@ -170,7 +205,10 @@ public final class DxSession {
             reset();
         } finally {
             try { old.close(); }
-            catch (RuntimeException | LinkageError failure) { dx.failGpu(failure); }
+            catch (RuntimeException | LinkageError failure) {
+                if (output != null) output.disableInput(failure);
+                else dx.failGpu(failure);
+            }
         }
     }
 
@@ -180,9 +218,13 @@ public final class DxSession {
 
     private static void close(boolean switching) {
         if (output != null) {
-            output.close();
-            if (switching) SkijaImages.suspendMirrors();
-            else SkijaImages.mirrorUploads(false);
+            if (switching) {
+                output.suspend();
+                SkijaImages.suspendMirrors();
+            } else {
+                output.close();
+                SkijaImages.mirrorUploads(false);
+            }
         }
         closeLive();
         if (capture != null) capture.close();
@@ -197,6 +239,7 @@ public final class DxSession {
 
     static void fail(Throwable failure) {
         if (output != null && output.active()) {
+            closeLive();
             output.fail(failure == null ? new IllegalStateException("Skija draw failed") : failure);
             if (capture != null) capture.close();
             capture = null;
@@ -220,7 +263,8 @@ public final class DxSession {
     static Canvas begin(Canvas target, int w, int h, boolean hud, boolean clear) {
         if (presenting || DxOverlay.PROBE || !needsFrame()) return target;
         used = true;
-        if (output != null) {
+        if (live != null && (live.width != w || live.height != h)) closeLive();
+        if (output != null && live == null) {
             if (!output.recording(w, h) || !RenderMode.eligible()) {
                 if (hud) clearHud();
                 return target;
@@ -228,7 +272,6 @@ public final class DxSession {
             if (capture == null) capture = new DxCapture(true);
             return capture.begin(target, w, h, hud, !GlassBackdrop.wanted());
         }
-        if (live != null && (live.width != w || live.height != h)) closeLive();
         if (live != null) {
             Canvas gpu = live.begin(hud, clear);
             drawing = true;
@@ -317,6 +360,18 @@ public final class DxSession {
         }
     }
 
+    static boolean prepareUiInput(int targetFbo, boolean screen, boolean needed) {
+        try {
+            if (needed) backdrop(targetFbo, live.width, live.height, screen);
+            else live.destination(targetFbo);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            closeLive();
+            output.disableInput(failure);
+            return false;
+        }
+    }
+
     private static void snapshot(Canvas out, Surface source) {
         try (Image image = source.makeImageSnapshot()) { out.drawImage(image, 0, 0); }
     }
@@ -324,7 +379,7 @@ public final class DxSession {
     static void present(boolean screen, boolean hud, boolean main, boolean redraw, Runnable top,
                         Consumer<DxGpu> lyricsPass) {
         try {
-            backdrop(GgtuFrame.destination(), live.width, live.height, screen);
+            if (output == null) backdrop(GgtuFrame.destination(), live.width, live.height, screen);
             if (lyricsPass != null) lyricsPass.accept(live);
             Surface lyrics = live.world(), a = hud ? live.hud() : null, b = main ? live.main() : null;
             int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (lyrics != null ? 8 : 0);
@@ -333,7 +388,9 @@ public final class DxSession {
                 displayed = 0;
                 return;
             }
-            if (layers == 1 && displayed == 1 && !redraw && live.repeat()) return;
+            boolean direct = output != null && output.inputAdapter() != 0;
+            if (layers == 1 && displayed == 1 && !redraw
+                    && (direct ? output.repeatLayer() : live.repeat())) return;
             if (top != null) {
                 drawing = true;
                 SkijaImages.recordPortable(true);
@@ -357,17 +414,31 @@ public final class DxSession {
                     finish();
                 }
             }
-            if (live.draw(canvas -> {
+            if (direct && b != null && live.directPanel()) {
+                output.sendLayer(live.publishPanel(a, top == null ? null : live.top()));
+                displayed = layers;
+                return;
+            }
+            Consumer<Canvas> pass = canvas -> {
                 if (lyrics != null) snapshot(canvas, lyrics);
                 if (a != null) snapshot(canvas, a);
                 if (b != null) snapshot(canvas, b);
                 if (top != null) snapshot(canvas, live.top());
-            })) {
+            };
+            if (direct) {
+                var layer = live.drawLayer(pass);
+                output.sendLayer(layer);
+                if (layer != null) displayed = layers;
+            } else if (live.draw(pass)) {
                 if (displayed != layers) System.out.println("[Muonium/DX12] Live layers=" + layers);
                 displayed = layers;
             } else if (lyrics == null && displayed == layers) live.repeat();
         } catch (RuntimeException | LinkageError failure) {
-            fail(failure);
+            if (output == null) fail(failure);
+            else {
+                closeLive();
+                output.disableInput(failure);
+            }
         }
     }
 

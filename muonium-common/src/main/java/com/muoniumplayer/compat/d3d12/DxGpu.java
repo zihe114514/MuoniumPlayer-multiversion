@@ -20,6 +20,7 @@ public final class DxGpu implements AutoCloseable {
     private final DxWorker.Targets targets = new DxWorker.Targets();
     private final Input[] inputs = new Input[16];
     private final D3DDevice device;
+    private final boolean independent;
     private DirectContext context;
     private GlExchange gl;
     public final int width, height;
@@ -31,18 +32,29 @@ public final class DxGpu implements AutoCloseable {
     private boolean closed;
     private final Map<Integer, Image> sampled = new HashMap<>();
     private Surface main, hud, top;
+    private FrameRing.Slot panelSlot;
+    private Paint behind;
     private Surface lyrics;
     private DxLyrics renderer;
     private boolean hasLyrics;
 
     public DxGpu(Path dll, int width, int height) {
+        this(dll, width, height, 0);
+    }
+
+    public DxGpu(Path dll, int width, int height, long displayAdapter) {
         this.width = width;
         this.height = height;
-        device = new D3DDevice(dll, GlExchange.adapter(), width, height);
+        long adapter = GlExchange.adapter();
+        independent = displayAdapter != 0;
+        if (independent && adapter != displayAdapter)
+            throw new IllegalStateException("GL and composition LUID differ");
+        device = new D3DDevice(dll, adapter, width, height);
         try {
+            if (independent) device.completedLayers();
             context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
             targets.create(device, context, width, height);
-            gl = new GlExchange(frames, width, height, device.exports());
+            gl = new GlExchange(frames, width, height, device.exports(), independent);
         } catch (RuntimeException | Error error) {
             close();
             throw error;
@@ -56,7 +68,7 @@ public final class DxGpu implements AutoCloseable {
     }
 
     public Surface hud() { return hud; }
-    public Surface main() { return main; }
+    public Surface main() { return panelSlot == null ? main : targets.surface(panelSlot.index()); }
     public Surface world() { return hasLyrics ? lyrics : null; }
 
     public Canvas beginLyrics(boolean additive) {
@@ -94,8 +106,11 @@ public final class DxGpu implements AutoCloseable {
 
     public Canvas begin(boolean isHud, boolean clear) {
         if (isHud && hud == null) hud = layer();
-        if (!isHud && main == null) main = layer();
-        Canvas canvas = (isHud ? hud : main).getCanvas();
+        // In the independent path the panel can be drawn straight into one free
+        // output slot. The HUD must stay separate because it can be cached for many swaps.
+        if (independent && !isHud && clear && panelSlot == null) panelSlot = acquire();
+        if (!isHud && main() == null) main = layer();
+        Canvas canvas = (isHud ? hud : main()).getCanvas();
         if (clear) canvas.clear(0);
         return canvas;
     }
@@ -117,6 +132,15 @@ public final class DxGpu implements AutoCloseable {
     }
 
     public void endFrame() {
+        if (panelSlot != null && !closed) {
+            // An explicit host FBO or a cancelled frame can consume the panel without
+            // publishing the reserved output. It must still retire behind the producer fence.
+            Surface target = main();
+            target.getCanvas().clear(0);
+            submit(target);
+            frames.discard(panelSlot, device.signal(panelSlot));
+            panelSlot = null;
+        }
         hasLyrics = false;
         for (Image image : sampled.values()) image.close();
         sampled.clear();
@@ -265,26 +289,68 @@ public final class DxGpu implements AutoCloseable {
 
     /** Queue a GPU-side dependency. The CPU does not wait for either API in present. */
     public boolean draw(Consumer<Canvas> pass) {
-        long done = device.written();
-        FrameRing.Slot slot = frames.acquire(device.returned(), done);
+        return drawToSlot(pass, false) && gl.present(revision, gl.sceneFbo) == revision;
+    }
+
+    /** Unflipped, premultiplied pixels for the other D3D12 queue. No GL output blit. */
+    public D3DDevice.Layer drawLayer(Consumer<Canvas> pass) {
+        if (!independent) throw new IllegalStateException("Missing presentation consumer");
+        gl.release();
+        return drawToSlot(pass, true) ? device.publishLayer(frames) : null;
+    }
+
+    /** Prepend the cached HUD behind the already drawn panel, then paint the top layer. */
+    public D3DDevice.Layer publishPanel(Surface base, Surface overlay) {
+        if (panelSlot == null) throw new IllegalStateException("Missing panel slot");
+        gl.release();
+        Surface panel = main();
+        Canvas canvas = panel.getCanvas();
+        if (base != null) {
+            if (behind == null) behind = new Paint().setBlendMode(BlendMode.DST_OVER);
+            try (Image image = base.makeImageSnapshot()) { canvas.drawImage(image, 0, 0, behind); }
+        }
+        if (overlay != null) {
+            try (Image image = overlay.makeImageSnapshot()) { canvas.drawImage(image, 0, 0); }
+        }
+        publish(panelSlot, panel);
+        panelSlot = null;
+        return device.publishLayer(frames);
+    }
+
+    public boolean directPanel() { return panelSlot != null; }
+
+    private FrameRing.Slot acquire() {
+        FrameRing.Slot slot = frames.acquire(device.returned(), device.written(),
+                independent ? device.completedLayers() : 0);
+        if (slot != null) device.acquire(slot);
+        return slot;
+    }
+
+    private boolean drawToSlot(Consumer<Canvas> pass, boolean forWindow) {
+        FrameRing.Slot slot = acquire();
         if (slot == null) return false;
-        device.acquire(slot);
         Surface output = targets.surface(slot.index());
         Canvas canvas = output.getCanvas();
         canvas.clear(0);
         int save = canvas.save();
         try {
-            canvas.translate(0, height);
-            canvas.scale(1, -1);
+            if (!forWindow) {
+                canvas.translate(0, height);
+                canvas.scale(1, -1);
+            }
             pass.accept(canvas);
         } finally {
             canvas.restoreToCount(save);
         }
+        publish(slot, output);
+        return true;
+    }
+
+    private void publish(FrameRing.Slot slot, Surface output) {
         submit(output);
         long written = device.signal(slot);
         frames.submit(slot, written, ++revision);
         frames.publish(written);
-        return gl.present(revision, gl.sceneFbo) == revision;
     }
 
     public void destination(int fbo) { gl.sceneFbo = fbo; }
@@ -302,6 +368,7 @@ public final class DxGpu implements AutoCloseable {
             } finally {
                 endFrame();
                 if (renderer != null) renderer.close();
+                if (behind != null) behind.close();
                 if (straight != null) straight.close();
                 if (scratch != null) scratch.close();
                 if (lyrics != null) lyrics.close();

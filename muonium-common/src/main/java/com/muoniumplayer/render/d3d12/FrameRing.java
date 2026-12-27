@@ -15,7 +15,7 @@ public final class FrameRing {
     public static final class Slot {
         private final int index;
         private volatile State state = State.FREE;
-        private long ready, returned, revision;
+        private long ready, returned, sampled, revision;
 
         private Slot(int index) { this.index = index; }
         public int index() { return index; }
@@ -39,10 +39,15 @@ public final class FrameRing {
     }
 
     public Slot acquire(long completedByGL, long completedByDX) {
+        return acquire(completedByGL, completedByDX, 0);
+    }
+
+    public Slot acquire(long completedByGL, long completedByDX, long copiedByCompositor) {
         for (int i = 0; i < SIZE; i++) {
             Slot slot = slots[cursor];
             cursor = (cursor + 1) % SIZE;
-            if (slot.state == State.FREE && slot.returned <= completedByGL && slot.ready <= completedByDX) {
+            if (slot.state == State.FREE && slot.returned <= completedByGL
+                    && slot.ready <= completedByDX && slot.sampled <= copiedByCompositor) {
                 slot.state = State.DRAWING;
                 return slot;
             }
@@ -60,6 +65,14 @@ public final class FrameRing {
     }
 
     public boolean hasPending() { return pending != 0; }
+
+    /** A completed drawing that was consumed elsewhere. No reader owns this slot. */
+    public void discard(Slot slot, long written) {
+        slot.require(State.DRAWING);
+        if (written <= submitted) throw new IllegalArgumentException("Non-monotonic DX12 fence");
+        submitted = slot.ready = written;
+        slot.state = State.FREE;
+    }
 
     public void publish(long completedByDX) {
         Slot best = null;
@@ -94,6 +107,16 @@ public final class FrameRing {
         slot.require(State.DISPLAYING);
         if (signal <= slot.returned) throw new IllegalArgumentException("Stale GL fence");
         slot.returned = signal;
+        slot.state = State.FREE;
+    }
+
+    /** Independent of the GL semaphore. A superseded layer may never have been copied. */
+    void releaseLayer(Slot slot, long copied) {
+        slot.require(State.DISPLAYING);
+        if (copied != 0) {
+            if (copied <= slot.sampled) throw new IllegalArgumentException("Stale composition fence");
+            slot.sampled = copied;
+        }
         slot.state = State.FREE;
     }
 }

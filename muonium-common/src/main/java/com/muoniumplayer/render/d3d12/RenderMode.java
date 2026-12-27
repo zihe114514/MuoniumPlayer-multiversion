@@ -61,6 +61,11 @@ public final class RenderMode {
         detail = fallback ? "当前画面依赖游戏纹理或顶层叠加，暂由游戏合成。"
                 : "DX12 独立线程 · DXGI 三缓冲 · 独立 Present。播放进度与逐字高亮可在游戏帧间更新。";
     }
+    public static void liveComposition(int width, int height) {
+        active = true;
+        status = "DirectComposition · " + width + " × " + height;
+        detail = "实时采样游戏画面 · DX12 绘制透明图层 · DXGI 独立 Present。采样频率跟随游戏。";
+    }
     public static void running(int width, int height, boolean live) {
         active = true;
         status = "Direct3D 12 · " + width + " × " + height;

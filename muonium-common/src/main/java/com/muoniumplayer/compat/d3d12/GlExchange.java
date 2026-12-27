@@ -28,6 +28,7 @@ final class GlExchange implements AutoCloseable {
     private final float[] clear = new float[4];
     private final int width, height;
     private final FrameRing frames;
+    private final D3DDevice.Exports shared;
     private int written, returned;
     private long lastReturn;
     private FrameRing.Slot current;
@@ -53,13 +54,20 @@ final class GlExchange implements AutoCloseable {
     }
 
     GlExchange(FrameRing ring, int w, int h, D3DDevice.Exports shared) {
+        this(ring, w, h, shared, false);
+    }
+
+    GlExchange(FrameRing ring, int w, int h, D3DDevice.Exports shared, boolean inputOnly) {
         frames = ring;
+        this.shared = shared;
         width = w;
         height = h;
         try {
             written = importFence(shared.ready());
             returned = importFence(shared.returned());
-            for (int i = 0; i < FrameRing.SIZE; i++) importTexture(i, shared.texture(i), w, h);
+            if (!inputOnly) {
+                for (int i = 0; i < FrameRing.SIZE; i++) importTexture(i, shared.texture(i), w, h);
+            }
         } catch (RuntimeException | Error error) {
             close();
             throw error;
@@ -219,6 +227,9 @@ final class GlExchange implements AutoCloseable {
         FrameRing.Slot newer = frames.take();
         if (newer != null) {
             release();
+            // A foreign target can request the UI before the normal window present.
+            // Do not allocate GL views of all three outputs just for that exception.
+            if (textures[newer.index()] == 0) importTexture(newer.index(), shared.texture(newer.index()), width, height);
             waitWritten(newer.index(), newer.readyValue());
             current = newer;
         }

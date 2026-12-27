@@ -64,6 +64,8 @@
 
 仅 Fabric 在 MuoniumPlayerMod.onInitializeClient 登记 Display::getHwnd。选择 DX12 后默认由 DxPresentation 管理本窗口的 DirectComposition 代，`-Dmuonium.dx12.composition=false` 恢复共享纹理模式。保留 GlSurfaceMixin 的 GgtuFrame.handled() 守卫以及 IRC 依赖的 compositeFrame(int)、composeLayers(int)。真实帧在宿主交接，合成线程独立 Present，合成线程不读 SDL 或游戏对象。世界歌词不启用 DxGpu。普通截屏与其他指定目标 FBO、依赖游戏纹理或岛屿顶层回调的场景须检查回退。NeoForge 保持共享纹理模式。
 
+实时玻璃依赖 GL 互操作。核对日志中的 GPU layer handoff、尺寸变化和后端热切换，确认采样按游戏帧更新，独立队列仍可提交运镜。无法取得同适配器输入时保留普通独立输出能力。验证独立动画需关闭 composition.probe，分开记录 gameSwaps、dxgiPresents 与 uiBetweenUpdates。
+
 在设置 MUONIUM_DX12_NATIVE 后检查 CompositionPlaybackTest 和 DxInteropTest，额外在带 IRC 的成品中分开验证独立提交和宿主耗时。诊断标记不得作为真实 UI 动画的证据。下文的双向纹理和实时 DxGpu 仅针对共享纹理分支。
 
 本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。游戏窗口仍使用 RenderPearl OpenGL。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。默认关闭，Vulkan 入口不加载该 DLL。

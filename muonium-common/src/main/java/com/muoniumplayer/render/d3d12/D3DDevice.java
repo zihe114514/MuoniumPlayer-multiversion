@@ -24,20 +24,25 @@ public final class D3DDevice implements AutoCloseable {
     private boolean drained, closed;
 
     public D3DDevice(Path dll, long luid, int width, int height) {
-        this(dll, luid, width, height, false);
+        this(dll, luid, width, height, false, 0);
     }
 
     public static D3DDevice composition(Path dll, long hwnd, int width, int height) {
-        return new D3DDevice(dll, hwnd, width, height, true);
+        return composition(dll, hwnd, width, height, 0);
     }
 
-    private D3DDevice(Path dll, long source, int width, int height, boolean compose) {
+    public static D3DDevice composition(Path dll, long hwnd, int width, int height, long preferred) {
+        return new D3DDevice(dll, hwnd, width, height, true, preferred);
+    }
+
+    private D3DDevice(Path dll, long source, int width, int height, boolean compose, long preferred) {
         if (width < 1 || height < 1 || width > 16384 || height > 16384 || source == 0)
             throw new IllegalArgumentException("Invalid D3D12 dimensions, adapter or window");
         if (!dll.isAbsolute()) throw new IllegalArgumentException("Use an absolute path to the DX12 DLL");
         System.load(dll.toString());
-        if (abiVersion() != 2) throw new IllegalStateException("DX12 native ABI mismatch");
-        pointers = compose ? createComposition(source, width, height) : create(source, width, height);
+        int abi = abiVersion();
+        if (abi != 3 && (compose || abi != 2)) throw new IllegalStateException("DX12 native ABI mismatch: " + abi);
+        pointers = compose ? createComposition(source, width, height, preferred) : create(source, width, height);
         exports = compose ? null : new Exports(pointers[5], pointers[6], pointers[8], pointers[10], pointers[12]);
     }
 
@@ -64,6 +69,46 @@ public final class D3DDevice implements AutoCloseable {
     }
     public int nextBuffer() { return nextBuffer(compositionHandle()); }
     public void present(int index) { presentBuffer(compositionHandle(), index); }
+    public long compositionAdapter() { compositionHandle(); return pointers[5]; }
+
+    /** Single-owner token, moved from the window to the presentation thread via its mailbox. */
+    public static final class Layer implements AutoCloseable {
+        private final FrameRing ring;
+        private final FrameRing.Slot slot;
+        private long pointer, lastCopy;
+
+        private Layer(FrameRing ring, FrameRing.Slot slot) {
+            this.ring = ring;
+            this.slot = slot;
+        }
+
+        @Override public void close() {
+            if (pointer == 0) return;
+            dropLayer(pointer);
+            pointer = 0;
+            ring.releaseLayer(slot, lastCopy);
+        }
+    }
+
+    public long completedLayers() { return layerCompleted(sharedHandle()); }
+
+    public Layer publishLayer(FrameRing ring) {
+        FrameRing.Slot slot = ring.take();
+        if (slot == null) throw new IllegalStateException("No completed UI layer");
+        try {
+            Layer layer = new Layer(ring, slot);
+            layer.pointer = exportLayer(sharedHandle(), slot.index());
+            return layer;
+        } catch (RuntimeException | Error failure) {
+            ring.releaseLayer(slot, 0);
+            throw failure;
+        }
+    }
+
+    public void copy(int index, Layer layer) {
+        if (layer.pointer == 0) throw new IllegalStateException("Released UI layer");
+        layer.lastCopy = copyLayer(compositionHandle(), index, layer.pointer);
+    }
     public long written() { return completed(handle(), false); }
     private long sharedHandle() {
         exports();
@@ -100,7 +145,11 @@ public final class D3DDevice implements AutoCloseable {
     }
 
     private static native int abiVersion();
-    private static native long[] createComposition(long hwnd, int w, int h);
+    private static native long[] createComposition(long hwnd, int w, int h, long preferred);
+    private static native long layerCompleted(long producer);
+    private static native long exportLayer(long producer, int slot);
+    private static native long copyLayer(long target, int slot, long layer);
+    private static native void dropLayer(long layer);
     private static native int nextBuffer(long pointer);
     private static native void presentBuffer(long pointer, int slot);
     private static native long[] input(long pointer, int slot, int width, int height);

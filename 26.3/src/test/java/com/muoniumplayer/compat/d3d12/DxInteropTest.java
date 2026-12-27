@@ -155,6 +155,7 @@ class DxInteropTest {
             assertNotEquals(0L, gl, SDL_GetError());
             assertTrue(SDL_GL_MakeCurrent(window, gl), SDL_GetError());
             GL.createCapabilities();
+            verifyLiveOutput(Path.of(dll), window);
             try (DxGpu gpu = new DxGpu(Path.of(dll), 320, 160)) {
                 var pixel = ByteBuffer.allocateDirect(4);
                 for (int i = 0; i < 150; i++) {
@@ -203,6 +204,76 @@ class DxInteropTest {
         assertEquals(r, pixel.get(0) & 255, 1, "red");
         assertEquals(g, pixel.get(1) & 255, 1, "green");
         assertEquals(b, pixel.get(2) & 255, 1, "blue");
+    }
+
+    private static void verifyLiveOutput(Path dll, long window) {
+        long hwnd = org.lwjgl.sdl.SDLProperties.SDL_GetPointerProperty(
+                SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
+        try (D3DDevice display = D3DDevice.composition(dll, hwnd, 320, 160);
+             DirectContext dx = DirectContext.makeDirect3D(display.adapter(), display.device(), display.queue());
+             DxWorker.Targets buffers = new DxWorker.Targets();
+             DxGpu painter = new DxGpu(dll, 320, 160, display.compositionAdapter());
+             Paint paint = new Paint();
+             var pixels = new io.github.humbleui.skija.Bitmap()) {
+            buffers.create(display, dx, 320, 160);
+            assertTrue(pixels.allocN32Pixels(320, 160));
+            try {
+                for (int i = 0; i < 12; i++) {
+                    int index = display.nextBuffer();
+                    for (int retry = 0; index == -1 && retry < 40; retry++) index = display.nextBuffer();
+                    assertTrue(index >= 0 && index < 3);
+                    var surface = buffers.surface(index);
+                    surface.getCanvas().clear(0);
+                    dx.flush(surface);
+                    assertTrue(dx.submit(false));
+                    int color = 0xff000000 | (i + 1) * 17 << 8;
+                    clear(0, 0, 1);
+                    boolean panel = (i & 1) != 0;
+                    try (var background = painter.sample(0, 32, 32);
+                         var layer = liveFrame(painter, background, paint, color, panel)) {
+                        assertNotNull(layer);
+                        display.copy(index, layer);
+                        surface.getCanvas().drawRect(Rect.makeXYWH(290, 0, 30, 30), paint.setColor(-1));
+                        dx.flush(surface);
+                        assertTrue(dx.submit(false));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        assertEquals(0xff0000ff, pixels.getColor(10, 10));
+                        assertEquals(color, pixels.getColor(40, 80));
+                        if (panel) {
+                            assertEquals(0xffff00ff, pixels.getColor(16, 56), "top over panel");
+                            assertEquals(0xffffff00, pixels.getColor(4, 68), "HUD behind panel");
+                        }
+                        assertEquals(0x80ff0000, pixels.getColor(40, 136));
+                        assertEquals(0, pixels.getColor(100, 80));
+                        assertEquals(0xffffffff, pixels.getColor(300, 15));
+                        // readPixels is test-only. Restore Ganesh's expected render-target state.
+                        surface.getCanvas().drawRect(Rect.makeWH(1, 1), paint.setColor(-1));
+                        dx.flush(surface);
+                        assertTrue(dx.submit(false));
+                        display.present(index);
+                    }
+                    painter.endFrame();
+                }
+            } finally {
+                display.retire(0);
+            }
+        }
+    }
+
+    private static D3DDevice.Layer liveFrame(DxGpu gpu, Image background, Paint paint, int color, boolean panel) {
+        java.util.function.Consumer<io.github.humbleui.skija.Canvas> draw = out -> {
+            out.drawImage(background, 0, 0);
+            out.drawRect(Rect.makeXYWH(8, 48, 64, 52), paint.setColor(color));
+            out.drawRect(Rect.makeXYWH(8, 128, 64, 20), paint.setColor(0x80ff0000));
+        };
+        if (!panel) return gpu.drawLayer(draw);
+        gpu.begin(true, true).drawRect(Rect.makeXYWH(0, 48, 64, 52), paint.setColor(0xffffff00));
+        draw.accept(gpu.begin(false, true));
+        assertTrue(gpu.directPanel());
+        var top = gpu.top();
+        top.getCanvas().clear(0);
+        top.getCanvas().drawRect(Rect.makeXYWH(8, 48, 12, 12), paint.setColor(0xffff00ff));
+        return gpu.publishPanel(gpu.hud(), top);
     }
 
     private static void checkLyrics(DxGpu gpu, ByteBuffer pixel) {

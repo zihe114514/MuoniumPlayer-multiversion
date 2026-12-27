@@ -9,6 +9,7 @@
 #include <cstring>
 #include <memory>
 #include <new>
+#include <utility>
 
 using Microsoft::WRL::ComPtr;
 
@@ -34,12 +35,23 @@ struct Timeline {
     Handle shared;
 };
 
+// A read-only reference to one completed UI layer, never a swap-chain buffer.
+// A pending layer can outlive the window-side context during a resize.
+struct UiLayer {
+    ComPtr<ID3D12Resource> image;
+    ComPtr<ID3D12Fence> ready, sampled;
+    UINT64 value = 0;
+};
+
 struct Slot {
     ComPtr<ID3D12Resource> image;
     Handle shared;
     ComPtr<ID3D12CommandAllocator> commands;
     ComPtr<ID3D12GraphicsCommandList> acquire, release;
     UINT64 lastWrite = 0;
+    ComPtr<ID3D12CommandAllocator> copyAllocator;
+    ComPtr<ID3D12GraphicsCommandList> copy;
+    UiLayer inFlight;
 };
 
 // Each device has one owner. GL receives NT handles, never COM pointers.
@@ -48,6 +60,9 @@ struct Device {
     ComPtr<ID3D12Device> gpu;
     ComPtr<ID3D12CommandQueue> queue;
     Timeline produced, consumed;
+    // GL returns and composition reads are independent timelines.
+    ComPtr<ID3D12Fence> sampled;
+    UINT64 copies = 0;
     ComPtr<IDXGISwapChain3> chain;
     Handle latency;
     ComPtr<IDCompositionDevice> composition;
@@ -86,8 +101,9 @@ struct Device {
         return ok(env, list->Close(), "Close barrier list");
     }
 
-    // This path owns its swap chain. No shared textures, GL adapter query or GL fences.
-    bool compose(JNIEnv* env, HWND hwnd, int w, int h) {
+    // The swap chain does not require external GL objects. Prefer the GL adapter
+    // for same-device glass, but allow portable scenes on the default adapter.
+    bool compose(JNIEnv* env, HWND hwnd, int w, int h, jlong preferred) {
         DWORD pid = 0;
         GetWindowThreadProcessId(hwnd, &pid);
         if (!ok(env, pid == GetCurrentProcessId() ? S_OK : E_INVALIDARG, "Composition HWND")) return false;
@@ -95,10 +111,19 @@ struct Device {
         ComPtr<IDXGIFactory4> factory;
         D3D12_COMMAND_QUEUE_DESC q{};
         q.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        if (!ok(env, CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Composition factory")
-            || !ok(env, D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&gpu)), "Composition GPU")
-            || !ok(env, factory->EnumAdapterByLuid(gpu->GetAdapterLuid(), IID_PPV_ARGS(&adapter)), "Composition adapter")
-            || !ok(env, gpu->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Composition queue")
+        if (!ok(env, CreateDXGIFactory1(IID_PPV_ARGS(&factory)), "Composition factory")) return false;
+        if (preferred) {
+            LUID luid{};
+            std::memcpy(&luid, &preferred, sizeof luid);
+            if (SUCCEEDED(factory->EnumAdapterByLuid(luid, IID_PPV_ARGS(&adapter)))
+                && FAILED(D3D12CreateDevice(adapter.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&gpu)))) {
+                adapter.Reset();
+            }
+        }
+        if (!gpu && (!ok(env, D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&gpu)), "Composition GPU")
+            || !ok(env, factory->EnumAdapterByLuid(gpu->GetAdapterLuid(), IID_PPV_ARGS(&adapter)), "Composition adapter")))
+            return false;
+        if (!ok(env, gpu->CreateCommandQueue(&q, IID_PPV_ARGS(&queue)), "Composition queue")
             || !ok(env, gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&produced.fence)), "Composition fence"))
             return false;
         DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -176,6 +201,42 @@ struct Device {
 
     void execute(ID3D12CommandList* list) { queue->ExecuteCommandLists(1, &list); }
 
+    // nextBuffer has already drained this back buffer's last use. Both Skia
+    // contexts see the exact same texture states before and after the copy.
+    UINT64 copyUi(JNIEnv* env, Slot& out, const UiLayer& layer) {
+        auto src = layer.image->GetDesc();
+        auto dst = out.image->GetDesc();
+        ComPtr<ID3D12Device> owner;
+        if (!ok(env, layer.image->GetDevice(IID_PPV_ARGS(&owner)), "UI device")
+            || !ok(env, owner.Get() == gpu.Get() && src.Width == dst.Width && src.Height == dst.Height
+                    && src.Format == dst.Format && !out.inFlight.image ? S_OK : E_INVALIDARG, "UI layer mismatch"))
+            return 0;
+        if (!out.copy) {
+            if (!ok(env, gpu->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    IID_PPV_ARGS(&out.copyAllocator)), "UI copy allocator")
+                || !ok(env, gpu->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, out.copyAllocator.Get(),
+                    nullptr, IID_PPV_ARGS(&out.copy)), "UI copy commands")) return 0;
+        } else if (!ok(env, out.copyAllocator->Reset(), "Reset UI allocator")
+                   || !ok(env, out.copy->Reset(out.copyAllocator.Get(), nullptr), "Reset UI commands")) return 0;
+
+        D3D12_RESOURCE_BARRIER barriers[2]{};
+        barriers[0].Type = barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        barriers[0].Transition = {layer.image.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                  D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_SOURCE};
+        barriers[1].Transition = {out.image.Get(), D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_DEST};
+        out.copy->ResourceBarrier(2, barriers);
+        out.copy->CopyResource(out.image.Get(), layer.image.Get());
+        for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
+        out.copy->ResourceBarrier(2, barriers);
+        if (!ok(env, out.copy->Close(), "Close UI copy")
+            || !ok(env, queue->Wait(layer.ready.Get(), layer.value), "Wait UI layer")) return 0;
+        out.inFlight = layer;
+        execute(out.copy.Get());
+        if (!ok(env, queue->Signal(layer.sampled.Get(), ++copies), "Return UI layer")) return 0;
+        return copies;
+    }
+
     bool drain(JNIEnv* env, Timeline& t, UINT64 value) const {
         if (!value) return true;
         if (t.fence->GetCompletedValue() < value) {
@@ -198,16 +259,18 @@ template<class T> jlong ptr(T* p) { return reinterpret_cast<jlong>(p); }
 
 #define ENTRY(name) JNICALL Java_com_muoniumplayer_render_d3d12_D3DDevice_##name
 
-extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 2; }
+extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 3; }
 
-extern "C" JNIEXPORT jlongArray ENTRY(createComposition)(JNIEnv* env, jclass, jlong hwnd, jint w, jint h) {
+extern "C" JNIEXPORT jlongArray ENTRY(createComposition)(JNIEnv* env, jclass, jlong hwnd, jint w, jint h, jlong preferred) {
     std::unique_ptr<Device> d(new (std::nothrow) Device());
     if (!d) {
         env->ThrowNew(env->FindClass("java/lang/OutOfMemoryError"), "Composition device");
         return nullptr;
     }
-    if (!d->compose(env, reinterpret_cast<HWND>(hwnd), w, h)) return nullptr;
+    if (!d->compose(env, reinterpret_cast<HWND>(hwnd), w, h, preferred)) return nullptr;
     jlong values[7 + 2 * count] = {ptr(d.get()), ptr(d->adapter.Get()), ptr(d->gpu.Get()), ptr(d->queue.Get()), format};
+    LUID luid = d->gpu->GetAdapterLuid();
+    std::memcpy(&values[5], &luid, sizeof luid);
     for (int i = 0; i < count; ++i) values[7 + i * 2] = ptr(d->slots[i].image.Get());
     auto array = env->NewLongArray(7 + 2 * count);
     if (!array) return nullptr;
@@ -229,8 +292,39 @@ extern "C" JNIEXPORT jint ENTRY(nextBuffer)(JNIEnv* env, jclass, jlong p) {
     UINT index = d->chain->GetCurrentBackBufferIndex();
     auto& s = d->slots[index];
     if (!d->drain(env, d->produced, s.lastWrite)) return -1;
+    s.inFlight = {};
     if (s.lastWrite) d->execute(s.acquire.Get());
     return (jint)index;
+}
+
+extern "C" JNIEXPORT jlong ENTRY(layerCompleted)(JNIEnv* env, jclass, jlong p) {
+    auto d = device(p);
+    if (!d->sampled && !d->ok(env, d->gpu->CreateFence(0, D3D12_FENCE_FLAG_NONE,
+            IID_PPV_ARGS(&d->sampled)), "UI read fence")) return 0;
+    UINT64 value = d->sampled->GetCompletedValue();
+    if (!d->ok(env, value != UINT64_MAX ? S_OK : DXGI_ERROR_DEVICE_REMOVED, "UI read fence")) return 0;
+    return (jlong)value;
+}
+
+extern "C" JNIEXPORT jlong ENTRY(exportLayer)(JNIEnv* env, jclass, jlong p, jint index) {
+    auto d = device(p);
+    if (!d->ok(env, d->sampled && index >= 0 && index < count && d->slots[index].lastWrite
+            ? S_OK : E_INVALIDARG, "Publish UI layer")) return 0;
+    const auto& slot = d->slots[index];
+    auto layer = new (std::nothrow) UiLayer{slot.image, d->produced.fence, d->sampled, slot.lastWrite};
+    if (!layer) env->ThrowNew(env->FindClass("java/lang/OutOfMemoryError"), "UI layer");
+    return ptr(layer);
+}
+
+extern "C" JNIEXPORT jlong ENTRY(copyLayer)(JNIEnv* env, jclass, jlong p, jint index, jlong source) {
+    auto d = device(p);
+    if (!d->ok(env, source && (UINT)index == d->chain->GetCurrentBackBufferIndex()
+            ? S_OK : E_INVALIDARG, "UI target")) return 0;
+    return (jlong)d->copyUi(env, d->slots[index], *reinterpret_cast<const UiLayer*>(source));
+}
+
+extern "C" JNIEXPORT void ENTRY(dropLayer)(JNIEnv*, jclass, jlong source) {
+    delete reinterpret_cast<UiLayer*>(source);
 }
 
 extern "C" JNIEXPORT void ENTRY(presentBuffer)(JNIEnv* env, jclass, jlong p, jint slot) {

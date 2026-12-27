@@ -178,7 +178,6 @@ public final class SkijaHost {
 
     public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
         if (overlay == null || disabled || context == null) return false;
-        if (!vulkan && !DEBUG_DRAW_DIRECT && DxSession.deferCine()) return true;
         cineOverlay = overlay;
         return true;
     }
@@ -856,11 +855,34 @@ public final class SkijaHost {
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
+        if (postCompositeOverlay != null && !postCompositeFromHud && !disabled && !inFrame
+                && DxSession.canAppendOverlay(w.getWidth(), w.getHeight(), targetFbo)) {
+            recordPortableOverlay();
+        }
         DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null || cineOverlay != null, targetFbo);
         try {
+            if (cineOverlay != null && DxSession.deferCine(postCompositeOverlay != null)) cineOverlay = null;
             composeLayers(targetFbo);
         } finally {
             DxSession.end(targetFbo);
+        }
+    }
+
+    // A notice without a live lens only needs to follow the base UI. Record it as
+    // the last screen pass here, retaining the same order on GL fallback.
+    private static void recordPortableOverlay() {
+        if (beginFrame() == null) return;
+        Runnable draw = postCompositeOverlay;
+        postCompositeOverlay = null;
+        try {
+            draw.run();
+        } catch (RuntimeException | LinkageError failure) {
+            if (!postCompositeOverlayFailureLogged) {
+                postCompositeOverlayFailureLogged = true;
+                log("顶层界面录制失败，本帧跳过: " + failure);
+            }
+        } finally {
+            endFrame();
         }
     }
 
@@ -887,7 +909,7 @@ public final class SkijaHost {
         frameCleared = false;
         // 渲染层停用时没有 Skija 界面也没有玻璃采集，歌词直画照旧独立执行
         //（保持停用前的行为）；渲染层活着时它插在玻璃采集之后、合成之前。
-        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.liveUi() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
             return;
         }
@@ -904,13 +926,19 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
-        if (DxSession.ready()) {
+        if (DxSession.liveUi()) {
             topHudCacheValid = false;
             frameGuiWidth = window.getGuiScaledWidth();
             frameGuiHeight = window.getGuiScaledHeight();
             frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
-            DxSession.present(client.gui != null && client.gui.screen() != null, hadHudContent, hadContent,
-                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
+            boolean screen = client.gui != null && client.gui.screen() != null;
+            if (!DxSession.ready()) {
+                boolean inputReady = DxSession.prepareUiInput(targetFbo, screen, needsBase || hasIsland || hudRedrewThisFrame);
+                com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
+                if (!inputReady) return;
+            }
+            DxSession.present(screen, hadHudContent, hadContent, hudRedrewThisFrame, topOverlay,
+                    DxSession.ready() ? com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx : null);
             return;
         }
         if (needsBase) {
