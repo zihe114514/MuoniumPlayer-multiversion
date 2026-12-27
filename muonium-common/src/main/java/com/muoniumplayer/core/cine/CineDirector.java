@@ -134,6 +134,29 @@ public final class CineDirector {
         return frame.barFraction();
     }
 
+    /** Only a value snapshot crosses to the compositor. The game still owns the actual cut. */
+    public record OverlaySnapshot(float bars, int effect, long startNanos, long cutNanos,
+                                  long endNanos, boolean applied) {
+        public TransitionFrame at(long now) {
+            return effect == 0 ? null
+                    : new CineSession.Transition(effect, startNanos, cutNanos, endNanos, applied).at(now);
+        }
+
+        public boolean advancing(long now) {
+            return effect != 0 && now < (applied ? endNanos : cutNanos);
+        }
+    }
+
+    public static OverlaySnapshot overlaySnapshot() {
+        CineSession.Frame current = frame;
+        if (!current.active()) return null;
+        CineSession.Transition t = current.transition();
+        if (t == null) return current.barFraction() > 0
+                ? new OverlaySnapshot(current.barFraction(), 0, 0, 0, 0, false) : null;
+        return new OverlaySnapshot(current.barFraction(), t.effect(), t.startNanos(), t.cutNanos(),
+                t.endNanos(), t.applied());
+    }
+
     public static Runnable cineOverlayRunnable() {
         CineSession.Frame current = frame;
         if (!current.active() || current.transition() == null && current.barFraction() <= 0f) return null;

@@ -152,7 +152,9 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 `test` 不能覆盖另一 loader 编译，`build` 不能证明游戏内渲染、音频或 Mixin 成功。按根规范补运行验证，并逐项列明通过、失败和未运行范围。纯 Markdown 改动只需文档一致性校验。
 
-## DX12 独立界面（2026-12-18）
+## DX12 独立界面（2026-12-27）
+
+只有登记了 HWND 来源的宿主可启用 DirectComposition。DxPresentation 在窗口线程管理代际、回退和关闭，CompositionWorker 独占交换链、Skija 上下文和本地 Fence。DxCapture 发布封口图层和不可变的运镜、播放时间及几何数据。仅在游戏线程访问控件、字体、音频对象和输入。不可拆分的 saveLayer 或路径裁剪保留原始录制。不要把游戏回调、借用的 GPU 图像或录制画布交给独立线程。HudFrameClock 的位置复用仅限当前绘制，独立时钟按速度有界外推。窗口重建、清层、丢帧和退出分别归还持有的图层引用。
 
 八树共用 `render/d3d12`（设备协议、原生库与本机偏好）、`compat/d3d12`（Skija 绘制、GL 互通、探针）和 `render/skija/DxSession`（窗口线程帧生命周期）。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。工作线程只接收已封口的 Picture，GL 借用图、窗口底图和可变 UI 不交给工作线程。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
 

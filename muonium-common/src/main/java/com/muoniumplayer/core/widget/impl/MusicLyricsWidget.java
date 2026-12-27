@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.render.skija.HudFrameClock;
 import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.api.enums.EnumChatColor;
@@ -741,6 +742,9 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             double progress = segment.word.getProgress(songProgress);
             double front = segment.front(progress);
             double timeline = progress * segment.totalCharacterCount;
+            if (segment.width > .05 && CompositionLyrics.near(songProgress, segment.word.timestamp,
+                    segment.word.timestamp + segment.word.duration)
+                    && deferWord(segment, x, top, songProgress, baseColor, highlightColor, style)) continue;
             if (fallback) {
                 renderFallbackSegment(segment, x, top, front, timeline, Math.min(featherLimit, front),
                         baseColor, highlightColor, style);
@@ -748,6 +752,26 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 renderKaraokeSegment(segment, x, top, front, timeline, baseColor, highlightColor, style);
             }
         }
+    }
+
+    private boolean deferWord(KaraokeLayoutBuilder.Segment segment, double x, double top, double position,
+                              int base, int lit, LyricVisualStyle style) {
+        double height = getFontRenderer().getFontHeight();
+        double pad = karaokeGlowPadding(style) + 6;
+        double startX = x - segment.wordOffset;
+        var span = new CompositionLyrics.Span(segment.word.timestamp, segment.word.timestamp + segment.word.duration,
+                startX, startX + segment.wordWidth);
+        var area = io.github.humbleui.types.Rect.makeXYWH((float)(x - pad), (float)(top - pad),
+                (float)(segment.width + 2 * pad), (float)(height + 2 * pad));
+        double feather = KaraokeAnimationMath.maskGradientWidth(HudConfig.osdKaraokeTransitionWidth,
+                height, segment.width);
+        double pulse = HudConfig.osdKaraokeEmphasisEnabled
+                ? Math.min(.15, Math.max(0, HudConfig.osdKaraokePulseStrength)) : 0;
+        return CompositionLyrics.word(position, span, area, x, segment.width, top + height * .5, feather, pulse,
+                () -> bigFrString(segment.text, x, top, base), () -> {
+                    drawKaraokeSegmentGlow(segment.text, x, top, lit, style, 1.0);
+                    bigFrString(segment.text, x, top, lit);
+                });
     }
 
     /**

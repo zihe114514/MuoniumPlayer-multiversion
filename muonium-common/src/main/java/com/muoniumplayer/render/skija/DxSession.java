@@ -16,6 +16,16 @@ import java.util.function.Consumer;
 public final class DxSession {
     private DxSession() {}
     private static DxOverlay dx;
+    private static DxPresentation output;
+
+    /** Only hosts with a verified HWND supplier opt into the independent presentation path. */
+    public static void registerWindow(java.util.function.LongSupplier handle) {
+        if (!DxOverlay.PROBE && Boolean.parseBoolean(System.getProperty("muonium.dx12.composition", "true"))) {
+            output = new DxPresentation(handle);
+        }
+    }
+
+    static boolean deferCine() { return output != null && output.deferCine(); }
     private static DxCapture capture;
     private static DxGpu live;
     private static boolean drawing, presenting, requestLive, world, used, loggedGlass;
@@ -37,8 +47,10 @@ public final class DxSession {
                 || bounds.getRight() <= bounds.getLeft() || bounds.getBottom() <= bounds.getTop()) return null;
         return live.main().makeImageSnapshot(bounds);
     }
-    public static boolean active() { return dx != null || RenderMode.eligible() || DxOverlay.PROBE; }
-    public static void requestWorld() { if (RenderMode.eligible()) world = true; }
+    public static boolean active() {
+        return dx != null || (output != null && output.active()) || RenderMode.eligible() || DxOverlay.PROBE;
+    }
+    public static void requestWorld() { if (output == null && RenderMode.eligible()) world = true; }
 
     public static boolean page(io.github.humbleui.skija.Picture picture,
                                com.muoniumplayer.core.rendering.font.GpuTextGlow glow,
@@ -54,9 +66,17 @@ public final class DxSession {
 
     /** The caller pairs this with end() even when no layers were drawn. */
     public static void before(int w, int h, boolean top) {
+        before(w, h, top, GgtuFrame.destination());
+    }
+
+    public static void before(int w, int h, boolean top, int target) {
         presenting = true;
         width = w;
         height = h;
+        if (output != null) {
+            output.begin(w, h, top, target);
+            return;
+        }
         if (dx == null && !DxOverlay.PROBE && !world && !used && !top) return;
         if (dx == null) {
             dx = new DxOverlay();
@@ -73,6 +93,11 @@ public final class DxSession {
         used = world = false;
         immediateLayers = 0;
         if (capture != null) capture.endPresent();
+        if (output != null) {
+            if (RenderMode.eligible()) output.end();
+            else close();
+            return;
+        }
         if (dx == null) return;
         if (DxOverlay.PROBE) {
             dx.probeBeforeSwap(destination);
@@ -93,7 +118,10 @@ public final class DxSession {
         }
     }
 
-    public static void afterSwap() { if (dx != null && DxOverlay.PROBE) dx.afterSwap(); }
+    public static void afterSwap() {
+        if (output != null) output.afterSwap();
+        if (dx != null && DxOverlay.PROBE) dx.afterSwap();
+    }
 
     private static void reset() {
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
@@ -136,6 +164,7 @@ public final class DxSession {
     }
 
     public static void close() {
+        if (output != null) output.close();
         closeLive();
         if (capture != null) capture.close();
         capture = null;
@@ -148,6 +177,12 @@ public final class DxSession {
     }
 
     static void fail(Throwable failure) {
+        if (output != null && output.active()) {
+            output.fail(failure == null ? new IllegalStateException("Skija draw failed") : failure);
+            if (capture != null) capture.close();
+            capture = null;
+            return;
+        }
         if (dx == null) return;
         closeLive();
         if (capture != null) capture.close();
@@ -166,6 +201,14 @@ public final class DxSession {
     static Canvas begin(Canvas target, int w, int h, boolean hud, boolean clear) {
         if (presenting || DxOverlay.PROBE || !active()) return target;
         used = true;
+        if (output != null) {
+            if (!output.recording(w, h) || !RenderMode.eligible()) {
+                if (hud) clearHud();
+                return target;
+            }
+            if (capture == null) capture = new DxCapture(true);
+            return capture.begin(target, w, h, hud, !GlassBackdrop.wanted());
+        }
         if (live != null && (live.width != w || live.height != h)) closeLive();
         if (live != null) {
             Canvas gpu = live.begin(hud, clear);
@@ -194,9 +237,11 @@ public final class DxSession {
 
     static boolean composite(int w, int h, boolean hud, boolean main, Surface hudTarget, Surface mainTarget,
                              DirectContext gl) {
-        if (capture == null || dx == null) return false;
+        if (capture == null) return false;
         int layers = (hud ? DxCapture.HUD : 0) | (main ? DxCapture.MAIN : 0);
-        if (dx.ready(w, h) && dx.composite(capture, layers, GgtuFrame.destination())) return true;
+        if (output != null) {
+            if (output.submit(capture, layers)) return true;
+        } else if (dx != null && dx.ready(w, h) && dx.composite(capture, layers, GgtuFrame.destination())) return true;
         if (capture.needsReplay(layers)) {
             SkijaHost.renderOffscreen(() -> {
                 capture.replay(layers, hudTarget, mainTarget);

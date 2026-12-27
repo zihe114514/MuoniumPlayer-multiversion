@@ -117,6 +117,16 @@ public final class SkijaGfx {
         return SkijaHost.inFrame() && target != SkijaHost.canvas() && drawTo(target, draw);
     }
 
+    /** Capture glyph ink synchronously, retaining neither the producer nor its fonts on the DXGI thread. */
+    public static io.github.humbleui.skija.Picture recordLocal(io.github.humbleui.types.Rect bounds, Runnable draw) {
+        try (var recorder = new io.github.humbleui.skija.PictureRecorder()) {
+            if (!drawTo(recorder.beginRecording(bounds), draw)) {
+                throw new IllegalStateException("Nested local recording");
+            }
+            return recorder.finishRecordingAsPicture();
+        }
+    }
+
     private static boolean drawTo(Canvas target, Runnable draw) {
         if (target == null || draw == null || CANVAS_OVERRIDE.get() != null) return false;
         int matrixBase = matrixDepth;

@@ -49,6 +49,17 @@ public final class RenderMode {
         status = host + " · 正在初始化 DX12";
         detail = "正在检查驱动、共享纹理和同步功能。";
     }
+    public static void startingComposition() {
+        active = false;
+        status = host + " · 正在初始化 DirectComposition";
+        detail = "正在创建 DXGI 交换链并预热绘制，期间界面跟随游戏。";
+    }
+    public static void composition(int width, int height, boolean fallback) {
+        active = true;
+        status = "DirectComposition · " + width + " × " + height;
+        detail = fallback ? "当前画面依赖游戏纹理或顶层叠加，暂由游戏合成。"
+                : "DX12 独立线程 · DXGI 三缓冲 · 独立 Present。播放进度与逐字高亮可在游戏帧间更新。";
+    }
     public static void running(int width, int height, boolean live) {
         active = true;
         status = "Direct3D 12 · " + width + " × " + height;
@@ -65,7 +76,7 @@ public final class RenderMode {
             detail = "驱动不支持所需的共享纹理、同步或适配器匹配。请更新显卡驱动。";
         else if (cause instanceof java.io.IOException || cause instanceof UnsatisfiedLinkError)
             detail = "无法加载 DX12 原生库。请检查安装包、文件权限或启动器指定的 DLL。";
-        else detail = "设备初始化或提交失败，已恢复游戏渲染。请查看日志中的 Muonium/DX12。";
+        else detail = "设备初始化或提交失败，已恢复游戏渲染。请查看 Muonium/DX12 或 Muonium/DComp 日志。";
     }
     public static void stopped() {
         active = false;

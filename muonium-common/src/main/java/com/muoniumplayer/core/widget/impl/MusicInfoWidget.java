@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.compat.d3d12.CompositionPlayback;
 import com.muoniumplayer.render.skija.HudFrameClock;
 import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.api.enums.EnumModuleCategory;
@@ -346,8 +347,12 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             if (presentation.preparing) {
                 double travel = .5 - .5 * Math.cos(selectionMotion.travel() * Math.PI * 2);
                 double span = progressBarWidth * .24;
-                this.roundedRect(imgX + imgSize + imgSpacing + (progressBarWidth - span) * travel,
-                        progressBarOffsetY, span, 5, 1, 1f, 1f, 1f, alpha * .85f);
+                if (!CompositionPlayback.loading(imgX + imgSize + imgSpacing, progressBarOffsetY + 2.5,
+                        progressBarWidth, 5, 1, span, RGBA.color(255, 255, 255, (int)(alpha * .85f * 255)),
+                        selectionMotion.travel(), 1.35)) {
+                    this.roundedRect(imgX + imgSize + imgSpacing + (progressBarWidth - span) * travel,
+                            progressBarOffsetY, span, 5, 1, 1f, 1f, 1f, alpha * .85f);
+                }
                 FontManager.pf14bold.drawString("准备中 · 原曲继续播放", imgX + imgSize + imgSpacing,
                         progressBarOffsetY + 9, RGBA.color(255, 255, 255, (int) (alpha * 180)));
             } else {
@@ -360,8 +365,13 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
                             Math.min(1.0, positionMillis / totalTimeMillis));
                     playbackFillWidth = progressBarWidth * progress;
                 }
-                if (playbackFillWidth > 0)
-                    this.roundedRect(imgX + imgSize + imgSpacing, progressBarOffsetY, playbackFillWidth, 5, Math.min(1, playbackFillWidth * .5), 233, 233, 233, (int) (alpha * 255));
+                boolean animated = CompositionPlayback.available() && CompositionPlayback.progressAt(
+                        CloudMusic.getSnapshot(), positionMillis, imgX + imgSize + imgSpacing,
+                        progressBarOffsetY + 2.5, progressBarWidth, 5, 1, RGBA.color(233, 233, 233, (int)(alpha * 255)));
+                if (playbackFillWidth > 0) {
+                    if (!animated) this.roundedRect(imgX + imgSize + imgSpacing, progressBarOffsetY, playbackFillWidth,
+                            5, Math.min(1, playbackFillWidth * .5), 233, 233, 233, (int) (alpha * 255));
+                }
 
                 drawAutomixCue(imgX + imgSize + imgSpacing, progressBarWidth, progressBarOffsetY, 5, alpha, totalTimeMillis <= 0.0 ? -1.0 : positionMillis / totalTimeMillis);
 

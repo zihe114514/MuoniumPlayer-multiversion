@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.render.skija.HudFrameClock;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
@@ -729,6 +730,16 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         Shader sweep = null;
         try {
             for (int i = 0; i < n; i++) {
+                int row = wordRow[i];
+                int end = Math.min(n, rowStart[row + 1]);
+                if (activeK > .001 && i == rowStart[row] && end > i
+                        && CompositionLyrics.near(posMs, words.get(i).timestamp,
+                        end < n ? words.get(end).timestamp : lastEnd)
+                        && deferSweep(lay, words, i, end, y + row * mainStep, liftState, posMs,
+                        lastEnd, fadeW, litArgb, darkArgb)) {
+                    i = end - 1;
+                    continue;
+                }
                 LyricLine.Word word = words.get(i);
                 String text = word == null ? null : word.word;
                 if (text == null || text.isEmpty()) {
@@ -756,6 +767,33 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                 sweep.close();
             }
         }
+    }
+
+    private boolean deferSweep(Row layout, List<LyricLine.Word> words, int first, int end, double y,
+                               float[] lifts, long position, long lastEnd, double fade, int lit, int dark) {
+        var spans = new java.util.ArrayList<CompositionLyrics.Span>(end - first);
+        for (int i = first; i < end; ++i) {
+            long start = words.get(i).timestamp;
+            long stop = i + 1 < words.size() ? words.get(i + 1).timestamp : lastEnd;
+            spans.add(new CompositionLyrics.Span(start, Math.max(start + 1, stop),
+                    wordX[i], wordX[i] + layout.wordWidths[i]));
+        }
+        double pad = font.getFontHeight();
+        double left = wordX[first] - pad;
+        double right = wordX[end - 1] + layout.wordWidths[end - 1] + pad;
+        var area = io.github.humbleui.types.Rect.makeLTRB((float)left, (float)(y - pad),
+                (float)right, (float)(y + 2 * pad));
+        return CompositionLyrics.row(position, spans, area, left, right + fade, fade, 0, lit, dark, true, () -> {
+            for (int i = first; i < end; ++i) {
+                LyricLine.Word word = words.get(i);
+                if (word.word == null || word.word.isEmpty()) continue;
+                double emphasis = emphasizeAmount(word, i, words.size());
+                if (emphasis > .001) {
+                    var run = layout.emphasis(i == 0, word.word, font::getStringWidthD);
+                    drawBulgedWord(run, wordX[i], y + lifts[i], position, word, emphasis, LIT, -1, -1, null);
+                } else font.drawString(word.word, wordX[i], y + lifts[i], -1);
+            }
+        });
     }
 
     private int sweepState(int i, int n, int sweepWord, int sweepRow, double headX,

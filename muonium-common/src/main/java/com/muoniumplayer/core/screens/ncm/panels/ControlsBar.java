@@ -43,6 +43,7 @@ import com.muoniumplayer.core.screens.ncm.VolumeControl;
 import com.muoniumplayer.core.viper.ViperRuntime;
 import com.muoniumplayer.core.widget.impl.MusicLyricsWidget;
 import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.compat.d3d12.CompositionPlayback;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.party.relay.RelayAccess;
 import io.github.humbleui.skija.Canvas;
@@ -1256,8 +1257,12 @@ public class ControlsBar extends NCMPanel {
                 // 不把旧歌的 01:14 显示成新歌进度，也不让点击这根等待轨去 seek 旧歌。
                 double travel = .5 - .5 * Math.cos(selectionMotion.travel() * Math.PI * 2);
                 double span = width * .24;
-                SPlayerStyle.fill(x + (width - span) * travel, lineY - track * .5, span, track, track * .5,
-                        SPlayerStyle.a(primary, .8, alpha));
+                int waitingColor = SPlayerStyle.a(primary, .8, alpha);
+                if (!CompositionPlayback.loading(x, lineY, width, track, track * .5, span,
+                        waitingColor, selectionMotion.travel(), 1.35)) {
+                    SPlayerStyle.fill(x + (width - span) * travel, lineY - track * .5, span, track, track * .5,
+                            waitingColor);
+                }
                 return;
             }
 
@@ -1306,7 +1311,10 @@ public class ControlsBar extends NCMPanel {
                             SPlayerStyle.a(onSurface, .18, alpha));
                 }
             }
-            if (fraction > 0) {
+            boolean animated = seekable && !this.pressed && !releasedPreview
+                    && CompositionPlayback.controls(playback.clock(), x, lineY, width, SPlayerStyle.px(3),
+                    SPlayerStyle.px(2), SPlayerStyle.px(6), SPlayerStyle.a(primary, 1.0, alpha), this.hover, preview);
+            if (!animated && fraction > 0) {
                 SPlayerStyle.fill(x, lineY - track * .5, width * fraction, track, 0, SPlayerStyle.a(primary, 1.0, alpha));
             }
             // automix 的接缝画在这条进度条上（记号本身不可点）。
@@ -1316,7 +1324,7 @@ public class ControlsBar extends NCMPanel {
             if (this.hover > 0f && seekable) {
                 double thumb = SPlayerStyle.px(12) * (.6 + .4 * this.hover);
                 double thumbX = x + width * fraction;
-                SPlayerStyle.circle(thumbX, lineY, thumb * .5, SPlayerStyle.a(primary, this.hover, alpha));
+                if (!animated) SPlayerStyle.circle(thumbX, lineY, thumb * .5, SPlayerStyle.a(primary, this.hover, alpha));
                 // 时间气泡：bg-surface-bright rounded-lg text-xs，跟着指针（拖动时跟着拇指）。
                 double bubbleFraction = this.previewFraction;
                 float previewMs = (float) (bubbleFraction * total);
