@@ -5,6 +5,7 @@ import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.*;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.screens.ncm.*;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -27,19 +28,26 @@ public final class LibraryPanel extends NCMPanel {
     private final PlaylistViewport tracks = new PlaylistViewport(reveal, this::song);
     private final LibraryRows rows = new LibraryRows(this::open, this::actions, menu);
     private final SPlayerSearchField search = new SPlayerSearchField();
-    private final List<SPlayerButton> tabs = new ArrayList<>();
+    private final SPlayerContentSlot slot = new SPlayerContentSlot();
+    private final LibraryEmptyView empty = new LibraryEmptyView();
+    private final LibraryNotice notice = new LibraryNotice(library);
+    private final Body body = new Body();
+    private final SPlayerTabs tabs = new SPlayerTabs()
+            .tabs(Arrays.stream(Tab.values()).map(t -> t.label).toArray(String[]::new))
+            .onSelect(index -> change(Tab.values()[index], null))
+            .fitAvailableWidth(this::reselect);
     private final SPlayerButton[] overview = {
-            new SPlayerButton(() -> SPlayerIcons.MUSIC, () -> library.snapshot().tracks().size() + " 首歌曲", SECONDARY),
-            new SPlayerButton(() -> SPlayerIcons.HEART, () -> library.favorites().size() + " 项收藏", SECONDARY),
-            new SPlayerButton(() -> SPlayerIcons.FOLDER, () -> library.snapshot().sources().size() + " 个来源", SECONDARY)
+            new SPlayerButton(() -> SPlayerIcons.MUSIC, () -> library.snapshot().tracks().size() + " 首歌曲", TERTIARY),
+            new SPlayerButton(() -> SPlayerIcons.HEART, () -> library.favorites().size() + " 项收藏", TERTIARY),
+            new SPlayerButton(() -> SPlayerIcons.FOLDER, () -> library.snapshot().sources().size() + " 个来源", TERTIARY)
     };
-    private final SPlayerButton add = SPlayerButton.pill(SPlayerIcons.PLUS, "添加", PRIMARY);
-    private final SPlayerButton sort = SPlayerButton.icon(SPlayerIcons.SLIDERS, SECONDARY);
+    private final SPlayerButton add = SPlayerButton.icon(SPlayerIcons.PLUS, SECONDARY);
+    private final SPlayerButton sort = SPlayerButton.icon(SPlayerIcons.SLIDERS, TERTIARY);
     private final SPlayerButton createRule = SPlayerButton.pill(SPlayerIcons.PLUS, "新建智能歌单", SECONDARY);
-    private final SPlayerButton scan = SPlayerButton.icon(SPlayerIcons.REFRESH, SECONDARY);
+    private final SPlayerButton scan = SPlayerButton.icon(SPlayerIcons.REFRESH, TERTIARY);
     private final SPlayerButton back = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, GHOST);
-    private final SPlayerButton prev = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, SECONDARY);
-    private final SPlayerButton next = SPlayerButton.icon(SPlayerIcons.CHEVRON_RIGHT, SECONDARY);
+    private final SPlayerButton prev = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, TERTIARY);
+    private final SPlayerButton next = SPlayerButton.icon(SPlayerIcons.CHEVRON_RIGHT, TERTIARY);
     private final SPlayerButton play = SPlayerButton.icon(SPlayerIcons.PLAY, SECONDARY);
     private final Map<Tab, Double> offsets = new EnumMap<>(Tab.class);
     private final Map<Tab, String> searches = new EnumMap<>(Tab.class);
@@ -50,35 +58,45 @@ public final class LibraryPanel extends NCMPanel {
     private int page;
     private Result result;
     private final TrackBatch batch = new TrackBatch(null);
-    private final SPlayerButton select = SPlayerButton.icon(SPlayerIcons.CHECK_SQUARE, SECONDARY)
-            .active(batch::isActive).primaryTint(true);
+    private final SPlayerButton select = SPlayerButton.icon(SPlayerIcons.CHECK_SQUARE, TERTIARY)
+            .active(batch::isActive);
     private PlayList playlist;
     private LibraryIndex.Snapshot seen;
     private Set<String> starred;
     private long revision, due, playlistRevision;
-    private final SPlayerButton export = SPlayerButton.icon(SPlayerIcons.LIST_MUSIC, SECONDARY);
+    private final SPlayerButton export = SPlayerButton.icon(SPlayerIcons.LIST_MUSIC, TERTIARY);
     private boolean running, dirty, active;
-    private String error;
+    private long visibleRevision = -1;
+    private boolean editing, loadingShown;
     private double offset;
 
     @Override public void onInit() {
         setNavigationKey("nav:library");
         getChildren().clear();
-        tabs.clear();
-        addChild(tracks, rows, search, add, sort, scan, back, prev, next, play, select);
-        addChild(overview);
+        slot.contentHost().getChildren().clear();
+        slot.contentHost().addChild(body);
+        body.setClickable(false);
+        body.getChildren().clear();
+        body.addChild(tracks, rows, sort, back, prev, next, play, select, createRule, export, editor, empty);
+        body.addChild(overview);
+        addChild(slot, tabs, search, scan, add, notice, menu);
+        for (var button : overview) button.cornerLimit(px(8));
+        createRule.cornerLimit(px(6));
         overview[0].onPrimaryClick(() -> change(Tab.SONGS, null));
         overview[1].onPrimaryClick(() -> change(Tab.STARS, null));
         overview[2].onPrimaryClick(() -> change(Tab.FOLDERS, null));
         tracks.setSpacing(0).setUniformVerticalItemHeight(30);
-        for (Tab target : Tab.values()) {
-            SPlayerButton button = new SPlayerButton(null, () -> target.label, GHOST)
-                    .active(() -> tab == target).primaryTint(true);
-            button.onPrimaryClick(() -> change(target, null));
-            tabs.add(button);
-            addChild(button);
-        }
+        add.setTooltip("添加音乐、文件夹或歌单");
+        scan.iconSwap(() -> library.paused() ? SPlayerIcons.PLAY : SPlayerIcons.PAUSE, library::busy)
+                .setTooltip(() -> library.busy() ? "管理扫描任务" : "刷新资料库");
+        prev.disabled(() -> result == null || result.page() == 0).setTooltip("上一页");
+        next.disabled(() -> result == null || (result.page() + 1) * PAGE >= result.total()).setTooltip("下一页");
+        back.setTooltip("返回列表");
+        sort.active(() -> filter != Filter.ALL || order != Order.NEW).setTooltip("筛选与排序");
+        select.setTooltip(() -> batch.isActive() ? "批量操作" : "多选");
+        play.setTooltip("播放本页");
         search.setTextChangedCallback(value -> {
+            if (editing) return;
             page = 0;
             request(0, 140);
         });
@@ -100,7 +118,7 @@ public final class LibraryPanel extends NCMPanel {
         });
         createRule.onPrimaryClick(() -> edit(null));
         export.setTooltip("导出筛选结果中的全部本地曲目").onPrimaryClick(this::exportView);
-        addChild(createRule, export, editor, menu);
+        editing = false;
         request(offset, 0);
     }
 
@@ -113,7 +131,7 @@ public final class LibraryPanel extends NCMPanel {
     }
 
     public boolean acceptsDrop() {
-        return editor.isHidden() && !menu.isOpen();
+        return !editing && !menu.isOpen();
     }
 
     private void exportView() {
@@ -179,7 +197,15 @@ public final class LibraryPanel extends NCMPanel {
 
     private void edit(SmartPlaylist rule) {
         change(Tab.SMART, null);
-        editor.edit(rule);
+        editing = true;
+        dirty = false;
+        long ticket = revision;
+        slot.swapContent(() -> {
+            if (ticket != revision) return;
+            batch.exit();
+            editor.edit(rule);
+            visibleRevision = ticket;
+        });
     }
 
     private void open(Group target) {
@@ -244,8 +270,8 @@ public final class LibraryPanel extends NCMPanel {
     }
 
     private void removed(Throwable failure) {
-        request(0, 0);
-        if (failure != null) DownloadDynamicIsland.showModelOperationResult("资料库", "移除失败，请重试", false);
+        if (!editing) request(0, 0);
+        notice.show(failure == null ? "已移除歌单" : "移除失败，请重试");
     }
 
     private boolean songView() {
@@ -254,12 +280,18 @@ public final class LibraryPanel extends NCMPanel {
 
     private double scroll() { return songView() ? tracks.actualScrollOffset : rows.actualScrollOffset; }
 
+    private void reselect() {
+        if (editing || group != null) change(tab, null);
+        else if (songView()) tracks.scrollToOffsetImmediately(0);
+        else rows.scrollToOffsetImmediately(0);
+    }
+
     private void change(Tab target, Group detail) {
-        if (group == null) {
-            offsets.put(tab, scroll());
+        if (group == null && !editing) {
+            if (visibleRevision == revision) offsets.put(tab, scroll());
             searches.put(tab, search.text());
         }
-        editor.setHidden(true);
+        editing = false;
         if (target == Tab.TOOLS || target == Tab.SMART || tab == Tab.TOOLS || tab == Tab.SMART) filter = Filter.ALL;
         tab = target;
         group = detail;
@@ -269,7 +301,7 @@ public final class LibraryPanel extends NCMPanel {
     }
 
     @Override public boolean dismissLocalAction() {
-        if (!editor.isHidden()) {
+        if (editing) {
             change(Tab.SMART, null);
             return true;
         }
@@ -292,7 +324,7 @@ public final class LibraryPanel extends NCMPanel {
         offset = restore;
         due = System.nanoTime() + delay * 1_000_000;
         dirty = true;
-        error = null;
+        loadingShown = false;
     }
 
     private void query() {
@@ -315,16 +347,35 @@ public final class LibraryPanel extends NCMPanel {
 
     private void finish(long ticket, Result data, RuntimeException failure) {
         running = false;
-        if (revision != ticket || !NCMScreen.getInstance().isContentPanelActive(this)) {
+        if (revision != ticket || editing) return;
+        if (!NCMScreen.getInstance().isContentPanelActive(this)) {
             dirty = true;
             return;
         }
         if (failure != null) {
-            error = "查询失败 · " + failure.getMessage();
+            slot.showError("查询失败 · " + failure.getMessage(), () -> request(offset, 0));
             return;
         }
+        slot.swapContent(() -> {
+            if (revision == ticket) present(ticket, data);
+        });
+    }
+
+    // Keep the outgoing view intact until its opacity reaches zero.
+    private void present(long ticket, Result data) {
+        visibleRevision = ticket;
+        editor.setHidden(true);
+        body.heading = group != null ? group.title() : tab == Tab.HOME ? "最近添加" : tab.label;
+        body.section = tab;
+        body.detail = group != null;
+        body.songs = songView();
         batch.exit();
         result = data;
+        if (result.total() == 0) configureEmpty();
+        body.summary = summary();
+        if (tab == Tab.TOOLS && group != null && result.total() > 0) {
+            notice.show(group.category() == Filter.MISSING ? "右键失效歌曲可重新定位文件" : "右键歌曲可查看本地文件信息");
+        }
         page = data.page();
         playlist = new PlayList(0L, group == null ? tab.label : group.title(), "", data.songs().size(), 0L, null, "", 0L);
         playlist.setPlatform(MusicPlatform.LOCAL);
@@ -337,112 +388,169 @@ public final class LibraryPanel extends NCMPanel {
         reveal.restart();
     }
 
+    private void syncLibrary() {
+        var snapshot = library.snapshot();
+        var favorites = library.favorites();
+        var attachments = LibraryAttachments.revision();
+        var matches = library.duplicates();
+        var rules = library.rules().custom();
+        var listens = library.rules().plays();
+        long lists = library.playlistRevision();
+        boolean favoritesChanged = starred != favorites;
+        boolean usesFavorites = tab == Tab.STARS || tab == Tab.SMART || songView() && tab != Tab.HOME && filter == Filter.STARRED;
+        boolean refresh = !active || seen != snapshot || choices != attachments
+                || favoritesChanged && usesFavorites
+                || tab == Tab.LISTS && playlistRevision != lists
+                || tab == Tab.TOOLS && duplicates != matches
+                || tab == Tab.SMART && (custom != rules || plays != listens);
+        if (active && starred != null && favoritesChanged && !library.busy()) {
+            int delta = favorites.size() - starred.size();
+            if (delta != 0) notice.show(delta > 0 ? "已收藏 " + delta + " 首歌曲" : "已取消收藏 " + Math.abs(delta) + " 首歌曲");
+        }
+        if (group != null && group.members() != null && duplicates != matches) change(Tab.TOOLS, null);
+        if (seen != snapshot || choices != attachments || !active) LibraryCovers.sync(snapshot, attachments);
+        playlistRevision = lists;
+        duplicates = matches;
+        custom = rules;
+        plays = listens;
+        choices = attachments;
+        seen = snapshot;
+        starred = favorites;
+        if (refresh && !editing) request(visibleRevision == revision ? scroll() : offset, 0);
+    }
+
+    private void updateQuery(long now) {
+        if (dirty && !running && now >= due) {
+            if (library.ready()) query();
+            else if (!library.openError().isEmpty()) {
+                slot.showEmpty(SPlayerIcons.FOLDER, library.openError());
+                dirty = false;
+            }
+        }
+        if ((running || dirty) && !loadingShown && now - due >= 180_000_000L) {
+            slot.showLoading("正在整理资料库");
+            loadingShown = true;
+        }
+    }
+
     @Override public void onRender(double mouseX, double mouseY) {
         boolean showing = NCMScreen.getInstance().isContentPanelActive(this);
-        if (showing && (!active || playlistRevision != library.playlistRevision() || seen != library.snapshot() || starred != library.favorites()
-                || choices != LibraryAttachments.revision() || duplicates != library.duplicates() || custom != library.rules().custom()
-                || tab == Tab.SMART && plays != library.rules().plays())) {
-            if (group != null && group.members() != null && duplicates != library.duplicates()) change(Tab.TOOLS, null);
-            playlistRevision = library.playlistRevision();
-            duplicates = library.duplicates();
-            custom = library.rules().custom();
-            plays = library.rules().plays();
-            choices = LibraryAttachments.revision();
-            LibraryCovers.sync(library.snapshot(), choices);
-            seen = library.snapshot();
-            starred = library.favorites();
-            request(dirty ? offset : scroll(), 0);
+        if (showing) {
+            syncLibrary();
+            if (!editing) updateQuery(System.nanoTime());
         }
         active = showing;
-        if (showing && dirty && !running && System.nanoTime() >= due) query();
-        reveal.beginFrame();
-        reveal.setAnimationsSuppressed(tracks.isScrollActive());
-        layout();
+        double edge = px(20), w = Math.max(1, getWidth() - edge * 2), h = px(36), gap = px(8);
+        double right = getWidth() - edge, cy = px(30);
+        add.setBounds(right - h, cy - h / 2, h, h);
+        scan.setBounds(right - 2 * h - gap, cy - h / 2, h, h);
+        double searchWidth = Math.max(px(40), Math.min(search.layoutWidth(frameNanos()), w * .32));
+        search.setHidden(editing);
+        search.setBounds(scan.getRelativeX() - gap - searchWidth, cy - SPlayerSearchField.height() / 2,
+                searchWidth, SPlayerSearchField.height());
+        text(text3xl(), "资料库", getX() + edge, getY() + cy, Math.max(1, search.getRelativeX() - edge - gap),
+                a(onSurface(), 1, getAlpha()));
+        tabs.selected(tab.ordinal()).setBounds(edge - px(2), px(58), w, SPlayerTabs.height());
+        double top = tabs.getRelativeY() + SPlayerTabs.height() + px(12);
+        slot.setBounds(edge, top, w, Math.max(1, getHeight() - top));
+        body.setBounds(0, 0, w, slot.getHeight());
+        notice.selection(batch);
+        notice.setBounds(edge, getHeight() - px(48), w, px(36));
         super.onRender(mouseX, mouseY);
     }
 
-    private void layout() {
-        double edge = px(16), w = getWidth() - edge * 2, h = px(32), gap = px(6);
-        double right = getWidth() - edge;
-        double top = px(10);
-        add.setBounds(right - px(82), top, px(82), h);
-        scan.setBounds(right - px(88) - h, top, h, h);
-        double searchWidth = Math.max(px(45), Math.min(search.layoutWidth(System.nanoTime()), w * .32));
-        search.setHidden(!editor.isHidden());
-        search.setBounds(scan.getRelativeX() - gap - searchWidth, top, searchWidth, SPlayerSearchField.height());
-        text(textXl(), "资料库", getX() + edge, getY() + px(26), Math.max(1, search.getRelativeX() - edge - gap),
-                a(onSurface(), 1, getAlpha()));
-        double step = w / tabs.size();
-        for (int i = 0; i < tabs.size(); i++) tabs.get(i).setBounds(edge + step * i, px(50), step - 1, h);
-        int index = tab.ordinal();
-        fill(getX() + edge + step * (index + .25), getY() + px(83), step * .5, px(3), px(2), a(primary(), 1, getAlpha()));
-        createRule.setHidden(tab != Tab.SMART || group != null || !editor.isHidden())
-                .setBounds(right - px(134), px(94), px(134), h);
-        if (!editor.isHidden()) {
-            export.setHidden(true);
-            tracks.setHidden(true);
-            rows.setHidden(true);
-            for (var button : overview) button.setHidden(true);
-            back.setHidden(true);
-            sort.setHidden(true);
-            play.setHidden(true);
-            select.setHidden(true);
-            next.setHidden(true);
-            prev.setHidden(true);
-            editor.setBounds(edge, px(94), w, getHeight() - px(100));
-            return;
+    private void configureEmpty() {
+        if (!search.text().isBlank() || songView() && tab != Tab.HOME && filter != Filter.ALL) {
+            empty.configure(SPlayerIcons.SEARCH_X, "没有匹配的结果", "试试其他关键词或筛选条件", "清空条件", () -> {
+                filter = Filter.ALL;
+                search.setText("");
+                page = 0;
+                request(0, 0);
+            });
+        } else if (group != null) {
+            empty.configure(SPlayerIcons.MUSIC, "没有符合条件的歌曲", group.title(), "返回列表", () -> change(tab, null));
+        } else if (tab == Tab.LISTS) {
+            empty.configure(SPlayerIcons.LIST_MUSIC, "还没有歌单", "点击右上角加号新建歌单或导入链接", "新建歌单",
+                    () -> NCMScreen.getInstance().openPlaylistCreate());
+        } else if (tab == Tab.STARS) {
+            empty.configure(SPlayerIcons.HEART, "还没有收藏歌曲", "右键歌曲，选择「收藏到资料库」", "浏览歌曲",
+                    () -> change(Tab.SONGS, null));
+        } else {
+            empty.configure(SPlayerIcons.FOLDER, tab == Tab.FOLDERS ? "尚未添加音乐文件夹" : "资料库中还没有歌曲",
+                    "拖入音乐或文件夹，也可以点击右上角加号添加", "添加文件夹", () -> LibraryPicker.choose(false, true));
         }
-        boolean waiting = running || dirty || result == null || error != null;
-        boolean songs = songView();
-        boolean pages = !waiting && songs && tab != Tab.HOME && result.total() > PAGE;
-        double y = px(94);
-        boolean showOverview = tab == Tab.HOME && getHeight() > px(300);
-        for (int i = 0; i < overview.length; i++) {
-            overview[i].setHidden(!showOverview).setBounds(edge + i * (w + gap) / 3, y, (w - gap * 2) / 3, px(48));
+    }
+
+    private String summary() {
+        String count = result.total() + (songView() ? " 首" : " 项");
+        if (tab == Tab.HOME && result.total() > 30) count = "最新 30 首";
+        if (songView() && tab != Tab.HOME && result.total() > PAGE) {
+            count += " · 第 " + (result.page() + 1) + " / " + ((result.total() + PAGE - 1) / PAGE) + " 页";
         }
-        if (showOverview) y += px(58);
-        back.setHidden(group == null).setBounds(edge, y, h, h);
-        sort.setHidden(!songs || tab == Tab.HOME || tab == Tab.SMART).setBounds(right - h, y, h, h);
-        play.setHidden(!songs || waiting || result.songs().isEmpty()).setBounds(right - (tab == Tab.HOME ? h : h * 2), y, h, h);
-        select.setHidden(!songs || waiting || result.songs().isEmpty()).setBounds(right - h * (tab == Tab.HOME ? 2 : 3), y, h, h);
-        next.setHidden(!pages).setBounds(right - h * 4, y, h, h);
-        prev.setHidden(!pages).setBounds(right - h * 5, y, h, h);
-        if (pages) {
-            next.disabled(() -> (page + 1) * PAGE >= result.total());
-            prev.disabled(() -> page == 0);
+        if (result.missing() > 0) count += " · " + result.missing() + " 失效";
+        if (songView() && tab != Tab.HOME && tab != Tab.SMART) {
+            if (filter != Filter.ALL) count += " · " + filter.label;
+            if (order != Order.NEW) count += " · " + order.label;
         }
-        boolean canExport = songs && tab != Tab.HOME && !waiting && result.total() > 0;
-        export.setHidden(!canExport).setBounds(right - h * (pages ? 6 : 4), y, h, h);
-        double left = edge + (group == null ? 0 : h);
-        double space = right - left - (pages ? 5 : songs ? 3 : 0) * h - (canExport ? h : 0);
-        String heading = group != null ? group.title() : tab == Tab.HOME ? "最近添加" : tab.label;
-        String summary = waiting ? "正在整理…" : result.total() + (songs ? " 首" : " 项");
-        if (!waiting && tab == Tab.HOME && result.total() > 30) summary = "最新 30 首";
-        if (pages) summary = (page + 1) + "/" + ((result.total() + PAGE - 1) / PAGE) + " 页 · " + summary;
-        if (!waiting && result.missing() > 0) summary += " · " + result.missing() + " 失效";
-        if (songs && tab != Tab.HOME && tab != Tab.SMART) summary += " · " + filter.label + " · " + order.label;
-        text(textSm(true), heading + "   " + summary, getX() + left, getY() + y + h * .5,
-                Math.max(1, space), a(onSurface(), 1, getAlpha()));
-        String status = library.status();
-        if (!library.busy() && tab == Tab.TOOLS && group != null) {
-            status = group.category() == Filter.MISSING ? "右键失效歌曲 → 重新定位文件" : "右键歌曲 → 本地文件信息";
+        return count;
+    }
+
+    private final class Body extends Panel {
+        private Tab section;
+        private String heading, summary;
+        private boolean detail, songs;
+
+        @Override protected boolean shouldClickChildren(double mouseX, double mouseY) {
+            return visibleRevision == revision && super.shouldClickChildren(mouseX, mouseY);
         }
-        if (library.busy()) status += " · 点击刷新按钮可暂停或取消";
-        if (batch.isActive()) status = "已选 " + batch.size() + " 首 · 再次点击多选按钮操作";
-        if (library.paused()) status = "已暂停 · " + status;
-        if (status.isEmpty()) status = "拖入歌曲、目录或歌单 · 右键歌曲可在线补全信息";
-        text(textXs(false), status, getX() + edge, getY() + getHeight() - px(14), w, a(onSurfaceVariant(), .85, getAlpha()));
-        double start = y + px(38), height = Math.max(1, getHeight() - start - px(30));
-        tracks.setHidden(waiting || !songs).setBounds(edge, start, w, height);
-        rows.setHidden(waiting || songs).setBounds(edge, start, w, height);
-        if (error != null || (!waiting && result.total() == 0)) {
-            String empty = error != null ? error : !search.text().isBlank() || songs && tab != Tab.HOME && filter != Filter.ALL ? "没有匹配的结果"
-                    : tab == Tab.SMART || tab == Tab.TOOLS ? "没有符合条件的歌曲"
-                    : tab == Tab.STARS ? "右键歌曲，选择「收藏到资料库」"
-                    : tab == Tab.LISTS ? "点击「添加」新建歌单或导入链接"
-                    : "拖入音乐、文件夹或 M3U / M3U8 / PLS 歌单";
-            textCentered(textBase(false), empty, getX() + edge, getY() + start + height * .45,
-                    w, a(onSurfaceVariant(), 1, getAlpha()));
+
+        @Override public void onRender(double mouseX, double mouseY) {
+            boolean edit = !editor.isHidden();
+            boolean blank = !edit && result != null && result.total() == 0;
+            boolean list = !edit && !blank && result != null;
+            boolean home = section == Tab.HOME;
+            boolean pages = list && songs && !home && result.total() > PAGE;
+            double w = getWidth(), h = px(32), gap = px(6), y = 0;
+            boolean cards = list && home && getHeight() > px(216);
+            for (int i = 0; i < overview.length; i++) {
+                overview[i].setHidden(!cards).setBounds(i * (w + gap) / 3, y, (w - gap * 2) / 3, px(46));
+            }
+            if (cards) y += px(60);
+            empty.setHidden(!blank).setBounds(0, 0, w, getHeight());
+            editor.setBounds(0, 0, w, getHeight());
+            back.setHidden(!list || !detail).setBounds(0, y, h, h);
+            double right = w;
+            right = place(createRule, list && section == Tab.SMART && !detail, right, y, px(134), h);
+            right = place(sort, list && songs && !home && section != Tab.SMART, right, y, h, h);
+            right = place(play, list && songs, right, y, h, h);
+            right = place(select, list && songs, right, y, h, h);
+            right = place(export, list && songs && !home, right, y, h, h);
+            right = place(next, pages, right, y, h, h);
+            right = place(prev, pages, right, y, h, h);
+            tracks.setHidden(!list || !songs);
+            rows.setHidden(!list || songs);
+            if (!list) return;
+            double left = detail ? h + gap : px(4);
+            double space = Math.max(1, right - left);
+            double titleWidth = Math.min(space * .65, textLg().getStringWidthD(heading) + 1);
+            double cy = getY() + y + h / 2;
+            text(textLg(), heading, getX() + left, cy, titleWidth, a(onSurface(), 1, getAlpha()));
+            double rest = space - titleWidth - px(12);
+            if (rest > px(28)) text(textSm(false), summary, getX() + left + titleWidth + px(12), cy,
+                    rest, a(onSurfaceVariant(), .8, getAlpha()));
+            double start = y + px(40);
+            double height = Math.max(1, getHeight() - start - px(batch.isActive() || library.busy() ? 52 : 8));
+            tracks.setBounds(0, start, w, height);
+            rows.setBounds(0, start, w, height);
+            reveal.beginFrame();
+            reveal.setAnimationsSuppressed(tracks.isScrollActive());
+        }
+
+        private double place(SPlayerButton button, boolean visible, double right, double y, double width, double height) {
+            button.setHidden(!visible);
+            if (!visible) return right;
+            button.setBounds(right - width, y, width, height);
+            return right - width - px(6);
         }
     }
 }

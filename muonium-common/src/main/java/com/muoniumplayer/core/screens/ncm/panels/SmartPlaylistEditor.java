@@ -25,6 +25,7 @@ final class SmartPlaylistEditor extends Panel {
     private Sort sort = Sort.ADDED;
     private boolean any;
     private int limit;
+    private float validation;
     private String message = "";
 
     SmartPlaylistEditor(DropdownMenu menu, Runnable close) {
@@ -39,11 +40,15 @@ final class SmartPlaylistEditor extends Panel {
         capacity.onPrimaryClick(() -> menu.show(() -> List.of(0, 30, 50, 100, 200, 500, 1000).stream().map(value ->
                 DropdownMenu.Item.item(value == limit ? SPlayerIcons.CHECK : SPlayerIcons.LIST_MUSIC,
                         value == 0 ? "不限数量" : "前 " + value + " 首", () -> limit = value)).toList(), capacity));
+        for (var button : List.of(match, order, capacity, save, cancel)) button.cornerLimit(px(6));
+        name.setTextChangedCallback(value -> message = "");
+        keyword.setTextChangedCallback(value -> message = "");
         addChild(name, keyword, match, order, capacity, save, cancel);
         for (Condition value : Condition.values()) {
-            var button = new SPlayerButton(null, () -> value.label, GHOST)
-                    .active(() -> selected.contains(value)).primaryTint(true);
+            var button = new SPlayerButton(null, () -> value.label, TERTIARY).cornerLimit(px(6))
+                    .active(() -> selected.contains(value)).badge(() -> selected.contains(value));
             button.onPrimaryClick(() -> {
+                message = "";
                 if (!selected.remove(value)) selected.add(value);
             });
             choices.add(button);
@@ -56,6 +61,7 @@ final class SmartPlaylistEditor extends Panel {
                 MusicLibrary.instance().rules().save(rule, false);
                 close.run();
             } catch (IllegalArgumentException invalid) {
+                validation = 0;
                 message = invalid.getMessage();
             }
         });
@@ -99,6 +105,9 @@ final class SmartPlaylistEditor extends Panel {
         cancel.setBounds(width - px(174), y, px(82), px(32));
         save.setBounds(width - px(82), y, px(82), px(32));
         String hint = message.isEmpty() ? "已选 " + selected.size() + " 项 · 关键词始终生效" : message;
-        text(textSm(false), hint, getX(), getY() + y + px(16), width - px(180), a(onSurfaceVariant(), .9, getAlpha()));
+        validation = approach(validation, message.isEmpty() ? 0 : 1);
+        double shift = message.isEmpty() ? 0 : px(6) * (1 - validation);
+        text(textSm(false), hint, getX(), getY() + y + px(16) + shift, width - px(180),
+                a(mix(onSurfaceVariant(), primary(), validation), .9, getAlpha()));
     }
 }

@@ -1,7 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
-import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
@@ -20,6 +19,7 @@ final class LibraryRows extends ScrollPanel {
     private final Function<Group, List<DropdownMenu.Item>> actions;
     private final DropdownMenu menu;
     private List<Row> data = List.of();
+    private final PanelItemEntrance.RevealQueue reveal = new PanelItemEntrance.RevealQueue();
     private int start = -1;
 
     LibraryRows(Consumer<Group> open, Function<Group, List<DropdownMenu.Item>> actions, DropdownMenu menu) {
@@ -31,9 +31,16 @@ final class LibraryRows extends ScrollPanel {
 
     void replace(List<Row> data, double offset) {
         this.data = data;
+        reveal.restart();
         start = -1;
         getChildren().clear();
         scrollToOffsetImmediately(offset);
+    }
+
+    @Override public void onRender(double mouseX, double mouseY) {
+        reveal.beginFrame();
+        reveal.setAnimationsSuppressed(isScrollActive());
+        super.onRender(mouseX, mouseY);
     }
 
     @Override protected int uniformRowCount() { return data.size(); }
@@ -53,12 +60,13 @@ final class LibraryRows extends ScrollPanel {
         return first;
     }
 
-    private final class Entry extends Panel {
+    private final class Entry extends LibraryActionRow {
         private final Row row;
         private final String icon;
-        private float hover;
+        private final boolean hasMenu;
 
         Entry(Row row) {
+            revealWith(reveal);
             this.row = row;
             Group group = row.group();
             icon = switch (group.kind()) {
@@ -76,7 +84,8 @@ final class LibraryRows extends ScrollPanel {
                 else if (button == 1) menu.showAtScreen(() -> actions.apply(group), null, getX() + x, getY() + y);
                 return true;
             });
-            if (group.kind() == Tab.LISTS || group.kind() == Tab.FOLDERS || group.rule() != null) {
+            hasMenu = group.kind() == Tab.LISTS || group.kind() == Tab.FOLDERS || group.rule() != null;
+            if (hasMenu) {
                 var more = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.GHOST);
                 more.onPrimaryClick(() -> menu.show(() -> actions.apply(group), more));
                 more.setBeforeRenderCallback(() -> more.setBounds(getWidth() - px(40), px(14), px(32), px(32)));
@@ -86,6 +95,7 @@ final class LibraryRows extends ScrollPanel {
                 var location = LibraryCovers.location(song);
                 var image = new RoundedImageWidget(() -> location, px(8), px(8), px(44), px(44));
                 image.setClickable(false);
+                image.fadeOnArrival(alpha -> approach((float) alpha, 1f));
                 image.setRadius(group.kind() == Tab.ARTISTS ? px(22) : RADIUS_MD);
                 image.setBeforeRenderCallback(() -> LibraryCovers.request(song, location));
                 addChild(image);
@@ -95,10 +105,9 @@ final class LibraryRows extends ScrollPanel {
         @Override public void onRender(double mouseX, double mouseY) {
             setBounds(getParentWidth(), HEIGHT);
             double x = getX(), y = getY(), width = getWidth();
-            hover = approach(hover, isHovering() ? 1 : 0);
-            if (hover > 0) fill(x, y, width, HEIGHT, RADIUS_LG, a(primary(), hover * .09, getAlpha()));
+            paintFeedback(mouseX, mouseY, !hasMenu);
             fill(x + px(8), y + px(8), px(44), px(44), row.group().kind() == Tab.ARTISTS ? px(22) : RADIUS_MD,
-                    a(primary(), .11, getAlpha()));
+                    a(onSurface(), .06, getAlpha()));
             SPlayerIcons.draw(icon, x + px(30), y + px(30), px(22), a(primary(), 1, getAlpha()));
             text(textBase(true), row.group().title(), x + px(64), y + px(20), width - px(112),
                     a(onSurface(), 1, getAlpha()));

@@ -52,6 +52,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private Variant variant;
     private CFontRenderer font = SPlayerStyle.textSm(false);
     private double iconSize = SPlayerStyle.px(20);
+    private double cornerLimit = Double.POSITIVE_INFINITY;
     private boolean primaryTint;
     private BooleanSupplier active = () -> false;
     private BooleanSupplier disabled = () -> false;
@@ -129,6 +130,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     /** 带文字的胶囊按钮。 */
     public static SPlayerButton pill(String icon, String label, Variant variant) {
         return new SPlayerButton(() -> icon, () -> label, variant);
+    }
+
+    /** Keep the same press transform and ripple clip for rectangular page actions. */
+    public SPlayerButton cornerLimit(double radius) {
+        cornerLimit = Math.max(0, radius);
+        return this;
     }
 
     public SPlayerButton font(CFontRenderer font) {
@@ -244,7 +251,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         double y = this.getY();
         double width = this.getWidth();
         double height = this.getHeight();
-        double radius = height * .5;
+        double radius = Math.min(height * .5, cornerLimit);
         double centerX = x + width * .5;
         double centerY = y + height * .5;
 
@@ -328,7 +335,8 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
             content.layout(width, glyph == null ? 0 : iconSize, glyph == null ? 0 : SPlayerStyle.px(6),
                     font.getStringWidthD(text), SPlayerStyle.px(10));
             if (glyph != null) {
-                SPlayerIcons.drawWithFallback(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
+                if (isLoading) drawLoading(x + content.iconCenter(), centerY, inkColor);
+                else SPlayerIcons.drawWithFallback(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
             }
             double available = width - content.textLeft();
             if (available > 0) SPlayerStyle.text(font, text, x + content.textLeft(), centerY, available, inkColor);

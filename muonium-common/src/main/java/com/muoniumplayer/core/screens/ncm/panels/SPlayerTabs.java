@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 
@@ -34,7 +35,11 @@ public final class SPlayerTabs extends Panel {
     private final List<String> labels = new ArrayList<>();
     private int selected = -1;
     private Consumer<Integer> onSelect;
-    /** 短横中心的补间：屏幕坐标。 */
+    private boolean compact;
+    private Runnable reselect;
+    private int lastSelected = -1;
+
+    /** 短横中心用页签局部坐标，页面转场时不会滞后。 */
     private double barCenter = Double.NaN;
     private double barFrom;
     private double barTarget = Double.NaN;
@@ -43,6 +48,13 @@ public final class SPlayerTabs extends Panel {
     public SPlayerTabs() {
         this.setClickable(false);
         this.setBeforeRenderCallback(this::layout);
+    }
+
+    /** Let dense category bars give up padding before truncating their labels. */
+    SPlayerTabs fitAvailableWidth(Runnable onReselect) {
+        compact = true;
+        reselect = onReselect;
+        return this;
     }
 
     /** 换一套标签。已选下标超出范围时由调用方随后用 {@link #selected(int)} 指定。 */
@@ -86,11 +98,19 @@ public final class SPlayerTabs extends Panel {
     }
 
     private void layout() {
+        double ratio = 1;
+        if (compact && !tabButtons.isEmpty()) {
+            double natural = width();
+            double margins = TAB_PADDING_X * 2 * tabButtons.size() + TAB_GAP * (tabButtons.size() - 1);
+            ratio = Math.min(1, Math.max(0, 1 - (natural - getWidth()) / margins));
+        }
         double x = 0;
-        for (TabButton button : this.tabButtons) {
-            button.setPosition(x, 0);
-            button.setBounds(button.naturalWidth(), TAB_HEIGHT);
-            x += button.getWidth() + TAB_GAP;
+        double cap = compact ? getWidth() / Math.max(1, tabButtons.size()) : Double.MAX_VALUE;
+        for (TabButton button : tabButtons) {
+            double width = (compact ? button.measured : button.naturalWidth()) - TAB_PADDING_X * 2 * (1 - ratio);
+            if (ratio == 0) width = cap;
+            button.setBounds(x, 0, width, TAB_HEIGHT);
+            x += width + TAB_GAP * ratio;
         }
     }
 
@@ -98,10 +118,16 @@ public final class SPlayerTabs extends Panel {
     public void onRender(double mouseX, double mouseY) {
         if (this.selected < 0 || this.selected >= this.tabButtons.size()) return;
         TabButton active = this.tabButtons.get(this.selected);
-        double next = active.getX() + active.getWidth() * .5;
-        long now = System.nanoTime();
+        double next = active.getRelativeX() + active.getWidth() * .5;
+        advanceBar(next, SPlayerStyle.frameNanos());
+        double barTop = this.getY() + this.getHeight() - BAR_BOTTOM - BAR_HEIGHT;
+        SPlayerStyle.fill(getX() + this.barCenter - BAR_WIDTH * .5, barTop, BAR_WIDTH, BAR_HEIGHT, BAR_HEIGHT * .5,
+                SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
+    }
+
+    double advanceBar(double next, long now) {
         // 第一次（或整排重排导致目标变了）直接落位：建页时不该从别处滑过来。
-        if (Double.isNaN(this.barCenter) || Double.isNaN(this.barTarget)) {
+        if (Double.isNaN(this.barCenter) || (lastSelected == selected && next != barTarget)) {
             this.barCenter = next;
             this.barFrom = next;
             this.barTarget = next;
@@ -110,50 +136,61 @@ public final class SPlayerTabs extends Panel {
             this.barTarget = next;
             this.barStartedAt = now;
         }
+        lastSelected = selected;
         double age = (now - this.barStartedAt) / 1_000_000.0 / BAR_MS;
         this.barCenter = this.barFrom + (this.barTarget - this.barFrom)
                 * TransitionCurveCache.MOTION_LAGGING.at(Math.max(0.0, Math.min(1.0, age)));
-        double barTop = this.getY() + this.getHeight() - BAR_BOTTOM - BAR_HEIGHT;
-        SPlayerStyle.fill(this.barCenter - BAR_WIDTH * .5, barTop, BAR_WIDTH, BAR_HEIGHT, BAR_HEIGHT * .5,
-                SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
+        return this.barCenter;
     }
 
     /** 一枚标签。宽度按常规与加粗两个字重里较宽的那个定，切换激活时整排不会抖。 */
     private final class TabButton extends Panel {
         private final int index;
         /** 激活程度（颜色在 200ms 里过渡）。 */
-        private float activeShown;
+        private float activeShown = -1;
+        private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
         TabButton(int index) {
             this.index = index;
             this.setClickable(true);
             this.setShouldOverrideMouseCursor(true);
             this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
-                if (mouseButton != 0 || SPlayerTabs.this.selected == this.index) return true;
+                if (mouseButton != 0) return true;
+                feedback.click();
+                if (SPlayerTabs.this.selected == this.index) {
+                    if (reselect != null) reselect.run();
+                    return true;
+                }
                 if (SPlayerTabs.this.onSelect != null) SPlayerTabs.this.onSelect.accept(this.index);
                 return true;
             });
         }
 
+        private double measured;
+
         double naturalWidth() {
             String label = labels.get(this.index);
-            return TAB_PADDING_X * 2 + Math.max(SPlayerStyle.textBase(false).getStringWidthD(label),
+            measured = TAB_PADDING_X * 2 + Math.max(SPlayerStyle.textBase(false).getStringWidthD(label),
                     SPlayerStyle.textBase(true).getStringWidthD(label));
+            return measured;
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
             boolean active = SPlayerTabs.this.selected == this.index;
-            this.activeShown = SPlayerStyle.approach(this.activeShown, active ? 1f : 0f);
-            // 标签在页签元素里居中（SPlayer 的 tab 文字就是居中的），短横也按按钮中心摆——两者同中心。
-            // 可用宽度给整个按钮：按钮宽本来就是「文字宽 + 两侧内边距」，严格大于文字宽，
-            // 任何度量口径下都不会触发截断（曾按「按钮宽 − 两侧内边距」给，恰好等于文字宽，
-            // 浮点一抖就整排截成一个「…」）。
-            SPlayerStyle.textCentered(
-                    active ? SPlayerStyle.textBase(true) : SPlayerStyle.textBase(false), labels.get(this.index),
-                    this.getX(), this.getY() + this.getHeight() * .5, this.getWidth(),
-                    SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), this.activeShown),
-                            1.0, this.getAlpha()));
+            boolean over = testHovered(mouseX, mouseY);
+            feedback.update(over, over && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0));
+            float target = active ? 1f : 0f;
+            activeShown = activeShown < 0 ? target : SPlayerStyle.approach(activeShown, target);
+            int normal = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.onSurface(), feedback.hover());
+            int color = SPlayerStyle.mix(normal, SPlayerStyle.primary(), activeShown);
+            var font = SPlayerStyle.textBase(active);
+            String label = labels.get(index);
+            double width = Math.max(1, font.getStringWidthD(label));
+            double scale = Math.min(1, getWidth() / width) * (1 - .06 * feedback.press());
+            SPlayerStyle.textScaled(font, label, getX() + (getWidth() - width * scale) * .5,
+                    getY() + getHeight() * .5, getWidth() + .01,
+                    SPlayerStyle.a(color, 1 - .2 * feedback.press(), getAlpha()), scale);
         }
     }
 }

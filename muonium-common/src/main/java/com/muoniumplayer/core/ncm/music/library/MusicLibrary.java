@@ -52,6 +52,7 @@ public final class MusicLibrary {
     private volatile Set<String> favorites = Set.of();
     private volatile boolean ready, busy, paused, canceled;
     private volatile String status = "正在打开资料库";
+    private volatile String openError = "";
     private volatile String favoriteError = "";
 
     private MusicLibrary() {
@@ -89,12 +90,14 @@ public final class MusicLibrary {
             status = "";
             if (!snapshot.sources().isEmpty()) refresh();
         } catch (IOException | RuntimeException failure) {
-            status = "资料库读取失败 · " + failure.getMessage();
+            openError = "资料库读取失败 · " + failure.getMessage();
+            status = openError;
         }
     }
 
     public Snapshot snapshot() { return snapshot; }
     public boolean ready() { return ready; }
+    public String openError() { return openError; }
     public boolean busy() { return busy; }
     public boolean paused() { return paused; }
     public String status() {
