@@ -426,6 +426,10 @@ public class ControlsBar extends NCMPanel {
      * （依赖服务端 mod），面板里再分流。都用不上时按钮置灰、不响应。
      */
     private static boolean listenTogetherUsable() {
+        if (ListenTogetherService.isEngaged() || MpPartyClient.inRoom()
+                || com.muoniumplayer.party.direct.MpDirect.isActive()
+                || com.muoniumplayer.party.direct.MpDirect.isPendingJoin()
+                || com.muoniumplayer.party.direct.MpDirect.isHosting()) return true;
         MusicPlatform currentPlatform = MusicServices.getCurrentPlatform();
         boolean netease = currentPlatform == MusicPlatform.NETEASE;
         // 酷狗也有官方房间实现，入口条件与网易云同形。注意这里<b>只看音源、不看登录态</b>：
@@ -697,7 +701,7 @@ public class ControlsBar extends NCMPanel {
                 .primaryTint(true)
                 .disabled(() -> !hasPlayableTrack())
                 .iconSize(SPlayerStyle.px(20));
-        SPlayerButton listenTogether = SPlayerButton.icon(SPlayerIcons.USERS, SPlayerButton.Variant.GHOST)
+        SPlayerButton listenTogether = SPlayerButton.icon(SPlayerIcons.LISTEN_TOGETHER, SPlayerButton.Variant.GHOST)
                 .primaryTint(true)
                 .active(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom())
                 .disabled(() -> !listenTogetherUsable())
@@ -761,7 +765,15 @@ public class ControlsBar extends NCMPanel {
                 ? "私人FM（播放顺序不可用）"
                 : CloudMusic.isHeartModeActive() ? "心动模式（点击退出）"
                 : "播放顺序：" + CloudMusic.playMode.getDisplayName() + "（右键无缝交接）");
-        listenTogether.onPrimaryClick(() -> NCMScreen.getInstance().openListenTogether());
+        listenTogether.onPrimaryClick(() -> {
+            NCMScreen screen = NCMScreen.getInstance();
+            if (MpPartyClient.inRoom()) screen.openMpParty();
+            else if (com.muoniumplayer.party.relay.MpRelay.engaged()) screen.openMpRelay();
+            else if (com.muoniumplayer.party.direct.MpDirect.isActive()
+                    || com.muoniumplayer.party.direct.MpDirect.isPendingJoin()
+                    || com.muoniumplayer.party.direct.MpDirect.isHosting()) screen.openMpDirect();
+            else screen.openListenTogether();
+        });
         // 房间开着时与点亮状态同步加个「进行中」，静态时只报功能名。
         listenTogether.setTooltip(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom()
                 ? "一起听（进行中）"

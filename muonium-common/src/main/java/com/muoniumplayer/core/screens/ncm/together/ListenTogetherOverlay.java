@@ -15,6 +15,16 @@ import com.muoniumplayer.core.screens.ncm.controls.SheetButton;
 import com.muoniumplayer.core.screens.ncm.panels.PanelLoadingWidget;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.party.ui.PartyIcons;
+import com.muoniumplayer.party.ui.ListeningGlyph;
+import com.muoniumplayer.party.ui.ListeningArtwork;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.utils.KeyboardUtils;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
+import com.muoniumplayer.core.screens.ncm.NcmExpressivePalette;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
+import java.util.function.DoubleSupplier;
+import java.util.function.IntSupplier;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.party.direct.MpDirect;
 import com.muoniumplayer.party.relay.MpRelay;
@@ -45,7 +55,6 @@ import java.util.function.Supplier;
 public final class ListenTogetherOverlay extends NcmSheet {
 
     private final ListenRoomView room = new ListenRoomView();
-    private static final int OK_COLOR = 0x53C68C;
     private static final int ERROR_COLOR = 0xF1767D;
 
     private enum Page { OVERVIEW, OFFICIAL, JOIN, FRIENDS, FRIEND_DETAIL, ADD }
@@ -54,17 +63,37 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private String roomError = "";
     private boolean builtWithRoom;
     private boolean builtWithRelay;
+    private boolean builtWithFriends;
+    private boolean builtForKugou;
 
     private TextFieldWidget inviteField;
     private String joinHint = "支持整条分享链接、房间号#邀请人ID，或只有房间号";
-    private int joinHintColor = 0xAEB5C4;
+    private boolean joinError;
+    private boolean inviting;
+    private Runnable submit;
+    private final java.util.Set<String> sentTo = new java.util.HashSet<>();
+    private String invitingId = "";
+    private String invitationCode = "";
+    private long copiedUntil;
+
+    @Override
+    protected LabelWidget icon(AbstractWidget<?> host, Supplier<String> glyph, double size,
+                               DoubleSupplier x, DoubleSupplier y, IntSupplier tint) {
+        return ListeningGlyph.add(host, glyph, size, x, y, tint);
+    }
 
     public void onInit() {
         showOverview();
     }
 
     public void handleEscape() {
-        if (page == Page.FRIEND_DETAIL || page == Page.ADD) {
+        if (closing) return;
+        if (page == Page.OVERVIEW && room.cancelLeave()) return;
+        if (page == Page.FRIENDS && inviting) {
+            returnFromFriends();
+        } else if (page == Page.JOIN) {
+            back(this::showOfficialPage).run();
+        } else if (page == Page.FRIEND_DETAIL || page == Page.ADD) {
             back(this::returnToFriends).run();
         } else if (page != Page.OVERVIEW) {
             // NcmSheet#back(Runnable) 把这次翻页标成反向，让 pageDelta 朝负向滑回总览页。
@@ -77,8 +106,12 @@ public final class ListenTogetherOverlay extends NcmSheet {
     @Override
     public boolean onKeyTypedReceived(char typedChar, int keyCode) {
         // ESC 必须留给 NCMScreen 的模态链路（回总览 / 关弹窗），不能被输入框吃掉。
-        if (keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) return false;
+        if (closing || keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) return false;
         if ((page == Page.JOIN || page == Page.ADD) && inviteField != null && inviteField.isFocused()) {
+            if (submit != null && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)) {
+                submit.run();
+                return true;
+            }
             inviteField.onKeyTyped(typedChar, keyCode);
             return true;
         }
@@ -87,9 +120,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        if (page == Page.OVERVIEW && home != null) {
+        if (!closing && page == Page.OVERVIEW && home != null) {
             if (builtWithRoom != (MpRelay.engaged() || otherRoom())
-                    || builtWithRelay != RelayAccess.available()) showOverview();
+                    || builtWithRelay != RelayAccess.available() || builtWithFriends != PlayerSocial.installed()
+                    || builtForKugou != ListenTogetherService.ownedByKuGou()) showOverview();
             boolean busy = ListenTogetherService.getPhase() == ListenTogetherService.Phase.CONNECTING;
             boolean active = ListenTogetherService.isActive();
             connecting.setHidden(!busy);
@@ -97,13 +131,15 @@ public final class ListenTogetherOverlay extends NcmSheet {
             home.setHidden(busy || active);
             room.update(active);
         }
-        if (page == Page.FRIENDS || page == Page.ADD || page == Page.FRIEND_DETAIL) updateFriends();
+        if (!closing && (page == Page.FRIENDS || page == Page.ADD || page == Page.FRIEND_DETAIL)) updateFriends();
         super.onRender(mouseX, mouseY);
     }
 
     private void showOverview() {
         beginPage();
         page = Page.OVERVIEW;
+        inviting = false;
+        submit = null;
         friendList = null;
         pending = null;
         roster = null;
@@ -111,37 +147,44 @@ public final class ListenTogetherOverlay extends NcmSheet {
         inviteField = null;
         builtWithRoom = MpRelay.engaged() || otherRoom();
         builtWithRelay = RelayAccess.available();
-        Panel dialog = sheet(476, () -> ListenTogetherService.isActive() ? 544.0 :
-                builtWithRoom || builtWithRelay ? 408.0 : 302.0);
-        Panel full = section(dialog);
-        header(full, PartyIcons.HEADPHONES, "一起听", () -> {
-            if (ListenTogetherService.isActive()) return ListenTogetherService.backendLabel() + " · 已连接";
-            if (builtWithRoom) return "与房间成员同步播放";
-            return builtWithRelay ? "创建房间，或用朋友发来的邀请码加入" : "选择一种连接方式";
-        }, ListenTogetherOverlay::accent);
-        full.setBeforeRenderCallback(() -> {
-            full.setBounds(0, 0, dialog.getWidth(), 64);
-            full.setAlpha(dialog.getHeight() >= 240 ? 1f : 0f);
-        });
-        Panel compact = section(dialog);
-        compact.setBeforeRenderCallback(() -> {
-            compact.setBounds(0, 0, dialog.getWidth(), 39);
-            compact.setAlpha(dialog.getHeight() < 240 ? 1f : 0f);
-        });
-        icon(compact, PartyIcons.HEADPHONES, ICON_M, () -> 30, () -> 19, ListenTogetherOverlay::accent);
-        line(compact, () -> "一起听", 46, 19, 90, true);
-        line(compact, () -> "滚动查看更多连接方式", 112, 19, 14, false);
+        builtWithFriends = PlayerSocial.installed();
+        builtForKugou = ListenTogetherService.ownedByKuGou();
+        boolean feature = builtWithRoom || builtWithRelay;
+        Panel dialog = sheet(394, () -> {
+            if (ListenTogetherService.isActive()) return 452;
+            if (ListenTogetherService.getPhase() == ListenTogetherService.Phase.CONNECTING) return 198;
+            double base = builtWithRoom ? 253 : feature ? 318 : 268;
+            return base + (statusVisible() ? 22 : 0);
+        }, SPlayerStyle::bright);
+        Panel header = veil(dialog, this::headerGate);
+        LabelWidget title = label(header, () -> ListenTogetherService.isActive()
+                ? ListenTogetherService.backendLabel() + "一起听" : "一起听", FontManager.pf24bold);
+        title.setBeforeRenderCallback(() -> title.setColor(SPlayerStyle.onSurface())
+                .setPosition(20, inkTop(title, 23)));
+        if (builtWithFriends) {
+            SheetButton friends = actionButton(header, PartyIcons.GROUP, "好友中心", this::openFriends);
+            friends.setBeforeRenderCallback(() -> {
+                boolean show = !ListenTogetherService.isEngaged();
+                friends.setClickable(show);
+                friends.setAlpha(show ? 1 : 0);
+                friends.setBounds(dialog.getWidth() - 125, 10, 80, 26);
+            });
+        }
+        SheetButton close = actionButton(header, PartyIcons.CLOSE, "", this::dispose);
+        close.setTooltip("关闭");
+        close.setBeforeRenderCallback(() -> close.setBounds(dialog.getWidth() - 41, 10, 26, 26));
         connecting = section(dialog);
         buildConnecting(connecting);
         officialRoom = section(dialog);
-        room.build(officialRoom);
+        var content = feed(body(officialRoom, () -> 48, () -> 68));
+        room.build(strip(content, 312), officialRoom);
         home = section(dialog);
         buildHome(home);
         addStatusLine(dialog);
     }
 
     private boolean otherRoom() {
-        return MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin();
+        return MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin() || MpDirect.isHosting();
     }
 
     private String summary() {
@@ -161,76 +204,138 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private void buildHome(Panel host) {
         boolean relayAvailable = RelayAccess.available();
         boolean inSession = MpRelay.engaged() || otherRoom();
-        var list = feed(body(host, () -> host.getHeight() < 240 ? 38 : 64, () -> 25));
-        if (inSession || relayAvailable) {
-            var row = strip(list, 122);
-            var panel = plain(card(row, 0, () -> 3, () -> 111,
-                    () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), accent(), .17)));
-            panel.setRadius(18);
-            icon(panel, PartyIcons.GROUP, ICON_L, () -> 28, () -> 31, ListenTogetherOverlay::accent);
-            line(panel, this::summary, 51, 21, 96, true);
-            line(panel, () -> {
-                if (!inSession) return "跨服收听，只需六位邀请码";
-                if (MpRelay.engaged() && MpRelay.instance().isPending()) return "可以返回连接页取消";
-                var song = MpPartyClient.currentTrack();
-                return song == null ? "去房间点一首歌" : "正在听  " + song.name;
-            }, 51, 44, 12, false);
-            pill(panel, null, () -> inSession ? (MpRelay.engaged() && MpRelay.instance().isPending()
-                    ? "连接中" : "已连接") : "跨服", ListenTogetherOverlay::accent,
-                    () -> panel.getWidth() - 14, () -> 21);
-            Panel controls = new Panel();
-            panel.addChild(controls);
-            controls.setBeforeRenderCallback(() -> controls.setBounds(0, 0, panel.getWidth(), panel.getHeight()));
-            if (inSession) {
-                homeButton(controls, 63, 0, MpRelay.engaged() ? 2 : 1, true, () -> "返回房间", this::openCurrent);
-                if (MpRelay.engaged()) homeButton(controls, 63, 1, 2, false,
-                        () -> MpRelay.instance().isPending() ? "查看连接" : "邀请好友", this::openRelayRoom);
-            } else {
-                homeButton(controls, 63, 0, 2, true, () -> "创建好友房间", () -> {
-                    if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
-                    if (!RelayAccess.loggedIn()) { roomError = "请先登录 IRC 账号，再创建好友房间"; return; }
-                    openRelayRoom();
-                    NCMScreen.getInstance().mpPartyOverlay.createFriendRoom();
-                });
-                homeButton(controls, 63, 1, 2, false, () -> "输入邀请码", this::openRelayRoom);
-            }
-        }
-        if (PlayerSocial.installed()) {
-            route(strip(list, 56), 1, PartyIcons.GROUP, "好友中心",
-                    () -> PlayerSocial.login().isEmpty() ? "登录 IRC 后查看好友" : "好友申请、在线动态与正在听", () -> {
-                socialLogin = PlayerSocial.login();
-                if (socialLogin.isEmpty()) { roomError = "请登录 IRC 并确认服务端支持好友功能"; return; }
-                friendPage = 0;
-                roster = null;
-                notice = "";
-                showFriends();
-                fetchFriends();
-            });
-        }
-        sectionLabel(strip(list, 24), inSession ? "切换房间前请先退出当前房间" : "更多连接方式",
-                () -> 5, ListenTogetherOverlay::accent);
-        route(strip(list, 56), 1, PartyIcons.GROUP, "本服与局域网",
-                () -> MpPartyClient.serverPresent() ? "查看大厅、房间和邀请" : "进入支持一起听的服务器或开放局域网",
-                () -> {
-                    if (MpRelay.engaged() || MpDirect.isActive() || MpDirect.isPendingJoin())
-                        roomError = "请先退出当前房间，再进入本服房间";
-                    else openServerRoom();
-                });
-        route(strip(list, 56), 2, PartyIcons.LINK, "直连房间", () -> "自己开端口，或使用房主的地址加入",
-                () -> {
-                    if (MpRelay.engaged() || MpPartyClient.inRoom() && !MpDirect.isActive())
-                        roomError = "请先退出当前房间，再使用直连";
-                    else openDirectRoom();
-                });
-        route(strip(list, 56), 3, PartyIcons.NOTE, "音乐平台一起听",
-                () -> ListenTogetherService.isAvailable() ? ListenTogetherService.backendLabel() + " · 使用平台邀请链接或邀请码"
-                        : needsSourceSwitch() ? "切换到网易云音乐或酷狗音乐" : unavailableActionLabel(), () -> {
-            if (MpRelay.engaged() || otherRoom()) { roomError = "请先退出当前房间，再使用官方一起听"; return; }
-            if (ListenTogetherService.isAvailable()) { showOfficialPage(); return; }
-            dispose();
-            if (needsSourceSwitch()) NCMScreen.getInstance().openMusicSourceManager();
-            else NCMScreen.getInstance().openAccountManager();
+        var list = feed(body(host, () -> 45, () -> statusVisible() ? 27 : 5));
+        DoubleSupplier artworkHeight = () -> Math.max(0, Math.min(82, list.getHeight()
+                - (inSession ? 110 : relayAvailable ? 186 : 136)));
+        var stage = strip(list, () -> artworkHeight.getAsDouble()
+                + (inSession ? 110 : relayAvailable ? list.getHeight() < 180 ? 143 : 186 : 136));
+        ListeningArtwork art = new ListeningArtwork(stage, false);
+        art.setBeforeRenderCallback(() -> {
+            double reveal = cardGate(0);
+            art.setAlpha((float) reveal);
+            art.setBounds(0, 5 * (1 - reveal), stage.getWidth(), artworkHeight.getAsDouble());
         });
+        Panel controls = new Panel();
+        stage.addChild(controls);
+        controls.setBeforeRenderCallback(() -> {
+            double reveal = cardGate(1);
+            double compact = list.getHeight() < 180 && relayAvailable && !inSession ? 21 : 0;
+            controls.setBounds(10, artworkHeight.getAsDouble() + 6 * (1 - reveal) - compact, stage.getWidth() - 20, 103);
+            controls.setAlpha((float) reveal);
+        });
+        centered(controls, () -> list.getHeight() < 180 && relayAvailable && !inSession ? "" :
+                inSession ? summary() : relayAvailable ? "和好友一起听" : "选择连接方式", 16, true);
+        centered(controls, () -> {
+            if (!inSession) return relayAvailable ? "分享 6 位邀请码，不同服务器也能同步听歌" : "选择本服、直连或音乐平台，和朋友同步播放";
+            if (MpRelay.engaged() && MpRelay.instance().isPending()) return "正在建立连接，可在连接页取消";
+            if (MpDirect.isPendingJoin()) return "等待房主响应";
+            var track = MpPartyClient.currentTrack();
+            return track == null ? "进入房间，一起点第一首歌" : "正在听  " + track.name;
+        }, 39, false);
+
+        if (inSession) {
+            boolean relay = MpRelay.engaged();
+            homeButton(controls, 63, 0, relay ? 2 : 1, true, () -> "返回房间", this::openCurrent, PartyIcons.RADIO);
+            if (relay) homeButton(controls, 63, 1, 2, false,
+                    () -> MpRelay.instance().isPending() ? "查看连接" : "邀请好友", () -> {
+                        if (MpRelay.engaged() && MpRelay.instance().isPending()) openRelayRoom();
+                        else openInvitations();
+                    }, PartyIcons.PERSON_ADD);
+            return;
+        }
+        if (relayAvailable) {
+            homeButton(controls, 63, 0, 2, true, () -> "创建好友房间", () -> {
+                if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
+                if (!RelayAccess.loggedIn()) { roomError = "请先登录 IRC 账号，再创建好友房间"; return; }
+                openRelayRoom();
+                NCMScreen.getInstance().mpPartyOverlay.createFriendRoom();
+            }, PartyIcons.ADD);
+            homeButton(controls, 63, 1, 2, false, () -> "输入邀请码", this::openRelayRoom, PartyIcons.KEY);
+        }
+        DoubleSupplier y = () -> artworkHeight.getAsDouble() + (relayAvailable ? list.getHeight() < 180 ? 87 : 119 : 69);
+        divider(stage, () -> y.getAsDouble() - 4);
+        shortcut(stage, y, 0, SPlayerIcons.GAMEPAD, "本服与局域网", () -> {
+            if (MpRelay.engaged() || otherRoom()) openCurrent();
+            else openServerRoom();
+        });
+        shortcut(stage, y, 1, PartyIcons.LINK, "直连房间", () -> {
+            if (MpRelay.engaged() || otherRoom()) openCurrent();
+            else openDirectRoom();
+        });
+        shortcut(stage, y, 2, PartyIcons.NOTE, "音乐平台", () -> {
+            if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
+            showOfficialPage();
+        });
+    }
+
+    private void centered(Panel host, Supplier<String> value, double y, boolean heading) {
+        LabelWidget text = label(host, value, heading ? FontManager.pf28bold : FontManager.pf16);
+        text.setBeforeRenderCallback(() -> {
+            double width = Math.max(1, host.getWidth() - 24);
+            text.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            text.setMaxWidth(width);
+            text.setColor(heading ? SPlayerStyle.onSurface() : NcmExpressivePalette.live().muted());
+            double ink = Math.min(width, text.getFont().getStringWidthD(text.getLabel()));
+            text.setPosition((host.getWidth() - ink) * .5, inkTop(text, y));
+        });
+    }
+
+    private SheetButton actionButton(Panel host, String glyph, String title, Runnable click) {
+        var button = new SheetButton(host, () -> title, FontManager.pf16bold, 12, click);
+        button.useTonalStyle(() -> glyph, 14);
+        button.tone(SheetButton.Tone.GHOST);
+        return button;
+    }
+
+    private void shortcut(Panel host, DoubleSupplier top, int column, String glyph, String title, Runnable click) {
+        var hit = new SheetButton(host, () -> "", FontManager.pf16, 9, click);
+        hit.useTonalStyle(null, 0);
+        hit.tone(SheetButton.Tone.GHOST);
+        hit.setBeforeRenderCallback(() -> {
+            double width = (host.getWidth() - 32) / 3;
+            double reveal = cardGate(2 + column);
+            hit.setBounds(16 + width * column, top.getAsDouble() + 5 + 4 * (1-reveal), width, 52);
+            hit.setAlpha((float) reveal);
+        });
+        icon(hit, glyph, 17, () -> hit.getWidth() * .5, () -> 16, ListenTogetherOverlay::accent);
+        LabelWidget caption = label(hit, title, FontManager.pf16bold);
+        caption.setBeforeRenderCallback(() -> {
+            caption.setColor(SPlayerStyle.onSurface());
+            caption.setPosition((hit.getWidth() - caption.getFont().getStringWidthD(title)) * .5, inkTop(caption, 37));
+        });
+    }
+
+    private void openFriends() {
+        socialLogin = PlayerSocial.login();
+        if (socialLogin.isEmpty()) { roomError = "登录 IRC 后即可查看好友"; return; }
+        friendPage = 0;
+        roster = null;
+        notice = "";
+        showFriends();
+        fetchFriends();
+    }
+
+    public void openInvitations() {
+        if (!MpRelay.engaged() || MpRelay.instance().isPending()) return;
+        inviting = true;
+        socialLogin = PlayerSocial.login();
+        friendPage = 0;
+        notice = "";
+        sentTo.clear();
+        invitationCode = MpRelay.instance().roomCode();
+        roster = null;
+        showFriends();
+        if (!socialLogin.isEmpty()) fetchFriends();
+    }
+
+    private boolean invitationActive() {
+        MpRelay relay = MpRelay.instance();
+        return relay != null && relay.isReady() && !invitationCode.isEmpty() && invitationCode.equals(relay.roomCode());
+    }
+
+    private void returnFromFriends() {
+        if (inviting && MpPartyClient.inRoom()) openServerRoom();
+        else back(this::showOverview).run();
     }
 
     private String socialLogin = "", notice = "";
@@ -256,6 +361,11 @@ public final class ListenTogetherOverlay extends NcmSheet {
 
     // Only consume futures on the UI thread. Never apply a prior login's reply.
     private void updateFriends() {
+        if (inviting && !invitationActive()) {
+            showOverview();
+            roomError = "好友房间已关闭";
+            return;
+        }
         if (!socialLogin.equals(PlayerSocial.login())) {
             showOverview();
             roomError = "登录状态已变化，请重新打开好友中心";
@@ -263,7 +373,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         }
         long now = System.nanoTime();
         if (pending == null) {
-            if (page == Page.FRIENDS && now - refreshAt >= 0) fetchFriends();
+            if (page == Page.FRIENDS && !socialLogin.isEmpty() && now - refreshAt >= 0) fetchFriends();
             return;
         }
         if (!pending.isDone()) return;
@@ -273,10 +383,13 @@ public final class ListenTogetherOverlay extends NcmSheet {
         try {
             JsonObject result = JsonParser.parseString(done.join()).getAsJsonObject();
             if (!polling) {
-                notice = page == Page.ADD ? "已发送好友申请" : "操作成功";
-                friendPage = 0;
+                if (inviting) sentTo.add(invitingId);
+                notice = inviting ? "邀请已发送" : page == Page.ADD ? "已发送好友申请" : "操作成功";
+                if (!inviting) friendPage = 0;
             }
+            if (inviting && !polling) return;
             if (!result.has("peers")) {
+                if (inviting) return;
                 returnToFriends();
                 return;
             }
@@ -313,18 +426,22 @@ public final class ListenTogetherOverlay extends NcmSheet {
         beginPage();
         page = Page.FRIENDS;
         inviteField = null;
-        var dialog = sheet(476, () -> 460);
+        var dialog = sheet(394, () -> inviting ? inviteHeight() : 356, SPlayerStyle::bright);
         var list = feed(body(dialog, () -> 64, () -> 12));
         friendList = list;
+        if (inviting) {
+            buildInvitationList(dialog, list);
+            return;
+        }
         var actions = strip(list, 44);
         homeButton(actions, 2, 0, 2, true, () -> "添加好友", () -> {
             if (pending == null || polling) addFriend();
-        });
-        homeButton(actions, 2, 1, 2, false, () -> "刷新列表", () -> { notice = ""; fetchFriends(); });
+        }, PartyIcons.PERSON_ADD);
+        homeButton(actions, 2, 1, 2, false, () -> "刷新列表", () -> { notice = ""; fetchFriends(); }, PartyIcons.SYNC);
         if (roster == null) {
             subHeader(dialog, back(this::showOverview), () -> "好友中心",
                     () -> notice.isEmpty() ? "正在加载好友…" : notice, ListenTogetherOverlay::accent);
-            if (friendPage > 0) homeButton(strip(list, 44), 2, 0, 1, false, () -> "上一页", () -> flipFriends(-1));
+            if (friendPage > 0) homeButton(strip(list, 44), 2, 0, 1, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
             return;
         }
         boolean only = roster.get("friendsOnly").getAsBoolean();
@@ -358,7 +475,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
                             case 2 -> "离线";
                             default -> "等待对方通过";
                         };
-                route(strip(list, 56), 1, peer.has("track") ? PartyIcons.NOTE : PartyIcons.GROUP,
+                route(strip(list, 56), 1, peer.has("track") ? PartyIcons.NOTE : group == 0 ? PartyIcons.PERSON_ADD : PartyIcons.PERSON,
                         name, () -> detail, () -> {
                     if (pending == null || polling) friendDetail(peer, group, detail);
                 });
@@ -368,17 +485,78 @@ public final class ListenTogetherOverlay extends NcmSheet {
         if (more || friendPage > 0) {
             var nav = strip(list, 44);
             int count = more && friendPage > 0 ? 2 : 1;
-            if (friendPage > 0) homeButton(nav, 2, 0, count, false, () -> "上一页", () -> flipFriends(-1));
-            if (more) homeButton(nav, 2, count - 1, count, false, () -> "下一页", () -> flipFriends(1));
+            if (friendPage > 0) homeButton(nav, 2, 0, count, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
+            if (more) homeButton(nav, 2, count - 1, count, false, () -> "下一页", () -> flipFriends(1), PartyIcons.CHEVRON_RIGHT);
         }
         sectionLabel(strip(list, 26), "隐私设置", () -> 5, ListenTogetherOverlay::accent);
         if (supported) route(strip(list, 56), 2, PartyIcons.NOTE, "分享正在听",
                 () -> !PlayerSocial.warning.isEmpty() ? PlayerSocial.warning : PlayerSocial.sharing()
                         ? "已开启 · 本次登录仅好友可见，排除本地与系统播放器" : "已关闭 · 点击仅在本次登录向好友分享歌名和艺人",
                 PlayerSocial::toggle);
-        route(strip(list, 56), 2, PartyIcons.GROUP, "私信与房间邀请",
+        route(strip(list, 56), 2, PartyIcons.LOCK, "私信与房间邀请",
                 () -> only ? "仅好友可发送 · 点击允许所有人" : "所有人可发送 · 点击改为仅好友",
                 () -> changeFriend("privacy", Boolean.toString(!only)));
+    }
+
+    private double inviteHeight() {
+        if (roster == null || !roster.has("peers")) return 202;
+        int rows = 0;
+        for (var item : roster.getAsJsonArray("peers")) if (invitable(item.getAsJsonObject())) rows++;
+        boolean paging = friendPage > 0 || roster.has("more") && roster.get("more").getAsBoolean();
+        return Math.min(356, 150 + Math.max(1, rows) * 44 + (paging ? 42 : 0));
+    }
+
+    private boolean invitable(JsonObject peer) {
+        String relation = peer.get("relation").getAsString();
+        return !relation.equals("sent") && !relation.equals("received") && peer.get("online").getAsBoolean();
+    }
+
+    private void buildInvitationList(Panel dialog, com.muoniumplayer.core.rendering.ui.container.ScrollPanel list) {
+        subHeader(dialog, this::returnFromFriends, () -> "邀请好友",
+                () -> notice.isEmpty() ? "复制邀请码，或直接邀请在线好友" : notice, ListenTogetherOverlay::accent);
+        var codeRow = strip(list, 59);
+        line(codeRow, () -> "邀请码   " + MpRelay.instance().roomCode(), 22, 22, 130, true);
+        homeButtonAtRight(codeRow, () -> System.nanoTime() < copiedUntil ? "已复制" : "复制邀请码",
+                SPlayerIcons.COPY, () -> {
+                    if (!invitationActive()) return;
+                    String code = invitationCode;
+                    if (code.isEmpty()) return;
+                    KeyboardUtils.setClipboardString(code);
+                    copiedUntil = System.nanoTime() + 1_400_000_000L;
+                });
+        divider(codeRow, () -> 50);
+        int online = 0;
+        if (roster != null) for (var item : roster.getAsJsonArray("peers")) {
+            JsonObject peer = item.getAsJsonObject();
+            if (!invitable(peer)) continue;
+            online++;
+            String id = peer.get("id").getAsString();
+            String name = peer.get("name").getAsString();
+            var row = strip(list, 44);
+            icon(row, PartyIcons.PERSON, 16, () -> 31, () -> 22, ListenTogetherOverlay::accent);
+            line(row, () -> name, 50, 22, 124, true);
+            homeButtonAtRight(row, () -> sentTo.contains(id) ? "已邀请" : "邀请", PartyIcons.PERSON_ADD, () -> {
+                if (!invitationActive() || pending != null && !polling) return;
+                if (sentTo.contains(id)) return;
+                invitingId = id;
+                changeFriend("invite", MpRelay.instance().roomCode() + ":" + id);
+            });
+        }
+        if (online == 0) centered(strip(list, 48), () -> pending != null ? "正在查找在线好友…" :
+                "本页暂无在线好友，可以把邀请码发给朋友", 22, false);
+        boolean more = roster != null && roster.get("more").getAsBoolean();
+        if (friendPage > 0 || more) {
+            var nav = strip(list, 42);
+            if (friendPage > 0) homeButton(nav, 3, 0, 2, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
+            if (more) homeButton(nav, 3, 1, 2, false, () -> "下一页", () -> flipFriends(1), PartyIcons.CHEVRON_RIGHT);
+        }
+    }
+
+    private void homeButtonAtRight(Panel row, Supplier<String> title, String glyph, Runnable action) {
+        var button = new SheetButton(row, title, FontManager.pf16bold, 14, action);
+        button.useTonalStyle(() -> glyph, 14);
+        button.tone(SheetButton.Tone.ACCENT);
+        button.setBeforeRenderCallback(() -> button.setBounds(row.getWidth() - 116, 8, 96, 28));
     }
 
     private void friendDetail(JsonObject peer, int group, String detail) {
@@ -387,27 +565,27 @@ public final class ListenTogetherOverlay extends NcmSheet {
         beginPage();
         page = Page.FRIEND_DETAIL;
         String id = peer.get("id").getAsString();
-        var dialog = sheet(476, () -> 270);
+        var dialog = sheet(394, () -> group == 1 ? 214 : 170, SPlayerStyle::bright);
         subHeader(dialog, back(this::returnToFriends), () -> peer.get("name").getAsString(),
                 () -> notice.isEmpty() ? detail : notice, ListenTogetherOverlay::accent);
         var list = feed(body(dialog, () -> 64, () -> 10));
         line(strip(list, 34), () -> "ID   " + id, 20, 15, 20, false);
         if (group == 0) {
             var actions = strip(list, 44);
-            homeButton(actions, 2, 0, 2, true, () -> "通过申请", () -> changeFriend("accept", id));
-            homeButton(actions, 2, 1, 2, false, () -> "拒绝申请", () -> changeFriend("decline", id));
+            homeButton(actions, 2, 0, 2, true, () -> "通过申请", () -> changeFriend("accept", id), PartyIcons.CHECK);
+            homeButton(actions, 2, 1, 2, false, () -> "拒绝申请", () -> changeFriend("decline", id), PartyIcons.CLOSE);
         } else if (group == 3) {
-            homeButton(strip(list, 44), 2, 0, 1, false, () -> "撤回申请", () -> changeFriend("cancel", id));
+            homeButton(strip(list, 44), 2, 0, 1, false, () -> "撤回申请", () -> changeFriend("cancel", id), PartyIcons.CANCEL);
         } else {
             if (group == 1) homeButton(strip(list, 44), 2, 0, 1, true, () -> "邀请一起听", () -> {
                 if (!MpRelay.engaged() || MpRelay.instance().isPending()) { notice = "请先创建或加入好友房间"; return; }
                 changeFriend("invite", MpRelay.instance().roomCode() + ":" + id);
-            });
+            }, PartyIcons.HEADPHONES);
             boolean[] confirm = {false};
             homeButton(strip(list, 44), 2, 0, 1, false, () -> confirm[0] ? "确认删除好友" : "删除好友", () -> {
                 if (confirm[0]) changeFriend("remove", id);
                 else { confirm[0] = true; notice = "再次点击将解除双方好友关系"; }
-            });
+            }, PartyIcons.SWEEP);
         }
     }
 
@@ -416,49 +594,42 @@ public final class ListenTogetherOverlay extends NcmSheet {
         notice = "";
         beginPage();
         page = Page.ADD;
-        var dialog = sheet(476, () -> 210);
+        var dialog = form(394, 188);
         subHeader(dialog, back(this::returnToFriends), () -> "添加好友",
                 () -> notice.isEmpty() ? "对方通过申请后，你们可以互相查看在线状态" : notice, ListenTogetherOverlay::accent);
-        var field = new TextFieldWidget(FontManager.pf12);
-        dialog.addChild(field);
-        field.getTextField().setMaxStringLength(64);
-        field.setEnabled(true).setFocused(true);
-        field.setPlaceholder("输入 IRC 用户名或账号 ID");
-        field.setBeforeRenderCallback(() -> {
-            field.setBounds(Math.max(1, dialog.getWidth() - 44), 30);
-            field.setPosition(22, 76);
-            field.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-        });
-        inviteField = field;
-        homeButton(dialog, 128, 0, 1, true, () -> "发送好友申请", () -> {
+        var field = entry(dialog, "输入 IRC 用户名或账号 ID", 64);
+        submit = () -> {
             String name = field.getText().strip();
             if (name.isEmpty()) notice = "请输入用户名或账号 ID";
             else changeFriend("request", name);
-        });
+        };
+        homeButton(dialog, 128, 0, 1, true, () -> "发送好友申请", submit, PartyIcons.MAIL);
     }
 
     private void line(AbstractWidget<?> host, Supplier<String> text, double x, double y, double right, boolean title) {
-        LabelWidget value = label(host, text, title ? FontManager.pf14bold : FontManager.pf12);
+        line(host, text, x, y, () -> right, title);
+    }
+
+    private void line(AbstractWidget<?> host, Supplier<String> text, double x, double y, DoubleSupplier right, boolean title) {
+        LabelWidget value = label(host, text, title ? FontManager.pf18bold : FontManager.pf16);
         value.setBeforeRenderCallback(() -> {
-            value.setColor(NCMScreen.getColor(title ? NCMScreen.ColorType.PRIMARY_TEXT : NCMScreen.ColorType.SECONDARY_TEXT));
+            value.setColor(title ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : NcmExpressivePalette.live().muted());
             value.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            value.setMaxWidth(Math.max(1, host.getWidth() - x - right));
+            double inset = right.getAsDouble();
+            value.setMaxWidth(Math.max(1, host.getWidth() - x - inset));
             value.setPosition(x, inkTop(value, y));
         });
     }
 
     private void route(Panel host, int slot, String glyph, String title, Supplier<String> detail, Runnable open) {
-        var tile = card(host, slot, () -> 2, () -> 49,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        tile.setRadius(14);
-        RoundedRectWidget halo = new RoundedRectWidget();
-        tile.addChild(halo);
-        halo.setClickable(false).setRadius(12).setBeforeRenderCallback(() -> {
-            double size = 30 + 3 * tile.hover;
-            halo.setBounds(size, size);
-            halo.setPosition(25 - size / 2, 24 - size / 2);
-            halo.setColor(accent());
-            halo.setAlpha((float) (.11 + .13 * tile.hover));
+        var tile = card(host, slot, () -> 1, () -> 52, ListenTogetherOverlay::accent);
+        tile.outlined = false;
+        tile.setRadius(9);
+        tile.setBeforeRenderCallback(() -> {
+            double reveal = cardGate(slot);
+            DialogWidgets.placeCard(tile, 16, 1 + (1 - reveal) * 6, 52, pageSlide() * (1 - reveal),
+                    accent(), (float) (.10 * tile.hover));
+            tile.setAlpha((float) reveal);
         });
         tile.setClickable(true).setShouldOverrideMouseCursor(true);
         tile.setOnClickCallback((x, y, button) -> {
@@ -467,27 +638,29 @@ public final class ListenTogetherOverlay extends NcmSheet {
             open.run();
             return true;
         });
-        icon(tile, glyph, ICON_M, () -> 25, () -> 24, ListenTogetherOverlay::accent);
-        line(tile, () -> title, 50, 16, 34, true);
-        line(tile, detail, 50, 34, 34, false);
-        icon(tile, PartyIcons.CHEVRON_RIGHT, ICON_M, () -> tile.getWidth() - 21 + 4 * tile.hover, () -> 24,
+        icon(tile, glyph, ICON_L, () -> 23, () -> 26,
+                () -> mix(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), accent(), .2 + .8 * tile.hover));
+        line(tile, () -> title, 46, 17, 38, true);
+        line(tile, detail, 46, 36, 38, false);
+        icon(tile, PartyIcons.CHEVRON_RIGHT, ICON_M, () -> tile.getWidth() - 22 + 3 * tile.hover, () -> 26,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
     }
 
     private void openCurrent() {
         if (MpRelay.engaged() && MpRelay.instance().isPending()) openRelayRoom();
-        else if (MpDirect.isPendingJoin()) openDirectRoom();
+        else if (!MpPartyClient.inRoom() && (MpDirect.isPendingJoin() || MpDirect.isHosting() || MpDirect.isActive())) openDirectRoom();
         else openServerRoom();
     }
 
     private void homeButton(Panel host, double y, int column, int count, boolean primary,
-                            Supplier<String> text, Runnable action) {
-        SheetButton button = new SheetButton(host, text, FontManager.pf12bold, 17, () -> {
+                            Supplier<String> text, Runnable action, String glyph) {
+        SheetButton button = new SheetButton(host, text, FontManager.pf16bold, 17, () -> {
             roomError = "";
             action.run();
         });
-        button.useTonalStyle();
+        button.useTonalStyle(() -> glyph, 16);
         button.tone(primary ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL);
+        if (PartyIcons.SWEEP.equals(glyph)) button.tone(SheetButton.Tone.DESTRUCTIVE);
         button.setBeforeRenderCallback(() -> button.place(y, column, count, 34));
     }
 
@@ -502,22 +675,19 @@ public final class ListenTogetherOverlay extends NcmSheet {
         return panel;
     }
 
+    private boolean statusVisible() {
+        return !roomError.isEmpty() || ListenTogetherService.isActive() || ListenTogetherService.isStatusError();
+    }
+
     private void addStatusLine(final Panel dialog) {
-        LabelWidget status = new LabelWidget(() -> {
-            if (!roomError.isEmpty()) return roomError;
-            if (ListenTogetherService.isEngaged() || ListenTogetherService.isStatusError()) return ListenTogetherService.getStatusText();
-            if (MpRelay.engaged()) return "好友房间由房主维持，房主离开后房间关闭";
-            return builtWithRelay ? "登录 IRC 后，凭 6 位邀请码加入好友房间" : "安装匹配的 Muonium IRC 并登录后可使用跨服房间";
-        }, FontManager.pf12);
-        dialog.addChild(status);
-        status.setClickable(false);
+        LabelWidget status = label(dialog, () -> !roomError.isEmpty() ? roomError :
+                statusVisible() ? ListenTogetherService.getStatusText() : "", FontManager.pf14);
         status.setBeforeRenderCallback(() -> {
-            status.setColor(!roomError.isEmpty() || ListenTogetherService.isStatusError() ? ERROR_COLOR
-                    : ListenTogetherService.isActive() ? OK_COLOR
-                    : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            status.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
+            status.setColor(!roomError.isEmpty() || ListenTogetherService.isStatusError() ?
+                    NcmExpressivePalette.live().error() : NcmExpressivePalette.live().muted());
+            status.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
             status.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            status.setPosition(PAD + CARD_INSET, inkTop(status, dialog.getHeight() - 13));
+            status.setPosition(20, inkTop(status, dialog.getHeight() - 14));
         });
     }
 
@@ -559,7 +729,17 @@ public final class ListenTogetherOverlay extends NcmSheet {
         page = Page.OFFICIAL;
         inviteField = null;
 
-        final Panel dialog = sheet(452, () -> 202.0);
+        if (!ListenTogetherService.isAvailable()) {
+            Panel login = sheet(394, () -> 156, SPlayerStyle::bright);
+            addTitle(login, "音乐平台一起听", needsSourceSwitch() ? "支持网易云音乐和酷狗音乐" : "使用平台账号和好友同步听歌");
+            homeButton(login, 86, 0, 1, true, this::unavailableActionLabel, () -> {
+                dispose();
+                if (needsSourceSwitch()) NCMScreen.getInstance().openMusicSourceManager();
+                else NCMScreen.getInstance().openAccountManager();
+            }, PartyIcons.PERSON);
+            return;
+        }
+        final Panel dialog = sheet(394, () -> 202.0, SPlayerStyle::bright);
         addTitle(dialog, "官方一起听 · " + ListenTogetherService.backendLabel(),
                 "用你的 " + ListenTogetherService.backendLabel() + " 账号开房，或加入好友的房间");
 
@@ -604,31 +784,63 @@ public final class ListenTogetherOverlay extends NcmSheet {
         joinHint = kugouRoom
                 ? "粘贴好友面板上的邀请码（kugou: 开头那一串）"
                 : "支持整条分享链接、房间号#邀请人ID，或只有房间号";
-        joinHintColor = 0xAEB5C4;
+        joinError = false;
 
-        final Panel dialog = sheet(452, () -> 262.0);
-        addTitle(dialog, "加入房间",
-                ListenTogetherService.backendLabel() + "房间的加入页 · 粘贴对方发来的邀请码");
+        final Panel dialog = form(394, 214);
+        subHeader(dialog, back(this::showOfficialPage), () -> "加入房间",
+                () -> ListenTogetherService.backendLabel() + " · 粘贴好友发来的邀请", ListenTogetherOverlay::accent);
 
+        var field = entry(dialog, kugouRoom ? "kugou:……" : "分享链接或房间号#邀请人ID", 512);
+        final LabelWidget hint = new LabelWidget(() -> joinHint, FontManager.pf12);
+        dialog.addChild(hint);
+        hint.setClickable(false);
+        hint.setBeforeRenderCallback(() -> {
+            hint.setColor(joinError ? ERROR_COLOR : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            hint.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
+            hint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            hint.setPosition(16, inkTop(hint, 128));
+        });
+
+        submit = () -> {
+            String invite = field.getText() == null ? "" : field.getText().trim();
+            if (invite.isEmpty()) {
+                joinHint = "请先粘贴分享链接或邀请码";
+                joinError = true;
+                return;
+            }
+            ListenTogetherService.joinRoom(invite, 0L);
+            back(this::showOverview).run();
+        };
+        SheetButton confirm = new SheetButton(dialog, () -> "加入房间", FontManager.pf16bold, 16, submit);
+        confirm.useTonalStyle(() -> PartyIcons.KEY, 16);
+        confirm.tone(SheetButton.Tone.PRIMARY);
+        confirm.setBeforeRenderCallback(() -> confirm.place(dialog.getHeight() - 56, 0, 1, 34));
+    }
+
+    private Panel form(double width, double height) {
+        Panel shell = sheet(width, () -> height, SPlayerStyle::bright);
+        return strip(feed(body(shell, () -> 0, () -> 0)), height);
+    }
+
+    private TextFieldWidget entry(Panel dialog, String placeholder, int limit) {
         final RoundedRectWidget surface = new RoundedRectWidget();
         dialog.addChild(surface);
         surface.setGlassRim(GlassLook.Surface.PLAYER);
         surface.setClickable(false);
-        surface.setRadius(14);
+        surface.setRadius(9);
         surface.setBeforeRenderCallback(() -> {
-            surface.setBounds(Math.max(1, dialog.getWidth() - 32), 34);
-            surface.setPosition(16, 86);
+            surface.setBounds(Math.max(1, dialog.getWidth() - 32), 36);
+            surface.setPosition(16, 72);
             surface.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
             surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
-        final TextFieldWidget field = new TextFieldWidget(FontManager.pf12);
+        final TextFieldWidget field = new TextFieldWidget(FontManager.pf16);
         dialog.addChild(field);
-        field.getTextField().setMaxStringLength(512);
+        field.getTextField().setMaxStringLength(limit);
         field.setEnabled(true).setFocused(true);
-        field.setPlaceholder(kugouRoom
-                ? "kugou:……"
-                : "https://st.music.163.com/listen-together/share/?… 或 房间号#邀请人ID");
+        field.setPlaceholder(placeholder);
+        stroke(surface, 9, ListenTogetherOverlay::accent, () -> field.isFocused() ? .6 : 0);
         field.drawUnderline(false);
         field.setBeforeRenderCallback(() -> {
             field.setBounds(Math.max(1, surface.getWidth() - 12), Math.max(1, surface.getHeight() - 8));
@@ -638,29 +850,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         });
         inviteField = field;
 
-        final LabelWidget hint = new LabelWidget(() -> joinHint, FontManager.pf12);
-        dialog.addChild(hint);
-        hint.setClickable(false);
-        hint.setBeforeRenderCallback(() -> {
-            hint.setColor(joinHintColor);
-            hint.setMaxWidth(Math.max(1, dialog.getWidth() - 32));
-            hint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            hint.setPosition(16, 132);
-        });
-
-        SheetButton confirm = new SheetButton(dialog, () -> "加入房间", FontManager.pf12bold, 16, () -> {
-            String invite = field.getText() == null ? "" : field.getText().trim();
-            if (invite.isEmpty()) {
-                joinHint = "请先粘贴分享链接或邀请码";
-                joinHintColor = ERROR_COLOR;
-                return;
-            }
-            ListenTogetherService.joinRoom(invite, 0L);
-            back(this::showOverview).run();
-        });
-        confirm.useTonalStyle();
-        confirm.tone(SheetButton.Tone.PRIMARY);
-        confirm.setBeforeRenderCallback(() -> confirm.place(dialog.getHeight() - 56, 0, 1, 34));
+        return field;
     }
 
     private void addTitle(Panel dialog, String titleText, String subtitleText) {

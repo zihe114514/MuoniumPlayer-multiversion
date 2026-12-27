@@ -11,14 +11,16 @@ final class PartyPresentation {
     private PartyPresentation() {}
 
     static String headerSubtitle() {
-        // 来源前缀：与标题旁角标、房间页色带同一套口径——用户在任何一处都能读出
-        // 当前会话是哪条链路的。
-        String source = com.muoniumplayer.party.direct.MpDirect.isActive() ? "【直连房间】"
-                : MpPartyClient.inRoom() ? "【服务器房间】" : "";
-        if (!MpPartyClient.serverPresent() && !com.muoniumplayer.party.direct.MpDirect.isActive()) {
-            return source + "同一台服务器里的玩家共享一条播放进度 · 不限播放源";
+        MpRoom room = MpPartyClient.room();
+        if (room != null) {
+            String kind = com.muoniumplayer.party.relay.MpRelay.engaged() ? "跨服" :
+                    com.muoniumplayer.party.direct.MpDirect.isActive() ? "直连" : room.kindLabel();
+            return kind + "   ·   " + room.members.size() + " 人在房间   ·   " + room.listeners + " 人在听";
         }
-        StringBuilder sb = new StringBuilder(source);
+        if (!MpPartyClient.serverPresent() && !com.muoniumplayer.party.direct.MpDirect.isActive()) {
+            return "同一服务器内同步播放，支持跨音源点歌";
+        }
+        StringBuilder sb = new StringBuilder();
         sb.append("在线 ").append(Math.max(0, MpPartyClient.onlineCount())).append(" 人");
         if (!MpPartyClient.v2()) {
             // proto==0 = 从没处理过任何 S_HELLO，与「对端回了 hello 但协议是 v1」是两回事：
@@ -35,7 +37,7 @@ final class PartyPresentation {
             }
             return sb.toString();
         }
-        sb.append("  ·  会员解析 ").append(MpPartyClient.serverResolve() ? "服务端已配置" : "靠玩家贡献");
+        sb.append("   ·   公开房间 ").append(MpPartyClient.publicRooms().size()).append(" 个");
         if (MpPartyClient.channelEnabled()) {
             sb.append("  ·  频道「").append(MpPartyClient.channelName()).append("」");
         }
@@ -44,15 +46,15 @@ final class PartyPresentation {
 
     static String lobbyHint(boolean banned, boolean v2, boolean channel) {
         if (banned) return "封禁到期后才能建房或加入，具体原因见上方横幅。";
-        if (!v2) return "旧版服务端：只有创建 / 加入房间可用。";
+        if (!v2) return "旧版服务端仅支持创建和加入房间";
         if (channel) {
-            return "建一个自己的房间，或者直接进服务器频道 —— 全服共用的大房间，切歌由投票决定。";
+            return "创建独立房间，或进入全服频道投票切歌";
         }
-        return "建一个房间把好友请进来，或者用别人给的邀请码加入。";
+        return "使用本服邀请码加入，或在「发现」浏览公开房间";
     }
 
     static String invitation(String code, String from, String room) {
-        if (code == null || code.isEmpty()) return "还没有收到邀请。别人邀请你时会出现在「邀请」页，不刷聊天框。";
+        if (code == null || code.isEmpty()) return "还没有收到邀请。别人邀请你时会出现在「收件箱」，不刷聊天框。";
         return "来自 " + from + " 的邀请  ·  房间「"
                 + room + "」·  邀请码 " + code;
     }
