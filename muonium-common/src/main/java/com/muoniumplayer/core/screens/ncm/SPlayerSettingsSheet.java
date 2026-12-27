@@ -21,7 +21,13 @@ import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.motion.MotionCurve;
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
-import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
+import com.muoniumplayer.core.utils.KeyboardUtils;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsMotion;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsPalette;
+import com.muoniumplayer.core.screens.ncm.effects.WorkbenchControls;
+import com.muoniumplayer.core.screens.ncm.SPlayerSettingsMotion.Press;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
@@ -39,25 +45,47 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * SPlayer 的全局设置：盖在主界面上的应用内对话框，与 {@code SettingsContent.vue} 同一版式。
- *
- * <p>左栏是标题、搜索与分类菜单，右栏是分区标题加一列条目卡片；每张卡片左边「标签 + 说明」、
- * 右边一枚控件。它<b>不是</b>独立 Screen：和字体选择、主题调色板一样是 {@code NCMScreen} 的一层，
- * 共用主界面的主题色、字体、图标与 {@link SPlayerStyle#px} 尺寸口径。</p>
- *
- * <p>条目全部来自 {@link HudSettingsModel}（分类 → 分组 → 条目），本类只负责画和命中，
- * 不另存一份设置；读写走条目自带的 Supplier / Runnable，所以每帧都反映最新状态。</p>
+ * 播放器内的全局设置。目录、正文、搜索和色卡都读同一个 HudSettingsModel。
+ * 每页只持有显示状态，所有修改仍通过条目提交。
  */
 public final class SPlayerSettingsSheet extends NcmSheet {
 
     private SettingsPalette palette;
+    private final Tween lightness = new Tween(0, 280, t -> t * t * (3 - 2 * t));
+    private EffectsPalette colors;
+    private WorkbenchControls workbench;
+    private SPlayerSettingsTabs tabs;
+    /** 上一页仅在离场时绘制。它从不挂回输入树，也不拥有纹理或画布。 */
+    private Panel leaving;
+    private boolean paintingExit;
+    private double leavingOpacity;
+    private final Tween topShade = new Tween(0, 120, SettingsMotion.EASE_OUT);
+    private final Tween bottomShade = new Tween(0, 120, SettingsMotion.EASE_OUT);
+    private HudSettingsModel.Category page;
+    private final EffectsMotion.Spring indicator =
+            new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private boolean indicatorReady;
+    private final Tween headerHover = new Tween(0, 170, SettingsMotion.EASE_OUT);
+    private final Press changePulse = new Press();
+    private final Tween saveMark = new Tween(0, 155, SettingsMotion.EASE_OUT);
+    private boolean showingSave;
+    private long savedAt;
+    private int menuGroups;
+    private double rowSize;
+    private boolean menuReveal;
+    private double previousWidth;
+    private long fontRevision;
+    private int resultIndex;
+    private String listedQuery = "";
+    private long resultsAt;
+    private final List<SearchResultRow> results = new ArrayList<>();
+    private final Tween searchHover = new Tween(0, 160, SettingsMotion.EASE_OUT);
     private Panel dialog, sidebar, content;
     private ScrollPanel menu, body, searchList;
     private TextFieldWidget search;
     private Panel searchResults;
 
     private final List<CategoryRow> menuRows = new ArrayList<>();
-    private final List<AbstractWidget<?>> contentRows = new ArrayList<>();
     private final List<SettingRow> rows = new ArrayList<>();
     /** 搜索跳转后要高亮的那一条，以及高亮到期的时刻（纳秒）。 */
     private HudSettingsModel.Entry highlightKey;
@@ -74,6 +102,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private String displayedPage = "";
 
     private HudSettingsModel.Entry openChoice;
+    private ChoiceControl choiceAnchor;
+    private SPlayerChoicePopup choicePopup;
+    private final EffectsMotion colorOpacity = new EffectsMotion(0);
+    private final Tween hueHover = new Tween(0, 140, SettingsMotion.EASE_OUT);
+    private final Tween svHover = new Tween(0, 140, SettingsMotion.EASE_OUT);
+    private final Press hexError = new Press();
+    private boolean colorClosing;
     private HudSettingsModel.Entry editingColor;
     private float colorHue, colorSaturation, colorBrightness;
     private double lastMouseX = -1e6, lastMouseY = -1e6;
@@ -82,83 +117,37 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 本层的缩放系数；每帧从宿主宽度重算，窗口变了整层跟着等比缩放。 */
     private double unit = 1.0;
-    /** 右栏这一页内容的入场起点（纳秒）：切分类或改搜索词时重记，条目从这里开始错峰滑入。 */
-    private long pageEnteredAt = System.nanoTime();
+    /** 只在切分类时重置。搜索、显隐与锁定变化沿用本页的时钟。 */
+    private long pageEnteredAt;
 
-    /** SPlayer 的 CSS 像素 → 逻辑单位。所有版式尺寸都走这里，不走主界面的 {@code SPlayerStyle.px}。 */
+    /** 设计像素转播放器布局坐标。 */
     private double u(double css) {
         return css * this.unit;
     }
 
-    /**
-     * 按缩放后的字号挑字体档。{@code SPlayerStyle} 的那几档是给主界面 1:1 用的，
-     * 整层缩小后字号也跟着小，直接沿用会让字比控件还大。
-     */
-    /** 一档字体缓存键：半像素字号 + 粗细 + 锚点字体的版本。 */
-    private static final class FontKey {
-        private final int halfPixels;
-        private final boolean bold;
-        private final long revision;
+    private final SPlayerSettingsFonts fonts = new SPlayerSettingsFonts();
 
-        FontKey(int halfPixels, boolean bold, long revision) {
-            this.halfPixels = halfPixels;
-            this.bold = bold;
-            this.revision = revision;
-        }
-
-        @Override
-        public boolean equals(Object other) {
-            if (!(other instanceof FontKey that)) return false;
-            return halfPixels == that.halfPixels && bold == that.bold && revision == that.revision;
-        }
-
-        @Override
-        public int hashCode() {
-            return java.util.Objects.hash(halfPixels, bold, revision);
-        }
-    }
-
-    /** 设计字号 → 渲染器。档位不多（5 种 × 粗细 2 种 × 缩放档），整层生命周期内复用。 */
-    private static final java.util.Map<FontKey, CFontRenderer> FONT_CACHE = new java.util.HashMap<>();
-
-    /**
-     * 按<b>SPlayer 的 CSS 像素</b>取一档字。
-     *
-     * <p>不能借用 {@link SPlayerStyle#textBase} 那一组：{@code FontManager.create(18, …)} 内部乘了
-     * 0.5，{@code pf18} 实际是 9px 的字，它是和主界面 {@code UNIT = 0.6} 的版式配套用的。设置弹层在
-     * 窗口放得下时是 1:1 的，拿 9px 的字去填 16px 的位置，就是「字又细又小、卡片里空荡荡」。</p>
-     *
-     * <p>这里用 {@link CFontRenderer#deriveAtSize} 从当前正文字体族派生出精确字号的档：主字体、
-     * 回退链、字距、假粗设置全部沿用，用户换了界面字体，弹层也跟着换。</p>
-     */
-    private static CFontRenderer font(double scaledSize, boolean bold) {
-        CFontRenderer anchor = bold ? FontManager.pf16bold : FontManager.pf16;
-        if (anchor == null) return bold ? SPlayerStyle.textBase(true) : SPlayerStyle.textBase(false);
-        // 半像素对齐：窗口拖动时 unit 连续变化，不对齐的话每一帧都是一个新键，缓存无限长。
-        long key = Math.round(scaledSize * 2.0);
-        // 用户换界面字体时 FontManager 是原地 retarget 那几档 pf*，metricsRevision 随之变化：
-        // 带上它当键的一部分，换字体后派生档才会跟着重建，而不是继续画旧字体。
-        FontKey cacheKey = new FontKey((int) key, bold, anchor.metricsRevision());
-        CFontRenderer cached = FONT_CACHE.get(cacheKey);
-        if (cached != null) return cached;
-        CFontRenderer made = anchor.deriveAtSize(key * .5f);
-        FONT_CACHE.put(cacheKey, made);
-        return made;
+    private CFontRenderer font(double size, boolean bold) {
+        return fonts.get(size, bold);
     }
 
     @Override
     public void onInit() {
         beginPage();
-        // 骨架延到第一帧再建：onInit 时宿主还没给出边界（getWidth()==0），
-        // 那一刻算出来的缩放系数和对话框宽度都是错的，而 sheet() 的宽度一旦定下就不再变。
+        // 等第一帧拿到宿主边界再创建控件。
     }
 
     public void handleEscape() {
         if (this.openChoice != null) {
-            this.openChoice = null;
+            closeChoice();
             return;
         }
         if (this.editingColor != null) {
+            if (hexEditing) {
+                hexEditing = false;
+                hexField.setFocused(false);
+                return;
+            }
             closeColorEditor();
             return;
         }
@@ -168,16 +157,44 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             editingSlider.cancelEdit();
             return;
         }
+        if (search != null && (!query().isEmpty() || search.isFocused())) {
+            clearSearch();
+            return;
+        }
         dispose();
+    }
+
+    @Override
+    public void dispose() {
+        if (!closing) finishEdits();
+        super.dispose();
     }
 
     /** 宿主要关掉整层：把拖动途中只改了内存的值落盘，再收起浮层。 */
     public void flush() {
+        finishEdits();
+        releaseBrushes();
+    }
+
+    private void releaseBrushes() {
+        leaving = null;
+        fonts.close();
+        if (workbench != null) workbench.close();
+        workbench = null;
+    }
+
+    private void finishEdits() {
+        if (search != null) search.setFocused(false);
+        if (hexEditing) commitHex();
+        choiceAnchor = null;
         this.openChoice = null;
+        choicePopup = null;
+        colorClosing = false;
         this.editingColor = null;
         resetColorEditorState();
         // 输到一半的数值：按「失焦即提交」处理，别把草稿丢掉。
         if (editingSlider != null) editingSlider.commitEdit();
+        for (SettingRow row : rows) if (row.control instanceof SliderControl slider) slider.dragging = false;
         commit();
     }
 
@@ -193,40 +210,36 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         editingSlider = control;
     }
 
-    /**
-     * 什么时候可以回收这一层：按 SPlayer 的 {@code dialog-out}（150ms）算，而不是基类那条瀑布。
-     * 基类的 {@code clock} 仍在走，但 {@code presentation} 已被 {@link #dialogClock} 覆盖，
-     * 它走到哪儿都不影响画面；这里只认自己的时钟。
-     */
     @Override
     public boolean shouldClose() {
-        return closing && dialogClock.gone();
+        if (!closing || !dialogClock.gone()) return false;
+        releaseBrushes();
+        return true;
     }
 
-    /**
-     * SPlayer 的对话框进出时钟：{@code dialog-in} 200ms {@code cubic-bezier(0.16, 1, 0.3, 1)}，
-     * {@code dialog-out} 150ms {@code ease-in}。中途反向时从当前进度原路折回，不跳变。
-     */
+    /** 每次改向都从屏幕上已显示的开度开始，允许时间戳从零或负数起步。 */
     private static final class DialogClock {
-        /** 开度的时间参数：0 全关，1 全开。方向切换时它保持连续，画面不会跳。 */
-        private double t;
-        private long stamp;
+        private boolean initialized, exiting;
+        private long started;
+        private double from, shown;
 
         double tick(boolean closing) {
             long now = SPlayerSettingsMotion.now();
-            double frameMs = stamp == 0L ? 0.0 : (now - stamp) / 1_000_000.0;
-            stamp = now;
-            frameMs = Math.max(0.0, Math.min(50.0, frameMs));
+            if (!initialized || closing != exiting) {
+                initialized = true;
+                exiting = closing;
+                started = now;
+                from = shown;
+            }
             double ms = closing ? SettingsMotion.DIALOG_OUT_MS : SettingsMotion.DIALOG_IN_MS;
-            t = closing ? Math.max(0.0, t - frameMs / ms) : Math.min(1.0, t + frameMs / ms);
-            // 进场走 dialog-in 的 expo；退场是它的镜像（dialog-out 的 keyframes 反着写，配 ease-in）。
-            double shown = closing ? 1.0 - SettingsMotion.EASE_IN.at(1.0 - t)
-                    : SettingsMotion.EXPO.at(t);
+            double t = Math.max(0, Math.min(1, (now - started) / (ms * 1_000_000)));
+            shown = closing ? from * (1 - SettingsMotion.EASE_IN.at(t))
+                    : from + (1 - from) * SettingsMotion.EXPO.at(t);
             return shown;
         }
 
         boolean gone() {
-            return t <= 0.0;
+            return shown <= 0;
         }
     }
 
@@ -236,9 +249,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         sidebar = new Panel() {
             @Override
             public void onRender(double mouseX, double mouseY) {
-                // SPlayer：bg-surface-panel p-5。
-                SPlayerStyle.fill(dialog.getX(), dialog.getY(), sidebar.getWidth(), sidebar.getHeight(),
-                        0, SPlayerStyle.a(palette.panel(), 1.0, dialog.getAlpha()));
+                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), 0,
+                        SPlayerStyle.a(palette.panel(), 1, getAlpha()));
+                SkijaShapes.roundedRectGradient(getX(), getY(), getWidth(), u(154), 0,
+                        SPlayerStyle.a(palette.primary(), .065, getAlpha()), 0, false);
             }
         };
         contentHost.addChild(sidebar);
@@ -246,45 +260,29 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         sidebar.setBeforeRenderCallback(() ->
                 sidebar.setBounds(u(SPlayerSettingsGeometry.SIDEBAR), dialog.getHeight()));
 
-        // 标题块：h2 text-2xl font-bold + mb-1，p text-sm mb-5，都在 px-1 里。
-        // 用墨迹带定位而不是 LabelWidget 的行盒：行盒含 ascent/descent，24px 的标题会整体偏下。
         AbstractWidget<?> heading = new Heading();
         sidebar.addChild(heading);
-        // 标题行里有「编辑 HUD」按钮，所以它必须是一块真的可点区域：原来 1×1 且不可点，
-        // 结果是按钮画出来但永远收不到点击。命中区覆盖左栏顶部（标题 + 副标题），
-        // 向下不越过搜索框。
         heading.setClickable(true);
         heading.setBeforeRenderCallback(() -> heading
                 .setBounds(u(SPlayerSettingsGeometry.SIDEBAR), u(SPlayerSettingsGeometry.TITLE_HIT_HEIGHT))
                 .setPosition(0, 0));
-
         buildSearch();
         buildMenu();
         buildSearchResults();
         buildFooter();
     }
 
-    /** 左栏顶部那两行：{@code h2 text-2xl font-bold} 与 {@code p text-sm}。 */
     private final class Heading extends AbstractWidget<Heading> {
-        /** 「编辑 HUD」按钮：整条标题行右侧的胶囊，进出场与标题同步淡入。 */
         private final Tween hover = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
-        /**
-         * 本帧按钮矩形，<b>相对本组件原点</b>（{@code x, y, w, h}）。
-         *
-         * <p>点击回调收到的是相对坐标（框架传 {@code mouseX - child.getX()}），所以命中判定必须用
-         * 这一份；绘制要的是屏幕坐标，用 {@code dialog.getX()/Y() + 本矩形}。两件事分开算，
-         * 不能像以前那样拿屏幕坐标去比相对坐标。</p>
-         */
-        private double[] buttonLocal;
-        private boolean buttonVisible;
+        private final Tween down = new Tween(0, 85, SettingsMotion.EASE_OUT);
+        private final double[] buttonLocal = new double[4];
 
         Heading() {
-            setClickable(true);
             setOnClickCallback((x, y, button) -> {
-                // 只有落在按钮上才算：标题行其它地方点了什么也不该发生。
-                if (button != 0 || !buttonVisible || buttonLocal == null) return false;
-                double bx = buttonLocal[0], by = buttonLocal[1], bw = buttonLocal[2], bh = buttonLocal[3];
-                if (x < bx || x > bx + bw || y < by || y > by + bh) return false;
+                if (button != 0 || !inside(x, y, buttonLocal[0], buttonLocal[1], buttonLocal[2], buttonLocal[3])) {
+                    return false;
+                }
+                finishEdits();
                 com.muoniumplayer.compat.mc.SettingsHostAccess.openHudStudio();
                 return true;
             });
@@ -292,48 +290,41 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            float alpha = dialog.getAlpha();
-            double x = dialog.getX() + u(SPlayerSettingsGeometry.PAD + 1);
-            SPlayerStyle.text(font(u(SettingsMetrics.TITLE), true), "设置", x,
-                    dialog.getY() + u(SPlayerSettingsGeometry.TITLE_CENTER_Y),
-                    u(200), SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
-            SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), "调整您的专属配置", x,
-                    dialog.getY() + u(SPlayerSettingsGeometry.SUBTITLE_CENTER_Y),
-                    u(220), SPlayerStyle.a(palette.onSurfaceVariant(), .80, alpha));
-
-            // 「编辑 HUD」：SPlayer 的标题行右侧动作。进全屏 HUD 工作室（拖动 / 滚轮缩放 / 眼睛开关）。
-            // 用左右两栏的分界作为右端，按钮压在左栏标题区里，不与右栏的卡片打架。
-            double buttonH = u(28);
-            double padX = u(12);
-            com.muoniumplayer.core.rendering.font.CFontRenderer label = font(u(SettingsMetrics.TINY), true);
-            double textW = label.getStringWidthD("编辑 HUD");
-            double buttonW = textW + padX * 2 + u(18);
-            // 本地坐标：本组件原点就在左栏左上角（内容宿主与左栏都摆在对话框原点）。
-            double localX = u(SPlayerSettingsGeometry.SIDEBAR) - u(SPlayerSettingsGeometry.PAD) - buttonW;
-            double localY = u(SPlayerSettingsGeometry.TITLE_CENTER_Y) - buttonH * .5;
-            buttonLocal = new double[] {localX, localY, buttonW, buttonH};
-            buttonVisible = true;
+            float alpha = getAlpha();
+            double cy = dialog.getY() + u(SPlayerSettingsGeometry.TITLE_CENTER_Y);
+            double x = dialog.getX() + u(19);
+            var label = font(u(12.5), true);
+            double w = label.getStringWidthD("编辑 HUD") + u(38);
+            double localX = u(SPlayerSettingsGeometry.SIDEBAR - 15) - w;
             double bx = dialog.getX() + localX;
-            double by = dialog.getY() + localY;
-            boolean inside = mouseX >= bx && mouseX <= bx + buttonW && mouseY >= by && mouseY <= by + buttonH;
-            double lit = hover.update(inside ? 1 : 0, SPlayerSettingsMotion.now());
-            SPlayerStyle.fill(bx, by, buttonW, buttonH, buttonH * .5,
-                    SPlayerStyle.a(palette.primary(), .10 + .10 * lit, alpha));
-            SPlayerStyle.stroke(bx, by, buttonW, buttonH, buttonH * .5, SPlayerStyle.px(1),
-                    SPlayerStyle.a(palette.primary(), .35 + .25 * lit, alpha));
-            if (com.muoniumplayer.core.rendering.SPlayerIcons.has(com.muoniumplayer.core.rendering.SPlayerIcons.SLIDERS)) {
-                com.muoniumplayer.core.rendering.SPlayerIcons.draw(
-                        com.muoniumplayer.core.rendering.SPlayerIcons.SLIDERS,
-                        bx + padX + u(4), by + buttonH * .5, u(12),
-                        SPlayerStyle.a(palette.primary(), .95, alpha));
-            }
-            SPlayerStyle.text(label, "编辑 HUD",
-                    bx + padX + u(16), by + buttonH * .5, textW + u(4),
-                    SPlayerStyle.a(palette.primary(), .95, alpha));
+            buttonLocal[0] = localX;
+            buttonLocal[1] = u(SPlayerSettingsGeometry.TITLE_CENTER_Y - 15);
+            buttonLocal[2] = w;
+            buttonLocal[3] = u(30);
+            boolean over = !blocked() && inside(mouseX, mouseY, bx, cy - u(15), w, u(30));
+            long now = SPlayerSettingsMotion.now();
+            double h = hover.update(over ? 1 : 0, now);
+            double inset = u(1.5) * down.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
+            SPlayerStyle.text(font(u(21), true), "全局设置", x, cy, bx - x - u(5),
+                    SPlayerStyle.a(palette.onSurface(), 1, alpha));
+            SPlayerStyle.fill(bx + inset, cy - u(15) + inset, w - 2 * inset, u(30) - 2 * inset, u(9 + 4 * h),
+                    SPlayerStyle.a(palette.primary(), .12 + .09 * h, alpha));
+            SPlayerIcons.draw(SPlayerIcons.LAYOUT_GRID, bx + u(16), cy, u(14 + h),
+                    SPlayerStyle.a(palette.primary(), 1, alpha));
+            SPlayerStyle.text(label, "编辑 HUD", bx + u(28), cy, w - u(32),
+                    SPlayerStyle.a(palette.primary(), 1, alpha));
         }
     }
 
-    /** 搜索框：{@code SInput}，34px 高，聚焦时主色描边。 */
+    private boolean blocked() {
+        return paintingExit || closing || editingColor != null || openChoice != null;
+    }
+
+    private void clearSearch() {
+        search.setText("");
+        search.setFocused(false);
+    }
+
     private void buildSearch() {
         RoundedRectWidget box = new RoundedRectWidget();
         sidebar.addChild(box);
@@ -352,7 +343,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // SInput：未聚焦 bg-on-surface/3 + border-on-surface/15；
             // 聚焦 bg-on-surface/8 + border-primary + ring-2 ring-primary/20。过渡 250ms。
             box.setColor(palette.onSurface());
-            box.setFillAlpha((float) (.03 + .05 * focusT));
+            double glow = searchHover.update(box.isHovering() && !blocked() ? 1 : 0, SPlayerSettingsMotion.now());
+            box.setRadius(u(SettingsMetrics.RADIUS_LG + 2 * focusT));
+            box.setFillAlpha((float) (.06 + .04 * focusT + .035 * glow));
             // ring-2 ring-primary/20：贴着描边外面一圈 2px 的柔光，只在聚焦时出现。
             box.setAlpha(1f);
             if (focusT > .003) {
@@ -363,7 +356,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         });
         stroke(box, u(SettingsMetrics.RADIUS_LG),
                 () -> SPlayerStyle.mix(palette.onSurface(), palette.primary(), focusT),
-                () -> .15 + .85 * focusT);
+                () -> .04 + .70 * focusT + .12 * searchHover.value());
 
         SearchIcon icon = new SearchIcon();
         sidebar.addChild(icon);
@@ -375,16 +368,42 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         search = new TextFieldWidget(font(u(SettingsMetrics.SMALL), false));
         sidebar.addChild(search);
-        // SPlayer 的设置打开时搜索框不自动聚焦：灰描边、无光环，点进去才亮（聚焦过渡 250ms）。
         search.setEnabled(true).setFocused(false).drawUnderline(false);
-        search.setPlaceholder("搜索设置项...");
+        search.setPlaceholder("搜索设置");
         search.setBeforeRenderCallback(() -> {
-            search.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 50),
-                    u(20));
-            search.setPosition(u(SPlayerSettingsGeometry.PAD + 36),
-                    u(SPlayerSettingsGeometry.SEARCH_TOP) + u(7));
+            search.getTextField().setFontRenderer(font(u(SettingsMetrics.SMALL), false));
+            search.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 76), u(24));
+            search.setPosition(u(SPlayerSettingsGeometry.PAD + 32), u(SPlayerSettingsGeometry.SEARCH_TOP + 5));
             search.setColor(palette.onSurface());
-            search.setDisabledTextColor(SPlayerStyle.a(palette.onSurfaceVariant(), .50));
+            search.setDisabledTextColor(SPlayerStyle.a(palette.onSurface(), .86));
+        });
+        Panel clear = new Panel() {
+            private final Tween hover = new Tween(0, 120, SettingsMotion.EASE_OUT);
+            private final Tween blend = new Tween(0, 155, SettingsMotion.CSS_EASE);
+
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                long now = SPlayerSettingsMotion.now();
+                double hot = hover.update(testHovered(mouseX, mouseY) && !blocked() ? 1 : 0, now);
+                double visible = blend.update(search.getText().isEmpty() ? 0 : 1, now);
+                double cx = getX() + getWidth() * .5, cy = getY() + getHeight() * .5;
+                SPlayerStyle.fill(getX() + u(1), cy - u(10), getWidth() - u(2), u(20), u(5),
+                        SPlayerStyle.a(palette.onSurface(), .06 * (1 - visible) + hot * .06, getAlpha()));
+                SPlayerStyle.textCentered(font(u(11), false), "Ctrl F", getX(), cy, getWidth(),
+                        SPlayerStyle.a(colors.muted(), SPlayerSettingsMotion.labelOpacity(1 - visible), getAlpha()));
+                SPlayerIcons.draw(SPlayerIcons.CIRCLE_CLOSE, cx, cy, u(12 + 4 * visible + hot),
+                        SPlayerStyle.a(palette.onSurface(), SPlayerSettingsMotion.labelOpacity(visible) * (.7 + .3 * hot), getAlpha()));
+            }
+        };
+        sidebar.addChild(clear);
+        clear.setShouldOverrideMouseCursor(true);
+        clear.setBeforeRenderCallback(() -> clear.setBounds(u(SPlayerSettingsGeometry.SIDEBAR
+                - SPlayerSettingsGeometry.PAD - 42), u(SPlayerSettingsGeometry.SEARCH_TOP + 2), u(37), u(30)));
+        clear.setOnClickCallback((x, y, button) -> {
+            if (button != 0) return false;
+            if (!search.getText().isEmpty()) clearSearch();
+            else search.setFocused(true);
+            return true;
         });
     }
 
@@ -393,24 +412,78 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private final Tween focusTween = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
 
     private void buildMenu() {
-        menu = new ScrollPanel();
+        menu = new ScrollPanel() {
+            @Override
+            protected void beforeRenderChildren(double x, double y) {
+                super.beforeRenderChildren(x, y);
+                drawSelection();
+            }
+
+            @Override
+            protected boolean acceptsTouchInput() {
+                return !blocked() && searchSwap < .5 && super.acceptsTouchInput();
+            }
+        };
         sidebar.addChild(menu);
-        menu.setSpacing(u(SPlayerSettingsGeometry.MENU_GAP))
-                .setScrollStrength(30)
-                .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
+        menu.setScrollStrength(30).setAlignment(ScrollPanel.Alignment.VERTICAL);
         menu.setBeforeRenderCallback(() -> {
             double top = u(SPlayerSettingsGeometry.MENU_TOP);
-            // 左栏是 w-70 p-5：内容宽 280 - 40 = 240。SMenu 的行自带 px-3，所以行宽就是 240。
-            // SPlayer 给菜单滚动区加了 -mr-5 pr-5（给稳定滚动槽让位），这里滚动条画在视口外，不需要。
-            menu.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2),
-                    Math.max(1, sidebar.getHeight() - top - u(SPlayerSettingsGeometry.MENU_BOTTOM_RESERVE)));
-            menu.setPosition(u(SPlayerSettingsGeometry.PAD), top);
-            // 显隐与淡出由弹层的 onRender 设置（理由同搜索结果浮层）。
+            double height = Math.max(1, sidebar.getHeight() - top - u(SPlayerSettingsGeometry.MENU_BOTTOM_RESERVE));
+            double width = u(SPlayerSettingsGeometry.SIDEBAR - 2 * SPlayerSettingsGeometry.PAD);
+            menu.setBounds(u(SPlayerSettingsGeometry.PAD), top, width, height);
+            menu.setSpacing(u(SPlayerSettingsGeometry.MENU_GAP));
+            rowSize = u(SPlayerSettingsGeometry.menuHeight(height / unit, menuRows.size(), menuGroups));
+            double cursor = 0;
+            for (var child : menu.getChildren()) {
+                double h = child instanceof CategoryRow ? rowSize : u(SPlayerSettingsGeometry.MENU_GROUP);
+                child.setBounds(width, h);
+                if (menuReveal && child instanceof CategoryRow row && row.category == page) {
+                    if (cursor < menu.actualScrollOffset) menu.targetScrollOffset = cursor;
+                    if (cursor + h > height + menu.actualScrollOffset) menu.targetScrollOffset = cursor + h - height;
+                }
+                cursor += h + u(SPlayerSettingsGeometry.MENU_GAP);
+            }
+            menuReveal = false;
         });
+
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
+            String group = SPlayerSettingsCategories.section(category.title);
+            if (!group.isEmpty()) {
+                menuGroups++;
+                Panel label = new Panel() {
+                    @Override
+                    public void onRender(double x, double y) {
+                        SPlayerStyle.text(font(u(12), false), group, getX() + u(10), getY() + getHeight() * .55,
+                                getWidth() - u(20), SPlayerStyle.a(colors.muted(), .93, getAlpha()));
+                    }
+                };
+                label.setClickable(false);
+                menu.addChild(label);
+            }
             CategoryRow row = new CategoryRow(category);
             menu.addChild(row);
             menuRows.add(row);
+        }
+    }
+
+    private void drawSelection() {
+        for (CategoryRow row : menuRows) {
+            if (row.category != page) continue;
+            long now = SPlayerSettingsMotion.now();
+            double goal = (row.getRelativeY() + menu.actualScrollOffset) / unit;
+            if (!indicatorReady) indicator.snap(goal);
+            indicatorReady = true;
+            indicator.retarget(goal, now, .80);
+            double y = menu.getY() + u(indicator.value(now)) - menu.actualScrollOffset;
+            double stretch = Math.min(1, Math.abs(indicator.velocity(now)) / 1200);
+            double height = rowSize - u(1);
+            double x = menu.getX(), w = menu.getWidth();
+            SPlayerStyle.fill(x, y, w, height, u(9 + 4 * stretch),
+                    SPlayerStyle.a(palette.primary(), .15, menu.getAlpha()));
+            double mark = height * (.50 + .33 * stretch);
+            SPlayerStyle.fill(x, y + (height - mark) * .5, u(3), mark, u(1.5),
+                    SPlayerStyle.a(palette.primary(), 1, menu.getAlpha()));
+            break;
         }
     }
 
@@ -418,113 +491,96 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         searchResults = new Panel();
         sidebar.addChild(searchResults);
         searchResults.setClickable(false);
-        // 显隐与过渡（位移、透明度）不在这里设：隐藏的控件不渲染，也就永远不会再跑这个回调，
-        // 写在这里的 setHidden(true) 会把浮层锁死。它们由弹层的 onRender 每帧设置，见 applySearchSwap()。
-        searchResults.setBeforeRenderCallback(() -> {
-            searchResults.setBounds(sidebar.getWidth(), sidebar.getHeight());
-        });
-
         RoundedRectWidget plate = new RoundedRectWidget();
         searchResults.addChild(plate);
-        plate.setRadius(u(SettingsMetrics.RADIUS_LG));
+        plate.setClickable(false);
         plate.setBeforeRenderCallback(() -> {
-            // 搜索结果浮层：absolute top-full mt-2（搜索框下 8px），max-h = calc(75vh - 220px)，
-            // bg-surface-bright + border-outline-variant/80 + p-1 + shadow。
-            double top = u(SPlayerSettingsGeometry.SEARCH_TOP + SPlayerSettingsGeometry.SEARCH_HEIGHT + 8);
-            plate.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2),
-                    Math.max(1, Math.min(u(SPlayerSettingsGeometry.DESIGN_HEIGHT - 220),
-                            sidebar.getHeight() - top - u(SPlayerSettingsGeometry.PAD))));
-            plate.setPosition(u(SPlayerSettingsGeometry.PAD), top);
-            plate.setColor(palette.bright());
+            plate.setRadius(u(10));
+            plate.setColor(palette.surface());
+            plate.setBounds(u(SPlayerSettingsGeometry.PAD), u(SPlayerSettingsGeometry.MENU_TOP),
+                    searchList.getWidth() + u(8), searchList.getHeight() + u(8));
         });
-        stroke(plate, u(SettingsMetrics.RADIUS_LG),
-                () -> palette.outlineVariant(), () -> .80);
 
-        searchList = new ScrollPanel();
+        searchList = new ScrollPanel() {
+            @Override
+            protected boolean acceptsTouchInput() {
+                return !blocked() && searchSwap >= .5 && super.acceptsTouchInput();
+            }
+        };
         searchResults.addChild(searchList);
-        searchList.setSpacing(2).setScrollStrength(30)
-                .setAlignment(ScrollPanel.Alignment.VERTICAL_WITH_HORIZONTAL_FILL);
-        searchList.setBeforeRenderCallback(() -> {
-            searchList.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 8),
-                    Math.max(1, plate.getHeight() - u(8)));
-            // 列表在底板（plate）里再缩进 p-1。位置是「相对浮层」的，用底板回调里的同一组常量来算：
-            // 底板在 (PAD, top)，列表再各加 4。只写 (4, 4) 的话列表会贴到浮层顶部 —— 正好压在搜索框上；
-            // 而读 plate.getX()/getY() 是错的：那是屏幕绝对坐标，再塞给 setPosition 就会把列表甩出侧栏。
-            double top = u(SPlayerSettingsGeometry.SEARCH_TOP + SPlayerSettingsGeometry.SEARCH_HEIGHT + 8);
-            searchList.setPosition(u(SPlayerSettingsGeometry.PAD) + u(4), top + u(4));
-        });
+        searchList.setScrollStrength(30).setAlignment(ScrollPanel.Alignment.VERTICAL);
     }
 
     private void buildFooter() {
-        // SButton variant="text" size="tiny"：h-6 px-1.5 text-xs，图标 size-3.5（14px）。
-        SPlayerButton repo = SPlayerButton.pill(SPlayerIcons.GLOBE, "MuoniumPlayer", SPlayerButton.Variant.GHOST);
-        sidebar.addChild(repo);
-        repo.font(font(u(SettingsMetrics.TINY), false)).iconSize(u(14));
-        Tag version = new Tag("v" + com.muoniumplayer.core.MuoniumPlayerExtension.VERSION);
-        sidebar.addChild(version);
-        // 两个控件的位置在同一次布局里算：Tag 要贴在仓库名右侧，而仓库名的宽度
-        // 只有它自己的 beforeRender 跑过才有值——分开挂回调时 Tag 读到的还是 0，于是叠在一起。
-        double[] repoWidth = {0};
-        repo.setBeforeRenderCallback(() -> {
-            // 底部行：pt-4 px-1 items-center gap-1，整行贴 p-5 的下沿。
-            repoWidth[0] = u(6) + repo.preferredWidth(u(24));
-            repo.setBounds(repoWidth[0], u(24))
-                    .setPosition(u(SPlayerSettingsGeometry.PAD),
-                            sidebar.getHeight() - u(SPlayerSettingsGeometry.FOOTER_BOTTOM) - u(24));
-        });
-        version.setBeforeRenderCallback(() -> version
-                .setBounds(version.preferredWidth(), u(16))
-                .setPosition(u(SPlayerSettingsGeometry.PAD) + repoWidth[0] + u(4),
-                        sidebar.getHeight() - u(SPlayerSettingsGeometry.FOOTER_BOTTOM) - u(20)));
+        Panel footer = new Panel() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                long now = SPlayerSettingsMotion.now();
+                float alpha = getAlpha();
+                double cy = getY() + getHeight() * .5;
+                SPlayerStyle.fill(getX(), getY(), getWidth(), u(1), 0,
+                        SPlayerStyle.a(palette.onSurface(), .08, alpha));
+                if (showingSave && now - savedAt > 1_420_000_000L) showingSave = false;
+                double mark = saveMark.update(showingSave ? 1 : 0, now);
+                double pulse = changePulse.value(now);
+                double cx = getX() + u(13);
+                SPlayerStyle.circle(cx, cy, u(10 + 2 * pulse), SPlayerStyle.a(palette.primary(), .15, alpha));
+                SPlayerIcons.draw(SPlayerIcons.DISC, cx, cy, u(15), SPlayerStyle.a(palette.primary(), 1 - mark, alpha));
+                SPlayerIcons.draw(SPlayerIcons.CHECK, cx, cy, u(13 + 3 * mark),
+                        SPlayerStyle.a(palette.primary(), mark, alpha));
+                double x = getX() + u(30);
+                SPlayerStyle.text(font(u(12.5), true), "MuoniumPlayer", x, cy - u(4 * mark), u(117),
+                        SPlayerStyle.a(palette.onSurface(), SPlayerSettingsMotion.labelOpacity(1 - mark), alpha));
+                SPlayerStyle.text(font(u(13), true), "已调整", x, cy + u(5 * (1 - mark)), u(92),
+                        SPlayerStyle.a(palette.primary(), SPlayerSettingsMotion.labelOpacity(mark), alpha));
+                String suffix = query().isEmpty() ? "v" + com.muoniumplayer.core.MuoniumPlayerExtension.VERSION
+                        : results.size() + " 项";
+                var label = font(u(11.5), false);
+                double width = label.getStringWidthD(suffix) + u(15);
+                double right = getX() + getWidth();
+                SPlayerStyle.fill(right - width, cy - u(10), width, u(20), u(7),
+                        SPlayerStyle.a(palette.onSurface(), .065, alpha));
+                SPlayerStyle.textCentered(label, suffix, right - width, cy, width, SPlayerStyle.a(colors.muted(), 1, alpha));
+            }
+        };
+        sidebar.addChild(footer);
+        footer.setClickable(false);
+        footer.setBeforeRenderCallback(() -> footer.setBounds(u(SPlayerSettingsGeometry.PAD),
+                sidebar.getHeight() - u(42), sidebar.getWidth() - u(SPlayerSettingsGeometry.PAD * 2), u(42)));
     }
 
     // ──────────────────────────── 右栏 ────────────────────────────
 
-    /** 对话框当前的缩放（0.96 → 1），由 {@link #restageDialog} 每帧写、变换回调读。 */
     private double dialogScale = 1.0;
-    /**
-     * 对话框自己的进出时钟：SPlayer 的 {@code dialog-in} 是 200ms、{@code dialog-out} 是 150ms，
-     * 而 {@link NcmSheet} 基类那条瀑布是 1150/750ms 再除以界面速度倍率（默认档约 383/250ms）。
-     * 那条是给「底板 → 页眉 → 卡片 → 页脚」分层到场用的；设置弹层只有一块板子缩放淡入，
-     * 沿用它会比原版慢近一倍，读起来就是「拖」。这里每帧在 {@code super.onRender} 之后
-     * 覆盖 {@code presentation}，同帧所有子节点读到的就是这条时钟的值。
-     */
     private final DialogClock dialogClock = new DialogClock();
-    /** 遮罩进场进度（overlay-in 200ms / overlay-out 150ms），和对话框那条不是同一条曲线。 */
-    private double overlay;
-    private double overlayFrom;
-    private long overlayStamp;
-    private boolean overlayWasClosing;
-    private SPlayerButton closeButton;
+    private final SPlayerSettingsBackdrop backdrop = new SPlayerSettingsBackdrop();
+    private Panel closeButton;
     /**
      * 对话框里装左栏与右栏的容器，带 {@code rounded-xl} 圆角裁剪（{@code SDialog} 的 overflow-hidden）。
      * 底板和阴影留在裁剪外，关闭按钮与描边叠在裁剪之上。
      */
     private Panel contentHost;
 
-    /**
-     * 把对话框的进场从「上浮 14px」换成 SPlayer 的 {@code dialog-in}：{@code scale 0.96 → 1} + 淡入。
-     *
-     * <p>进出场进度仍用基类那条时钟（{@code presentation}）：它和 {@code closing} / {@code shouldClose()}
-     * 是同一套，另起一条时钟会出现「基类还没回收、这里已经透明」的空壳帧。
-     * 只换这一个实例的定位回调，不动其它浮层共用的基类。</p>
-     */
+    /** 外部遮罩独立淡入，面板围绕中心缩放。子树与点击都反算到缩放前的坐标。 */
     private void restageDialog() {
-        // sheet() 的底板按播放器主题取色；SPlayer 的对话框是 surface-alt + outline-variant/30 的
-        // 中性面板。它是 dialog 的第二个子节点（第一个是阴影），直接改它的取色回调。
-        if (dialog.getChildren().size() > 1 && dialog.getChildren().get(1) instanceof RoundedRectWidget plate) {
-            plate.setBeforeRenderCallback(() -> {
-                plate.setMargin(0);
-                // SDialog 是 rounded-xl（12px），sheet() 默认的 10 换掉。
-                plate.setRadius(u(SettingsMetrics.RADIUS_XL));
-                plate.setColor(palette.surfaceAlt());
-                plate.setFillAlpha(1f);
-            });
-            // sheet() 给底板挂的那圈描边是播放器 PRIMARY_TEXT/10，圆角也锁在 10；
-            // 隐藏它，由 restageDialog 的回调按 SPlayer 的 outline-variant/30 + rounded-xl 自己画。
-            if (!plate.getChildren().isEmpty()) plate.getChildren().get(0).setHidden(true);
-        }
+        setOnClickCallback((x, y, button) -> {
+            if (button == 0) dispose();
+            return button == 0;
+        });
+        dialog = DialogWidgets.dialog(this);
+        RoundedRectWidget plate = DialogWidgets.background(dialog, u(SettingsMetrics.RADIUS_XL), () -> palette.surfaceAlt());
+        plate.setBeforeRenderCallback(() -> {
+            plate.setMargin(0);
+            plate.setRadius(u(SettingsMetrics.RADIUS_XL));
+            plate.setColor(palette.surfaceAlt());
+            plate.setFillAlpha(1f);
+        });
         contentHost = new Panel() {
+            @Override
+            public void renderWidget(double x, double y, int wheel) {
+                super.renderWidget(localX(x), localY(y), wheel);
+            }
+
             @Override
             protected void beforeRenderChildren(double mouseX, double mouseY) {
                 // 这套框架不做矩阵平移，控件一律用屏幕绝对坐标绘制；只有 dialog 的缩放
@@ -546,25 +602,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 .setBounds(Math.max(1, dialog.getWidth()), Math.max(1, dialog.getHeight()))
                 .setPosition(0, 0));
         dialog.addChild(contentHost);
-        // 遮罩：sheet() 默认写成 presentation * .40；SPlayer 的 overlay-in 是独立的 200ms ease-out，
-        // 关闭时 overlay-out 150ms ease-in，比对话框先走完。
-        if (!getChildren().isEmpty() && getChildren().get(0) instanceof com.muoniumplayer.core.rendering.ui.widgets.RectWidget mask) {
-            mask.setBeforeRenderCallback(() -> {
-                mask.setMargin(0);
-                long now = SPlayerSettingsMotion.now();
-                boolean closingNow = closing;
-                if (closingNow != overlayWasClosing || overlayStamp == 0) {
-                    overlayWasClosing = closingNow;
-                    overlayStamp = now;
-                    overlayFrom = overlay;
-                }
-                double ms = closingNow ? SettingsMotion.OVERLAY_OUT_MS : SettingsMotion.OVERLAY_IN_MS;
-                double t = (now - overlayStamp) / 1_000_000.0 / ms;
-                MotionCurve curve = closingNow ? SettingsMotion.EASE_IN : SettingsMotion.EASE_OUT;
-                overlay = overlayFrom + ((closingNow ? 0 : 1) - overlayFrom) * curve.at(Math.max(0, Math.min(1, t)));
-                mask.setAlpha((float) (overlay * .40));
-            });
-        }
         dialog.setTransformations(() -> {
             if (dialogScale >= .9995) return;
             double cx = dialog.getX() + dialog.getWidth() * .5, cy = dialog.getY() + dialog.getHeight() * .5;
@@ -572,62 +609,110 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             SkijaGfx.scale(dialogScale, dialogScale);
             SkijaGfx.translate(-cx, -cy);
         });
-        dialog.setBeforeRenderCallback(() -> {
-            double width = SPlayerSettingsGeometry.dialogWidth(getWidth());
-            double height = Math.max(1, Math.min(u(SPlayerSettingsGeometry.DESIGN_HEIGHT), getHeight() - 24));
-            dialog.setBounds(width, height);
-            dialogScale = .96 + .04 * presentation;
-            dialog.setAlpha((float) presentation);
-            dialog.setPosition(getWidth() * .5 - width * .5, getHeight() * .5 - height * .5);
-        });
+        dialog.setBeforeRenderCallback(() -> dialog.setAlpha((float) presentation));
+    }
+
+    private double localX(double x) {
+        double center = getX() + getWidth() * .5;
+        return dialogScale >= .9995 ? x : center + (x - center) / dialogScale;
+    }
+
+    private double localY(double y) {
+        double center = getY() + getHeight() * .5;
+        return dialogScale >= .9995 ? y : center + (y - center) / dialogScale;
+    }
+
+    private void sizeDialog() {
+        double width = SPlayerSettingsGeometry.dialogWidth(getWidth());
+        double height = SPlayerSettingsGeometry.dialogHeight(getHeight(), unit);
+        dialog.setBounds((getWidth() - width) * .5, (getHeight() - height) * .5, width, height);
+        dialogScale = .96 + .04 * presentation;
     }
 
     private void ensureContent() {
         if (body != null) return;
-        body = new ScrollPanel();
-        // 右栏内容直接是 dialog 的子节点：滚动区自己会裁视口，左栏底和右栏底各画各的矩形。
-        // 「圆角」由本层的 beforeRenderChildren/afterRenderChildren 统一裁（见 onRender）。
-        content = new Panel();
+        body = new ScrollPanel() {
+            @Override
+            protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
+                boolean visible = super.shouldRenderChildren(child, x, y);
+                if (!visible) child.clearViewportHover();
+                return visible;
+            }
+
+            @Override
+            protected void beforeRenderChildren(double x, double y) {
+                super.beforeRenderChildren(x, y);
+                drawLeavingPage();
+            }
+
+            @Override
+            protected void afterRenderChildren(double x, double y) {
+                super.afterRenderChildren(x, y);
+                shadeScrollEdges();
+            }
+
+            @Override
+            protected boolean acceptsTouchInput() {
+                return !blocked() && super.acceptsTouchInput();
+            }
+        };
+        content = new Panel() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), 0,
+                        SPlayerStyle.a(palette.surface(), 1, getAlpha()));
+                drawPageHeading(mouseX, mouseY);
+            }
+        };
         content.setClickable(false);
-        content.setBeforeRenderCallback(() -> {
-            double left = u(SPlayerSettingsGeometry.SIDEBAR);
-            content.setBounds(Math.max(1, dialog.getWidth() - left), dialog.getHeight());
-            content.setPosition(left, 0);
-            // SPlayer：bg-surface py-6 px-8。
-            SPlayerStyle.fill(dialog.getX() + left, dialog.getY(),
-                    content.getWidth(), content.getHeight(), 0,
-                    SPlayerStyle.a(palette.surface(), 1.0, dialog.getAlpha()));
-        });
         contentHost.addChild(content);
         content.addChild(body);
-        // 条目卡之间 gap-2.5（10px）。分区头自己的高度里已经含了上下留白，所以它参与同样的间距。
-        // 滚动条画在视口外侧（scrollbar-gutter:stable 那条细灰条），不占右栏内容宽。
-        body.setSpacing(u(SettingsMetrics.ROW_GAP)).setScrollStrength(40);
-        body.setAlignment(ScrollPanel.Alignment.VERTICAL);
-        body.setBeforeRenderCallback(() -> {
-            body.setBounds(Math.max(1, content.getWidth() - u(SPlayerSettingsGeometry.CONTENT_X) * 2),
-                    Math.max(1, content.getHeight() - u(SPlayerSettingsGeometry.CONTENT_TOP) * 2));
-            body.setPosition(u(SPlayerSettingsGeometry.CONTENT_X),
-                    u(SPlayerSettingsGeometry.CONTENT_TOP));
-            // SPlayer：切分类时整块走 animate-fade-in（150ms ease-out），条目再在它上面叠 slide-in-item。
-            body.setAlpha((float) pageAlpha());
+        body.setSpacing(0).setScrollStrength(36).setAlignment(ScrollPanel.Alignment.VERTICAL);
+        body.setBeforeRenderCallback(() -> body.setAlpha((float) pageAlpha()));
+
+        tabs = new SPlayerSettingsTabs(fonts, body);
+        content.addChild(tabs);
+        tabs.setBeforeRenderCallback(() -> {
+            tabs.setBounds(body.getRelativeX(), u(67), body.getWidth(), u(36));
+            tabs.frame(unit, palette, !blocked());
         });
 
-        // SDialog 的关闭按钮：absolute top-3 right-3，SButton ghost small circle。
-        closeButton = SPlayerButton.icon(SPlayerIcons.CLOSE, SPlayerButton.Variant.GHOST);
+        closeButton = new Panel() {
+            private final Tween lit = new Tween(0, 165, SettingsMotion.CSS_EASE);
+            private final Tween pressed = new Tween(0, 80, SettingsMotion.EASE_OUT);
+
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                long now = SPlayerSettingsMotion.now();
+                boolean hot = !blocked() && testHovered(mouseX, mouseY);
+                double hover = lit.update(hot ? 1 : 0, now);
+                double down = pressed.update(hot && Mouse.isButtonDown(0) ? 1 : 0, now);
+                double cx = getX() + getWidth() * .5, cy = getY() + getHeight() * .5;
+                SPlayerStyle.circle(cx, cy, u(14 + 2 * hover - 2 * down),
+                        SPlayerStyle.a(palette.onSurface(), .045 + .065 * hover + .05 * down, getAlpha()));
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.translate(cx, cy);
+                    SkijaGfx.rotateZ((float) (hover * 90 + (closing ? 45 * (1 - presentation) : 0)));
+                    SPlayerIcons.draw(SPlayerIcons.CLOSE, 0, 0, u(17 + 2 * hover - 2 * down),
+                            SPlayerStyle.a(palette.onSurface(), .8 + .2 * hover, getAlpha()));
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+            }
+        };
         dialog.addChild(closeButton);
-        // 取色弹层里的 HEX 输入框：挂在对话框上、画在内容之上；不编辑时是隐藏的。
-        hexField.setHidden(true);
-        dialog.addChild(hexField);
-        closeButton.iconSize(u(16));
+        closeButton.setShouldOverrideMouseCursor(true);
         closeButton.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             dispose();
             return true;
         });
-        closeButton.setBeforeRenderCallback(() -> closeButton
-                .setBounds(u(30), u(30))
-                .setPosition(dialog.getWidth() - u(12) - u(30), u(12)));
+        closeButton.setBeforeRenderCallback(() ->
+                closeButton.setBounds(dialog.getWidth() - u(54), u(18), u(34), u(34)));
+        // HEX 由取色浮层在最上方绘制和派发输入，避免同一帧画两次。
+        hexField.setParent(dialog);
+        hexField.setHidden(true);
 
         // 描边画在裁剪外、压在内容之上：border-outline-variant/30 贴着 rounded-xl 的内沿。
         final AbstractWidget<?> outline = new DialogOutline();
@@ -638,6 +723,99 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             outline.setBounds(dialog.getWidth(), dialog.getHeight());
             outline.setPosition(0, 0);
         });
+    }
+
+    private void shadeScrollEdges() {
+        if (body.getChildren().isEmpty()) return;
+        long now = SPlayerSettingsMotion.now();
+        double top = topShade.update(body.actualScrollOffset > unit ? 1 : 0, now);
+        var last = body.getChildren().get(body.getChildren().size() - 1);
+        double bottom = bottomShade.update(last.getRelativeY() + last.getHeight() > body.getHeight() + unit ? 1 : 0, now);
+        int clear = palette.surface() & 0xFFFFFF;
+        if (top > .001) SkijaShapes.roundedRectGradient(body.getX(), body.getY(), body.getWidth(), u(16), 0,
+                SPlayerStyle.a(clear, .98 * top, body.getAlpha()), clear, false);
+        if (bottom > .001) SkijaShapes.roundedRectGradient(body.getX(), body.getY() + body.getHeight() - u(22),
+                body.getWidth(), u(22), 0, clear, SPlayerStyle.a(clear, .98 * bottom, body.getAlpha()), false);
+    }
+
+    private void saveVisiblePage(long now) {
+        if (page == null || previousWidth != body.getWidth()) return;
+        // 下一次快速改向只接走已经可见的内容，最多保留一份，且不读取新页的动画时钟。
+        double opacity = pageAlpha();
+        if (leaving != null && opacity < .5) {
+            leavingOpacity *= leaveAmount(now);
+            return;
+        }
+        leaving = new Panel();
+        leaving.setParent(content);
+        leaving.setBounds(body.getRelativeX(), body.getRelativeY(), body.getWidth(), body.getHeight());
+        leavingOpacity = opacity;
+        for (var child : body.getChildren()) {
+            if (child.getRelativeY() + child.getHeight() < 0 || child.getRelativeY() > body.getHeight()) continue;
+            leaving.addChild(child);
+        }
+    }
+
+    private double leaveAmount(long now) {
+        double remaining = Math.max(0, Math.min(1, 1 - (now - pageEnteredAt) / 145_000_000.0));
+        return remaining * remaining;
+    }
+
+    private void drawLeavingPage() {
+        if (leaving == null) return;
+        double amount = leaveAmount(SPlayerSettingsMotion.now());
+        if (amount * leavingOpacity < .005 || leaving.getWidth() != body.getWidth()) {
+            leaving = null;
+            return;
+        }
+        leaving.setAlpha((float) (amount * leavingOpacity));
+        leaving.setPosition(body.getRelativeX(), body.getRelativeY() - u(7 * (1 - amount)));
+        paintingExit = true;
+        try {
+            leaving.renderWidget(-1e6, -1e6, 0);
+        } finally {
+            paintingExit = false;
+        }
+    }
+
+    private void drawPageHeading(double mouseX, double mouseY) {
+        if (page == null || SkijaGfx.canvas() == null) return;
+        long now = SPlayerSettingsMotion.now();
+        double t = SettingsMotion.enter(pageEnteredAt, now, 0, 305, SettingsMotion.EASE_OUT);
+        double spring = EffectsMotion.spatial(t, EffectsMotion.Scheme.FAST_SPATIAL);
+        double x = body.getX(), cy = content.getY() + u(35);
+        float alpha = content.getAlpha();
+        boolean over = inside(mouseX, mouseY, x, cy - u(22), u(42), u(44))
+                || inside(mouseX, mouseY, x + body.getWidth() - u(170), cy - u(20), u(123), u(40));
+        double hover = headerHover.update(!blocked() && over ? 1 : 0, now);
+        double r = u(21 + 1.5 * hover);
+        double cx = x + u(21);
+        SPlayerStyle.fill(cx - r, cy - r, r * 2, r * 2, u(13 + 5 * hover),
+                SPlayerStyle.a(palette.primary(), (.13 + .06 * hover) * t, alpha));
+        SkijaGfx.pushMatrix();
+        try {
+            SkijaGfx.translate(cx, cy);
+            SkijaGfx.rotateZ((float) (-18 * (1 - spring) + hover * 7));
+            SPlayerIcons.draw(SPlayerSettingsCategories.iconFor(page), 0, 0, u(22 * spring + 1.5 * hover),
+                    SPlayerStyle.a(palette.primary(), t, alpha));
+        } finally {
+            SkijaGfx.popMatrix();
+        }
+        workbench.heading(x + u(55), cy, body.getWidth() - u(240), unit, alpha,
+                SPlayerSettingsCategories.caption(page.title), page.subtitle, now);
+        // 短波形只回应切页、标题悬停与改值，静止时不轮播。
+        double pulse = changePulse.value(now);
+        for (int i = 0; i < 27; i++) {
+            double phase = i * .91;
+            double band = Math.sin(Math.PI * (i + 1) / 28);
+            double wave = Math.pow(Math.sin(phase + (1 - t) * 6 + hover * 2 + pulse * 1.7), 2);
+            double rise = SettingsMotion.enter(pageEnteredAt, now, i / 4, 210, SettingsMotion.EASE_OUT);
+            double h = u(2.6 + band * (2 + wave * (11 + pulse * 14 + hover * 12)) * rise);
+            SPlayerStyle.fill(x + body.getWidth() - u(164 - i * 4.2), cy - h * .5, u(2.2), h, u(1.1),
+                    SPlayerStyle.a(palette.primary(), .24 + band * (.28 + .28 * pulse), alpha));
+        }
+        SPlayerStyle.fill(x, content.getY() + u(109), body.getWidth(), u(1), 0,
+                SPlayerStyle.a(palette.onSurface(), .075, alpha));
     }
 
     /** 压在内容之上的 {@code border-outline-variant/30}，圆角与 {@code rounded-xl} 的裁剪对齐。 */
@@ -654,24 +832,38 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        palette = NCMTheme.settingsPalette();
+        if (workbench == null) workbench = new WorkbenchControls();
+        SettingsPalette target = NCMTheme.settingsPalette();
+        if (palette == null) lightness.jump(target.lightness());
+        double tone = lightness.update(target.lightness(), SPlayerSettingsMotion.now());
+        SettingsPalette frame = tone == target.lightness() ? target : new SettingsPalette(tone, target.primary());
+        colors = workbench.palette(frame);
+        palette = SettingsPalette.resolve(palette, tone, colors.primary());
         super.onRender(mouseX, mouseY);
         presentation = dialogClock.tick(closing);
         // 窗口尺寸变了，整层的缩放系数跟着变；版式都读 u()，下一帧自然重排。
         this.unit = SPlayerSettingsGeometry.unit(getWidth());
         this.lastMouseX = mouseX;
         this.lastMouseY = mouseY;
-        advanceSearchSwap();
-        applySearchSwap();
+        if (getWidth() <= 1 || getHeight() <= 1) return;
         if (dialog == null) {
-            if (getWidth() <= 1 || getHeight() <= 1) return;
-            // SPlayer：width=min(1024px, 100vw-40px)、height=75vh（封顶 600px），都经本层缩放折成逻辑单位。
-            dialog = sheet(SPlayerSettingsGeometry.dialogWidth(getWidth()),
-                    () -> u(SPlayerSettingsGeometry.DESIGN_HEIGHT));
             restageDialog();
             buildSidebar();
         }
+        sizeDialog();
+        backdrop.paint(this, dialog, unit, dialogScale, presentation, closing, SPlayerSettingsMotion.now());
         ensureContent();
+        layoutBodyNow();
+        advanceSearchSwap();
+        applySearchSwap();
+        // 取色器在触屏模式下也按下时起手。弹窗已经接管输入，不能让正文滚动。
+        var gesture = TouchGestures.get();
+        if (editingColor != null && colorLayout != null && gesture.isPressed()
+                && colorDragChannel < 0 && (gesture.isHorizontalDrag() || gesture.isVerticalDrag())) {
+            if (colorLayout.inHue(gesture.startX(), gesture.startY())) colorDragChannel = COLOR_DRAG_HUE;
+            else if (colorLayout.inSv(gesture.startX(), gesture.startY())) colorDragChannel = COLOR_DRAG_SV;
+            if (colorDragChannel >= 0 && hexEditing) commitHex();
+        }
         // 取色器：按住期间每帧跟随指针，松手落盘。
         if (colorDragChannel >= 0) {
             if (!Mouse.isButtonDown(0)) {
@@ -684,33 +876,32 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         // HEX 框失焦（点到别处）= 提交，与 SInput 的 update-on="blur" 一致。
         if (hexEditing && !hexField.isFocused()) commitHex();
         syncRows();
+        long revision = FontManager.pf16 == null ? 0 : FontManager.pf16.metricsRevision();
+        if (previousWidth != body.getWidth() || revision != fontRevision) {
+            leaving = null;
+            previousWidth = body.getWidth();
+            fontRevision = revision;
+            measureBody();
+            layoutSearchNow();
+            menuReveal = true;
+        }
+        if (searchList.getHeight() != searchHeight()) layoutSearchNow();
+        updateReveal();
     }
 
     private String query() {
         return search == null ? "" : normalize(search.getText());
     }
 
-    /**
-     * 搜索结果浮层是否激活：输入框聚焦且有关键词（SPlayer：{@code isFocused && query}）。
-     * 失焦后延迟 {@link #SEARCH_BLUR_GRACE_MS} 再收起，让结果行的按下事件先于失焦触发。
-     */
+    /** 点击结果中的控件会使输入框失焦，保留查询，直到清空或定位。 */
     private boolean searchActive() {
-        if (query().isEmpty()) return false;
-        if (search.isFocused()) {
-            searchBlurredAt = 0L;
-            return true;
-        }
-        if (searchBlurredAt == 0L) searchBlurredAt = SPlayerSettingsMotion.now();
-        return SPlayerSettingsMotion.now() - searchBlurredAt < SEARCH_BLUR_GRACE_MS * 1_000_000L;
+        return !query().isEmpty();
     }
-
-    /** SPlayer：{@code handleBlur → setTimeout(() => isFocused = false, 150)}。 */
-    private static final long SEARCH_BLUR_GRACE_MS = 150;
-    private long searchBlurredAt;
 
     /** 菜单与搜索结果浮层共用的那一条交叉过渡进度：0 = 菜单，1 = 结果浮层。 */
     private double searchSwap;
     private long searchSwapStamp;
+    private boolean swapping;
     private double searchSwapFrom;
     private boolean searchSwapWasActive = true;
 
@@ -721,7 +912,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private void advanceSearchSwap() {
         boolean active = searchActive();
         long now = SPlayerSettingsMotion.now();
-        if (active != searchSwapWasActive || searchSwapStamp == 0) {
+        if (active != searchSwapWasActive || !swapping) {
+            swapping = true;
             searchSwapWasActive = active;
             searchSwapStamp = now;
             searchSwapFrom = searchSwap;
@@ -747,6 +939,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // Transition name="fade"：淡出期间仍然可渲染，透明度归零才真正收起。
             this.menu.setHidden(!menu);
             this.menu.setAlpha((float) (1 - searchSwap));
+            this.menu.setClickable(searchSwap < .5);
+            this.menu.setPosition(u(SPlayerSettingsGeometry.PAD), u(SPlayerSettingsGeometry.MENU_TOP));
         }
         if (searchResults != null) {
             searchResults.setHidden(!results);
@@ -754,7 +948,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             searchResults.setPosition(0, -u(4) * (1 - searchSwap));
             searchResults.setAlpha((float) searchSwap);
         }
-        if (searchList != null) searchList.setHidden(!results);
+        if (searchList != null) {
+            searchList.setHidden(!results);
+            searchList.setClickable(searchSwap >= .5);
+        }
     }
 
     /** 归一化只有一份规则，放在 {@link SettingsSearch} 里；缓存签名与「是否有查询」都走它。 */
@@ -768,21 +965,51 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             HudSettingsModel.Category[] all = HudSettingsModel.categories();
             if (all.length > 0) activeCategory = all[0].title;
         }
-        String page = activeCategory + "\u0000" + query();
-        String next = page + "\u0000" + visibleSignature();
-        if (next.equals(signature)) return;
-        signature = next;
-        boolean navigate = !page.equals(displayedPage) || scrollTarget != null;
-        displayedPage = page;
-        rebuild(navigate);
+        String q = query();
+        String next = visibleSignature(!q.isEmpty());
+        boolean change = !activeCategory.equals(displayedPage);
+        boolean refresh = !next.equals(signature);
+        if (change || refresh || scrollTarget != null) {
+            displayedPage = activeCategory;
+            signature = next;
+            rebuild(change);
+        }
+        // 搜索和正文各自拥有控件。打字不重置正文滚动位置，失焦也不留下空白页。
+        if (!q.equals(listedQuery) || refresh && !q.isEmpty()) {
+            boolean edited = !q.equals(listedQuery);
+            listedQuery = q;
+            if (!q.isEmpty()) {
+                clearResults();
+                if (edited) {
+                    resultsAt = SPlayerSettingsMotion.now();
+                    resultIndex = 0;
+                    searchList.scrollToOffsetImmediately(0);
+                }
+                buildSearchRows();
+                resultIndex = Math.min(resultIndex, Math.max(0, results.size() - 1));
+                layoutSearchNow();
+            }
+        }
+        if (q.isEmpty() && searchSwap <= .001 && !searchList.getChildren().isEmpty()) clearResults();
     }
 
-    private String visibleSignature() {
-        StringBuilder out = new StringBuilder();
+    private void clearResults() {
+        for (SearchResultRow result : results) {
+            if (result.inline != null) releaseRow(result.entry, result.inline);
+            result.clearViewportHover();
+        }
+        results.clear();
+        searchList.getChildren().clear();
+        searchList.invalidateLayout();
+    }
+
+    private String visibleSignature(boolean all) {
+        StringBuilder out = new StringBuilder(all ? 280 : 48);
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
+            if (!all && !category.title.equals(activeCategory)) continue;
             for (HudSettingsModel.Group group : category.groups) {
                 for (HudSettingsModel.Entry entry : group.entries) {
-                    out.append(entry.isVisible() ? '1' : '0');
+                    out.append(!entry.isVisible() ? '0' : entry.isLocked() ? '2' : '1');
                 }
             }
         }
@@ -791,8 +1018,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 行离开当前页或失去可编辑性时收回输入，仍可见的同行继续使用原来的动画。 */
     private void releaseRow(HudSettingsModel.Entry entry, Control control) {
-        if (entry == openChoice) openChoice = null;
-        if (entry == editingColor) closeColorEditor();
+        if (entry == openChoice && control == choiceAnchor) closeChoice();
+        if (entry == editingColor && control instanceof ColorControl) closeColorEditor();
         if (control instanceof SliderControl slider) {
             if (slider.editing) slider.commitEdit();
             if (slider.dragging) {
@@ -828,8 +1055,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         // 传原始查询文本：切词与归一化由匹配器负责，这里不预先处理。
         for (SettingsSearch.Hit hit : SettingsSearch.search(documents, query())) {
             SearchResultRow row = new SearchResultRow(entries.get(hit.index), owners.get(hit.index), hit);
+            row.order = results.size();
+            results.add(row);
             searchList.addChild(row);
-            contentRows.add(row);
         }
         if (searchList.getChildren().isEmpty()) {
             SearchResultRow empty = new SearchResultRow(null, null, null);
@@ -838,110 +1066,99 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     private void rebuild(boolean navigate) {
-        // 联动显隐时复用仍在原页的控件，保留开关补间、编辑草稿和滚动位置。
         var retained = new java.util.IdentityHashMap<HudSettingsModel.Entry, SettingRow>();
         for (SettingRow row : rows) {
             if (navigate || !usable(row.entry)) releaseRow(row.entry, row.control);
             if (!navigate) retained.put(row.entry, row);
         }
-        for (AbstractWidget<?> row : contentRows) {
-            // 搜索结果每次重新排序都会新建行，内联控件不能跨行接管输入。
-            if (row instanceof SearchResultRow result) releaseRow(result.entry, result.inline);
-            row.clearViewportHover();
-        }
+        if (navigate) saveVisiblePage(SPlayerSettingsMotion.now());
+        for (var child : body.getChildren()) child.clearViewportHover();
         body.getChildren().clear();
-        searchList.getChildren().clear();
-        contentRows.clear();
         rows.clear();
-        // 这一页内容从现在起错峰滑入（SPlayer：:key="activeCategory.id" 让整块重新走 fade-in + 逐项 slide-in）。
-        if (navigate) pageEnteredAt = SPlayerSettingsMotion.now();
-
-        String q = query();
-        if (q.isEmpty()) {
-            int index = 0;
-            boolean firstSection = true;
-            for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
-                if (!category.title.equals(activeCategory)) continue;
-                for (HudSettingsModel.Group group : category.groups) {
-                    List<HudSettingsModel.Entry> visible = new ArrayList<>();
-                    for (HudSettingsModel.Entry entry : group.entries) {
-                        if (entry.isVisible()) visible.add(entry);
-                    }
-                    if (visible.isEmpty()) continue;
-                    // 分区之间 mb-8（32px）：滚动区自己有 10px 间距，这里再补 22px。
-                    if (!firstSection) {
-                        body.addChild(new Gap(u(SettingsMetrics.SECTION_GAP
-                                - SettingsMetrics.ROW_GAP)));
-                    }
-                    firstSection = false;
-                    SectionHead head = new SectionHead(group, index);
-                    body.addChild(head);
-                    contentRows.add(head);
-                    index++;
-                    for (HudSettingsModel.Entry entry : visible) {
-                        SettingRow row = retained.remove(entry);
-                        if (row == null) row = new SettingRow(entry, category, group, index);
-                        row.index = index++;
-                        body.addChild(row);
-                        contentRows.add(row);
-                        rows.add(row);
-                    }
-                }
-                break;
-            }
-        } else {
-            buildSearchRows();
-        }
-        body.invalidateLayout();
-        searchList.invalidateLayout();
-        // 切分类/改搜索词后，滚动区必须从顶部开始（SPlayer：nextTick(() => scrollRef.scrollTo({top: 0}))）。
-        // 不归零的话，新内容会带着上一页的偏移出现，第一帧看到的是列表中段。
         if (navigate) {
+            pageEnteredAt = SPlayerSettingsMotion.now();
+            workbench.changeHeading(pageEnteredAt);
+            menuReveal = true;
             body.scrollToOffsetImmediately(0);
-            searchList.scrollToOffsetImmediately(0);
         }
-        // 排版要赶在滚动区的 alignChildren 之前：它在本层 onRender 里、子项渲染之前跑，
-        // 读到的是上一帧的行高。新建的行此刻高度还是 0，会被排成一叠，下一帧 measure 才撑开 ——
-        // 那一跳就是「切换时抽搐」。这里先把视口尺寸给 body，再同步量好每一行。
-        layoutBodyNow();
-        for (AbstractWidget<?> row : body.getChildren()) {
-            if (row instanceof SettingRow setting) setting.measureNow();
-            else if (row instanceof SectionHead head) head.measureNow();
-            else if (row instanceof Gap gap) gap.measureNow();
+        tabs.begin(pageEnteredAt, navigate);
+        int index = 0;
+        for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
+            if (!category.title.equals(activeCategory)) continue;
+            page = category;
+            for (HudSettingsModel.Group group : category.groups) {
+                List<SettingRow> groupRows = new ArrayList<>();
+                for (HudSettingsModel.Entry entry : group.entries) {
+                    SettingRow row = retained.remove(entry);
+                    boolean visible = entry.isVisible();
+                    if (!visible && (row == null || row.reveal.value() <= .001)) continue;
+                    if (row == null) {
+                        row = new SettingRow(entry, index);
+                        if (!navigate) row.reveal.jump(0);
+                    }
+                    row.expanded = visible;
+                    row.index = index + 1 + groupRows.size();
+                    groupRows.add(row);
+                }
+                if (groupRows.isEmpty()) continue;
+                SectionHead head = new SectionHead(group, index);
+                tabs.add(group.title, head);
+                body.addChild(head);
+                for (int i = 0; i < groupRows.size(); i++) {
+                    SettingRow row = groupRows.get(i);
+                    row.first = i == 0;
+                    row.last = i == groupRows.size() - 1;
+                    body.addChild(row);
+                    rows.add(row);
+                }
+                index += 1 + groupRows.size();
+            }
+            break;
         }
-        // 搜索结果同理，而且更容易漏：结果浮层在「菜单 → 结果」交叉过渡期间是隐藏的，
-        // 隐藏的子项不渲染，也就不会跑它们的 beforeRender 回调 —— 行高一直是 0。
-        // 等过渡走完浮层显示出来时，滚动区看到「子项数/视口/滚动值都没变」就不再重排，
-        // 于是 47 条结果全部叠在 y=0、一条都看不见。必须在建行的那一刻就量好。
-        if (!q.isEmpty()) layoutSearchNow();
+        tabs.finish();
+        body.invalidateLayout();
+        measureBody();
         scrollHighlightedIntoView();
     }
 
-    /**
-     * 把搜索结果滚动区的视口尺寸立刻定下来，并同步量好每一行。与 {@link #layoutBodyNow} 同一个理由：
-     * 不等到它们的 beforeRender —— 那一刻可能因为浮层隐藏而根本不来。
-     *
-     * <p>宽度用常量公式而不是 {@code searchList.getWidth()}：那一刻它可能还没渲染过，宽度仍是 0。</p>
-     */
+    /** 视口外的行不会收到绘制回调。先在同一帧量好，第一次排版就能定位。 */
+    private void measureBody() {
+        for (var row : body.getChildren()) {
+            if (row instanceof SettingRow setting) setting.measureNow();
+            if (row instanceof SectionHead head) head.measureNow();
+        }
+    }
+
+    private void updateReveal() {
+        long now = SPlayerSettingsMotion.now();
+        for (SettingRow row : rows) {
+            double before = row.reveal.value();
+            double current = row.reveal.update(row.expanded ? 1 : 0, now);
+            if (before == current) continue;
+            row.measureNow();
+            if (!row.expanded && current <= .001) signature = "";
+        }
+    }
+
+    private double searchHeight() {
+        return Math.max(1, dialog.getHeight() - u(SPlayerSettingsGeometry.MENU_TOP
+                + SPlayerSettingsGeometry.MENU_BOTTOM_RESERVE + 8));
+    }
+
     private void layoutSearchNow() {
-        if (searchResults == null || searchList == null) return;
-        double top = u(SPlayerSettingsGeometry.SEARCH_TOP + SPlayerSettingsGeometry.SEARCH_HEIGHT + 8);
-        double sidebarHeight = Math.max(1, dialog.getHeight());
-        searchResults.setBounds(u(SPlayerSettingsGeometry.SIDEBAR), sidebarHeight);
-        // 与 buildSearchResults() 里底板/列表的回调同一组公式（那时 plate 可能还没渲染过，读不到它的位置）。
-        double plateHeight = Math.max(1, Math.min(u(SPlayerSettingsGeometry.DESIGN_HEIGHT - 220),
-                sidebarHeight - top - u(SPlayerSettingsGeometry.PAD)));
-        searchList.setBounds(u(SPlayerSettingsGeometry.SIDEBAR - SPlayerSettingsGeometry.PAD * 2 - 8),
-                Math.max(1, plateHeight - u(8)));
-        searchList.setPosition(u(SPlayerSettingsGeometry.PAD) + u(4), top + u(4));
-        for (AbstractWidget<?> row : searchList.getChildren()) {
+        searchResults.setBounds(u(SPlayerSettingsGeometry.SIDEBAR), dialog.getHeight());
+        double x = u(SPlayerSettingsGeometry.PAD + 4);
+        searchList.setBounds(x, u(SPlayerSettingsGeometry.MENU_TOP + 4),
+                u(SPlayerSettingsGeometry.SIDEBAR) - x * 2, searchHeight());
+        searchList.setSpacing(u(3));
+        for (var row : searchList.getChildren()) {
             if (row instanceof SearchResultRow result) result.measureNow();
         }
+        searchList.invalidateLayout();
     }
 
     /** SPlayer：切分类时整块走 {@code animate-fade-in}（150ms ease-out）。 */
     private double pageAlpha() {
-        if (pageEnteredAt <= 0L) return 1.0;
         double t = (SPlayerSettingsMotion.now() - pageEnteredAt) / 1_000_000.0 / SettingsMotion.FADE_IN_MS;
         return SettingsMotion.EASE_OUT.at(Math.max(0.0, Math.min(1.0, t)));
     }
@@ -954,7 +1171,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         content.setBounds(Math.max(1, dialog.getWidth() - left), dialog.getHeight());
         content.setPosition(left, 0);
         body.setBounds(Math.max(1, content.getWidth() - u(SPlayerSettingsGeometry.CONTENT_X) * 2),
-                Math.max(1, content.getHeight() - u(SPlayerSettingsGeometry.CONTENT_TOP) * 2));
+                Math.max(1, content.getHeight() - u(SPlayerSettingsGeometry.CONTENT_TOP + SPlayerSettingsGeometry.CONTENT_BOTTOM)));
         body.setPosition(u(SPlayerSettingsGeometry.CONTENT_X), u(SPlayerSettingsGeometry.CONTENT_TOP));
     }
 
@@ -980,11 +1197,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     // ──────────────────────────── 菜单行 ────────────────────────────
 
-    /**
-     * 搜索结果的一行（{@code SettingsSearch.vue}）：{@code px-3 py-2 rounded-lg}，
-     * 三行依次是分类名（xs，/40）、条目名（sm，medium）、说明（xs，/50，单行截断）。
-     * 按下即跳到该条目并高亮 —— 和 SPlayer 的 {@code onSearchSelect} 一致。
-     */
+    /** 点标题定位，操作右侧控件时保留查询和正文。 */
     private final class SearchResultRow extends AbstractWidget<SearchResultRow> {
         private final HudSettingsModel.Entry entry;
         private final HudSettingsModel.Category category;
@@ -996,6 +1209,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
          * 在结果行的宽度里都不好使，这两类仍然跳转。
          */
         private Control inline;
+        private int order;
+        private final Tween selected = new Tween(0, 135, SettingsMotion.EASE_OUT);
         private final Tween hover = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
         SearchResultRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category, SettingsSearch.Hit hit) {
@@ -1032,11 +1247,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 addChild(inline);
             }
             // 控件尺寸每帧重算（下拉的宽度跟当前值走）。行高要用到它，所以先定尺寸。
-            if (inline != null) inline.setBounds(inline.preferredWidth(), inline.preferredHeight());
-            // 没有说明时只有两行；有说明时三行。行高按 Tailwind：xs 16、sm 20。
-            double lines = entry == null ? 1 : entry.description == null || entry.description.isBlank() ? 2 : 3;
-            double textHeight = u(16) + lines * u(16);
-            double height = inline == null ? textHeight : Math.max(textHeight, u(16) + inline.preferredHeight());
+            if (inline != null) inline.setBounds(Math.min(inline.preferredWidth(), width - u(24)), inline.preferredHeight());
+            boolean separate = inline != null && !(inline instanceof ToggleControl);
+            double height = entry == null ? u(115) : u(67) + (separate ? inline.getHeight() + u(3) : 0);
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
@@ -1048,41 +1261,39 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // setPosition 收的是「相对父容器」的坐标，不是屏幕坐标。
             if (inline != null) {
                 inline.setPosition(getWidth() - u(12) - inline.getWidth(),
-                        (getHeight() - inline.getHeight()) * .5);
+                        separate ? getHeight() - inline.getHeight() - u(7) : u(11));
             }
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            float alpha = getAlpha();
+            long now = SPlayerSettingsMotion.now();
+            double in = SettingsMotion.enter(resultsAt, now, order, 140, SettingsMotion.EASE_OUT);
+            float alpha = getAlpha() * (float) in;
             if (entry == null) {
-                // common.noData：px-3 py-4 text-sm 居中。
-                SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), "暂无数据", getX() + getWidth() * .5,
-                        getY() + getHeight() * .5, getWidth() - u(24),
-                        SPlayerStyle.a(palette.onSurfaceVariant(), .50, alpha));
+                SPlayerIcons.draw(SPlayerIcons.SEARCH_X, getX() + getWidth() * .5, getY() + u(30 + 6 * (1 - in)),
+                        u(24), SPlayerStyle.a(colors.muted(), 1, alpha));
+                SPlayerStyle.textCentered(font(u(14), true), "没找到相关设置", getX(), getY() + u(58),
+                        getWidth(), SPlayerStyle.a(palette.onSurface(), 1, alpha));
+                SPlayerStyle.textCentered(font(u(12), false), "试试拼音或更短的词", getX(), getY() + u(81),
+                        getWidth(), SPlayerStyle.a(colors.muted(), 1, alpha));
                 return;
             }
-            double hovered = hover.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
-            if (hovered > .003) {
-                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), u(SettingsMetrics.RADIUS_LG),
-                        SPlayerStyle.a(palette.onSurface(), .08 * hovered, alpha));
-            }
+            double hot = hover.update(!blocked() && testHovered(mouseX, mouseY) ? 1 : 0, now);
+            double lit = selected.update(order == resultIndex && search.isFocused() ? 1 : 0, now);
+            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), u(8),
+                    SPlayerStyle.a(palette.primary(), .08 * hot + .10 * lit, alpha));
             double x = getX() + u(12);
-            // 文字只占行内控件左边的那部分，不和控件叠在一起。
-            double w = getWidth() - u(24) - inlineWidth();
-            double y = getY() + u(8);
-            SPlayerStyle.text(font(u(SettingsMetrics.TINY), false), category.title, x, y + u(8), w,
-                    SPlayerStyle.a(palette.onSurfaceVariant(), .40, alpha));
-            y += u(16);
-            drawLabel(entry.getLabel(), x, y + u(10), w, alpha);
+            double w = getWidth() - u(24);
+            double titleW = w - (inline instanceof ToggleControl ? inlineWidth() : 0);
+            double y = getY() + u(4 * (1 - in));
+            SPlayerStyle.text(font(u(11.5), false), category.title, x, y + u(14), titleW,
+                    SPlayerStyle.a(colors.muted(), 1, alpha));
+            drawLabel(entry.getLabel(), x, y + u(32), titleW, alpha);
             if (entry.description != null && !entry.description.isBlank()) {
-                y += u(20);
-                drawDescription(entry.description, x, y + u(8), w, alpha);
+                drawDescription(entry.description, x, y + u(52), w, alpha);
             }
-            if (inline != null) {
-                // 位置已在 measureNow() 里设好；这里只同步透明度（行随弹层淡入淡出，控件要跟着）。
-                inline.setAlpha(alpha);
-            }
+            if (inline != null) inline.setAlpha((float) (in * (entry.isLocked() ? .55 : 1)));
         }
 
         /**
@@ -1094,9 +1305,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
          */
         private void drawDescription(String description, double x, double centerY, double maxWidth, float alpha) {
             CFontRenderer font = font(u(SettingsMetrics.TINY), false);
-            int plain = SPlayerStyle.a(palette.onSurfaceVariant(), .50, alpha);
+            int plain = SPlayerStyle.a(colors.muted(), 1, alpha);
             if (hit == null || !hit.highlightsDescription()) {
-                SPlayerStyle.text(font, description, x, centerY, maxWidth, plain);
+                SPlayerStyle.text(font, SPlayerStyle.fitTitle(font, description, maxWidth), x, centerY, maxWidth, plain);
                 return;
             }
             int marked = SPlayerStyle.a(palette.primary(), .95, alpha);
@@ -1110,10 +1321,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 // 省略号占掉一点宽度，所以裁出来的那段要比整行略短。
                 double budget = maxWidth - font.getStringWidthD(ellipsis);
                 String tail = description.substring(first);
-                shown = SPlayerStyle.truncate(font, tail, budget);
+                shown = SPlayerStyle.fitTitle(font, tail, budget);
                 offset = first;
             } else {
-                shown = SPlayerStyle.truncate(font, description, maxWidth);
+                shown = SPlayerStyle.fitTitle(font, description, maxWidth);
             }
             double cursor = x;
             if (scroll) {
@@ -1144,10 +1355,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             CFontRenderer font = font(u(SettingsMetrics.SMALL), true);
             int plain = SPlayerStyle.a(palette.onSurface(), 1.0, alpha);
             if (hit == null || !hit.highlightsLabel()) {
-                SPlayerStyle.text(font, label, x, centerY, maxWidth, plain);
+                SPlayerStyle.text(font, SPlayerStyle.fitTitle(font, label, maxWidth), x, centerY, maxWidth, plain);
                 return;
             }
-            String shown = SPlayerStyle.truncate(font, label, maxWidth);
+            String shown = SPlayerStyle.fitTitle(font, label, maxWidth);
             int marked = SPlayerStyle.a(palette.primary(), 1.0, alpha);
             double cursor = x;
             double budget = maxWidth;
@@ -1162,83 +1373,71 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
-            if (mouseButton != 0 || entry == null) return false;
+            if (mouseButton != 0 || entry == null || blocked() || !entry.isVisible() || !searchActive()) return false;
             // onSearchSelect：切分类、清空搜索词、滚到条目并高亮 2.5s。
             activeCategory = category.title;
             highlightKey = entry;
             highlightUntil = SPlayerSettingsMotion.now() + 2_500_000_000L;
             scrollTarget = entry;
-            search.setText("");
+            clearSearch();
+            menuReveal = true;
             signature = "";
             return true;
         }
     }
 
-    /** {@code SMenu} medium：42px 行高，选中 {@code bg-primary/10 text-primary} 加左侧主色竖条。 */
     private final class CategoryRow extends AbstractWidget<CategoryRow> {
         private final HudSettingsModel.Category category;
-        private final String icon;
-        /** SMenu：{@code transition-[background-color,color] duration-250}，按墙上的毫秒走。 */
-        private final Tween hovered = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.CSS_EASE);
-        private final Tween activated = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.CSS_EASE);
+        private final String icon, name;
+        private final Tween hovered = new Tween(0, 140, SettingsMotion.EASE_OUT);
+        private final Tween activated = new Tween(0, 185, SettingsMotion.CSS_EASE);
+        private final Press press = new Press();
 
         CategoryRow(HudSettingsModel.Category category) {
             this.category = category;
-            this.icon = SPlayerSettingsCategories.iconFor(category);
+            icon = SPlayerSettingsCategories.iconFor(category);
+            name = SPlayerSettingsCategories.caption(category.title);
             setClickable(true);
             setShouldOverrideMouseCursor(true);
-            setBeforeRenderCallback(this::measure);
-        }
-
-        /** 行高要在菜单滚动区排版之前定下来，理由同 {@link SettingRow#measure}。 */
-        private void measure() {
-            double width = menu.getWidth();
-            double height = u(SPlayerSettingsGeometry.MENU_ROW);
-            if (width != getWidth() || height != getHeight()) {
-                setBounds(width, height);
-                menu.invalidateLayout();
-            }
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            boolean selected = category.title.equals(activeCategory);
             long now = SPlayerSettingsMotion.now();
-            double hover = hovered.update(isHovering() ? 1 : 0, now);
-            double active = activated.update(selected ? 1 : 0, now);
+            boolean over = !blocked() && searchSwap < .5 && testHovered(mouseX, mouseY)
+                    && inside(mouseX, mouseY, menu.getX(), menu.getY(), menu.getWidth(), menu.getHeight());
+            double hover = hovered.update(over ? 1 : 0, now);
+            double active = activated.update(page == category ? 1 : 0, now);
+            double down = press.value(now);
             float alpha = getAlpha();
-            int ink = SPlayerStyle.mix(palette.onSurface(), palette.primary(), active);
-            if (active > .01f || hover > .01f) {
-                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), u(SettingsMetrics.RADIUS_LG),
-                        SPlayerStyle.a(palette.primary(), .10 * active, alpha));
-                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), u(SettingsMetrics.RADIUS_LG),
-                        SPlayerStyle.a(palette.onSurface(), .05 * hover * (1 - active), alpha));
+            int ink = SPlayerStyle.mix(SPlayerStyle.mix(colors.muted(), palette.onSurface(), hover), palette.primary(), active);
+            double cy = getY() + getHeight() * .5;
+            double left = getX() + u(2 * hover + 2 * active + down);
+            SPlayerStyle.fill(getX() + u(down), getY(), getWidth() - u(2 * down), getHeight() - u(1), u(9),
+                    SPlayerStyle.a(palette.onSurface(), .065 * hover * (1 - .55 * active) + .05 * down, alpha));
+            SPlayerIcons.draw(icon, left + u(20), cy, u(17 + 1.5 * hover - down), SPlayerStyle.a(ink, 1, alpha));
+            SPlayerStyle.text(font(u(14.5), false), name, left + u(40), cy,
+                    getWidth() - u(76), SPlayerStyle.a(ink, 1, alpha));
+            // 选中项右缘用三根短柱呼应工作台的开关。只在移入和切换时起伏。
+            if (active > .005) {
+                for (int j = 0; j < 3; j++) {
+                    double beat = Math.sin((now - pageEnteredAt) * 1.8e-8 + j * 2.1);
+                    double height = u((j == 1 ? 14 : j == 0 ? 7 : 10) * active
+                            * (1 + .25 * beat * hover + .12 * down));
+                    SPlayerStyle.fill(getX() + getWidth() - u(24 - j * 4), cy - height * .5, u(2.3), height, u(1.1),
+                            SPlayerStyle.a(ink, .88 * active, alpha));
+                }
             }
-            if (active > .01f) {
-                // SMenu：absolute left-0 top-2 bottom-2 w-0.75 rounded-full bg-primary，Transition fade。
-                double bar = u(3);
-                double length = (getHeight() - u(16)) * (.35 + .65 * active);
-                SPlayerStyle.fill(getX(), getY() + (getHeight() - length) * .5, bar, length,
-                        bar * .5, SPlayerStyle.a(palette.primary(), active, alpha));
-            }
-            // SMenu medium：h-10.5 px-3 text-sm gap-3，图标 size-5（20px）。
-            SPlayerIcons.draw(icon, getX() + u(12) + u(10), getY() + getHeight() * .5,
-                    u(20), SPlayerStyle.a(ink, .80 + .20 * active, alpha));
-            CFontRenderer font = font(u(SettingsMetrics.SMALL), false);
-            SPlayerStyle.text(font, category.title,
-                    getX() + u(12) + u(20) + u(12),
-                    getY() + getHeight() * .5,
-                    getX() + getWidth() - (getX() + u(12) + u(20) + u(12)) - u(12),
-                    SPlayerStyle.a(ink, .80 + .20 * active, alpha));
         }
 
         @Override
-        public boolean onMouseClicked(double relativeX, double relativeY, int mouseButton) {
-            if (mouseButton != 0) return false;
-            if (category.title.equals(activeCategory) && query().isEmpty()) return true;
+        public boolean onMouseClicked(double relativeX, double relativeY, int button) {
+            if (button != 0 || blocked() || searchSwap > .5) return false;
+            press.trigger(SPlayerSettingsMotion.now());
+            if (page == category) body.targetScrollOffset = 0;
             activeCategory = category.title;
-            signature = "";
-            search.setText("");
+            highlightKey = null;
+            clearSearch();
             return true;
         }
     }
@@ -1248,67 +1447,19 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         @Override
         public void onRender(double mouseX, double mouseY) {
             SPlayerIcons.draw(SPlayerIcons.SEARCH, getX() + getWidth() * .5, getY() + getHeight() * .5,
-                    u(14),
-                    SPlayerStyle.a(palette.onSurfaceVariant(), .50, getAlpha()));
-        }
-    }
-
-    /** {@code STag size="tiny"}：{@code h-4 px-1 text-[10px]}，soft 底 {@code bg-primary/15 text-primary}。 */
-    private final class Tag extends AbstractWidget<Tag> {
-        private final String text;
-
-        Tag(String text) {
-            this.text = text;
-            setClickable(false);
-        }
-
-        double preferredWidth() {
-            return font(u(10), false).getStringWidthD(text) + u(8);
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), getHeight() * .5,
-                    SPlayerStyle.a(palette.primary(), .15, getAlpha()));
-            SPlayerStyle.text(font(u(10), false), text, getX() + u(4),
-                    getY() + getHeight() * .5, getWidth() - u(8),
-                    SPlayerStyle.a(palette.primary(), 1.0, getAlpha()));
+                    u(15 + focusT),
+                    SPlayerStyle.a(SPlayerStyle.mix(colors.muted(), palette.primary(), focusT), 1, getAlpha()));
         }
     }
 
     // ──────────────────────────── 分区标题 ────────────────────────────
 
-    /** 纯占位的间隔行：高度在滚动区排版之前定好。 */
-    private final class Gap extends AbstractWidget<Gap> {
-        private final double height;
-
-        Gap(double height) {
-            this.height = height;
-            setClickable(false);
-            setBeforeRenderCallback(this::measureNow);
-        }
-
-        void measureNow() {
-            double width = Math.max(1, getParent().getWidth());
-            if (width != getWidth()) {
-                setBounds(width, height);
-                if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
-            }
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
-        }
-    }
-
-    /**
-     * {@code SettingsSection} 的头：18px 粗体 + 前面一根 3×16 的主色竖条，{@code mb-3}，
-     * 分区之间再空 {@code mb-8}（32px）。
-     */
+    /** 分组标题同时作为分组导航的滚动锚点。 */
     private final class SectionHead extends AbstractWidget<SectionHead> {
         private final HudSettingsModel.Group group;
         private final int index;
 
+        private double lastEnter;
         SectionHead(HudSettingsModel.Group group, int index) {
             this.group = group;
             this.index = index;
@@ -1319,7 +1470,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         /** 与 {@link SettingRow#measure} 同理：高度要在滚动区排版之前定下来。 */
         void measureNow() {
             double width = Math.max(1, getParent().getWidth());
-            double height = u(SPlayerSettingsGeometry.sectionHeight());
+            double height = u(SPlayerSettingsGeometry.sectionHeight() + (index == 0 ? 0 : 13));
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
@@ -1328,28 +1479,29 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double enter = SettingsMotion.itemEnter(pageEnteredAt, SPlayerSettingsMotion.now(), index);
+            double enter = paintingExit ? lastEnter : SettingsMotion.itemEnter(pageEnteredAt, SPlayerSettingsMotion.now(), index);
+            lastEnter = enter;
             float alpha = getAlpha() * (float) enter;
             if (alpha <= .003f) return;
-            double tickW = u(3), tickH = u(16);
-            double offset = u(8) * (1 - enter);
-            // h3：flex items-center gap-2 px-1；竖条 w-0.75 h-4 与标题在同一中线上。
-            double center = u(SettingsMetrics.SECTION_TITLE_LINE) * .5 + offset;
-            SPlayerStyle.fill(getX() + u(4), getY() + center - tickH * .5, tickW, tickH,
-                    tickW * .5, SPlayerStyle.a(palette.primary(), 1.0, alpha));
-            SPlayerStyle.text(font(u(SettingsMetrics.SECTION), true), group.title,
-                    getX() + u(4) + tickW + u(8),
-                    getY() + center,
-                    Math.max(1, getWidth() - u(20)),
-                    SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
+            double center = getY() + getHeight() - u(19) + u(5) * (1 - enter);
+            SPlayerStyle.text(font(u(15), true), group.title, getX() + u(2), center,
+                    getWidth() - u(8), SPlayerStyle.a(palette.onSurface(), 1, alpha));
         }
     }
 
     // ──────────────────────────── 条目卡片 ────────────────────────────
 
-    /** 一条设置：{@code rounded-xl bg-surface-panel px-4 py-3.5}，左标签右控件。 */
+    /** 组首和组尾绘制外圆角。其余条目共享底板，仅保留内侧分隔线。 */
     private final class SettingRow extends AbstractWidget<SettingRow> {
         private StorageMeter meter;
+        private SPlayerMotionPreview preview;
+        private boolean first, last, expanded = true;
+        private final Tween reveal = new Tween(1, 210, SettingsMotion.CSS_EASE);
+        private final Tween lock = new Tween(0, 175, SettingsMotion.EASE_OUT);
+        private final Press feedback = new Press();
+        private final Tween hint = new Tween(0, 175, SettingsMotion.CSS_EASE);
+        private long hintUntil;
+        private boolean explaining;
 
         private final class StorageMeter {
             private final Tween[] segments = new Tween[5];
@@ -1456,7 +1608,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     SPlayerStyle.text(valueFont, value, lx + cell - valueW - u(13), ly, valueW,
                             SPlayerStyle.a(palette.onSurface(), 1, alpha));
                 }
-                if (selected >= 0 && now - selectedAt > 155_000_000L) {
+                if (!paintingExit && selected >= 0 && now - selectedAt > 155_000_000L) {
                     selected = -1;
                     for (SettingRow row : rows) if (row.entry.detailTarget()) {
                         scrollTarget = highlightKey = row.entry;
@@ -1468,8 +1620,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
         }
         private final HudSettingsModel.Entry entry;
-        private final HudSettingsModel.Category category;
-        private final HudSettingsModel.Group group;
         private int index;
         /** 描边与底色共用一条悬停过渡。 */
         private final Tween hover = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
@@ -1481,15 +1631,20 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         /** measure() 量好的说明折行，onRender 只读不算。 */
         private List<String> descLines = List.of();
         private Control control;
+        private String measuredDescription;
+        private CFontRenderer measuredFont;
+        private double measuredWidth;
         /** 本帧的入场进度，给变换回调用：子控件在 onRender 之后才渲染，必须和卡片走同一次位移。 */
         private double enter = 1.0;
 
-        SettingRow(HudSettingsModel.Entry entry, HudSettingsModel.Category category,
-                   HudSettingsModel.Group group, int index) {
+        SettingRow(HudSettingsModel.Entry entry, int index) {
             this.entry = entry;
-            this.category = category;
-            this.group = group;
             this.index = index;
+            lock.jump(entry.isLocked() ? 1 : 0);
+            if (entry.motionSample() != null) {
+                preview = new SPlayerMotionPreview(fonts, entry.motionSample(), entry.setting.getValue());
+                addChild(preview);
+            }
             if (entry.cacheSummary()) {
                 meter = new StorageMeter();
                 setClickable(true);
@@ -1500,7 +1655,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 setShouldOverrideMouseCursor(true);
                 setOnClickCallback((x, y, button) -> {
                     if (button != 0 || control == null || !control.usable() || enter < .1) return false;
-                    changed(entry::activate);
+                    control.changed(entry::activate);
                     commit();
                     return true;
                 });
@@ -1511,8 +1666,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             // 由基类渲染的，写在 onRender 里的 push/pop 矩阵包不住它们——控件会留在原位、
             // 等卡片落位后才「对齐」。挂成变换回调，基类会把整棵子树放在同一次平移里。
             setTransformations(() -> {
-                if (enter >= .9995) return;
-                SkijaGfx.translate(0, u(8) * (1 - enter));
+                if (!paintingExit) enter = enterProgress();
+                if (enter < .9995) SkijaGfx.translate(0, u(7) * (1 - enter));
             });
             // 高度必须在父容器排版之前定下来：ScrollPanel 先 alignChildren 再渲染子项，
             // 而「子项数/视口/滚动值」都没变时它会跳过重排。等到 onRender 里才算高度，
@@ -1527,100 +1682,137 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 addChild(control);
             }
             double width = Math.max(1, getParent().getWidth());
+            boolean gallery = control instanceof ThemeControl;
+            double pad = u(SettingsMetrics.ROW_PAD_X);
             double controlHeight = control.preferredHeight();
-            double controlWidth = control instanceof ToggleControl
-                    ? control.preferredWidth() : u(SPlayerSettingsGeometry.CONTROL_WIDTH);
+            double controlWidth = Math.min(width - 2 * pad, control.preferredWidth());
+            if (gallery) controlWidth = width - 2 * pad;
             if (entry.kind == HudSettingsModel.Kind.INFO) controlWidth = 0;
-            double textWidth = Math.max(1, width - u(SettingsMetrics.ROW_PAD_X) * 2
-                    - controlWidth - u(16));
-            String desc = entry.description == null ? "" : entry.description;
-            if (entry.kind == HudSettingsModel.Kind.INFO) desc = entry.getValueText();
-            CFontRenderer descFont = font(u(SettingsMetrics.SMALL), false);
-            List<String> lines = wrap(descFont, desc, textWidth);
-            // 行高按 CSS 行盒算，不按墨迹：Tailwind 的 text-base 是 16/24，text-sm 是 14/20。
-            // 单行说明的卡片 = 14 + 24 + 2 + 20 + 14 = 74px，和 SPlayer 截图量到的一致。
-            double titleLine = u(SettingsMetrics.BODY_LINE);
-            double descLine = u(SettingsMetrics.SMALL_LINE);
-            double label = titleLine + (lines.isEmpty() ? 0 : u(2) + lines.size() * descLine);
-            // rowHeight 收的是逻辑单位；上下内边距 py-3.5 由本层缩放给出。
-            double height = SPlayerSettingsGeometry.rowHeight(label, controlHeight, u(SettingsMetrics.ROW_PAD_Y));
+            double textWidth = Math.max(1, width - 2 * pad - controlWidth - u(preview == null ? 18 : 105));
+            String desc = entry.kind == HudSettingsModel.Kind.INFO ? entry.getValueText() : entry.description;
+            CFontRenderer descFont = font(u(13.5), false);
+            if (!gallery && (measuredFont != descFont || measuredWidth != textWidth
+                    || !java.util.Objects.equals(measuredDescription, desc))) {
+                measuredFont = descFont;
+                measuredWidth = textWidth;
+                measuredDescription = desc;
+                descLines = wrap(descFont, desc, textWidth);
+            }
+            titleLineHeight = u(21);
+            descLineHeight = u(18.5);
+            labelHeight = titleLineHeight + (descLines.isEmpty() ? 0 : u(2) + descLines.size() * descLineHeight);
+            double height = SPlayerSettingsGeometry.rowHeight(labelHeight, controlHeight,
+                    u(control instanceof ChoiceControl choice && choice.illustrated() ? 13 : 10.5));
             if (meter != null) height = u(186);
-            double cx = width - u(SettingsMetrics.ROW_PAD_X) - controlWidth;
-            double cy = meter == null ? (height - controlHeight) * .5 : u(33) - controlHeight * .5;
+            if (gallery) height = controlHeight + u(30);
+            height *= reveal.value();
             if (width != getWidth() || height != getHeight()) {
                 setBounds(width, height);
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
             }
-            labelHeight = label;
-            descLineHeight = descLine;
-            titleLineHeight = titleLine;
-            descLines = lines;
-            control.setBounds(controlWidth, controlHeight);
-            control.setPosition(cx, cy);
+            double cy = meter == null ? (height - controlHeight) * .5 : u(33) - controlHeight * .5;
+            control.setBounds(width - pad - controlWidth, cy, controlWidth, controlHeight);
+            if (preview != null) preview.setBounds(control.getRelativeX() - u(87), cy, u(65), controlHeight);
+        }
+
+        @Override
+        public void renderWidget(double mouseX, double mouseY, int dWheel) {
+            boolean clipped = reveal.value() < .999;
+            if (clipped) SkijaClip.beginClip(() -> SkijaShapes.roundedRect(
+                    getX(), getY(), getWidth(), getHeight(), 0, 0xFF000000));
+            try {
+                super.renderWidget(mouseX, mouseY, dWheel);
+            } finally {
+                if (clipped) SkijaClip.endClip();
+            }
+        }
+
+        private void background(float alpha, double hovered, double pulse) {
+            double x = getX(), y = getY(), width = getWidth(), height = getHeight();
+            double r = Math.min(height * .5, u(13));
+            int panel = SPlayerStyle.a(palette.panel(), 1, alpha);
+            SPlayerStyle.fill(x, y, width, height, first || last ? r : 0, panel);
+            if (first != last) {
+                SPlayerStyle.fill(x, first ? y + height - r : y, width, r, 0, panel);
+            }
+            double pad = u(SettingsMetrics.ROW_PAD_X);
+            if (!first) {
+                SPlayerStyle.fill(x + pad, y, width - 2 * pad, u(1), 0,
+                        SPlayerStyle.a(palette.onSurface(), .073, alpha));
+            }
+            if (hovered > .001 || pulse > .001) {
+                double inset = u(3 + 2 * pulse);
+                SPlayerStyle.fill(x + inset, y + inset, width - inset * 2, height - inset * 2, u(10),
+                        SPlayerStyle.a(palette.primary(), .075 * hovered + .075 * pulse, alpha));
+            }
+            if (paintingExit || highlightKey != entry) return;
+            long remaining = highlightUntil - SPlayerSettingsMotion.now();
+            if (remaining <= 0) {
+                highlightKey = null;
+                return;
+            }
+            double strength = SPlayerSettingsMotion.locatePulse(remaining);
+            SPlayerStyle.fill(x + u(3), y + u(3), width - u(6), height - u(6), u(10),
+                    SPlayerStyle.a(palette.primary(), .12 * strength, alpha));
+            SPlayerStyle.stroke(x + u(3), y + u(3), width - u(6), height - u(6), u(10), u(1.5),
+                    SPlayerStyle.a(palette.primary(), .73 * strength, alpha));
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            boolean disabled = !entry.isVisible() || entry.isLocked();
-            boolean focused = openChoice == entry || editingColor == entry
+            long now = SPlayerSettingsMotion.now();
+            boolean disabled = !expanded || entry.isLocked();
+            boolean focused = choiceAnchor == control && openChoice != null || editingColor == entry
                     || control instanceof SliderControl slider && (slider.dragging || slider.editing);
-            boolean inside = !disabled && openChoice == null && editingColor == null && testHovered(mouseX, mouseY);
-            double hovered = hover.update(focused ? 1 : inside ? .65 : 0, SPlayerSettingsMotion.now());
-            // slide-in-item：上移 8px + 淡入，210ms，前五档各错开 18ms。
-            enter = enterProgress();
-            float alpha = getAlpha() * (disabled ? .5f : 1f) * (float) enter;
-            // 控件与卡片同进同退：基类在 onRender 之后才渲染子控件，且不受下面的 return 影响，
-            // 所以它的 alpha 必须在这里就同步好——否则卡片还没画、开关和滑条先冒出来。
-            if (control != null) control.setHidden(alpha <= .003f);
-            if (alpha <= .003f) return;
-            // 入场位移贯穿整张卡（底、描边、文字、控件），所以整体平移，而不是只挪描边。
-            double width = Math.max(1, getParent().getWidth());
-            double textWidth = Math.max(1, width - u(SettingsMetrics.ROW_PAD_X) * 2
-                    - control.getWidth() - u(16));
-            double height = getHeight();
-            String title = entry.getLabel();
-
-            // 卡片底：bg-surface-panel + border-outline-variant/15（不是 on-surface：SPlayer 用的是 zinc 灰）。
-            SPlayerStyle.fill(getX(), getY(), width, height, u(SettingsMetrics.ROW_RADIUS),
-                    SPlayerStyle.a(palette.panel(), 1.0, alpha));
-            SPlayerStyle.stroke(getX(), getY(), width, height, u(SettingsMetrics.ROW_RADIUS),
-                    u(1), SPlayerStyle.a(SPlayerStyle.mix(palette.outlineVariant(), palette.primary(), hovered),
-                            .15 + .55 * hovered, alpha));
-            if (hovered > .001) {
-                SPlayerStyle.fill(getX(), getY(), width, height, u(SettingsMetrics.ROW_RADIUS),
-                        SPlayerStyle.a(palette.primary(), .085 * hovered, alpha));
+            boolean over = !blocked() && testHovered(mouseX, mouseY)
+                    && inside(mouseX, mouseY, body.getX(), body.getY(), body.getWidth(), body.getHeight());
+            if (explaining && now >= hintUntil) explaining = false;
+            boolean showHint = disabled && expanded && (over || explaining) && !entry.lockedHint().isEmpty();
+            double help = hint.update(showHint ? 1 : 0, now);
+            double hot = hover.update(focused ? 1 : over ? .7 : 0, now);
+            double dim = lock.update(disabled ? 1 : 0, now);
+            double shown = enter * reveal.value();
+            control.setHidden(shown <= .003);
+            control.setAlpha((float) (shown * (1 - .52 * dim)));
+            if (preview != null) {
+                preview.setAlpha(control.getWidgetAlpha());
+                preview.frame(unit, palette, !blocked() && !disabled && shown > .2,
+                        ((SliderControl) control).dragging, entry.setting.getValue());
             }
-            // 从本次搜索定位开始呼吸，结束前柔和淡出。
-            if (highlightKey == entry) {
-                long now = SPlayerSettingsMotion.now();
-                if (now >= highlightUntil) {
-                    highlightKey = null;
-                } else {
-                    double pulse = SPlayerSettingsMotion.locatePulse(highlightUntil - now);
-                    SPlayerStyle.stroke(getX() - u(2), getY() - u(2), width + u(4), height + u(4),
-                            u(SettingsMetrics.ROW_RADIUS) + u(2), u(3),
-                            SPlayerStyle.a(palette.primary(), .30 * pulse, alpha));
-                }
-            }
-
-            double padX = u(SettingsMetrics.ROW_PAD_X);
+            if (shown <= .003) return;
+            float opacity = getAlpha() * (float) shown;
+            background(opacity, hot, feedback.value(now));
+            if (control instanceof ThemeControl) return;
+            float alpha = opacity * (float) (1 - .42 * dim);
             if (meter != null) {
                 meter.draw(mouseX, mouseY, alpha);
-                control.setAlpha(alpha);
                 return;
             }
-            double top = getY() + (height - labelHeight) * .5;
-            // 每一行文字在自己的 CSS 行盒里按墨迹居中。
-            SPlayerStyle.text(font(u(SettingsMetrics.BODY), false), title, getX() + padX, top + titleLineHeight * .5,
-                    textWidth, SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
+            double pad = u(SettingsMetrics.ROW_PAD_X);
+            double left = getX() + pad;
+            double top = getY() + (getHeight() - labelHeight) * .5;
+            double textWidth = measuredWidth;
+            double titleY = top + titleLineHeight * .5;
+            if (dim > .001) {
+                double nudge = feedback.value(now) * u(2.5);
+                SPlayerIcons.draw(SPlayerIcons.LOCK, left + u(6) + nudge, titleY, u(13 + help),
+                        SPlayerStyle.a(SPlayerStyle.mix(colors.muted(), palette.primary(), help), dim, opacity));
+            }
+            double indent = u(19 * dim);
+            var title = font(u(15), false);
+            SPlayerStyle.text(title, SPlayerStyle.fitTitle(title, entry.getLabel(), textWidth - indent), left + indent, titleY,
+                    textWidth - indent, SPlayerStyle.a(palette.onSurface(), 1, alpha));
             double descY = top + titleLineHeight + u(2);
             for (String line : descLines) {
-                SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), line, getX() + padX, descY + descLineHeight * .5,
-                        textWidth, SPlayerStyle.a(palette.onSurfaceVariant(), .70, alpha));
+                SPlayerStyle.text(measuredFont, line, left, descY + descLineHeight * .5 - u(3 * help), textWidth,
+                        SPlayerStyle.a(colors.muted(), SPlayerSettingsMotion.labelOpacity(1 - help), alpha));
                 descY += descLineHeight;
             }
-
-            control.setAlpha(alpha);
+            if (help > .001) {
+                SPlayerStyle.text(measuredFont, entry.lockedHint(), left,
+                        top + titleLineHeight + u(2 + 4 * (1 - help)) + descLineHeight * .5,
+                        textWidth, SPlayerStyle.a(palette.primary(), SPlayerSettingsMotion.labelOpacity(help), opacity));
+            }
         }
 
         /** 本行的 slide-in-item 进度：整层首次打开、以及每次切换分类，都从这一页的起点算。 */
@@ -1632,6 +1824,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     private Control newControl(HudSettingsModel.Entry entry) {
         return switch (entry.kind) {
+            case THEME_GRID -> new ThemeControl(entry);
             case TOGGLE -> new ToggleControl(entry);
             case SLIDER -> new SliderControl(entry);
             case CHOICE -> entry.getChoices().length == 0 ? new ButtonControl(entry) : new ChoiceControl(entry);
@@ -1658,16 +1851,19 @@ public final class SPlayerSettingsSheet extends NcmSheet {
          * 搜索结果行里空间紧，要按这个宽度给它留位。默认给下拉用的宽度。
          */
         double preferredWidth() {
-            return u(132);
+            return u(SPlayerSettingsGeometry.CONTROL_WIDTH);
         }
 
         boolean usable() {
-            return !closing && entry.isVisible() && !entry.isLocked();
+            return !paintingExit && !closing && entry.isVisible() && !entry.isLocked()
+                    && (!(getParent() instanceof SettingRow row) || row.expanded && row.reveal.value() > .75)
+                    && (!(getParent() instanceof SearchResultRow) || searchActive());
         }
 
         /** 写值：先改内存（实时预览），再标记待落盘，松手时统一保存。 */
         void changed(Runnable write) {
             if (!usable()) return;
+            if (getParent() instanceof SettingRow row) row.feedback.trigger(SPlayerSettingsMotion.now());
             SPlayerSettingsSheet.this.changed(write);
         }
 
@@ -1680,22 +1876,64 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private void changed(Runnable write) {
         write.run();
         pendingSave = true;
+        changePulse.trigger(SPlayerSettingsMotion.now());
     }
 
     /** 把这一轮拖动/点击改过的值落盘一次；没有改动就不写文件。 */
     private void commit() {
+        commit(true);
+    }
+
+    private void commit(boolean signal) {
         if (!pendingSave) return;
         pendingSave = false;
         HudConfig.save();
+        if (!signal) return;
+        savedAt = SPlayerSettingsMotion.now();
+        showingSave = true;
     }
 
-    /** {@code SSwitch}：40×24 胶囊，关态 on-surface/20、开态 primary/80。 */
+    private final class ThemeControl extends Control {
+        private final SPlayerThemeGallery gallery;
+
+        ThemeControl(HudSettingsModel.Entry entry) {
+            super(entry);
+            gallery = new SPlayerThemeGallery(fonts, entry);
+            setShouldOverrideMouseCursor(true);
+        }
+
+        @Override
+        double preferredHeight() {
+            return u(gallery.height());
+        }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            gallery.paint(palette, getX(), getY(), getWidth(), unit, getAlpha(),
+                    blocked() ? -1e6 : mouseX, mouseY, entry, SPlayerSettingsMotion.now());
+        }
+
+        @Override
+        public boolean onMouseClicked(double x, double y, int button) {
+            if (button != 0 || !usable() || blocked()) return false;
+            String selected = gallery.pick(x / unit, y / unit, getWidth() / unit, SPlayerSettingsMotion.now());
+            if (selected == null) return false;
+            if (!selected.equals(entry.getValueText())) {
+                changed(() -> entry.setChoice(selected));
+                commit();
+            }
+            return true;
+        }
+    }
+
+    /** 组首使用工作台的电平开关，组内使用紧凑开关。 */
     private final class ToggleControl extends Control {
         /** 首帧按真实值显示，只有用户改动时才播放开关动画。 */
         private final ToggleMotion motion = new ToggleMotion(entry.isOn());
         private final Tween pressed = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EASE_OUT);
 
-        private float highlight;
+        private final Tween highlight = new Tween(0, 155, SettingsMotion.EASE_OUT);
+        private final Press click = new Press();
 
         ToggleControl(HudSettingsModel.Entry entry) {
             super(entry);
@@ -1703,6 +1941,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             setShouldOverrideMouseCursor(true);
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !usable()) return false;
+                click.trigger(SPlayerSettingsMotion.now());
                 changed(entry::activate);
                 commit();
                 return true;
@@ -1711,27 +1950,28 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double w = preferredWidth(), h = preferredHeight();
-            boolean on = entry.isOn();
             long now = SPlayerSettingsMotion.now();
-            motion.update(on, now);
-            // 按住时滑块拉宽（SSwitch 的 group-active:w-5：16 → 20px）。
-            boolean over = testHovered(mouseX, mouseY) && usable();
-            highlight = SPlayerStyle.approach(highlight, over ? 1f : 0f);
-            double squashed = pressed.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
-            float alpha = getAlpha();
-            double x = getX() + getWidth() - w, y = getY() + (getHeight() - h) * .5;
-            SettingsControlPaint.toggle(palette, unit, alpha, x, y, w, h, motion, highlight, squashed);
+            motion.update(entry.isOn(), now);
+            boolean over = testHovered(mouseX, mouseY) && usable() && !blocked();
+            double hot = highlight.update(over ? 1 : 0, now);
+            double down = pressed.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
+            double pulse = getParent() instanceof SettingRow row ? row.feedback.value(now) : click.value(now);
+            workbench.toggle(getX() + getWidth() * .5, getY() + getHeight() * .5, unit,
+                    getAlpha(), large(), motion.tint(), motion.position(), hot, Math.max(pulse, down));
+        }
+
+        private boolean large() {
+            return getParent() instanceof SettingRow row && row.first;
         }
 
         @Override
         double preferredHeight() {
-            return u(SPlayerSettingsGeometry.SWITCH_H);
+            return u(large() ? 28 : SPlayerSettingsGeometry.SWITCH_H);
         }
 
         @Override
         double preferredWidth() {
-            return u(SettingsMetrics.SWITCH_W);
+            return u(large() ? 50 : SettingsMetrics.SWITCH_W);
         }
     }
 
@@ -1753,7 +1993,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final TextFieldWidget field = new TextFieldWidget(font(u(SettingsMetrics.SMALL), false));
         private boolean editing;
 
-        private float shownRatio = -1f;
+        private final Tween thumb = new Tween(0, 220, SettingsMotion.EXPO);
+        private final Press error = new Press();
+        private boolean initialRatio = true;
+        private String draftStart;
+
+        @Override
+        double preferredWidth() {
+            return u(255);
+        }
 
         SliderControl(HudSettingsModel.Entry entry) {
             super(entry);
@@ -1787,9 +2035,17 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         public void onRender(double mouseX, double mouseY) {
             HudSetting setting = entry.setting;
             if (setting == null) return;
+            var touch = TouchGestures.get();
+            if (!dragging && !editing && !blocked() && usable() && touch.isHorizontalDrag()
+                    && inside(touch.startX(), touch.startY(), getX(), getY(),
+                    getWidth() - u(SettingsMetrics.FIELD_W), getHeight())
+                    && inside(touch.startX(), touch.startY(), body.getX(), body.getY(), body.getWidth(), body.getHeight())) {
+                dragging = true;
+            }
             if (dragging) {
-                if (TouchGestures.get().isVerticalDrag()) {
+                if (touch.isVerticalDrag() || !usable() || blocked()) {
                     dragging = false;
+                    commit();
                 } else if (Mouse.isButtonDown(0)) {
                     applyFromMouse(mouseX);
                 } else {
@@ -1802,17 +2058,19 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
             float alpha = getAlpha();
             double fieldW = u(SettingsMetrics.FIELD_W);
-            double trackW = SliderScale.trackWidth(getWidth(), unit);
+            double trackW = trackWidth();
             double trackX = getX(), trackY = getY() + getHeight() * .5;
             float target = (float) SettingSlider.ratio(setting);
             // 直接拖动始终跟手。数值编辑和预设联动才让滑块平滑到位。
-            shownRatio = dragging || shownRatio < 0f ? target : SPlayerStyle.approach(shownRatio, target);
-            float ratio = shownRatio;
+            if (dragging || initialRatio) thumb.jump(target);
+            initialRatio = false;
+            double ratio = thumb.update(target, SPlayerSettingsMotion.now());
 
             // ── 滑条 ──
             boolean overThumb = inside(mouseX, mouseY, trackX + trackW * ratio - u(10),
                     getY() - u(10), u(20), getHeight() + u(20));
-            hover.update(dragging || overThumb ? 1 : 0, SPlayerSettingsMotion.now());
+            boolean over = !blocked() && usable() && testHovered(mouseX, mouseY);
+            hover.update(dragging || over && overThumb ? 1 : 0, SPlayerSettingsMotion.now());
             double shown = hover.value();
             SettingsControlPaint.track(palette, unit, alpha, trackX, trackY, trackW, ratio, shown);
             if (shown > .003) {
@@ -1829,8 +2087,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
             // ── 数值框（SNumberInput 的外框；文字由子控件 TextField 画）──
             double fx = getX() + getWidth() - fieldW, fy = getY() + (getHeight() - u(SettingsMetrics.CONTROL_H)) * .5, fh = u(SettingsMetrics.CONTROL_H);
-            double focus = focused.update(editing ? 1 : 0, SPlayerSettingsMotion.now());
+            double focus = focused.update(editing ? 1 : over && mouseX >= fx ? .32 : 0, SPlayerSettingsMotion.now());
             SettingsControlPaint.numberField(palette, unit, alpha, fx, fy, fieldW, fh, focus);
+            double rejected = error.value(SPlayerSettingsMotion.now());
+            if (rejected > .001) SPlayerStyle.stroke(fx, fy, fieldW, fh, u(8), u(2),
+                    SPlayerStyle.a(colors.error(), rejected, alpha));
+            field.getTextField().setFontRenderer(font(u(13.5), true));
             // 数值框里的字始终由子控件 TextField 画（平时显示带后缀的值，编辑中显示输入的数字）。
             // 只有一条画文字的路，两种状态的左沿、基线、选区与光标就天然对得上 —— 以前非编辑态是
             // SPlayerStyle.text 贴着框的左沿画、编辑态才是带 6px 内边距的 TextField，一进编辑数字就横跳一下。
@@ -1844,8 +2106,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     Math.max(1.0, fieldW - u(12)), fh);
             field.setColor(palette.onSurface());
             // 未聚焦时 TextField 用的是「未启用色」，平时显示的值会发暗：把它也指到正常文字色。
-            field.setDisabledTextColor(SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
-            field.setAlpha(alpha);
+            field.setDisabledTextColor(SPlayerStyle.a(palette.onSurface(), 1.0));
+            field.setAlpha(1);
             // 非编辑态不接收点击：点击落到本控件，由它决定是进编辑还是拖滑条。
             field.setClickable(editing);
         }
@@ -1867,7 +2129,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 // 点数值框：进入编辑，填入去掉后缀的当前值。
                 editing = true;
                 editingSlider(this);
-                field.setText(SettingInput.trimSuffix(HudSettingsModel.formatValue(entry.setting, entry.setting.getValue())));
+                draftStart = SettingInput.trimSuffix(HudSettingsModel.formatValue(entry.setting, entry.setting.getValue()));
+                field.setText(draftStart);
                 field.setFocused(true);
                 // SNumberInput 聚焦即全选：直接打字就替换掉旧值。
                 field.getTextField().selectAll();
@@ -1895,7 +2158,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             Float parsed = SettingSlider.parse(entry.setting, field.getText());
             // 解析失败就保持原值：草稿是四舍五入后的显示值，写回去会把 1.0115 变成 1.01。
             // 锁死途中也不写（比如编辑时切了主题）：收起编辑，值不动。
-            if (parsed == null || !usable()) return;
+            if (parsed == null) error.trigger(SPlayerSettingsMotion.now());
+            if (parsed == null || !usable() || field.getText().equals(draftStart)) return;
             changed(() -> SettingSlider.write(entry.setting, parsed));
             commit();
         }
@@ -1907,9 +2171,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             field.setFocused(false);
         }
 
+        private double trackWidth() {
+            return SliderScale.trackWidth(getWidth() - u(8), unit);
+        }
+
         private void applyFromMouse(double mouseX) {
             HudSetting setting = entry.setting;
-            double width = SliderScale.trackWidth(getWidth(), unit);
+            double width = trackWidth();
             float value = SettingSlider.valueAt(setting, mouseX, getX(), width);
             if (Math.abs(value - setting.getValue()) < 1e-4f) return;
             changed(() -> SettingSlider.write(setting, value));
@@ -1921,32 +2189,75 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         }
     }
 
-    /** {@code SSelect}：34px 高触发器（bg-field、on-surface/20 描边、右侧下箭头），点开浮层。 */
+    /** 同一份 CHOICE 按内容和可用宽度绘制为图形选项、分段选择器或下拉菜单。 */
     private final class ChoiceControl extends Control {
         private final Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         /** SSelect 箭头：{@code transition-transform duration-200}，打开转 180°。 */
         private final Tween chevron = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EXPO);
 
+        private final String[] options;
+        private final SPlayerChoiceSamples samples;
+        private final EffectsMotion.Spring selection = new EffectsMotion.Spring(0, EffectsMotion.Scheme.FAST_SPATIAL);
+        private final Tween[] segments;
+        private final Press press = new Press();
+        private boolean segmented;
+
         ChoiceControl(HudSettingsModel.Entry entry) {
             super(entry);
+            options = entry.getChoices();
+            samples = entry.preview() == null ? null : new SPlayerChoiceSamples(fonts, entry.preview(), options, index());
+            segments = new Tween[options.length];
+            java.util.Arrays.setAll(segments, i -> new Tween(0, 130, SettingsMotion.EASE_OUT));
+            selection.snap(Math.max(0, index()));
             setClickable(true);
             setShouldOverrideMouseCursor(true);
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !usable()) return false;
-                openChoice = openChoice == entry ? null : entry;
+                if (blocked()) return false;
+                long now = SPlayerSettingsMotion.now();
+                press.trigger(now);
+                if (illustrated()) {
+                    int pos = samples.click(x / unit, y / unit, now);
+                    if (pos >= 0 && pos != index()) {
+                        changed(() -> entry.setChoice(options[pos]));
+                        commit();
+                    }
+                    return true;
+                }
+                if (segmented) {
+                    int pos = Math.max(0, Math.min(options.length - 1, (int) ((x - u(3)) / partWidth())));
+                    if (pos != index()) {
+                        changed(() -> entry.setChoice(options[pos]));
+                        commit();
+                    }
+                    return true;
+                }
+                choiceAnchor = this;
+                openChoice = entry;
+                choicePopup = new SPlayerChoicePopup(fonts, entry, now);
+                choicePopup.place(dialog, this, unit);
                 return true;
             });
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            boolean open = openChoice == entry;
+            boolean open = openChoice == entry && choiceAnchor == this;
             long now = SPlayerSettingsMotion.now();
-            double hovered = hover.update(isHovering() && usable() ? 1 : 0, now);
+            if (illustrated()) {
+                int hot = usable() && !blocked() ? samples.hit((mouseX - getX()) / unit, (mouseY - getY()) / unit) : -1;
+                samples.draw(getX(), getY(), unit, palette, getAlpha(), now, index(), hot);
+                return;
+            }
+            if (segmented && index() >= 0) {
+                drawSegments(mouseX, mouseY, now);
+                return;
+            }
+            double hovered = hover.update(testHovered(mouseX, mouseY) && usable() && !blocked() ? 1 : 0, now);
             double turned = chevron.update(open ? 1 : 0, now);
             // data-[state=open]：ring-2 ring-primary/25，随箭头一起淡入。
             float alpha = getAlpha();
-            double h = u(SettingsMetrics.CONTROL_H);
+            double h = u(SettingsMetrics.CONTROL_H - 2 * press.value(now));
             SettingsControlPaint.dropdown(palette, unit, alpha, getX(), getY() + (getHeight() - h) * .5,
                     getWidth(), h, hovered, turned);
             SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), entry.getValueText(), getX() + u(12),
@@ -1965,25 +2276,88 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
         }
 
+        private boolean illustrated() {
+            return samples != null && getParent() instanceof SettingRow;
+        }
+
+        @Override
+        double preferredHeight() {
+            return illustrated() ? u(samples.height()) : super.preferredHeight();
+        }
+
+        private int index() {
+            String value = entry.getValueText();
+            for (int i = 0; i < options.length; i++) if (value.equals(options[i])) return i;
+            return -1;
+        }
+
+        private double partWidth() {
+            return (getWidth() - u(6)) / options.length;
+        }
+
+        private void drawSegments(double mx, double my, long now) {
+            double step = partWidth();
+            double x = getX() + u(3), mid = getY() + getHeight() * .5;
+            double down = press.value(now);
+            selection.retarget(index(), now, .80);
+            double at = selection.value(now);
+            float alpha = getAlpha();
+            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), getHeight() * .5,
+                    SPlayerStyle.a(palette.onSurface(), .065, alpha));
+            double height = getHeight() - u(6 + down * 3);
+            SPlayerStyle.fill(x + at * step, mid - height * .5, step, height, height * .5,
+                    SPlayerStyle.a(palette.primary(), .17, alpha));
+            for (int i = 0; i < options.length; i++) {
+                double left = x + i * step;
+                boolean over = !blocked() && usable() && inside(mx, my, left, getY(), step, getHeight());
+                double hot = segments[i].update(over ? 1 : 0, now);
+                double focus = Math.max(0, 1 - Math.abs(at - i));
+                int label = SPlayerStyle.mix(SPlayerStyle.mix(colors.muted(), palette.onSurface(), hot), palette.primary(), focus);
+                SPlayerStyle.fill(left, mid - height * .5, step, height, height * .5,
+                        SPlayerStyle.a(palette.onSurface(), .05 * hot, alpha));
+                SPlayerStyle.textCentered(font(u(13), true), options[i], left, mid - u(hot * .7), step,
+                        SPlayerStyle.a(label, 1, alpha));
+            }
+        }
+
         @Override
         double preferredWidth() {
-            // 够显示当前值：文字区 = 宽 − 36（右侧留给箭头）。夹在 96..180 之间，太长的值在框里截断。
-            double text = font(u(SettingsMetrics.SMALL), false).getStringWidthD(entry.getValueText());
-            return Math.max(u(96), Math.min(u(180), text + u(36)));
+            if (illustrated()) return u(samples.width());
+            if (getParent() instanceof SearchResultRow) {
+                double text = font(u(13.5), false).getStringWidthD(entry.getValueText());
+                return Math.max(u(96), Math.min(u(170), text + u(38)));
+            }
+            segmented = options.length >= 2 && options.length <= 3 && index() >= 0;
+            if (segmented) {
+                var f = font(u(13), true);
+                double slot = u(64);
+                for (String option : options) slot = Math.max(slot, f.getStringWidthD(option) + u(25));
+                double width = options.length * slot + u(6);
+                if (width <= u(278)) return width;
+                segmented = false;
+            }
+            return u(SPlayerSettingsGeometry.CONTROL_WIDTH);
         }
     }
 
     /** {@code SColor}：色块 + HEX 文本，点开本层内的取色器。 */
     private final class ColorControl extends Control {
+        private final Tween glow = new Tween(0, 145, SettingsMotion.EASE_OUT);
+
+        @Override
+        double preferredWidth() { return u(131); }
+
         ColorControl(HudSettingsModel.Entry entry) {
             super(entry);
             setClickable(true);
             setShouldOverrideMouseCursor(true);
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !usable()) return false;
+                if (blocked()) return false;
                 editingColor = entry;
                 loadEditingColor();
-                openChoice = null;
+                colorClosing = false;
+                colorOpacity.retarget(1, SPlayerSettingsMotion.now(), 180);
                 return true;
             });
         }
@@ -1995,7 +2369,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double y = getY() + (getHeight() - h) * .5;
             boolean editing = editingColor == entry;
             Color color = entry.getColor();
-            SettingsControlPaint.swatch(palette, unit, alpha, getX(), y, getWidth(), h, color.getRGB(), editing);
+            double hot = glow.update(editing ? 1 : usable() && !blocked() && testHovered(mouseX, mouseY) ? .55 : 0,
+                    SPlayerSettingsMotion.now());
+            SettingsControlPaint.swatch(palette, unit, alpha, getX(), y, getWidth(), h, color.getRGB(), false);
+            if (hot > .001) SPlayerStyle.stroke(getX(), y, getWidth(), h, u(8), u(1 + hot),
+                    SPlayerStyle.a(palette.primary(), hot, alpha));
+            SPlayerIcons.draw(SPlayerIcons.CHEVRON_DOWN, getX() + getWidth() - u(13), y + h * .5 + u(hot),
+                    u(13), SPlayerStyle.a(colors.muted(), .7 + .3 * hot, alpha));
             SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), String.format(Locale.ROOT, "#%06X", color.getRGB() & 0xFFFFFF),
                     getX() + u(36), y + h * .5, getWidth() - u(46),
                     SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
@@ -2016,22 +2396,22 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !usable()) return false;
                 pressedAt = SPlayerSettingsMotion.now();
+                // 安装、删除和检查等异步结果由各自业务报告。这里只确认按下。
+                changePulse.trigger(pressedAt);
                 changed(entry::activate);
-                commit();
+                SPlayerSettingsSheet.this.commit(entry.kind == HudSettingsModel.Kind.CHOICE);
                 return true;
             });
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            double hovered = hover.update(isHovering() && usable() ? 1 : 0, SPlayerSettingsMotion.now());
+            double hovered = hover.update(testHovered(mouseX, mouseY) && usable() && !blocked()
+                    ? 1 : 0, SPlayerSettingsMotion.now());
             float alpha = getAlpha();
-            String text = entry.kind == HudSettingsModel.Kind.ACTION || entry.getChoices().length == 0
-                    ? entry.getValueText().isEmpty() ? "执行" : entry.getValueText() : entry.getValueText();
-            CFontRenderer font = font(u(SettingsMetrics.SMALL), false);
-            double textW = font.getStringWidthD(text);
+            String text = entry.actionText();
             // SButton small：h-8 px-2.5 rounded-lg；secondary：bg-primary/16，hover /22，active /28。
-            double w = Math.min(getWidth(), textW + u(2 * SettingsMetrics.BUTTON_PAD_X));
+            double w = getWidth();
             double h = u(SettingsMetrics.BUTTON_H);
             double x = getX() + getWidth() - w, y = getY() + (getHeight() - h) * .5;
             long stamp = SPlayerSettingsMotion.now();
@@ -2049,15 +2429,16 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             if (text.startsWith("确认") || text.startsWith("再次")) {
                 SPlayerStyle.fill(x, y, w, h, u(8), SPlayerStyle.a(0xFFFFAB42, .17, alpha));
             }
-            SPlayerStyle.text(font, text, x + u(SettingsMetrics.BUTTON_PAD_X), y + h * .5, w - u(2 * SettingsMetrics.BUTTON_PAD_X),
+            SPlayerStyle.textCentered(font(u(13.5), true), text, x, y + h * .5, w,
                     SPlayerStyle.a(palette.primary(), 1.0, alpha));
         }
 
         @Override
         double preferredWidth() {
             // 与 onRender 里的画法同一个公式：文字宽 + 左右各 10px 内边距。
-            String text = entry.getValueText().isEmpty() ? "执行" : entry.getValueText();
-            return font(u(SettingsMetrics.SMALL), false).getStringWidthD(text) + u(2 * SettingsMetrics.BUTTON_PAD_X);
+            String text = entry.actionText();
+            return Math.min(u(235), Math.max(u(75), font(u(SettingsMetrics.SMALL), true).getStringWidthD(text)
+                    + u(2 * SettingsMetrics.BUTTON_PAD_X + 8)));
         }
     }
 
@@ -2084,53 +2465,28 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     @Override
     protected void afterRenderChildren(double mouseX, double mouseY) {
         super.afterRenderChildren(mouseX, mouseY);
-        if (openChoice != null) drawChoiceMenu();
-        if (editingColor != null) drawColorEditor();
-    }
-
-    private void drawChoiceMenu() {
-        HudSettingsModel.Entry entry = openChoice;
-        String[] choices = entry.getChoices();
-        float alpha = dialog.getAlpha();
-        ChoiceMenuLayout menu = choiceMenu(entry, choices.length);
-        double x = menu.x(), y = menu.y(), width = menu.width(), height = menu.height();
-        double rowH = menu.rowHeight();
-        shadow(x, y, width, height, u(SettingsMetrics.RADIUS_XL));
-        SPlayerStyle.fill(x, y, width, height, u(SettingsMetrics.RADIUS_XL),
-                SPlayerStyle.a(palette.bright(), 1.0, alpha));
-        SPlayerStyle.stroke(x, y, width, height, u(SettingsMetrics.RADIUS_XL), u(1),
-                SPlayerStyle.a(palette.onSurface(), .08, alpha));
-        int hoveredIndex = menu.itemAt(lastMouseX, lastMouseY);
-        String current = entry.getValueText();
-        for (int i = 0; i < choices.length; i++) {
-            String choice = choices[i];
-            double rowY = menu.itemY(i);
-            boolean selected = choice.equals(current);
-            if (i == hoveredIndex) {
-                SPlayerStyle.fill(menu.itemX(), rowY, menu.itemWidth(), rowH, u(SettingsMetrics.RADIUS_MD),
-                        SPlayerStyle.a(palette.onSurface(), .08, alpha));
-            }
-            SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), choice, x + u(12), rowY + rowH * .5,
-                    width - u(40),
-                    SPlayerStyle.a(selected ? palette.primary() : palette.onSurface(), 1.0, alpha));
-            if (selected) {
-                SPlayerIcons.draw(SPlayerIcons.CHECK, x + width - u(14), rowY + rowH * .5,
-                        u(14), SPlayerStyle.a(palette.primary(), 1.0, alpha));
+        long now = SPlayerSettingsMotion.now();
+        if (choicePopup != null) {
+            if (choicePopup.gone(now)) {
+                choicePopup = null;
+                choiceAnchor = null;
+            } else {
+                ChoiceMenuLayout menu = choicePopup.place(dialog, choiceAnchor, unit);
+                float alpha = choicePopup.alpha(now, dialog.getAlpha());
+                shadow(menu.x(), menu.y(), menu.width(), menu.height(), u(10), alpha);
+                choicePopup.draw(palette, lastMouseX, lastMouseY, now, alpha);
             }
         }
+        if (colorClosing && colorOpacity.settled(now)) {
+            colorClosing = false;
+            colorLayout = null;
+        }
+        if (editingColor != null || colorClosing) drawColorEditor();
     }
 
-    private ChoiceMenuLayout choiceMenu(HudSettingsModel.Entry entry, int count) {
-        double width = u(SPlayerSettingsGeometry.CONTROL_WIDTH);
-        double x = dialog.getX() + dialog.getWidth() - u(SPlayerSettingsGeometry.CONTENT_X)
-                - u(SettingsMetrics.ROW_PAD_X) - width;
-        Control control = findControl(entry);
-        double h = u(SettingsMetrics.CONTROL_H);
-        double bottom = control == null ? dialog.getY() + dialog.getHeight() * .5
-                : control.getY() + control.getHeight() * .5 + h * .5;
-        return ChoiceMenuLayout.place(unit, count, x, width, bottom - h, bottom,
-                dialog.getY() + u(12), dialog.getY() + dialog.getHeight() - u(12),
-                ChoiceMenuLayout.Overflow.ALIGN_TOP);
+    private void closeChoice() {
+        openChoice = null;
+        if (choicePopup != null) choicePopup.close(SPlayerSettingsMotion.now());
     }
 
     /**
@@ -2183,13 +2539,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
      * 上方放不下就放下方。
      */
     private void drawColorEditor() {
-        HudSettingsModel.Entry entry = editingColor;
-        float alpha = dialog.getAlpha();
+        long now = SPlayerSettingsMotion.now();
+        float alpha = dialog.getAlpha() * (float) colorOpacity.value(now);
         hexFocus.update(hexEditing ? 1 : 0, SPlayerSettingsMotion.now());
-        ColorPickerLayout layout = colorEditorLayout();
+        ColorPickerLayout layout = colorClosing ? colorLayout : colorEditorLayout();
+        if (layout == null) return;
         colorLayout = layout;
 
-        shadow(layout.x, layout.y, layout.w, layout.h, u(SettingsMetrics.RADIUS_LG));
+        shadow(layout.x, layout.y, layout.w, layout.h, u(SettingsMetrics.RADIUS_LG), alpha);
         SPlayerStyle.fill(layout.x, layout.y, layout.w, layout.h, u(SettingsMetrics.RADIUS_LG),
                 SPlayerStyle.a(palette.bright(), 1.0, alpha));
         SPlayerStyle.stroke(layout.x, layout.y, layout.w, layout.h, u(SettingsMetrics.RADIUS_LG), u(1),
@@ -2206,7 +2563,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
         // 指示圈：白边、带阴影的小圆，钉在 (饱和度, 1 − 明度)。
         double cx = layout.svX + s * colorSaturation, cy = layout.svY + s * (1 - colorBrightness);
-        double ring = u(7);
+        double ring = u(6 + svHover.update(colorDragChannel == COLOR_DRAG_SV ? 3
+                : layout.inSv(lastMouseX, lastMouseY) ? 1.5 : 0, now));
         SPlayerStyle.circle(cx + u(1), cy + u(1), ring, SPlayerStyle.a(0x000000, .35, alpha));
         SPlayerStyle.circle(cx, cy, ring, SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
         SPlayerStyle.circle(cx, cy, ring - u(2), SPlayerStyle.a(currentColor(), 1.0, alpha));
@@ -2216,13 +2574,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         double segW = layout.hueW / segments;
         for (int i = 0; i < segments; i++) {
             SkijaShapes.roundedRectGradient(layout.hueX + i * segW, layout.hueY, segW + .5, layout.hueH,
-                    layout.hueH * .5,
+                    0,
                     alpha(Color.HSBtoRGB(i / (float) segments, 1f, 1f), alpha),
                     alpha(Color.HSBtoRGB((i + 1) / (float) segments, 1f, 1f), alpha), true);
         }
         double hx = layout.hueX + layout.hueW * colorHue, hy = layout.hueY + layout.hueH * .5;
-        SPlayerStyle.circle(hx, hy, u(8), SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
-        SPlayerStyle.circle(hx, hy, u(6), SPlayerStyle.a(hueRgb, 1.0, alpha));
+        double radius = u(8 + hueHover.update(colorDragChannel == COLOR_DRAG_HUE ? 2.5
+                : layout.inHue(lastMouseX, lastMouseY) ? 1.4 : 0, now));
+        SPlayerStyle.circle(hx, hy, radius, SPlayerStyle.a(0xFFFFFF, 1.0, alpha));
+        SPlayerStyle.circle(hx, hy, radius - u(2), SPlayerStyle.a(hueRgb, 1.0, alpha));
 
         // ── HEX 文本框（SInput 风格：34px 高、圆角、灰描边；聚焦时主色描边 + 光环）──
         double focus = hexFocus.value();
@@ -2244,12 +2604,18 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     layout.hexX + u(10), layout.hexY + layout.hexH * .5, layout.hexW - u(20),
                     SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
         }
+        double invalid = hexError.value(now);
+        if (invalid > .001) SPlayerStyle.stroke(layout.hexX, layout.hexY, layout.hexW, layout.hexH,
+                u(8), u(2), SPlayerStyle.a(colors.error(), invalid, alpha));
         hexField.setHidden(!hexEditing);
         // hexField 挂在 dialog 下，要的是相对 dialog 的坐标；layout 里存的是绝对坐标。
         hexField.setBounds(layout.hexX - dialog.getX() + u(10), layout.hexY - dialog.getY(),
                 Math.max(1.0, layout.hexW - u(20)), layout.hexH);
+        hexField.getTextField().setFontRenderer(font(u(14), false));
         hexField.setColor(palette.onSurface());
-        hexField.setAlpha(alpha);
+        hexField.setAlpha((float) colorOpacity.value(now));
+        // 输入与文字都由这一份 HEX 控件负责。
+        if (hexEditing) hexField.renderWidget(lastMouseX, lastMouseY, 0);
     }
 
     /** HEX 框的聚焦过渡。 */
@@ -2296,7 +2662,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private void closeColorEditor() {
         if (editingColor == null) return;
         editingColor = null;
-        resetColorEditorState();
+        colorClosing = colorLayout != null;
+        colorOpacity.retarget(0, SPlayerSettingsMotion.now(), 125);
+        hexEditing = false;
+        hexField.setFocused(false).setHidden(true);
+        colorDragChannel = COLOR_DRAG_NONE;
         commit();
     }
 
@@ -2307,13 +2677,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         if (editingColor == null) return false;
         ColorPickerLayout layout = colorLayout == null ? colorEditorLayout() : colorLayout;
         colorLayout = layout;
-        // HEX 框里的点击交给 TextField 自己处理（它已聚焦时会收到）。
+        // 首次点击全选，后续点击交给同一输入框定位光标。
         if (layout.inHex(mouseX, mouseY)) {
             if (!hexEditing) {
                 hexEditing = true;
                 hexField.setText(String.format(Locale.ROOT, "%06X", currentColor() & 0xFFFFFF));
                 hexField.setFocused(true);
                 hexField.getTextField().selectAll();
+            } else {
+                hexField.onMouseClicked(mouseX - hexField.getX(), mouseY - hexField.getY(), 0);
             }
             return true;
         }
@@ -2357,24 +2729,27 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         hexField.setFocused(false);
         if (editingColor == null || !usable(editingColor)) return;
         Integer rgb = SettingInput.hex(hexField.getText());
-        if (rgb == null) return;
+        if (rgb == null) {
+            hexError.trigger(SPlayerSettingsMotion.now());
+            return;
+        }
         changed(() -> editingColor.setColor(new Color(rgb)));
         loadColor(rgb);
         commit();
     }
 
-    private boolean handleChoiceClick(double mouseX, double mouseY) {
+    private void choose(String choice) {
         HudSettingsModel.Entry entry = openChoice;
-        if (entry == null) return false;
-        openChoice = null;
-        String[] choices = entry.getChoices();
-        int index = choiceMenu(entry, choices.length).itemAt(mouseX, mouseY);
-        if (index < 0) return false;
-        if (usable(entry)) {
-            changed(() -> entry.setChoice(choices[index]));
-            commit();
+        closeChoice();
+        if (choice == null || entry == null || !usable(entry)) return;
+        choiceAnchor.changed(() -> entry.setChoice(choice));
+        commit();
+    }
+
+    private void handleChoiceClick(double mouseX, double mouseY) {
+        if (!choicePopup.pageButton(mouseX, mouseY, SPlayerSettingsMotion.now())) {
+            choose(choicePopup.at(mouseX, mouseY));
         }
-        return true;
     }
 
     private static boolean inside(double px, double py, double x, double y, double w, double h) {
@@ -2386,12 +2761,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     /** 一圈柔和阴影，压在浮层底板之前。 */
-    private void shadow(double x, double y, double width, double height, double radius) {
+    private void shadow(double x, double y, double width, double height, double radius, float alpha) {
         Canvas canvas = SkijaGfx.canvas();
         if (canvas == null) return;
         canvas.drawRRect(RRect.makeXYWH((float) x, (float) (y + u(3)),
                         (float) width, (float) height, (float) radius),
-                SkijaGfx.fillBlurred(SPlayerStyle.a(0x000000, .30, dialog.getAlpha()), (float) u(8)));
+                SkijaGfx.fillBlurred(SPlayerStyle.a(0x000000, .30, alpha), (float) u(8)));
     }
 
     /**
@@ -2436,8 +2811,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     @Override
     public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
         // 下拉与取色器是这一层里的模态：打开时先吃掉点击，不让它落到后面的条目上。
+        if (isDismissing()) return;
+        if (mouseButton != 0 && blocked()) return;
         if (mouseButton == 0 && openChoice != null) {
-            if (!handleChoiceClick(mouseX, mouseY)) openChoice = null;
+            handleChoiceClick(mouseX, mouseY);
             return;
         }
         if (mouseButton == 0 && editingColor != null) {
@@ -2446,20 +2823,84 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
             return;
         }
-        // 退场途中 NCMPanel 会把输入整个吞掉；这里只在正常状态才让浮层们收到点击。
-        if (isDismissing()) return;
         // 有数值框正在输入时，点到别处就意味着「点到框外了」，先提交掉。被点的正是它自己的数值框时不算：
         // 那一下要交给它自己处理（定位光标、拖选），否则编辑中再点一下框就会被提交并重新全选，光标定不到位。
+        mouseX = localX(mouseX);
+        mouseY = localY(mouseY);
         if (editingSlider != null && !editingSlider.hitValueField(mouseX, mouseY)) {
             editingSlider.commitEdit();
+        }
+        if (search != null && !inside(mouseX, mouseY, sidebar.getX(), sidebar.getY(),
+                sidebar.getWidth(), u(SPlayerSettingsGeometry.MENU_TOP))) search.setFocused(false);
+        if (mouseButton == 0 && body != null
+                && inside(mouseX, mouseY, body.getX(), body.getY(), body.getWidth(), body.getHeight())) {
+            for (SettingRow row : rows) {
+                if (row.expanded && row.entry.isLocked()
+                        && inside(mouseX, mouseY, row.getX(), row.getY(), row.getWidth(), row.getHeight())) {
+                    long now = SPlayerSettingsMotion.now();
+                    row.feedback.trigger(now);
+                    row.explaining = true;
+                    row.hintUntil = now + 1_800_000_000L;
+                    return;
+                }
+            }
         }
         super.onMouseClickReceived(mouseX, mouseY, mouseButton);
     }
 
     @Override
+    public boolean onKeyTypedReceived(char character, int key) {
+        if (isDismissing() || search == null) return false;
+        if (key == Keyboard.KEY_ESCAPE) return false;
+        boolean enter = key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER;
+        int direction = key == Keyboard.KEY_UP ? -1 : key == Keyboard.KEY_DOWN ? 1 : 0;
+        if (openChoice != null) {
+            if (direction != 0) choicePopup.move(direction, SPlayerSettingsMotion.now());
+            if (enter) choose(choicePopup.choice());
+            return true;
+        }
+        if (editingColor != null) return !hexEditing || hexField.onKeyTyped(character, key);
+        if (key == Keyboard.KEY_F && KeyboardUtils.isCtrlKeyDown()) {
+            if (editingSlider != null) editingSlider.commitEdit();
+            search.setFocused(true);
+            search.getTextField().selectAll();
+            return true;
+        }
+        if (search.isFocused() && searchActive() && (direction != 0 || enter)) {
+            syncRows();
+            if (results.isEmpty()) return true;
+            resultIndex = Math.floorMod(resultIndex + direction, results.size());
+            SearchResultRow row = results.get(resultIndex);
+            if (enter) return row.onMouseClicked(0, 0, 0);
+            searchList.alignChildren();
+            double top = row.getRelativeY() + searchList.actualScrollOffset;
+            double bottom = top + row.getHeight();
+            if (top < searchList.targetScrollOffset) searchList.targetScrollOffset = top;
+            if (bottom > searchList.targetScrollOffset + searchList.getHeight()) {
+                searchList.targetScrollOffset = bottom - searchList.getHeight();
+            }
+            return true;
+        }
+        return super.onKeyTypedReceived(character, key);
+    }
+
+    @Override
     public void onDWheelReceived(double mouseX, double mouseY, int dWheel) {
-        if (openChoice != null || editingColor != null) return;
-        super.onDWheelReceived(mouseX, mouseY, dWheel);
+        if (isDismissing() || dialog == null) return;
+        if (openChoice != null) {
+            choicePopup.wheel(dWheel, SPlayerSettingsMotion.now());
+            return;
+        }
+        if (editingColor != null) return;
+        mouseX = localX(mouseX);
+        mouseY = localY(mouseY);
+        if (inside(mouseX, mouseY, tabs.getX(), tabs.getY(), tabs.getWidth(), tabs.getHeight())
+                && tabs.wheel(dWheel)) return;
+        if (inside(mouseX, mouseY, content.getX(), content.getY(), content.getWidth(), content.getHeight())) {
+            body.forwardWheel(dWheel);
+        } else if (inside(mouseX, mouseY, sidebar.getX(), sidebar.getY(), sidebar.getWidth(), sidebar.getHeight())) {
+            (searchActive() ? searchList : menu).forwardWheel(dWheel);
+        }
     }
 
 }

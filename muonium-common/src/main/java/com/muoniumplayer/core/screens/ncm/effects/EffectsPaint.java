@@ -212,6 +212,56 @@ public final class EffectsPaint implements AutoCloseable {
         }
     }
 
+    /** 横线随滑块展开为电平柱。轨道和弹性位移分开取样，切换中途也保持图形连续。 */
+    void audioSwitch(Canvas canvas, Box box, boolean large, double state, double position,
+                     double hover, double press, boolean available) {
+        double w = large ? 49 : 38, h = large ? 25 : 20;
+        double cy = box.centerY(), left = box.centerX() - w * .5;
+        double radius = h * .5, alpha = available ? 1 : .52;
+        Box track = new Box(left, cy - radius, w, h);
+        int ink = mix(palette.text(), palette.primary(), state);
+        int body = mix(palette.high(), ink, .08 + .18 * state + .05 * hover);
+        double travel = Math.max(-.04, Math.min(1.04, position));
+        double stretch = 4 * state * (1 - state);
+        double cx = left + radius + travel * (w - h);
+        double r = radius - 2.7 + .6 * hover - .4 * press;
+        double extra = 1.8 * stretch + 1.25 * press;
+        if (!large) {
+            // 密集参数列表只用明暗与圆点位置区分状态。
+            int base = mix(palette.high(), palette.text(), .16 + hover * .075);
+            round(canvas, track, radius, alpha(mix(base, palette.text(), state), alpha));
+            int knob = mix(palette.text(), palette.background(), state);
+            circle(canvas, cx, cy, 7 + .7 * hover + .55 * press, alpha(knob, alpha));
+            return;
+        }
+        switchTrack(canvas, track, ink, body, state, hover, alpha);
+        if (state > .01) {
+            for (int i = 0; i < 4; i++) {
+                double x = left + 8 + i * 4.3;
+                double opacity = Math.min(1, Math.max(0, (cx - x - r) / 5));
+                circle(canvas, x, cy, .85 + i * .09, alpha(ink, (.27 + i * .16) * opacity * alpha));
+            }
+        }
+        circle(canvas, cx, cy, r + 3 + stretch * 2, alpha(ink, (.09 * hover + .15 * stretch) * alpha));
+        round(canvas, new Box(cx - r - extra, cy - r, 2 * (r + extra), 2 * r), r, alpha(ink, alpha));
+        int mark = alpha(palette.background(), alpha);
+        double step = 3.1;
+        if (state < 1) line(canvas, cx - step, cy, cx + step, cy, 1.65, alpha(mark, 1 - state));
+        if (state <= 0) return;
+        for (int i = -1; i <= 1; i++) {
+            double peak = i == 0 ? 1.13 : i < 0 ? .53 : .77;
+            double bar = 1.65 + state * (r * peak - 1.65) * (1 + hover * .08);
+            double thickness = step + .1 - state * (step - 1.55);
+            round(canvas, new Box(cx + i * step - thickness / 2, cy - bar / 2, thickness, bar), 1, alpha(mark, state));
+        }
+    }
+
+    private void switchTrack(Canvas canvas, Box track, int ink, int body, double state, double hover, double opacity) {
+        double radius = track.height() / 2;
+        round(canvas, track, radius, alpha(body, opacity));
+        outline(canvas, track.inset(.5), radius - .5, 1, alpha(ink, (.09 + .23 * state + .22 * hover) * opacity));
+    }
+
     /** 重点图标盘从圆到六瓣软形；不放大图标，也不让装饰越过给定盒。 */
     public void emblem(Canvas canvas, Icon icon, Box box, double expression, int surface, int ink) {
         double amount = Math.max(0, Math.min(1, expression));

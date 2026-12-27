@@ -10,7 +10,14 @@ import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.rendering.ui.control.ChoiceMenuLayout;
+import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -180,6 +187,216 @@ class SPlayerSettingsRenderProbeTest {
         }
     }
 
+    @Test
+    void liveSearchRetainsThePageAndEscapesInLayers() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        boolean enabled = HudConfig.worldLyricsEnabled;
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            renderAt(canvas, sheet, clock, -200);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 310);
+            ScrollPanel body = (ScrollPanel) field(sheet, "body");
+            ScrollPanel menu = (ScrollPanel) field(sheet, "menu");
+            assertTrue(menu.getChildren().get(menu.getChildren().size() - 1).getY()
+                    + menu.getChildren().get(menu.getChildren().size() - 1).getHeight()
+                    <= menu.getY() + menu.getHeight() + .01, "所有分类都应在标准窗口首屏可见");
+            var slider = settingWidget(body, "界面淡入淡出速度");
+            var preview = (AbstractWidget<?>) field(slider, "preview");
+            assertTrue(preview.onMouseClicked(5, 5, 0));
+            float before = HudSetting.PLAYER_FADE_SPEED.getValue();
+            renderAt(canvas, sheet, clock, 330);
+            assertTrue((boolean) field(preview, "playing"));
+            assertEquals(before, HudSetting.PLAYER_FADE_SPEED.getValue());
+            Object firstTab = ((List<?>) field(field(sheet, "tabs"), "tabs")).get(0);
+            body.scrollToOffsetImmediately(42);
+            TextFieldWidget search = (TextFieldWidget) field(sheet, "search");
+            HudConfig.worldLyricsEnabled = false;
+            search.setFocused(true);
+            search.setText("动效风格");
+            renderAt(canvas, sheet, clock, 345);
+            assertTrue(((List<?>) field(sheet, "results")).isEmpty(), "未启用的依赖项不应出现在结果中");
+            HudConfig.worldLyricsEnabled = true;
+            renderAt(canvas, sheet, clock, 370);
+            renderAt(canvas, sheet, clock, 620);
+            assertSame(slider, settingWidget(body, "界面淡入淡出速度"));
+            assertSame(firstTab, ((List<?>) field(field(sheet, "tabs"), "tabs")).get(0));
+            assertEquals(42, body.actualScrollOffset, .01);
+            assertFalse(((List<?>) field(sheet, "results")).isEmpty());
+            assertTrue(sheet.onKeyTypedReceived((char) 0, Keyboard.KEY_RETURN));
+            renderAt(canvas, sheet, clock, 650);
+            renderAt(canvas, sheet, clock, 1040);
+            assertEquals("3D 歌词", field(sheet, "activeCategory"));
+            assertEquals("", search.getText());
+            assertEquals("动效风格", ((HudSettingsModel.Entry) field(sheet, "highlightKey")).getLabel());
+            search.setFocused(true);
+            search.setText("没有匹配的条目zz000");
+            renderAt(canvas, sheet, clock, 1060);
+            assertTrue(((List<?>) field(sheet, "results")).isEmpty());
+            sheet.handleEscape();
+            assertFalse((boolean) field(sheet, "closing"));
+            assertEquals("", search.getText());
+            sheet.handleEscape();
+            renderAt(canvas, sheet, clock, 1080);
+            renderAt(canvas, sheet, clock, 1150);
+            assertTrue(presentation(sheet) > 0 && presentation(sheet) < 1);
+            renderAt(canvas, sheet, clock, 1250);
+            assertTrue(sheet.shouldClose());
+            assertNull(field(sheet, "workbench"));
+        } finally {
+            HudConfig.worldLyricsEnabled = enabled;
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void tabsIllustrationsAndLongMenusStayWithinTheViewport() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            selectCategory(sheet, 7);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 450);
+            ScrollPanel body = (ScrollPanel) field(sheet, "body");
+            var dialog = (AbstractWidget<?>) field(sheet, "dialog");
+            var gallery = (AbstractWidget<?>) field(settingWidget(body, "配色预设"), "control");
+            assertTrue(gallery.getWidth() > body.getWidth() * .9 && gallery.getHeight() > 100);
+            var choice = (AbstractWidget<?>) field(settingWidget(body, "播放器主题"), "control");
+            assertTrue(choice.onMouseClicked(1, 1, 0));
+            renderAt(canvas, sheet, clock, 510);
+            var popup = (SPlayerChoicePopup) field(sheet, "choicePopup");
+            assertTrue(popup.alpha(clock[0], 1) > 0 && popup.alpha(clock[0], 1) < 1);
+            int sampleTime = 700;
+            for (int width : new int[] {WIDTH, 550, 830}) {
+                sheet.setBounds(width, width == 550 ? 221 : HEIGHT);
+                renderAt(canvas, sheet, clock, sampleTime += 300);
+                ChoiceMenuLayout box = (ChoiceMenuLayout) field(popup, "layout");
+                assertTrue(box.y() >= dialog.getY());
+                assertTrue(box.y() + box.height() <= dialog.getY() + dialog.getHeight() + .01);
+                assertTrue(box.x() >= dialog.getX());
+                assertTrue(box.x() + box.width() <= dialog.getX() + dialog.getWidth() + .01);
+                assertRowsDoNotOverlap(sheet);
+            }
+            ChoiceMenuLayout box = (ChoiceMenuLayout) field(popup, "layout");
+            double mx = box.itemX() + 8, my = box.itemY(2) + box.rowHeight() * .5;
+            renderAt(canvas, sheet, clock, 1610, mx, my);
+            int cursor = (int) field(popup, "cursor");
+            sheet.onKeyTypedReceived((char) 0, Keyboard.KEY_DOWN);
+            renderAt(canvas, sheet, clock, 1618, mx, my);
+            assertEquals(cursor + 1, (int) field(popup, "cursor"), "静止的鼠标不能盖住方向键选中的行");
+            assertTrue((boolean) field(popup, "keyboard"));
+            renderAt(canvas, sheet, clock, 1626, mx + 2, my);
+            assertEquals(cursor, (int) field(popup, "cursor"));
+            assertFalse((boolean) field(popup, "keyboard"));
+            sheet.handleEscape();
+            assertNull(field(sheet, "openChoice"));
+            renderAt(canvas, sheet, clock, 1650);
+            assertSame(popup, field(sheet, "choicePopup"));
+            renderAt(canvas, sheet, clock, 2000);
+            assertNull(field(sheet, "choicePopup"));
+            AbstractWidget<?> tabs = (AbstractWidget<?>) field(sheet, "tabs");
+            List<?> groups = (List<?>) field(tabs, "tabs");
+            Object last = groups.get(groups.size() - 1);
+            double tx = (double) field(last, "left") + (double) field(last, "width") * .5;
+            assertTrue(tabs.onMouseClicked(tx, tabs.getHeight() * .5, 0));
+            assertTrue(body.targetScrollOffset > 0, "分组按钮应滚到目标分组");
+            for (int i : new int[] {2, 3, 4, 5, 6}) {
+                selectCategory(sheet, i);
+                renderAt(canvas, sheet, clock, 2200 + i * 500);
+                renderAt(canvas, sheet, clock, 2600 + i * 500);
+                boolean found = false;
+                for (Object item : (List<?>) field(sheet, "rows")) {
+                    HudSettingsModel.Entry entry = (HudSettingsModel.Entry) field(item, "entry");
+                    if (entry.preview() == null) continue;
+                    found = true;
+                    var control = (AbstractWidget<?>) field(item, "control");
+                    assertTrue(control.getRelativeX() > body.getWidth() * .27);
+                    assertTrue(control.getWidth() + control.getRelativeX() <= body.getWidth());
+                    var samples = (SPlayerChoiceSamples) field(control, "samples");
+                    assertEquals(0, samples.hit(1, 1));
+                    assertEquals(entry.getChoices().length - 1, samples.hit(samples.width() - 1, 1));
+                    assertEquals(-1, samples.hit(samples.width(), 1));
+                }
+                assertTrue(found, "缺少图形选项 " + i);
+            }
+        } finally {
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void linkedItemsAnimateBothWaysWithoutRecreatingExistingControls() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        boolean enabled = HudConfig.spectrumEnabled, inHud = HudConfig.spectrumInHud;
+        int preset = HudConfig.spectrumBarCountPreset;
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            HudConfig.spectrumEnabled = HudConfig.spectrumInHud = true;
+            HudConfig.spectrumBarCountPreset = 0;
+            Canvas canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            selectCategory(sheet, 6);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 500);
+            ScrollPanel body = (ScrollPanel) field(sheet, "body");
+            var barCount = settingWidget(body, "全宽频谱柱数");
+            HudConfig.spectrumBarCountPreset = 5;
+            renderAt(canvas, sheet, clock, 510);
+            renderAt(canvas, sheet, clock, 580);
+            var custom = settingWidget(body, "自定义频谱柱数");
+            double partial = custom.getHeight();
+            renderAt(canvas, sheet, clock, 790);
+            assertTrue(partial > 0 && partial < custom.getHeight(), "新行需要平滑展开");
+            double full = custom.getHeight();
+            HudConfig.spectrumBarCountPreset = 0;
+            renderAt(canvas, sheet, clock, 800);
+            renderAt(canvas, sheet, clock, 875);
+            assertTrue(custom.getHeight() > 0 && custom.getHeight() < full);
+            assertFalse(((AbstractWidget<?>) field(custom, "control")).onMouseClicked(1, 1, 0));
+            HudConfig.spectrumBarCountPreset = 5;
+            renderAt(canvas, sheet, clock, 880);
+            renderAt(canvas, sheet, clock, 1250);
+            assertSame(custom, settingWidget(body, "自定义频谱柱数"));
+            assertSame(barCount, settingWidget(body, "全宽频谱柱数"));
+            assertRowsDoNotOverlap(sheet);
+        } finally {
+            HudConfig.spectrumEnabled = enabled;
+            HudConfig.spectrumInHud = inHud;
+            HudConfig.spectrumBarCountPreset = preset;
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    private static AbstractWidget<?> settingWidget(ScrollPanel body, String label) throws Exception {
+        for (var widget : body.getChildren()) {
+            if (!widget.getClass().getSimpleName().equals("SettingRow")) continue;
+            if (label.equals(((HudSettingsModel.Entry) field(widget, "entry")).getLabel())) return widget;
+        }
+        throw new AssertionError(label);
+    }
+
     private static double presentation(SPlayerSettingsSheet sheet) throws Exception {
         return (Double) field(sheet, "presentation");
     }
@@ -233,11 +450,52 @@ class SPlayerSettingsRenderProbeTest {
         }
     }
 
+    @Test
+    void themeBrightnessAndGalleryCaptionsMoveThroughIntermediateFrames() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            selectCategory(sheet, 7);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 440);
+            var body = (ScrollPanel) field(sheet, "body");
+            var tiles = (AbstractWidget<?>) field(settingWidget(body, "配色预设"), "control");
+            Object gallery = field(tiles, "gallery");
+            double mx = tiles.getX() + 25, my = tiles.getY() + 42;
+            double goal = ((SettingsPalette) field(sheet, "palette")).lightness();
+            ((Tween) field(sheet, "lightness")).jump(1 - goal);
+            renderAt(canvas, sheet, clock, 500, mx, my);
+            renderAt(canvas, sheet, clock, 550, mx, my);
+            double alpha = ((Tween) field(gallery, "hintOpacity")).value();
+            assertTrue(alpha > 0 && alpha < 1);
+            renderAt(canvas, sheet, clock, 640, mx, my);
+            assertEquals(.5, ((SettingsPalette) field(sheet, "palette")).lightness(), .01);
+            assertEquals(0, (int) field(gallery, "hintIndex"));
+            renderAt(canvas, sheet, clock, 830, mx, my);
+            assertEquals(1, ((Tween) field(gallery, "hintOpacity")).value());
+            assertEquals(goal, ((SettingsPalette) field(sheet, "palette")).lightness());
+        } finally {
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
     private static void renderAt(Canvas canvas, SPlayerSettingsSheet sheet, long[] nanos, long ms) {
+        renderAt(canvas, sheet, nanos, ms, -1e6, -1e6);
+    }
+
+    private static void renderAt(Canvas canvas, SPlayerSettingsSheet sheet, long[] nanos, long ms, double mx, double my) {
         nanos[0] = ms * 1_000_000L;
         assertTrue(SkijaGfx.renderTo(canvas, () -> {
             canvas.clear(0xFF101014);
-            sheet.renderWidget(-1e6, -1e6, 0);
+            sheet.renderWidget(mx, my, 0);
         }), "renderTo rejected the canvas");
     }
 
