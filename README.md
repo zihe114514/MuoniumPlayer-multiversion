@@ -87,6 +87,8 @@
 
 这次更新的两大重点是 **3D 歌词性能大幅优化** 和 **本地资料库全面升级**。我们也重新设计了账号中心，扩展了 IRC 和一起听，并改进了从启动、点歌到下一首自动接续的播放体验。
 
+**特别感谢 [YousaHay](https://github.com/YousaHay)** 在 [PR #65](https://github.com/zihe114514/MuoniumPlayer-multiversion/pull/65) 中移植「花信」和「极光」歌词场景，为 Minecraft 26.3 接入「极光天幕」，优化歌词换句、译文预加载和「商籁」动态文字绘制，并将账号中心重设计为九宫格，把账号管理与音源选择分开。
+
 **IRC 服务器已迁移。** 由于有人对我们实施勒索，我们更换了 IRC 服务器。使用 IRC 或好友房间的玩家，请和好友一起更新到 3.1.0。新版已内置 IRC，无需单独安装。
 
 #### 3D 歌词性能大幅优化
@@ -632,7 +634,7 @@ MuoniumPlayer 由**四位开发者**共同维护：心事抱抱、云杉、N0ne�
 
 贡献者：[LPFVG](https://github.com/LPFVG) —— 桌面歌词对齐与排版（PR #33）。
 
-贡献者：[YousaHay](https://github.com/YousaHay) —— 修复 26.3 Fabric 与 Gnetum 共存时的进世界崩溃（PR #40）。
+贡献者：[YousaHay](https://github.com/YousaHay) —— 修复 26.3 Fabric 与 Gnetum 共存时的进世界崩溃（PR #40），贡献花信、极光天幕、歌词优化与账号中心九宫格（PR #65）。
 
 贡献者：[dishanhai](https://github.com/dishanhai) —— 全屏歌词点按跳转与失焦、封面律动（PR #39）。
 
