@@ -521,9 +521,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private void inviteMembers() {
         switch (source()) {
             case RELAY -> {
-                NCMScreen screen = NCMScreen.getInstance();
-                screen.openListenTogether();
-                screen.listenTogetherOverlay.openInvitations();
+                if (!RelayAccess.openUi("invite")) openRelay();
             }
             case DIRECT -> {
                 directCameFromMenu = false;
@@ -1400,7 +1398,7 @@ public final class MpPartyOverlay extends NCMPanel {
         avatar(bg, () -> {
             MpMember member = memberAt(list, slot);
             return member == null ? "" : member.name;
-        }, 10, 6, 34);
+        }, 10, 6, 34, () -> memberAt(list, slot));
 
         LabelWidget name = label(bg, () -> PartyPresentation.memberName(
                 memberAt(list, slot), MpPartyClient.self()), FontManager.pf16bold);
@@ -2371,6 +2369,13 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private void startRelay(String server, String invite) {
         if (MpRelay.engaged()) { showRelayPage(); return; }
+        String issue = RelayAccess.roomIssue(invite == null);
+        if (!issue.isEmpty()) {
+            var screen = NCMScreen.getInstance();
+            screen.openListenTogether();
+            screen.listenTogetherOverlay.showAccess(invite == null, issue);
+            return;
+        }
         if (!RelayAccess.loggedIn()) { relayError("请先登录 IRC 账号，再使用好友房间"); return; }
         if (!server.equals(RelayAccess.defaultServer())) { relayError("IRC 服务已切换，请重新进入好友房间"); return; }
         draftInvite = text(roomInput);
@@ -3267,7 +3272,40 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private void avatar(final AbstractWidget<?> host, final Supplier<String> name,
                         final double x, final double y, final double size) {
-        final RoundedRectWidget disc = new RoundedRectWidget();
+        avatar(host, name, x, y, size, null);
+    }
+
+    private void avatar(final AbstractWidget<?> host, final Supplier<String> name,
+                        final double x, final double y, final double size, Supplier<MpMember> member) {
+        final boolean[] loaded = {false};
+        final RoundedRectWidget disc = new RoundedRectWidget() {
+            @Override public void onRender(double mouseX, double mouseY) {
+                super.onRender(mouseX, mouseY);
+                loaded[0] = false;
+                if (member == null || getAlpha() <= 0 || source() != Source.RELAY) return;
+                var who = member.get();
+                var relay = MpRelay.instance();
+                if (who == null || relay == null) return;
+                var canvas = com.muoniumplayer.render.skija.SkijaGfx.canvas();
+                if (canvas == null || !(relay.memberAvatar(who.uuid) instanceof io.github.humbleui.skija.Image image)
+                        || image.isClosed()) return;
+                float left = (float) getX(), top = (float) getY(), side = (float) size;
+                float crop = Math.min(image.getWidth(), image.getHeight());
+                if (crop <= 0) return;
+                var source = io.github.humbleui.types.Rect.makeXYWH((image.getWidth()-crop)*.5f,
+                        (image.getHeight()-crop)*.5f, crop, crop);
+                canvas.save();
+                try {
+                    canvas.clipRRect(io.github.humbleui.types.RRect.makeXYWH(left, top, side, side, side*.5f), true);
+                    canvas.drawImageRect(image, source, io.github.humbleui.types.Rect.makeXYWH(left, top, side, side),
+                            io.github.humbleui.skija.SamplingMode.LINEAR,
+                            com.muoniumplayer.render.skija.SkijaGfx.fill(SPlayerStyle.a(0xFFFFFF, 1, getAlpha())), true);
+                    loaded[0] = true;
+                } finally {
+                    canvas.restore();
+                }
+            }
+        };
         host.addChild(disc);
         disc.setClickable(false).setBeforeRenderCallback(() -> {
             String who = name.get();
@@ -3280,7 +3318,7 @@ public final class MpPartyOverlay extends NCMPanel {
             disc.setAlpha(has(who) ? .92f : 0f);
         });
 
-        LabelWidget initial = label(disc, () -> initial(name.get()),
+        LabelWidget initial = label(disc, () -> loaded[0] ? "" : initial(name.get()),
                 size >= 32 ? FontManager.pf14bold : FontManager.pf12bold);
         initial.setBeforeRenderCallback(() -> {
             initial.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));

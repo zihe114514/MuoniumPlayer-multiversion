@@ -11,6 +11,20 @@ class FriendRoomUiTest {
     private static final String MANAGED = "wss://example.test/party";
 
     @Test
+    void relayRosterKeepsAccountAndAvatarIdentityAcrossSerialization() {
+        var row = new com.google.gson.JsonObject();
+        row.addProperty("id","peer");
+        row.addProperty("name","same display name");
+        row.addProperty("accountId","account-1");
+        row.addProperty("avatarAssetId","avatar-1");
+        var member = RelayProtocol.memberOf(RelayProtocol.memberOf(row).toJson());
+        assertEquals("account-1",member.accountId);
+        assertEquals("avatar-1",member.avatarAssetId);
+        row.remove("avatarAssetId");
+        assertNull(RelayProtocol.memberOf(row).avatarAssetId);
+    }
+
+    @Test
     void relayUsesOnlyIrcAndNeverExportsItsUrl() {
         RelayAccess.register(() -> MANAGED, ignored -> java.util.concurrent.CompletableFuture.completedFuture(""));
         try {

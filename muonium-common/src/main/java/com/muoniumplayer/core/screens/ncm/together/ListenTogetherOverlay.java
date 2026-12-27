@@ -30,9 +30,6 @@ import com.muoniumplayer.party.direct.MpDirect;
 import com.muoniumplayer.party.relay.MpRelay;
 import com.muoniumplayer.party.relay.RelayAccess;
 
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /**
@@ -57,24 +54,18 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private final ListenRoomView room = new ListenRoomView();
     private static final int ERROR_COLOR = 0xF1767D;
 
-    private enum Page { OVERVIEW, OFFICIAL, JOIN, FRIENDS, FRIEND_DETAIL, ADD }
+    private enum Page { OVERVIEW, OFFICIAL, JOIN, ACCESS }
     private Page page = Page.OVERVIEW;
     private Panel home, connecting, officialRoom;
     private String roomError = "";
     private boolean builtWithRoom;
     private boolean builtWithRelay;
-    private boolean builtWithFriends;
     private boolean builtForKugou;
 
     private TextFieldWidget inviteField;
     private String joinHint = "支持整条分享链接、房间号#邀请人ID，或只有房间号";
     private boolean joinError;
-    private boolean inviting;
     private Runnable submit;
-    private final java.util.Set<String> sentTo = new java.util.HashSet<>();
-    private String invitingId = "";
-    private String invitationCode = "";
-    private long copiedUntil;
 
     @Override
     protected LabelWidget icon(AbstractWidget<?> host, Supplier<String> glyph, double size,
@@ -89,12 +80,8 @@ public final class ListenTogetherOverlay extends NcmSheet {
     public void handleEscape() {
         if (closing) return;
         if (page == Page.OVERVIEW && room.cancelLeave()) return;
-        if (page == Page.FRIENDS && inviting) {
-            returnFromFriends();
-        } else if (page == Page.JOIN) {
+        if (page == Page.JOIN) {
             back(this::showOfficialPage).run();
-        } else if (page == Page.FRIEND_DETAIL || page == Page.ADD) {
-            back(this::returnToFriends).run();
         } else if (page != Page.OVERVIEW) {
             // NcmSheet#back(Runnable) 把这次翻页标成反向，让 pageDelta 朝负向滑回总览页。
             back(this::showOverview).run();
@@ -107,7 +94,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
     public boolean onKeyTypedReceived(char typedChar, int keyCode) {
         // ESC 必须留给 NCMScreen 的模态链路（回总览 / 关弹窗），不能被输入框吃掉。
         if (closing || keyCode == com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE) return false;
-        if ((page == Page.JOIN || page == Page.ADD) && inviteField != null && inviteField.isFocused()) {
+        if (page == Page.JOIN && inviteField != null && inviteField.isFocused()) {
             if (submit != null && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)) {
                 submit.run();
                 return true;
@@ -122,7 +109,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
     public void onRender(double mouseX, double mouseY) {
         if (!closing && page == Page.OVERVIEW && home != null) {
             if (builtWithRoom != (MpRelay.engaged() || otherRoom())
-                    || builtWithRelay != RelayAccess.available() || builtWithFriends != PlayerSocial.installed()
+                    || builtWithRelay != (RelayAccess.available() || RelayAccess.hasUi())
                     || builtForKugou != ListenTogetherService.ownedByKuGou()) showOverview();
             boolean busy = ListenTogetherService.getPhase() == ListenTogetherService.Phase.CONNECTING;
             boolean active = ListenTogetherService.isActive();
@@ -131,23 +118,17 @@ public final class ListenTogetherOverlay extends NcmSheet {
             home.setHidden(busy || active);
             room.update(active);
         }
-        if (!closing && (page == Page.FRIENDS || page == Page.ADD || page == Page.FRIEND_DETAIL)) updateFriends();
         super.onRender(mouseX, mouseY);
     }
 
     private void showOverview() {
         beginPage();
         page = Page.OVERVIEW;
-        inviting = false;
         submit = null;
-        friendList = null;
-        pending = null;
-        roster = null;
         roomError = "";
         inviteField = null;
         builtWithRoom = MpRelay.engaged() || otherRoom();
-        builtWithRelay = RelayAccess.available();
-        builtWithFriends = PlayerSocial.installed();
+        builtWithRelay = (RelayAccess.available() || RelayAccess.hasUi());
         builtForKugou = ListenTogetherService.ownedByKuGou();
         boolean feature = builtWithRoom || builtWithRelay;
         Panel dialog = sheet(394, () -> {
@@ -161,15 +142,6 @@ public final class ListenTogetherOverlay extends NcmSheet {
                 ? ListenTogetherService.backendLabel() + "一起听" : "一起听", FontManager.pf24bold);
         title.setBeforeRenderCallback(() -> title.setColor(SPlayerStyle.onSurface())
                 .setPosition(20, inkTop(title, 23)));
-        if (builtWithFriends) {
-            SheetButton friends = actionButton(header, PartyIcons.GROUP, "好友中心", this::openFriends);
-            friends.setBeforeRenderCallback(() -> {
-                boolean show = !ListenTogetherService.isEngaged();
-                friends.setClickable(show);
-                friends.setAlpha(show ? 1 : 0);
-                friends.setBounds(dialog.getWidth() - 125, 10, 80, 26);
-            });
-        }
         SheetButton close = actionButton(header, PartyIcons.CLOSE, "", this::dispose);
         close.setTooltip("关闭");
         close.setBeforeRenderCallback(() -> close.setBounds(dialog.getWidth() - 41, 10, 26, 26));
@@ -202,8 +174,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
     private static int accent() { return NCMScreen.getColor(NCMScreen.ColorType.ACCENT); }
 
     private void buildHome(Panel host) {
-        boolean relayAvailable = RelayAccess.available();
+        boolean relayAvailable = (RelayAccess.available() || RelayAccess.hasUi());
         boolean inSession = MpRelay.engaged() || otherRoom();
+        String hostIssue = RelayAccess.roomIssue(true);
+        String joinIssue = RelayAccess.roomIssue(false);
         var list = feed(body(host, () -> 45, () -> statusVisible() ? 27 : 5));
         DoubleSupplier artworkHeight = () -> Math.max(0, Math.min(82, list.getHeight()
                 - (inSession ? 110 : relayAvailable ? 186 : 136)));
@@ -226,6 +200,10 @@ public final class ListenTogetherOverlay extends NcmSheet {
         centered(controls, () -> list.getHeight() < 180 && relayAvailable && !inSession ? "" :
                 inSession ? summary() : relayAvailable ? "和好友一起听" : "选择连接方式", 16, true);
         centered(controls, () -> {
+            if (!inSession && relayAvailable && !hostIssue.isEmpty()) {
+                if (hostIssue.equals("upgrade") && joinIssue.isEmpty()) return "可用邀请码加入 · 创建房间需要赞助权益";
+                return guidance(hostIssue, true);
+            }
             if (!inSession) return relayAvailable ? "分享 6 位邀请码，不同服务器也能同步听歌" : "选择本服、直连或音乐平台，和朋友同步播放";
             if (MpRelay.engaged() && MpRelay.instance().isPending()) return "正在建立连接，可在连接页取消";
             if (MpDirect.isPendingJoin()) return "等待房主响应";
@@ -244,13 +222,14 @@ public final class ListenTogetherOverlay extends NcmSheet {
             return;
         }
         if (relayAvailable) {
-            homeButton(controls, 63, 0, 2, true, () -> "创建好友房间", () -> {
+            homeButton(controls, 63, 0, 2, true, () -> hostIssue.equals("login") ? "登录后建房" : "创建好友房间", () -> {
                 if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }
+                if (checkAccess(true)) return;
                 if (!RelayAccess.loggedIn()) { roomError = "请先登录 IRC 账号，再创建好友房间"; return; }
                 openRelayRoom();
                 NCMScreen.getInstance().mpPartyOverlay.createFriendRoom();
             }, PartyIcons.ADD);
-            homeButton(controls, 63, 1, 2, false, () -> "输入邀请码", this::openRelayRoom, PartyIcons.KEY);
+            homeButton(controls, 63, 1, 2, false, () -> "输入邀请码", () -> { if (!checkAccess(false)) openRelayRoom(); }, PartyIcons.KEY);
         }
         DoubleSupplier y = () -> artworkHeight.getAsDouble() + (relayAvailable ? list.getHeight() < 180 ? 87 : 119 : 69);
         divider(stage, () -> y.getAsDouble() - 4);
@@ -305,305 +284,48 @@ public final class ListenTogetherOverlay extends NcmSheet {
         });
     }
 
-    private void openFriends() {
-        socialLogin = PlayerSocial.login();
-        if (socialLogin.isEmpty()) { roomError = "登录 IRC 后即可查看好友"; return; }
-        friendPage = 0;
-        roster = null;
-        notice = "";
-        showFriends();
-        fetchFriends();
+    private void openInvitations() {
+        if (!RelayAccess.openUi("invite")) openRelayRoom();
     }
 
-    public void openInvitations() {
-        if (!MpRelay.engaged() || MpRelay.instance().isPending()) return;
-        inviting = true;
-        socialLogin = PlayerSocial.login();
-        friendPage = 0;
-        notice = "";
-        sentTo.clear();
-        invitationCode = MpRelay.instance().roomCode();
-        roster = null;
-        showFriends();
-        if (!socialLogin.isEmpty()) fetchFriends();
-    }
-
-    private boolean invitationActive() {
-        MpRelay relay = MpRelay.instance();
-        return relay != null && relay.isReady() && !invitationCode.isEmpty() && invitationCode.equals(relay.roomCode());
-    }
-
-    private void returnFromFriends() {
-        if (inviting && MpPartyClient.inRoom()) openServerRoom();
-        else back(this::showOverview).run();
-    }
-
-    private String socialLogin = "", notice = "";
-    private int friendPage;
-    private com.muoniumplayer.core.rendering.ui.container.ScrollPanel friendList;
-    private long refreshAt;
-    private JsonObject roster;
-    private CompletableFuture<String> pending;
-    private boolean polling;
-
-    private void fetchFriends() {
-        if (pending != null) return;
-        polling = true;
-        pending = PlayerSocial.call("list", Integer.toString(friendPage));
-    }
-
-    private void changeFriend(String action, String value) {
-        if (!socialLogin.equals(PlayerSocial.login()) || pending != null && !polling) return;
-        polling = false;
-        notice = "处理中…";
-        pending = PlayerSocial.call(action, value);
-    }
-
-    // Only consume futures on the UI thread. Never apply a prior login's reply.
-    private void updateFriends() {
-        if (inviting && !invitationActive()) {
-            showOverview();
-            roomError = "好友房间已关闭";
-            return;
-        }
-        if (!socialLogin.equals(PlayerSocial.login())) {
-            showOverview();
-            roomError = "登录状态已变化，请重新打开好友中心";
-            return;
-        }
-        long now = System.nanoTime();
-        if (pending == null) {
-            if (page == Page.FRIENDS && !socialLogin.isEmpty() && now - refreshAt >= 0) fetchFriends();
-            return;
-        }
-        if (!pending.isDone()) return;
-        var done = pending;
-        pending = null;
-        refreshAt = now + 12_000_000_000L;
-        try {
-            JsonObject result = JsonParser.parseString(done.join()).getAsJsonObject();
-            if (!polling) {
-                if (inviting) sentTo.add(invitingId);
-                notice = inviting ? "邀请已发送" : page == Page.ADD ? "已发送好友申请" : "操作成功";
-                if (!inviting) friendPage = 0;
-            }
-            if (inviting && !polling) return;
-            if (!result.has("peers")) {
-                if (inviting) return;
-                returnToFriends();
-                return;
-            }
-            if (polling && result.equals(roster)) {
-                notice = "";
-                return;
-            }
-            double offset = polling && roster != null && friendList != null ? friendList.actualScrollOffset : 0;
-            roster = result;
-            showFriends();
-            friendList.actualScrollOffset = friendList.targetScrollOffset = offset;
-        } catch (RuntimeException failure) {
-            Throwable reason = failure.getCause() == null ? failure : failure.getCause();
-            notice = reason.getMessage() == null ? "操作失败，请稍后再试" : reason.getMessage();
-            if (polling) { roster = null; showFriends(); }
-        }
-    }
-
-    private void returnToFriends() {
-        showFriends();
-        if (pending == null) fetchFriends();
-    }
-
-    private void flipFriends(int delta) {
-        if (pending != null && !polling) return;
-        pending = null;
-        friendPage += delta;
-        roster = null;
-        notice = "";
-        returnToFriends();
-    }
-
-    private void showFriends() {
-        beginPage();
-        page = Page.FRIENDS;
-        inviteField = null;
-        var dialog = sheet(394, () -> inviting ? inviteHeight() : 356, SPlayerStyle::bright);
-        var list = feed(body(dialog, () -> 64, () -> 12));
-        friendList = list;
-        if (inviting) {
-            buildInvitationList(dialog, list);
-            return;
-        }
-        var actions = strip(list, 44);
-        homeButton(actions, 2, 0, 2, true, () -> "添加好友", () -> {
-            if (pending == null || polling) addFriend();
-        }, PartyIcons.PERSON_ADD);
-        homeButton(actions, 2, 1, 2, false, () -> "刷新列表", () -> { notice = ""; fetchFriends(); }, PartyIcons.SYNC);
-        if (roster == null) {
-            subHeader(dialog, back(this::showOverview), () -> "好友中心",
-                    () -> notice.isEmpty() ? "正在加载好友…" : notice, ListenTogetherOverlay::accent);
-            if (friendPage > 0) homeButton(strip(list, 44), 2, 0, 1, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
-            return;
-        }
-        boolean only = roster.get("friendsOnly").getAsBoolean();
-        boolean supported = roster.has("listeningSupported") && roster.get("listeningSupported").getAsBoolean();
-        var groups = new java.util.TreeMap<Integer,java.util.List<JsonObject>>();
-        for (var element : roster.getAsJsonArray("peers")) {
-            var peer = element.getAsJsonObject();
-            int group = switch (peer.get("relation").getAsString()) {
-                case "received" -> 0;
-                case "sent" -> 3;
-                default -> peer.get("online").getAsBoolean() ? 1 : 2;
-            };
-            groups.computeIfAbsent(group, ignored -> new java.util.ArrayList<>()).add(peer);
-        }
-        String[] headings = {"收到的申请", "在线好友", "离线好友", "已发送的申请"};
-        int online = groups.containsKey(1) ? groups.get(1).size() : 0;
-        int received = groups.containsKey(0) ? groups.get(0).size() : 0;
-        String summary = "第 " + (friendPage + 1) + " 页    ·    本页 " + online + " 人在线    ·    " + received + " 条待处理";
-        subHeader(dialog, back(this::showOverview), () -> "好友中心",
-                () -> notice.isEmpty() ? summary : notice, ListenTogetherOverlay::accent);
-        if (groups.isEmpty()) sectionLabel(strip(list, 36), "还没有好友，输入用户名或账号 ID 发送申请", () -> 6, ListenTogetherOverlay::accent);
-        for (var entry : groups.entrySet()) {
-            int group = entry.getKey();
-            sectionLabel(strip(list, 26), headings[group] + "  " + entry.getValue().size(), () -> 5, ListenTogetherOverlay::accent);
-            for (var peer : entry.getValue()) {
-                String name = peer.get("name").getAsString();
-                String detail = peer.has("track") ? "正在听  " + peer.get("track").getAsString()
-                        : switch (group) {
-                            case 0 -> "想添加你为好友 · 查看申请";
-                            case 1 -> "在线";
-                            case 2 -> "离线";
-                            default -> "等待对方通过";
-                        };
-                route(strip(list, 56), 1, peer.has("track") ? PartyIcons.NOTE : group == 0 ? PartyIcons.PERSON_ADD : PartyIcons.PERSON,
-                        name, () -> detail, () -> {
-                    if (pending == null || polling) friendDetail(peer, group, detail);
-                });
-            }
-        }
-        boolean more = roster.get("more").getAsBoolean();
-        if (more || friendPage > 0) {
-            var nav = strip(list, 44);
-            int count = more && friendPage > 0 ? 2 : 1;
-            if (friendPage > 0) homeButton(nav, 2, 0, count, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
-            if (more) homeButton(nav, 2, count - 1, count, false, () -> "下一页", () -> flipFriends(1), PartyIcons.CHEVRON_RIGHT);
-        }
-        sectionLabel(strip(list, 26), "隐私设置", () -> 5, ListenTogetherOverlay::accent);
-        if (supported) route(strip(list, 56), 2, PartyIcons.NOTE, "分享正在听",
-                () -> !PlayerSocial.warning.isEmpty() ? PlayerSocial.warning : PlayerSocial.sharing()
-                        ? "已开启 · 本次登录仅好友可见，排除本地与系统播放器" : "已关闭 · 点击仅在本次登录向好友分享歌名和艺人",
-                PlayerSocial::toggle);
-        route(strip(list, 56), 2, PartyIcons.LOCK, "私信与房间邀请",
-                () -> only ? "仅好友可发送 · 点击允许所有人" : "所有人可发送 · 点击改为仅好友",
-                () -> changeFriend("privacy", Boolean.toString(!only)));
-    }
-
-    private double inviteHeight() {
-        if (roster == null || !roster.has("peers")) return 202;
-        int rows = 0;
-        for (var item : roster.getAsJsonArray("peers")) if (invitable(item.getAsJsonObject())) rows++;
-        boolean paging = friendPage > 0 || roster.has("more") && roster.get("more").getAsBoolean();
-        return Math.min(356, 150 + Math.max(1, rows) * 44 + (paging ? 42 : 0));
-    }
-
-    private boolean invitable(JsonObject peer) {
-        String relation = peer.get("relation").getAsString();
-        return !relation.equals("sent") && !relation.equals("received") && peer.get("online").getAsBoolean();
-    }
-
-    private void buildInvitationList(Panel dialog, com.muoniumplayer.core.rendering.ui.container.ScrollPanel list) {
-        subHeader(dialog, this::returnFromFriends, () -> "邀请好友",
-                () -> notice.isEmpty() ? "复制邀请码，或直接邀请在线好友" : notice, ListenTogetherOverlay::accent);
-        var codeRow = strip(list, 59);
-        line(codeRow, () -> "邀请码   " + MpRelay.instance().roomCode(), 22, 22, 130, true);
-        homeButtonAtRight(codeRow, () -> System.nanoTime() < copiedUntil ? "已复制" : "复制邀请码",
-                SPlayerIcons.COPY, () -> {
-                    if (!invitationActive()) return;
-                    String code = invitationCode;
-                    if (code.isEmpty()) return;
-                    KeyboardUtils.setClipboardString(code);
-                    copiedUntil = System.nanoTime() + 1_400_000_000L;
-                });
-        divider(codeRow, () -> 50);
-        int online = 0;
-        if (roster != null) for (var item : roster.getAsJsonArray("peers")) {
-            JsonObject peer = item.getAsJsonObject();
-            if (!invitable(peer)) continue;
-            online++;
-            String id = peer.get("id").getAsString();
-            String name = peer.get("name").getAsString();
-            var row = strip(list, 44);
-            icon(row, PartyIcons.PERSON, 16, () -> 31, () -> 22, ListenTogetherOverlay::accent);
-            line(row, () -> name, 50, 22, 124, true);
-            homeButtonAtRight(row, () -> sentTo.contains(id) ? "已邀请" : "邀请", PartyIcons.PERSON_ADD, () -> {
-                if (!invitationActive() || pending != null && !polling) return;
-                if (sentTo.contains(id)) return;
-                invitingId = id;
-                changeFriend("invite", MpRelay.instance().roomCode() + ":" + id);
-            });
-        }
-        if (online == 0) centered(strip(list, 48), () -> pending != null ? "正在查找在线好友…" :
-                "本页暂无在线好友，可以把邀请码发给朋友", 22, false);
-        boolean more = roster != null && roster.get("more").getAsBoolean();
-        if (friendPage > 0 || more) {
-            var nav = strip(list, 42);
-            if (friendPage > 0) homeButton(nav, 3, 0, 2, false, () -> "上一页", () -> flipFriends(-1), PartyIcons.CHEVRON_LEFT);
-            if (more) homeButton(nav, 3, 1, 2, false, () -> "下一页", () -> flipFriends(1), PartyIcons.CHEVRON_RIGHT);
-        }
-    }
-
-    private void homeButtonAtRight(Panel row, Supplier<String> title, String glyph, Runnable action) {
-        var button = new SheetButton(row, title, FontManager.pf16bold, 14, action);
-        button.useTonalStyle(() -> glyph, 14);
-        button.tone(SheetButton.Tone.ACCENT);
-        button.setBeforeRenderCallback(() -> button.setBounds(row.getWidth() - 116, 8, 96, 28));
-    }
-
-    private void friendDetail(JsonObject peer, int group, String detail) {
-        pending = null;
-        notice = "";
-        beginPage();
-        page = Page.FRIEND_DETAIL;
-        String id = peer.get("id").getAsString();
-        var dialog = sheet(394, () -> group == 1 ? 214 : 170, SPlayerStyle::bright);
-        subHeader(dialog, back(this::returnToFriends), () -> peer.get("name").getAsString(),
-                () -> notice.isEmpty() ? detail : notice, ListenTogetherOverlay::accent);
-        var list = feed(body(dialog, () -> 64, () -> 10));
-        line(strip(list, 34), () -> "ID   " + id, 20, 15, 20, false);
-        if (group == 0) {
-            var actions = strip(list, 44);
-            homeButton(actions, 2, 0, 2, true, () -> "通过申请", () -> changeFriend("accept", id), PartyIcons.CHECK);
-            homeButton(actions, 2, 1, 2, false, () -> "拒绝申请", () -> changeFriend("decline", id), PartyIcons.CLOSE);
-        } else if (group == 3) {
-            homeButton(strip(list, 44), 2, 0, 1, false, () -> "撤回申请", () -> changeFriend("cancel", id), PartyIcons.CANCEL);
-        } else {
-            if (group == 1) homeButton(strip(list, 44), 2, 0, 1, true, () -> "邀请一起听", () -> {
-                if (!MpRelay.engaged() || MpRelay.instance().isPending()) { notice = "请先创建或加入好友房间"; return; }
-                changeFriend("invite", MpRelay.instance().roomCode() + ":" + id);
-            }, PartyIcons.HEADPHONES);
-            boolean[] confirm = {false};
-            homeButton(strip(list, 44), 2, 0, 1, false, () -> confirm[0] ? "确认删除好友" : "删除好友", () -> {
-                if (confirm[0]) changeFriend("remove", id);
-                else { confirm[0] = true; notice = "再次点击将解除双方好友关系"; }
-            }, PartyIcons.SWEEP);
-        }
-    }
-
-    private void addFriend() {
-        pending = null;
-        notice = "";
-        beginPage();
-        page = Page.ADD;
-        var dialog = form(394, 188);
-        subHeader(dialog, back(this::returnToFriends), () -> "添加好友",
-                () -> notice.isEmpty() ? "对方通过申请后，你们可以互相查看在线状态" : notice, ListenTogetherOverlay::accent);
-        var field = entry(dialog, "输入 IRC 用户名或账号 ID", 64);
-        submit = () -> {
-            String name = field.getText().strip();
-            if (name.isEmpty()) notice = "请输入用户名或账号 ID";
-            else changeFriend("request", name);
+    private static String guidance(String issue, boolean host) {
+        String operation = host ? "创建好友房间" : "加入好友房间";
+        return switch (issue) {
+            case "login" -> "请先登录 IRC 账号，再" + operation;
+            case "upgrade" -> operation + "需要赞助权益";
+            case "expired" -> "赞助已到期，请续期或切换 IRC 账号";
+            case "restricted" -> "账号受限，请在 IRC 账号与帮助中查看原因";
+            case "maintenance" -> "服务正在维护，请稍后重试";
+            case "closed" -> "服务器未向当前账号开放" + operation + "权限";
+            default -> "";
         };
-        homeButton(dialog, 128, 0, 1, true, () -> "发送好友申请", submit, PartyIcons.MAIL);
+    }
+
+    private boolean checkAccess(boolean host) {
+        String issue = RelayAccess.roomIssue(host);
+        if (issue.isEmpty()) return false;
+        showAccess(host, issue);
+        return true;
+    }
+
+    public void showAccess(boolean host, String issue) {
+        beginPage();
+        page = Page.ACCESS;
+        inviteField = null;
+        var dialog = sheet(410, () -> 288, SPlayerStyle::bright);
+        subHeader(dialog, back(this::showOverview), () -> host ? "创建好友房间" : "加入好友房间",
+                () -> guidance(issue, host), ListenTogetherOverlay::accent);
+        var list = feed(body(dialog, () -> 62, () -> 12));
+        boolean upgrade = issue.equals("upgrade") || issue.equals("expired");
+        boolean login = issue.equals("login");
+        if (RelayAccess.hasUi()) route(strip(list, 56), 0, upgrade ? PartyIcons.VIP : PartyIcons.PERSON,
+                upgrade ? "查看赞助权益" : login ? "登录 IRC" : "账号与帮助",
+                () -> upgrade ? "比较开房权限、房间人数和账号有效期" : login ? "使用聊天账号，音乐平台登录不能代替 IRC" : "查看账号限制与申诉入口",
+                () -> RelayAccess.openUi(upgrade ? "benefits" : login ? "login" : "account"));
+        if (host && RelayAccess.roomIssue(false).isEmpty()) route(strip(list, 56), 1, PartyIcons.KEY,
+                "用邀请码加入", () -> "当前账号可以加入其他人创建的好友房间", this::openRelayRoom);
+        route(strip(list, 56), 2, PartyIcons.LINK, "其他一起听方式",
+                () -> "返回选择本服、局域网、直连或音乐平台", back(this::showOverview));
     }
 
     private void line(AbstractWidget<?> host, Supplier<String> text, double x, double y, double right, boolean title) {

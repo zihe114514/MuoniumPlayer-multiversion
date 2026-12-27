@@ -130,6 +130,15 @@ public final class RelayClient implements MpHost {
 
     /** 房主侧：成员表 + 投递口（由 {@link RelayMpPlatform} 注入）。 */
     private final Members members = new Members();
+    // Both host and listeners receive the authenticated relay roster.
+    private final java.util.concurrent.ConcurrentHashMap<String, RelayProtocol.Member> profiles =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    RelayProtocol.Member profile(java.util.UUID uuid) {
+        if (uuid == null) return null;
+        for (var member : profiles.values()) if (uuid.equals(member.uuidOrDerived())) return member;
+        return null;
+    }
     private volatile RelayMpPlatform platform;
 
     /** 房主侧：房主客户端发出的 C2S → 本机引擎。 */
@@ -267,6 +276,7 @@ public final class RelayClient implements MpHost {
     private void onHello(JsonObject msg) {
         RelayProtocol.Hello hello = RelayProtocol.helloOf(msg);
         if (hello == null || !selfId.isEmpty()) return;
+        for (var member : hello.members) profiles.put(member.id, member);
         for (RelayProtocol.Member member : hello.members) {
             if (member.id.equals(hello.self)) {
                 mcUuid = member.uuidOrDerived();
@@ -287,9 +297,10 @@ public final class RelayClient implements MpHost {
     }
 
     private void onJoin(JsonObject msg) {
-        if (!hostRole) return;
         RelayProtocol.Member m = RelayProtocol.memberOf(RelayProtocol.obj(msg, "member"));
         if (m == null) return;
+        profiles.put(m.id, m);
+        if (!hostRole) return;
         final Remote remote = new Remote(m.id, m.uuidOrDerived(), m.name);
         final RelayMpPlatform p = platform;
         if (p != null) {
@@ -306,9 +317,10 @@ public final class RelayClient implements MpHost {
     }
 
     private void onLeave(JsonObject msg) {
-        if (!hostRole) return;
         final String id = RelayProtocol.str(msg, "id", "");
         if (id.isEmpty()) return;
+        profiles.remove(id);
+        if (!hostRole) return;
         final RelayMpPlatform p = platform;
         if (p != null) {
             p.execute(() -> {
