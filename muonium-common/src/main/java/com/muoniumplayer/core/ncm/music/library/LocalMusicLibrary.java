@@ -164,7 +164,7 @@ public final class LocalMusicLibrary {
     // ════════════════════════════ 身份 ════════════════════════════
 
     /**
-     * 文件的稳定身份：绝对路径的规范化小写。
+     * 文件的稳定身份：与资料库索引使用相同的大小写规则，仅 Windows 转小写。
      *
      * <p>存进 {@code Music.sourceId} 与落盘存档。用路径而不是内容哈希是刻意的：
      * 内容哈希要在导入时读一遍每个文件的完整字节（一个 10GB 的目录扫一次要几分钟），
@@ -173,11 +173,9 @@ public final class LocalMusicLibrary {
      */
     static String fileIdentity(File file) {
         try {
-            return file.getAbsoluteFile().getCanonicalPath().toLowerCase(Locale.ROOT)
-                    .replace('\\', '/');
+            return LibraryLocations.key(file.getCanonicalFile().toPath());
         } catch (IOException broken) {
-            // getCanonicalPath 在盘符级故障下才抛；退回绝对路径，身份稳定性让位于可用性。
-            return file.getAbsoluteFile().getPath().toLowerCase(Locale.ROOT).replace('\\', '/');
+            return LibraryLocations.key(file.getAbsoluteFile().toPath());
         }
     }
 
