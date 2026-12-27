@@ -28,4 +28,19 @@ class GlHandoffStaticTest {
             assertEquals(4L, uploads.lines().filter(line -> line.contains("new GlUnpack()")).count(), name);
         }
     }
+
+    @Test void forgeRegistersBothConfigsWithoutDuplicatingHostEvents() throws IOException {
+        Path root = ProjectPaths.repoRoot().resolve("1.20.1 recode/forge");
+        String build = Files.readString(root.resolve("build.gradle"));
+        assertTrue(build.contains("muonium.startup.mixins.json,muonium.mixins.json"));
+        assertTrue(build.contains("add sourceSets.main, 'muonium.refmap.json'"));
+        String config = Files.readString(root.resolve("src/main/resources/muonium.mixins.json"));
+        for (String entry : List.of("muonium.refmap.json", "MusicManagerDuckMixin",
+                "TransparentCameraMixin", "CineCameraMixin", "CineWorldRollMixin")) {
+            assertTrue(config.contains(entry), entry);
+        }
+        assertFalse(config.contains("MusicKeybindMixin"));
+        assertFalse(config.contains("LevelRendererLateStageMixin"));
+        assertFalse(config.contains("DxWindowMixin"));
+    }
 }

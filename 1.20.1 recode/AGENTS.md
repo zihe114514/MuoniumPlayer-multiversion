@@ -44,12 +44,12 @@ Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。�
 
 业务语义放共享根；本树只保留登记过的 compat、入口、Mixin 与版本测试。修改本树差异不要求伪造 26.3 改动，但要判断其他六树是否同样受影响。
 
-### Forge 侧启动救援与其他 Mixin 的边界（2026-12-24）
+### Forge 侧启动救援与核心 Mixin（2026-12-28）
 
-Forge 47.4.0 不从 `mods.toml` 的 `[[mixins]]` 加载配置。2026-12-11 的旧包没有 `MixinConfigs`，后续仍不为 Forge 启用 Fabric 的 `muonium.mixins.json`。仅启动救援通过 Forge JAR 的 `MixinConfigs` 登记独立的 `muonium.startup.mixins.json`，只含 `loader.forge.startup.StartupGateMixin`。核对生产包时检查清单、该配置和 SRG 描述符，不能从开发类路径推断实际命中。
+Forge 47.4.0 从主包清单 `MixinConfigs` 登记两份 Forge 专属配置。`muonium.startup.mixins.json` 只含启动救援，`muonium.mixins.json` 启用运镜、通透、压低原版音乐等。后者由 ModDevGradle LegacyForge 2.0.144 的 `mixin.add` 与 Mixin 0.8.5 注解处理器生成 `muonium.refmap.json`，正式包须核对 SRG 注入目标和重混淆后的 Shadow 成员。开发环境通过 `mixin.config` 登记。不得引入 Fabric 的启动、窗口和呈现适配。Forge 的帧末 DX 提交归 RenderTickEvent.END，FramebufferMixin 仅消费运镜叠层。世界歌词只走 Forge AFTER_LEVEL，不登记 Fabric 的 LevelRendererLateStageMixin。
 
 - Forge 的 `Minecraft.setInitialScreen(RealmsClient, ReloadInstance, GameConfig.QuickPlayData)` 在本树 `namedToIntermediate.tsrg` 对应 `m_278684_`。专用注入显式列出两个方法名并关闭注解重映射。在选择 Quick Play 前检查 Skija，未加载时只进入原版救援页。客户端 tick 对标题菜单另做检查。不得将该入口扩展为通用 Forge Mixin 清单。
-- 播放快捷键因此在本树改用 `compat/mc/MusicKeyPolling` 每 tick 读硬件键态（`InputConstants.isKeyDown` = `glfwGetKey`），而不是 `MusicKeybindMixin`；其余六树不变。两者不可同时启用（会双触发）。
+- 播放快捷键在本树继续使用 `compat/mc/MusicKeyPolling` 每 tick 读硬件键态（`InputConstants.isKeyDown` = `glfwGetKey`），而不是 `MusicKeybindMixin`。两者不可同时启用（会双触发）。
 - 不要为绕开这一点给 `mods.toml` 加 `[[mixins]]` 后声称已修复：那条语法在 Forge 47 不生效，Mixin 注入也不会被验证。
 
 从仓库根 PowerShell：

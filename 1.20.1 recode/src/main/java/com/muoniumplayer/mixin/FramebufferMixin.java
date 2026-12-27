@@ -51,7 +51,7 @@ public class FramebufferMixin {
         // 没有登记任务时是一次空判断；渲染层停用/未就绪时内部直接返回。
         if (GgtuFrame.handled()) return;
         SkijaHost.drawPostCompositeCineOverlay();
-        if (DxSession.active()) {
+        if (!SkijaHost.presentsDxBeforeBlit() && DxSession.active()) {
             DxSession.before(width, height, false);
             DxSession.end(0);
             DxSession.afterSwap();

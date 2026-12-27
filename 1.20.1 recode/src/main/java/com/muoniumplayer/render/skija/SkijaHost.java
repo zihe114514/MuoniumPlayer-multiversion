@@ -43,6 +43,16 @@ import com.mojang.blaze3d.platform.Window;
  * 所有方法都必须在渲染线程上调用，且 GL 上下文为当前。{@link #beginFrame()} 会自己检查。
  */
 public final class SkijaHost {
+    // Forge owns DX presentation at RenderTickEvent.END, before the vanilla blit.
+    private static volatile boolean dxBeforeBlit;
+
+    public static void usePreBlitDxPresentation() {
+        dxBeforeBlit = true;
+    }
+
+    public static boolean presentsDxBeforeBlit() {
+        return dxBeforeBlit;
+    }
 
     private static final String TAG = "[MuoniumPlayer/SkijaHost] ";
 
