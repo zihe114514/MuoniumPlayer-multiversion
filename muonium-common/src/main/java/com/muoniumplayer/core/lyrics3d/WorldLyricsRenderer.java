@@ -474,8 +474,11 @@ public final class WorldLyricsRenderer {
             // 前奏或间奏没有可见行时，照常分帧准备即将显示的字。暂停和远期歌词不占用预算。
             boolean early = snap.playing && !settings.sonnet && upcoming != null
                     && upcoming.timestamp > snap.positionMs && upcoming.timestamp - snap.positionMs <= 1800;
+            boolean protectEntry = early && async && settings.huiguang && atlas != null
+                    && atlas.supportsInkTint() && atlas.acceptsBorrowedPixels() && GlGlyphWorker.available()
+                    && state.deferHuiguangWarmup(snap.positionMs, upcoming, settings);
             if (early && (flower || settings.huiguang || settings.cadenza)) {
-                if (!state.deferNextWarmup(snap.positionMs, upcoming.timestamp, flower)) {
+                if (!protectEntry && !state.deferNextWarmup(snap.positionMs, upcoming.timestamp, flower)) {
                     state.prepareUpcoming(upcoming, settings, host,
                             settings.coverColorGradient ? coverGradientLut(settings.coverPalette()) : null);
                     if (flower) {
@@ -527,7 +530,7 @@ public final class WorldLyricsRenderer {
             // No intro or a seek can leave the current line only partially warm. Visible draws
             // have first claim on the frame budget. Never steal the next line's short lead.
             boolean deferNext = anyDrawn && upcoming != null
-                    && state.deferNextWarmup(snap.positionMs, upcoming.timestamp, false);
+                    && (protectEntry || state.deferNextWarmup(snap.positionMs, upcoming.timestamp, false));
             if (deferNext) {
                 if (live != null) LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings, inkRgb, night, coverLut);
             } else if (live == null || !anyDrawn || early || !LyricGlyphAtlas.finishVisible(live, state.activeEndMs(), settings,

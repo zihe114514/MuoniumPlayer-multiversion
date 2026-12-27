@@ -479,7 +479,7 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 float[] widths = skFonts[i].getWidths(new short[]{glyphId});
                 float raw = widths.length > 0 ? widths[0] : 0f;
                 // 和旧实现同样量化到 0.5 GUI 单位：旧实现在 2 倍空间里取整像素。
-                float advance = (float) (Math.ceil(raw * 2.0) * 0.5);
+                float advance = quantizeAdvance(raw);
                 return new GlyphRef(i, glyphId, advance);
             }
         }
@@ -489,6 +489,92 @@ public class CFontRenderer implements Closeable, SharedConstants {
             com.muoniumplayer.core.management.FontAssetDownload.requestKorean();
         }
         return new GlyphRef(-1, (short) 0, 0f);
+    }
+
+    private static float quantizeAdvance(float width) {
+        return (float) (Math.ceil(width * 2.0) * 0.5);
+    }
+
+    /** 仅限单字字母和数字，不包括控制码、标点替换、代理对及需要整形的组合字符。 */
+    public boolean hasPlainAdvance(char ch) {
+        GlyphRef[] block = glyphBlocks[ch >>> 8];
+        return block != null && block[ch & 255] != null && Character.isLetterOrDigit(ch);
+    }
+
+    /** 在字体所属线程复制字体配置。交给后台的是独立 SkFont，不借用渲染器上的可变对象。 */
+    public DetachedMetrics detachMetrics(String text) {
+        if (skFonts.length == 0 || text == null || text.isEmpty()) return null;
+        int[] codes = null;
+        int count = 0;
+        for (int i = 0; i < text.length() && count < 96; i++) {
+            char ch = text.charAt(i);
+            if (!Character.isLetterOrDigit(ch) || hasPlainAdvance(ch)) continue;
+            if (codes == null) codes = new int[Math.min(96, text.length())];
+            codes[count++] = ch;
+        }
+        if (count == 0) return null;
+        var batch = new DetachedMetrics(glyphBlocks, Arrays.copyOf(codes, count), skFonts.length);
+        try {
+            for (int i = 0; i < skFonts.length; i++)
+                batch.fonts[i] = skFonts[i].makeWithSize(skFonts[i].getSize());
+            return batch;
+        } catch (RuntimeException | Error failure) {
+            batch.close();
+            throw failure;
+        }
+    }
+
+    /** 每次换字体、切换回退链和关闭都会重建 glyphBlocks。后台只带回正命中，不覆盖已发布的字形。 */
+    public void acceptMetrics(DetachedMetrics batch) {
+        if (batch == null || batch.generation != glyphBlocks) return;
+        for (int i = 0; i < batch.codes.length; i++) {
+            if (batch.matches[i] == null) continue;
+            int code = batch.codes[i], hi = code >>> 8, lo = code & 255;
+            GlyphRef[] block = glyphBlocks[hi];
+            if (block == null) glyphBlocks[hi] = block = new GlyphRef[256];
+            if (block[lo] == null) block[lo] = batch.matches[i];
+        }
+    }
+
+    /** 单次交接。后台按回退顺序批量查字形和步进，再关闭副本。仅在完成后由原线程接收结果。 */
+    public static final class DetachedMetrics implements AutoCloseable {
+        private final Object generation;
+        private final int[] codes;
+        private final GlyphRef[] matches;
+        private final io.github.humbleui.skija.Font[] fonts;
+
+        private DetachedMetrics(Object generation, int[] codes, int count) {
+            this.generation = generation;
+            this.codes = codes;
+            matches = new GlyphRef[codes.length];
+            fonts = new io.github.humbleui.skija.Font[count];
+        }
+
+        public void measure() {
+            int missing = codes.length;
+            for (int font = 0; font < fonts.length && missing > 0; font++) {
+                short[] ids = fonts[font].getUTF32Glyphs(codes);
+                int n = 0;
+                for (int i = 0; i < ids.length; i++) {
+                    if (matches[i] == null && ids[i] != 0) n++;
+                }
+                if (n == 0) continue;
+                short[] found = new short[n];
+                for (int i = 0, j = 0; i < ids.length; i++)
+                    if (matches[i] == null && ids[i] != 0) found[j++] = ids[i];
+                float[] widths = fonts[font].getWidths(found);
+                for (int i = 0, j = 0; i < ids.length; i++) {
+                    if (matches[i] == null && ids[i] != 0) {
+                        matches[i] = new GlyphRef(font, ids[i], quantizeAdvance(widths[j++]));
+                        missing--;
+                    }
+                }
+            }
+        }
+
+        @Override public void close() {
+            for (var font : fonts) if (font != null) font.close();
+        }
     }
 
     // ------------------------------------------------------------------

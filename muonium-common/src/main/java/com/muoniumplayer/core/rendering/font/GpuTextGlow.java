@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.rendering.font;
 
+import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
 import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 import io.github.humbleui.skija.*;
 import io.github.humbleui.types.Rect;
@@ -395,10 +396,14 @@ public record GpuTextGlow(CFontRenderer font, String text, int width, int height
     }
 
     private static void retain(FieldKey key, Layer[] layers, Frame frame) {
+        // 绘光淡出、当前行和下一行会同时换色。仅窗口 Vulkan 的 Ultra 字形按需多留无色场。
+        int extra = key.bloom && !key.row && SkijaTrailRenderer.isVulkanWindow(frame.context)
+                ? LyricGlyphAtlas.huiguangReservePages() : 0;
+        long limit = FIELD_BYTES + extra * (8L << 20);
         long bytes = sizeOf(layers, key.bloom);
-        if (bytes > FIELD_BYTES) return;
+        if (bytes > limit) return;
         var it = WINDOW_FIELDS.entrySet().iterator();
-        while ((retainedBytes + bytes > FIELD_BYTES || WINDOW_FIELDS.size() >= 64) && it.hasNext()) {
+        while ((retainedBytes + bytes > limit || WINDOW_FIELDS.size() >= 64 + 18 * extra) && it.hasNext()) {
             var eldest = it.next();
             retainedBytes -= sizeOf(eldest.getValue(), eldest.getKey().bloom);
             for (Layer layer : eldest.getValue()) layer.close();

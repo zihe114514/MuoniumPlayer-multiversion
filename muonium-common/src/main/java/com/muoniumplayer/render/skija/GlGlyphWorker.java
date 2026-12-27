@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * One speculative Ultra glyph and up to three tints. No MC texture, mutable font,
+ * At most three Ultra results, either variants of one glyph or single-tint glyphs.
+ * No MC texture, mutable font,
  * or game DirectContext crosses the thread boundary. Only completed, single-use
  * straight-alpha RGBA8 sources transfer to the window thread for a subimage copy.
  */
@@ -108,20 +109,24 @@ public final class GlGlyphWorker implements Runnable {
         failed = false;
     }
 
-    private static final class Job {
-        final GpuTextGlow.Recording mask;
+    private static final class Job implements AutoCloseable {
+        final GpuTextGlow.Recording[] masks;
         final GpuTextGlow.Tint[] tints;
         final CountDownLatch consumed = new CountDownLatch(1);
         final AtomicIntegerArray textures;
         volatile boolean ready;
 
-        Job(GpuTextGlow.Recording mask, GpuTextGlow.Tint[] tints) {
-            this.mask = mask;
+        Job(int count, GpuTextGlow.Tint[] tints) {
+            this.masks = new GpuTextGlow.Recording[count];
             this.tints = tints;
             this.textures = new AtomicIntegerArray(tints.length);
         }
 
         boolean cancelled() { return consumed.getCount() == 0; }
+
+        @Override public void close() {
+            for (var mask : masks) if (mask != null) mask.close();
+        }
     }
 
     /** Owned by exactly one atlas page. A recycled GL name never reuses another page's validation. */
@@ -142,21 +147,23 @@ public final class GlGlyphWorker implements Runnable {
 
     /** Only this window-side handle sees the font. Cancellation can also come from a font notification. */
     public static final class Ticket implements AutoCloseable {
-        private final GpuTextGlow glyph;
-        private final long revision;
+        private final GpuTextGlow[] glyphs;
+        private final long[] revisions;
         private final Job job;
         private Destination destination;
         private int copies;
 
-        private Ticket(GpuTextGlow glyph, Job job) {
-            this.glyph = glyph;
-            this.revision = glyph.font().metricsRevision();
+        private Ticket(GpuTextGlow[] glyphs, Job job) {
+            this.glyphs = glyphs;
+            this.revisions = new long[glyphs.length];
+            for (int i = 0; i < glyphs.length; i++) revisions[i] = glyphs[i].font().metricsRevision();
             this.job = job;
         }
 
         public boolean ready() { return job.ready && !job.cancelled(); }
         public boolean cancelled() { return job.cancelled(); }
         public int copies() { return copies; }
+        public int glyphCount() { return glyphs.length; }
         public void target(Destination page) { destination = page; }
 
         @Override public void close() {
@@ -165,14 +172,17 @@ public final class GlGlyphWorker implements Runnable {
         }
 
         private int take(GpuTextGlow request) {
-            if (!ready() || request.row() || request.tier() != glyph.tier()
-                    || glyph.font() != request.font() || glyph.font().metricsRevision() != revision
-                    || glyph.width() != request.width() || glyph.height() != request.height()
-                    || glyph.inset() != request.inset() || glyph.spread() != request.spread()
-                    || !glyph.text().equals(request.text())) return 0;
+            if (!ready() || request.row()) return 0;
             for (int i = 0; i < job.tints.length; i++) {
+                int index = glyphs.length == 1 ? 0 : i;
+                GpuTextGlow glyph = glyphs[index];
                 GpuTextGlow.Tint tint = job.tints[i];
-                if (tint.strength() == request.strength() && tint.rgb() == request.rgb()) {
+                if (tint.strength() == request.strength() && tint.rgb() == request.rgb()
+                        && request.tier() == glyph.tier() && glyph.font() == request.font()
+                        && glyph.font().metricsRevision() == revisions[index]
+                        && glyph.width() == request.width() && glyph.height() == request.height()
+                        && glyph.inset() == request.inset() && glyph.spread() == request.spread()
+                        && glyph.text().equals(request.text())) {
                     return job.textures.getAndSet(i, 0);
                 }
             }
@@ -226,21 +236,40 @@ public final class GlGlyphWorker implements Runnable {
     }
 
     public static Ticket submit(GpuTextGlow glyph, GpuTextGlow.Tint[] tints) {
-        if (!available() || tints.length == 0 || tints.length > 3 || glyph.row()
-                || glyph.tier() != com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA
-                || glyph.width() < 8 || glyph.height() < 8 || glyph.width() > 384 || glyph.height() > 384) return null;
+        return submit(new GpuTextGlow[]{glyph}, tints);
+    }
+
+    /** 单色副行的相邻字用原有三个显存槽，一起提交、等同一道 GPU 栅栏。 */
+    public static Ticket submitSingles(GpuTextGlow[] glyphs) {
+        if (glyphs.length == 0 || glyphs.length > 3) return null;
+        var tints = new GpuTextGlow.Tint[glyphs.length];
+        for (int i = 0; i < glyphs.length; i++)
+            tints[i] = new GpuTextGlow.Tint(glyphs[i].strength(), glyphs[i].rgb());
+        return submit(glyphs.clone(), tints);
+    }
+
+    private static Ticket submit(GpuTextGlow[] glyphs, GpuTextGlow.Tint[] tints) {
+        if (!available() || tints.length == 0 || tints.length > 3) return null;
+        for (var glyph : glyphs) {
+            if (glyph.row() || glyph.tier() != com.muoniumplayer.core.rendering.font.TextGlow.GLOW_TIER_ULTRA
+                    || glyph.width() < 8 || glyph.height() < 8 || glyph.width() > 384 || glyph.height() > 384) return null;
+        }
         Ticket active = ACTIVE.get();
         if (active != null && !active.cancelled()) return null;
+        Job job = new Job(glyphs.length, tints.clone());
+        boolean accepted = false;
         try {
-            Job job = new Job(glyph.recordMask(), tints.clone());
-            Ticket ticket = new Ticket(glyph, job);
+            for (int i = 0; i < glyphs.length; i++) job.masks[i] = glyphs[i].recordMask();
+            Ticket ticket = new Ticket(glyphs, job);
             if (worker.queue.offer(job) && (worker.ready || !worker.queue.remove(job))) {
+                accepted = true;
                 ACTIVE.set(ticket);
                 return ticket;
             }
-            job.mask.close();
         } catch (RuntimeException | LinkageError error) {
             fail(error);
+        } finally {
+            if (!accepted) job.close();
         }
         return null;
     }
@@ -260,7 +289,7 @@ public final class GlGlyphWorker implements Runnable {
                     ready = true;
                     while (!stopped) {
                         Job job = queue.take();
-                        try (var mask = job.mask) {
+                        try (job) {
                             if (!job.cancelled()) bake(skia, baker, pass, job);
                         } finally {
                             job.consumed.countDown();
@@ -285,7 +314,7 @@ public final class GlGlyphWorker implements Runnable {
             Job pending = queue.poll();
             if (pending != null) {
                 pending.consumed.countDown();
-                pending.mask.close();
+                pending.close();
             }
         }
     }
@@ -320,17 +349,24 @@ public final class GlGlyphWorker implements Runnable {
     private void bake(DirectContext skia, GpuTextGlow.Baker baker,
                       SkijaTrailRenderer.WorkerPass pass, Job job) throws InterruptedException {
         Surface[] surfaces = new Surface[job.tints.length];
-        int w = job.mask.width(), h = job.mask.height();
         try {
             for (int i = 0; i < surfaces.length; i++) {
-                SkijaTrailRenderer.ensureTarget(skia, pass.targets[i], w, h);
+                var mask = job.masks[job.masks.length == 1 ? 0 : i];
+                SkijaTrailRenderer.ensureTarget(skia, pass.targets[i], mask.width(), mask.height());
                 surfaces[i] = pass.targets[i].surface;
             }
-            baker.draw(skia, job.mask, job.tints, surfaces);
+            if (job.masks.length == 1) {
+                baker.draw(skia, job.masks[0], job.tints, surfaces);
+            } else {
+                for (int i = 0; i < surfaces.length; i++) {
+                    baker.draw(skia, job.masks[i], new GpuTextGlow.Tint[]{job.tints[i]}, new Surface[]{surfaces[i]});
+                }
+            }
             skia.flush();
             if (!skia.submit(false)) throw new IllegalStateException("Cannot submit background glow");
             for (int i = 0; i < surfaces.length; i++) {
-                job.textures.set(i, pass.resolve(i, w, h));
+                var mask = job.masks[job.masks.length == 1 ? 0 : i];
+                job.textures.set(i, pass.resolve(i, mask.width(), mask.height()));
             }
             skia.resetAll();
             if (!completed(job)) return;

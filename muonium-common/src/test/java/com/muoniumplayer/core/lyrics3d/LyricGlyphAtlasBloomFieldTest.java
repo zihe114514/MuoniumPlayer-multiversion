@@ -54,6 +54,8 @@ class LyricGlyphAtlasBloomFieldTest {
         int[] lastInput;
         boolean gpu;
         boolean rejectGpu;
+        boolean refusePage;
+        int createdPages;
         int gpuJobs;
         com.muoniumplayer.core.rendering.font.GpuTextGlow job;
 
@@ -69,6 +71,8 @@ class LyricGlyphAtlasBloomFieldTest {
 
         @Override
         public Object createPage(int width, int height) {
+            createdPages++;
+            if (refusePage) return null;
             return new Object();
         }
 
@@ -877,6 +881,70 @@ class LyricGlyphAtlasBloomFieldTest {
         } finally {
             warm.clear();
             cold.clear();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void huiguangOnlyBorrowsBoundedExtraPagesDuringOverlapAndStopsOnAllocationFailure() throws Exception {
+        host.gpu = true;
+        var pages = (List<LyricGlyphAtlas.Page>) field("PAGES").get(null);
+        var probe = LyricGlyphAtlas.class.getDeclaredMethod("probeOrMakePageLocked",
+                LyricGlyphAtlas.Host.class, int.class, int.class);
+        probe.setAccessible(true);
+        var settings = WorldLyricsSettings.defaults();
+        settings.cadenza = settings.sonnet = false;
+        settings.huiguang = settings.glowEnabled = true;
+        settings.glowStrength = .5f;
+        settings.glowMode = WorldLyricsState.GLOW_CLASSIC;
+        int extra = field("TRAIL_EXTRA_PAGES").getInt(null);
+        assertTrue(extra >= 0 && extra <= 2);
+        for (boolean refuse : new boolean[]{false, true}) {
+            LyricGlyphAtlas.invalidateAll();
+            LyricGlyphAtlas.beginFrame();
+            for (int i = 0; i < LyricGlyphAtlas.MAX_PAGES; i++) {
+                var page = new LyricGlyphAtlas.Page(i, 64, 64);
+                page.commit(0, 0, 62, 62);
+                page.touch();
+                pages.add(page);
+            }
+            WorldLyricsRenderer.prewarmNextLine(new LyricLine(0, "A"), settings, 0xffffff, 1f, 0, 3000);
+            assertEquals(LyricGlyphAtlas.MAX_PAGES, pages.size());
+            field("haveWindow").setBoolean(null, true);
+            host.refusePage = refuse;
+            int before = host.createdPages;
+            for (int i = 0; i < (refuse ? 0 : extra); i++) {
+                int[] at = (int[]) probe.invoke(null, host, 900, 900);
+                assertNotNull(at);
+                var page = pages.get(at[2]);
+                page.commit(at[0], at[1], 900, 900);
+                page.touch();
+            }
+            assertNull(probe.invoke(null, host, 900, 900));
+            assertNull(probe.invoke(null, host, 900, 900));
+            assertEquals(refuse ? Math.min(1, extra) : extra, host.createdPages - before);
+            assertEquals(LyricGlyphAtlas.MAX_PAGES + (refuse ? 0 : extra), pages.size());
+        }
+    }
+
+    @Test
+    void huiguangLeavesTheFirstFramesFreeOnlyWhenTheNextLineCanStillBePrepared() throws Exception {
+        try (var run = new SonnetLivePipelineTest.Harness("[00:01.000]AB\n[00:01.840]CD\n[00:02.680]EF")) {
+            var state = WorldLyricsState.get();
+            var settings = run.settings;
+            settings.sonnet = settings.cadenza = settings.blossom = false;
+            settings.huiguang = true;
+            state.update(run.camera, settings, 1_000_000_000L, true, 1000);
+            assertFalse(state.deferHuiguangWarmup(1000, new LyricLine(1840, "CD"), settings));
+            for (long ms = 1020; ms <= 1840; ms += 20)
+                state.update(run.camera, settings, ms * 1_000_000L, true, ms);
+            var next = new LyricLine(2680, "A".repeat(32));
+            assertTrue(state.deferHuiguangWarmup(1840, next, settings));
+            assertFalse(state.deferHuiguangWarmup(1960, next, settings));
+            assertFalse(state.deferHuiguangWarmup(1840, new LyricLine(2440, "EF"), settings));
+            assertFalse(state.deferHuiguangWarmup(1840, new LyricLine(2680, "A".repeat(60)), settings));
+            state.update(run.camera, settings, 1_880_000_000L, true, 1880);
+            assertFalse(state.deferHuiguangWarmup(1880, next, settings));
         }
     }
 

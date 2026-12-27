@@ -50,8 +50,8 @@ import java.util.Map;
  * 强度只应用一次。宿主可选择白色墨格配顶点着色，晕格仍烘入光色。</p>
  *
  * <h2>页与淘汰</h2>
- * <p>格子 shelf-packing 进 1024² 的页，最多 {@link #MAX_PAGES}
- * 页，按整页逐出。字体热切换时旧页只供预算耗尽的字形过渡，仍计入页上限。
+ * <p>格子 shelf-packing 进 1024² 的页，常规上限 {@link #MAX_PAGES}，GPU 绘光交接时最多额外两页。
+ * 字体热切换时旧页只供预算耗尽的字形过渡，仍计入页上限。
  * 栅格化用 Skija，纹理的创建、上传和删除由各树 {@link Host} 负责。</p>
  */
 public final class LyricGlyphAtlas {
@@ -104,8 +104,16 @@ public final class LyricGlyphAtlas {
     /** 页边长（烘焙像素）。CJK 50px 字形连发光留白约 150px 见方，一页约 36 格。 */
     public static final int PAGE_SIZE = 1024;
 
-    /** 页上限（每页 4MB 显存，8 页 ≈ 32MB 封顶）。LRU 逐出。 */
+    /** 常规 8 页，每页 4 MiB。快歌绘光按需允许额外两页，分配失败不反复探测。 */
     public static final int MAX_PAGES = 8;
+    private static final int TRAIL_EXTRA_PAGES = Math.max(0, Math.min(2,
+            Integer.getInteger("muonium.lyrics3d.extraPages", 2)));
+    private static volatile boolean reserveFailed;
+
+    /** 绘光启用时供窗口光晕缓存使用，低显存配置和已拒绝额外页的设备沿用原预算。 */
+    public static int huiguangReservePages() {
+        return !reserveFailed && WorldLyricsSettings.prepareTrails() ? TRAIL_EXTRA_PAGES : 0;
+    }
 
     /** 树侧纹理宿主；null = 现代档不可用（渲染层回退像素字）。 */
     public interface Host {
@@ -282,6 +290,7 @@ public final class LyricGlyphAtlas {
             glFieldGeneration = generation;
         }
         synchronized (LOCK) {
+            INK_PREWARM.acceptMetrics(bakeFont, glowFont);
             frameNanos = System.nanoTime();
             idleSince = Long.MIN_VALUE;
             bakesThisFrame = 0;
@@ -698,6 +707,7 @@ public final class LyricGlyphAtlas {
     /** 整批作废：缓存立即失效，页纹理延迟到下一帧边界再释放。 */
     public static void invalidateAll() {
         synchronized (LOCK) {
+            reserveFailed = false;
             for (Page page : PAGES) {
                 RETIRED_PAGES.add(new RetiredPage(host, page));
             }
@@ -1094,6 +1104,7 @@ public final class LyricGlyphAtlas {
         final String characters;
         String measurements;
         int measured;
+        boolean metricsRequested;
         int[] lut;
         boolean huiguang, cadenza, followInk, transEffects;
         String secondary;
@@ -1108,7 +1119,7 @@ public final class LyricGlyphAtlas {
         int workerIndex, tintIndex;
         int fieldIndex;
         int fieldSpreadBits;
-        int inkIndex, glowIndex, whiteIndex;
+        int inkIndex, glowIndex, whiteIndex, unlitIndex;
         int ink, glow, tier;
         float strength, spread;
         boolean glowOn;
@@ -1160,6 +1171,7 @@ public final class LyricGlyphAtlas {
             cancelTicket();
             this.lut = lut;
             this.huiguang = huiguang;
+            if (!huiguang) metricsRequested = false;
             this.cadenza = cadenza;
             this.followInk = followInk;
             this.source = source;
@@ -1168,6 +1180,7 @@ public final class LyricGlyphAtlas {
             this.keywords = keywords;
             if (!java.util.Objects.equals(this.secondary, secondary)) {
                 measurements = secondary == null ? characters : characters + secondary;
+                metricsRequested = false;
                 measured = Math.min(measured, characters.length());
             }
             this.secondary = secondary;
@@ -1181,7 +1194,7 @@ public final class LyricGlyphAtlas {
             this.spread = spread;
             this.glow = glow;
             this.tier = tier;
-            inkIndex = glowIndex = whiteIndex = 0;
+            inkIndex = glowIndex = whiteIndex = unlitIndex = 0;
         }
 
         boolean prepareVariants(WorldLyricsSettings settings) {
@@ -1194,9 +1207,10 @@ public final class LyricGlyphAtlas {
                 while (measured < end) {
                     char ch = measurements.charAt(measured);
                     if (!ADVANCE_CACHE.containsKey(ch)) {
-                        if (remaining == 0) break;
+                        boolean ready = metricsRequested && bakeFont != null && bakeFont.hasPlainAdvance(ch);
+                        if (!ready && remaining == 0) break;
                         designAdvance(ch);
-                        remaining--;
+                        if (!ready) remaining--;
                     }
                     measured++;
                 }
@@ -1339,10 +1353,21 @@ public final class LyricGlyphAtlas {
             Upcoming plan = upcomingLocked(text);
             plan.configureCells(inkRgb & 0xFFFFFF, glowOn && glowStrength > 0.004f,
                     glowStrength, glowSpread, glowColorRgb & 0xFFFFFF, tier, lut, settings, night, next, endMs);
+            if (plan.huiguang && !plan.metricsRequested && leadMs > 120 && plan.variants == null
+                    && plan.glowOn && tier == TextGlow.GLOW_TIER_ULTRA && !prewarmedThisFrame
+                    && host.acceptsBorrowedPixels() && host.supportsInkTint() && host.supportsGpuGlow()) {
+                ensureBakeFontLocked();
+                ensureGlowFontLocked();
+                plan.metricsRequested = true;
+                if (INK_PREWARM.measure(bakeFont, glowFont, plan.measurements) && lut != null) {
+                    prewarmedThisFrame = true;
+                    return;
+                }
+            }
             if (!canPrewarmLocked()) {
                 if (plan.huiguang && leadMs > 40 && leadMs < 1000 && !prewarmedThisFrame
                         && bakesThisFrame > 0 && inkBakesThisFrame == 0 && decorBakesThisFrame == 0
-                        && plan.ticket == null && !GlGlyphWorker.available() && bakeFont != null
+                        && plan.ticket == null && bakeFont != null
                         && host.acceptsBorrowedPixels() && host.supportsInkTint() && host.supportsGpuGlow()) {
                     prewarmWhiteLocked(plan);
                 }
@@ -1353,6 +1378,27 @@ public final class LyricGlyphAtlas {
             if (!plan.prepareVariants(settings)) return;
             WarmCell[] cells = plan.variants;
             int count = cells == null ? plan.characters.length() : cells.length;
+            // Vulkan 已有独立的两张辉光暂存图。先准备换句瞬间整行要用的暗档，
+            // 白墨可以同时交接，亮档和飞行档仍由原游标补齐。冷启动仍走分步预热。
+            if (plan.metricsRequested && plan.huiguang && plan.glowOn && plan.night > 0f
+                    && leadMs > 0 && plan.ticket == null && plan.unlitIndex < plan.variantStride
+                    && tier == TextGlow.GLOW_TIER_ULTRA && host.supportsGpuGlow() && !GlGlyphWorker.available()
+                    && !SkijaTrailRenderer.needsGlyphWarmup() && SkijaTrailRenderer.canPairGlyph()) {
+                prewarmWhiteLocked(plan);
+                int end = Math.min(plan.variantStride, plan.unlitIndex + 16);
+                while (plan.unlitIndex < end) {
+                    WarmCell cell = cells[plan.variantStride + plan.unlitIndex];
+                    if (needsGlowLocked(plan, cell)) {
+                        if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET
+                                || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET / 2) break;
+                        prewarmedThisFrame = true;
+                        if (getGlowCell(cell.ch, cell.strength, plan.spread, cell.glow, cell.ink, tier) == null
+                                && waitingForPage) return;
+                    }
+                    plan.unlitIndex++;
+                }
+                if (prewarmedThisFrame) return;
+            }
             if (leadMs > 40 && plan.inkIndex < count && host.acceptsBorrowedPixels() && host.supportsInkTint()) {
                 queueInkLocked(plan, count);
             }
@@ -1436,7 +1482,8 @@ public final class LyricGlyphAtlas {
                 int ink = cells == null ? plan.ink : cells[i].ink;
                 int baked = bakedInkRgb(host, ch, ink);
                 if (CELLS.containsKey(inkKey(ch, baked))) continue;
-                if (inkBakesThisFrame != 0 && plan.ticket == null && (baked != 0xffffff || !INK_PREWARM.ready(ch))) {
+                if ((plan.metricsRequested && leadMs > 40 && baked == 0xffffff && INK_PREWARM.pending(ch))
+                        || (inkBakesThisFrame != 0 && plan.ticket == null && (baked != 0xffffff || !INK_PREWARM.ready(ch)))) {
                     plan.inkIndex--;
                     return;
                 }
@@ -1484,11 +1531,11 @@ public final class LyricGlyphAtlas {
         }
     }
 
-    /** 不预占页和烘焙额度。跳过本帧即将同步处理的首个缺字，每帧最多另交接两个字。 */
+    /** 批量测量过的绘光文字从第一字开始交给后台。其他样式保留原来的首字同步路径。 */
     private static void queueInkLocked(Upcoming plan, int count) {
         if (!INK_PREWARM.hasRoom()) return;
         int end = Math.min(plan.inkIndex + 16, count);
-        boolean first = true;
+        boolean first = !plan.metricsRequested;
         int queued = 0;
         for (int i = plan.inkIndex; i < end; i++) {
             if (plan.variants != null && plan.variants[i] == null) continue;
@@ -1544,10 +1591,14 @@ public final class LyricGlyphAtlas {
                         && waitingForPage) return;
             }
             plan.tintIndex += plan.variantStride;
+            if (plan.tintIndex >= plan.variants.length) {
+                int next = plan.tintIndex - plan.variants.length + 1;
+                if (next < plan.workerIndex + plan.ticket.glyphCount()) plan.tintIndex = next;
+            }
         }
+        plan.workerIndex += plan.ticket.glyphCount();
         plan.ticket.close();
         plan.ticket = null;
-        plan.workerIndex++;
     }
 
     /** Start the first convolution while ink is warming. Consume only completed tints, in frame budget. */
@@ -1587,12 +1638,44 @@ public final class LyricGlyphAtlas {
             var glow = new GpuTextGlow(layout.font, String.valueOf(first.ch), layout.w, layout.h,
                     layout.pad, plan.spread, first.strength, first.glow, false);
             plan.tintIndex = plan.workerIndex;
+            if (n == 1 && plan.huiguang && overlap && !visible && plan.workerIndex + 1 < stride) {
+                var group = adjacentSingles(plan, glow);
+                if (group != null) {
+                    plan.ticket = GlGlyphWorker.submitSingles(group);
+                    return plan.ticket != null && inkReady;
+                }
+            }
             plan.ticket = GlGlyphWorker.submit(glow, n == tints.length ? tints : java.util.Arrays.copyOf(tints, n));
             if (plan.ticket == null) return false;
             return inkReady;
         }
         if (plan.workerIndex == stride) plan.glowIndex = cells.length;
         return inkReady;
+    }
+
+    /** 只合并连续且各缺一个颜色的字。多色字仍一次生成完整金字塔，原顺序和预算不变。 */
+    private static GpuTextGlow[] adjacentSingles(Upcoming plan, GpuTextGlow first) {
+        GpuTextGlow[] group = null;
+        int count = 1;
+        for (int i = plan.workerIndex + 1; i < plan.variantStride && count < 3; i++) {
+            WarmCell single = null;
+            for (int j = i; j < plan.variants.length; j += plan.variantStride) {
+                WarmCell cell = plan.variants[j];
+                if (!needsGlowLocked(plan, cell)) continue;
+                if (single != null) {
+                    single = null;
+                    break;
+                }
+                single = cell;
+            }
+            if (single == null) break;
+            BloomLayout layout = bloomLayout(single.ch, plan.spread);
+            if (layout == null) break;
+            if (group == null) group = new GpuTextGlow[]{first, null, null};
+            group[count++] = new GpuTextGlow(layout.font, String.valueOf(single.ch), layout.w, layout.h,
+                    layout.pad, plan.spread, single.strength, single.glow, false);
+        }
+        return count == 2 ? java.util.Arrays.copyOf(group, 2) : group;
     }
 
     private static boolean needsGlowLocked(Upcoming plan, WarmCell cell) {
@@ -1844,6 +1927,7 @@ public final class LyricGlyphAtlas {
                 return new int[] {at[0], at[1], i};
             }
         }
+        boolean reserve = false;
         if (PAGES.size() >= MAX_PAGES) {
             int[] slot = haveWindow ? reuseSlotLocked(cellW, cellH) : null;
             if (slot != null) return slot;
@@ -1856,16 +1940,23 @@ public final class LyricGlyphAtlas {
                     if (at != null) return new int[]{at[0], at[1], i};
                 }
             }
-            if (!evictLocked()) {
+            // 已优先尝试同尺寸空位。交接时旧句、当前句、预备句可能同时占满八页，
+            // 避免为了新句踢掉仍在使用的页，继而在换句帧同步补字。
+            reserve = animated && upcoming.huiguang && haveWindow && transitionFrames == 0
+                    && !reserveFailed && PAGES.size() < MAX_PAGES + TRAIL_EXTRA_PAGES && h.supportsGpuGlow();
+            if (!reserve && !evictLocked()) {
                 waitingForPage = true;
                 return null;
             }
         }
-        Object handle;
-        try {
-            handle = h.createPage(PAGE_SIZE, PAGE_SIZE);
-        } catch (Throwable t) {
-            return null;
+        Object handle = createPageLocked(h);
+        if (handle == null && reserve) {
+            reserveFailed = true;
+            if (!evictLocked()) {
+                waitingForPage = true;
+                return null;
+            }
+            handle = createPageLocked(h);
         }
         if (handle == null) return null;
         Page page = new Page(handle, PAGE_SIZE, PAGE_SIZE);
@@ -1882,6 +1973,14 @@ public final class LyricGlyphAtlas {
             return null;
         }
         return new int[] {at[0], at[1], PAGES.size() - 1};
+    }
+
+    private static Object createPageLocked(Host host) {
+        try {
+            return host.createPage(PAGE_SIZE, PAGE_SIZE);
+        } catch (RuntimeException | LinkageError | OutOfMemoryError failure) {
+            return null;
+        }
     }
 
     /** 快歌交接时一页可能同时有在场和已退场的字。仅借用同尺寸、未被本帧提交、

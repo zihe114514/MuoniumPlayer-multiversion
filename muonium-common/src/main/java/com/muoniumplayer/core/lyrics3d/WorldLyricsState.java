@@ -84,6 +84,7 @@ public final class WorldLyricsState {
     private long upcomingEndMs;
     private int upcomingIndex;
     private PreparedLine prepared;
+    private long warmupFrameMs;
 
     long upcomingEndMs() { return upcomingEndMs; }
 
@@ -92,6 +93,17 @@ public final class WorldLyricsState {
         if (active == null || fading.isEmpty() || nextStartMs - positionMs < (blossom ? 600 : 1000)) return false;
         long age = positionMs - active.startMs;
         return age >= 0 && age < (blossom ? 160 : 120);
+    }
+
+    /** 仅用于已就绪的后台 GL。至少给下句每个字留一帧和三帧交接余量，慢帧或短句立即准备。 */
+    boolean deferHuiguangWarmup(long positionMs, LyricLine next, WorldLyricsSettings settings) {
+        if (active == null || fading.isEmpty() || prepared != null || warmupFrameMs == 0) return false;
+        long age = positionMs - active.startMs;
+        long lead = next.timestamp - positionMs;
+        if (age < 0 || age >= 120 || lead < 700 || lead >= 1000) return false;
+        String secondary = settings.translation == TRANSLATION_OFF ? null : secondaryText(next);
+        long letters = next.lyric.length() + (secondary == null ? 0L : secondary.length());
+        return letters + 3 <= lead / warmupFrameMs;
     }
 
     /** Only offer the actual active timeline entry during its first second. */
@@ -1180,6 +1192,7 @@ public final class WorldLyricsState {
         // 暂停帧后的恢复帧也不误报。seek 造成的交接与真实换句一致 —— active 淡出、
         // 当前行重新 spawn 是预期行为。
         boolean seekResync = false;
+        warmupFrameMs = 0;
         if (snapshotPlaying && lastFramePosMs != Long.MIN_VALUE) {
             long posDelta = Math.abs(snapshotPositionMs - lastFramePosMs);
             // 墙钟门限：帧间隔本身 ≥ 阈值（重负载/掉帧）时，位置差即使超过
@@ -1187,6 +1200,7 @@ public final class WorldLyricsState {
             // seek（拖进度条时间轴瞬移，与花了多久渲染无关）。
             long wallGap = Math.max(0L, nowNanos - lastFrameNanos) / 1_000_000L;
             seekResync = posDelta > SEEK_RESYNC_THRESHOLD_MS && posDelta > wallGap * 2;
+            if (!seekResync) warmupFrameMs = Math.max(20, Math.max(posDelta, wallGap));
         }
         // 距离锁和回屏弹簧共享本帧采样。两次求解之间的排版、上传耗时不能改变积分步长。
         double dt = lastFramePosMs == Long.MIN_VALUE ? 0.016

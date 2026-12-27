@@ -12,7 +12,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
-/** 白色墨格的 CPU 预备队列。除 Job.run 外均在图集锁下使用，任务不访问宿主、字体或图集。 */
+/** 墨格和字宽共用的 CPU 预备队列。任务只持有已分离的字形或字体副本，不访问宿主或图集。 */
 final class InkPrewarm {
     private static final int LIMIT = 6;
     private static final int MAX_AREA = 256 * 256;
@@ -20,6 +20,8 @@ final class InkPrewarm {
     private final int[][] spare = new int[LIMIT][];
     private int replace;
     private boolean failed;
+    private Metrics metrics;
+    private boolean metricsFailed;
 
     private static final ThreadPoolExecutor RASTER = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(LIMIT), task -> {
@@ -29,6 +31,69 @@ final class InkPrewarm {
                 return thread;
             });
     static { RASTER.allowCoreThreadTimeOut(true); }
+
+    private static final class Metrics implements Runnable {
+        final CFontRenderer.DetachedMetrics ink, glow;
+        volatile boolean done, cancelled;
+        Throwable failure;
+
+        Metrics(CFontRenderer.DetachedMetrics ink, CFontRenderer.DetachedMetrics glow) {
+            this.ink = ink;
+            this.glow = glow;
+        }
+
+        @Override public void run() {
+            try (ink; glow) {
+                if (!cancelled && ink != null) ink.measure();
+                if (!cancelled && glow != null) glow.measure();
+            } catch (RuntimeException | LinkageError error) {
+                failure = error;
+            } finally {
+                done = true;
+            }
+        }
+    }
+
+    boolean measure(CFontRenderer ink, CFontRenderer glow, String text) {
+        if (metrics != null || metricsFailed || ink == null) return false;
+        CFontRenderer.DetachedMetrics a = null, b = null;
+        try {
+            a = ink.detachMetrics(text);
+            b = glow == null ? null : glow.detachMetrics(text);
+            if (a == null && b == null) return false;
+            Metrics pending = new Metrics(a, b);
+            RASTER.execute(pending);
+            metrics = pending;
+            return true;
+        } catch (RejectedExecutionException busy) {
+            return false;
+        } catch (RuntimeException | LinkageError error) {
+            disableMetrics(error);
+            return false;
+        } finally {
+            if (metrics == null) {
+                if (a != null) a.close();
+                if (b != null) b.close();
+            }
+        }
+    }
+
+    void acceptMetrics(CFontRenderer ink, CFontRenderer glow) {
+        Metrics pending = metrics;
+        if (pending == null || !pending.done) return;
+        metrics = null;
+        if (pending.failure != null) {
+            disableMetrics(pending.failure);
+            return;
+        }
+        if (ink != null) ink.acceptMetrics(pending.ink);
+        if (glow != null) glow.acceptMetrics(pending.glow);
+    }
+
+    private void disableMetrics(Throwable error) {
+        metricsFailed = true;
+        LogManager.getLogger("MuoniumPlayer/WorldLyrics").warn("批量字宽预热失败，改为逐字测量", error);
+    }
 
     private static final class Job implements Runnable {
         final char ch;
@@ -145,6 +210,13 @@ final class InkPrewarm {
         return false;
     }
 
+    boolean pending(char ch) {
+        for (Job job : jobs) {
+            if (job != null && job.ch == ch) return !job.done;
+        }
+        return false;
+    }
+
     /** 只取已完成且尺寸相符的结果。未完成的数组仍归任务独占，不能提前放回池中。 */
     int[] take(char ch, int width, int height, int pad) {
         for (int i = 0; i < jobs.length; i++) {
@@ -167,6 +239,8 @@ final class InkPrewarm {
     }
 
     void cancel() {
+        if (metrics != null) metrics.cancelled = true;
+        metrics = null;
         for (int i = 0; i < jobs.length; i++) {
             Job job = jobs[i];
             if (job == null) continue;
@@ -180,5 +254,6 @@ final class InkPrewarm {
         cancel();
         java.util.Arrays.fill(spare, null);
         failed = false;
+        metricsFailed = false;
     }
 }

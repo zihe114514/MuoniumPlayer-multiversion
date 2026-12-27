@@ -961,6 +961,38 @@ class SkijaTrailGpuTest {
                         assertEquals(reference, gpu.read(w * variants.length, h));
                         assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
                     }
+                    // 同一次交接中的三张单色晕格，尺寸和字形各异，逆序领取也不能串格。
+                    var singles = new GpuTextGlow[3];
+                    for (int i = 0; i < singles.length; i++) {
+                        singles[i] = new GpuTextGlow(font, String.valueOf((char) ('B' + i)),
+                                w - 3 * i, h - i, pad, 1.3f, variants[i].strength(), variants[i].rgb(), false);
+                        assertTrue(SkijaTrailRenderer.renderGlow(singles[i], gpu.texture, i * w, 0,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                    }
+                    ByteBuffer grouped = gpu.read(w * singles.length, h);
+                    awaitGpu(() -> (next[0] = GlGlyphWorker.submitSingles(singles)) != null);
+                    try (var ticket = next[0]) {
+                        ticket.target(page);
+                        awaitGpu(ticket::ready);
+                        assertEquals(3, ticket.glyphCount());
+                        assertFalse(GlGlyphWorker.copy(requests[0], gpu.texture, 0, 0,
+                                gpu.capacityWidth, gpu.capacityHeight));
+                        for (int i = singles.length - 1; i >= 0; i--) {
+                            // 先清掉将要覆盖的有效区域，保留不同尺寸间的空隙。
+                            GL11.glEnable(GL11.GL_SCISSOR_TEST);
+                            GL11.glScissor(i * w, 0, singles[i].width(), singles[i].height());
+                            GL11.glClearColor(0f, 0f, 0f, 0f);
+                            GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                            GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                            assertTrue(GlGlyphWorker.copy(singles[i], gpu.texture, i * w, 0,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                            assertFalse(GlGlyphWorker.copy(singles[i], gpu.texture, i * w, 0,
+                                    gpu.capacityWidth, gpu.capacityHeight));
+                        }
+                        assertEquals(3, ticket.copies());
+                        assertEquals(grouped, gpu.read(w * singles.length, h));
+                        assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                    }
                     GlGlyphWorker.stop();
                     assertFalse(GlGlyphWorker.available());
                 }
