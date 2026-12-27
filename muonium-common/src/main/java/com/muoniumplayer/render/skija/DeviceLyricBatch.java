@@ -47,7 +47,7 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
     private final Object[] bound = new Object[LyricDrawList.UNITS];
     private Object[] pages = new Object[16];
     private final Object[] levels = new Object[6];
-    private int pageCount, capacityWidth, capacityHeight, left, bottom, stages;
+    private int pageCount, capacityWidth, capacityHeight, originX, originY, stages;
     private LyricScene scene;
     private V sheet, sprites, masks;
     private LyricBatchMode mode;
@@ -131,17 +131,20 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
             LyricDrawList.camera(projection, view, mvp);
             if (color == null || !list.project(mvp, width, height, box)) return;
             boolean hdr = mode == LyricBatchMode.HDR;
-            if (hdr) region(width, height, settings.glowSpread, projection[5] > 0);
+            if (hdr) region(width, height, settings.glowSpread);
             B vertices = upload(list.vertices());
             for (int run = 0; run < list.runs(); run++) {
                 int first = list.start(run), count = list.end(run) - first;
                 if (count == 0) continue;
                 boolean group = list.local() && list.opacity(run) < 1;
-                if (group) region(width, height, -1, projection[5] > 0);
+                if (group) region(width, height, -1);
                 Pass pass = hdr ? Pass.LINEAR : group ? Pass.GROUP : list.local() ? Pass.PLANE : Pass.INK;
                 if (list.local()) list.matrix(run, mvp, plane);
                 float[] matrix = list.local() ? plane : mvp;
-                if (group || hdr) matrix = crop(matrix, width, height, projection[5] > 0);
+                if (group || hdr) {
+                    crop(matrix, local, width, height, originX, originY, capacityWidth, capacityHeight);
+                    matrix = local;
+                }
                 for (int i = 0; i < bound.length; i++) {
                     int id = list.texture(run, i);
                     bound[i] = switch (id) {
@@ -174,16 +177,16 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
     }
 
     /** Local layer origin uses framebuffer coordinates. Keep the blur on a stable sampling lattice. */
-    private void region(int width, int height, float spread, boolean yUp) {
+    private void region(int width, int height, float spread) {
         layerIdle = Long.MIN_VALUE;
         stages = spread < 0 ? 0 : spread < .9f ? 3 : spread < 1.8f ? 4 : 5;
         int grid = 1 << stages, pad = 5 * grid;
-        int startY = yUp ? height - box[3] : box[1];
-        int endY = yUp ? height - box[1] : box[3];
-        left = Math.max(0, box[0] - pad) & -grid;
-        bottom = Math.max(0, startY - pad) & -grid;
-        int w = (Math.min(width, box[2] + pad) - left + 127) & ~127;
-        int h = (Math.min(height, endY + pad) - bottom + 127) & ~127;
+        // Both Vulkan passes use positive-height viewports. project() already applied the
+        // projection sign. These pixel offsets must agree with gl_FragCoord in lyric_layer.
+        originX = Math.max(0, box[0] - pad) & -grid;
+        originY = Math.max(0, box[1] - pad) & -grid;
+        int w = (Math.min(width, box[2] + pad) - originX + 127) & ~127;
+        int h = (Math.min(height, box[3] + pad) - originY + 127) & ~127;
         if (w > capacityWidth || h > capacityHeight || (stages > 0) != (levels[1] != null)) {
             w = Math.max(w, capacityWidth);
             h = Math.max(h, capacityHeight);
@@ -195,17 +198,18 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
         }
     }
 
-    private float[] crop(float[] matrix, int width, int height, boolean yUp) {
+    /** Map clip coordinates into the allocated layer so that layerPixel + origin == worldPixel. */
+    static void crop(float[] matrix, float[] local, int width, int height,
+                     int originX, int originY, int capacityWidth, int capacityHeight) {
         float sx = (float) width / capacityWidth, sy = (float) height / capacityHeight;
-        float tx = sx - 1 - 2f * left / capacityWidth;
-        float ty = (sy - 1 - 2f * bottom / capacityHeight) * (yUp ? -1 : 1);
+        float tx = sx - 1 - 2f * originX / capacityWidth;
+        float ty = sy - 1 - 2f * originY / capacityHeight;
         for (int i = 0; i < 16; i += 4) {
             local[i] = matrix[i] * sx + matrix[i + 3] * tx;
             local[i + 1] = matrix[i + 1] * sy + matrix[i + 3] * ty;
             local[i + 2] = matrix[i + 2];
             local[i + 3] = matrix[i + 3];
         }
-        return local;
     }
 
     private void compose(V color, float strength) {
@@ -216,8 +220,8 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
         }
         Pass pass = stages == 0 ? Pass.FADE : Pass.HALO;
         int tint = settings.glowColorRgb;
-        params[0] = left;
-        params[1] = bottom;
+        params[0] = originX;
+        params[1] = originY;
         params[2] = stages == 0 ? strength : strength / (float) Math.sqrt(stages);
         params[4] = ((tint >> 16) & 255) / 255f;
         params[5] = ((tint >> 8) & 255) / 255f;

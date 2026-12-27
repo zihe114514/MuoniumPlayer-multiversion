@@ -42,6 +42,16 @@ class WorldLyricsStaticTest {
     }
 
     @Test
+    @DisplayName("Vulkan 每行与淡出合成提交独立矩阵，防止游戏缓存复用上一行的切片")
+    void vulkanSubmissionsSnapshotTheReusedUniformArray() throws IOException {
+        for (String lane : java.util.List.of("26.2", "26.3", "26.4")) {
+            String device = read(ProjectPaths.repoRoot().resolve(lane).resolve(
+                    "src/main/java/com/muoniumplayer/compat/mc/LyricDevice.java"));
+            assertTrue(device.contains("writeTransform(new Matrix4f().set(uniforms))"), lane);
+        }
+    }
+
+    @Test
     void legacyHudOnlyAcknowledgesACompletedDrawAndFlush() throws IOException {
         for (String lane : java.util.List.of("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode")) {
             Path java = ProjectPaths.repoRoot().resolve(lane).resolve("src/main/java/com/muoniumplayer");

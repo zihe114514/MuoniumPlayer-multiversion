@@ -29,7 +29,6 @@ import java.util.Optional;
 public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBufferSlice, RenderPipeline> {
     public static final LyricDevice INSTANCE = new LyricDevice();
     private static final Optional<Vector4fc> CLEAR = Optional.of(new Vector4f(0, 0, 0, 0));
-    private final Matrix4f transform = new Matrix4f();
 
     private LyricDevice() {}
 
@@ -102,7 +101,8 @@ public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBuffe
     @Override protected void submit(Pass mode, RenderPipeline pipeline, GpuTextureView target, GpuBufferSlice vertices,
                                     int first, int count, boolean clear, float[] uniforms) {
         var commands = RenderSystem.getDevice().createCommandEncoder();
-        var matrix = RenderSystem.getDynamicUniforms().writeTransform(transform.set(uniforms));
+        // DynamicUniformStorage.lastUniform 保留矩阵引用用于去重。复写同一对象会让下一行命中上一行的切片。
+        var matrix = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f().set(uniforms));
         var indices = mode.mesh() ? RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS) : null;
         var index = indices == null ? null : indices.getBuffer((first + count) * 6);
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
