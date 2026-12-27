@@ -2,6 +2,9 @@ package com.muoniumplayer.compat.d3d12;
 
 import com.muoniumplayer.render.skija.SkijaGlBlit;
 import com.muoniumplayer.render.skija.SkijaNatives;
+import com.muoniumplayer.render.d3d12.D3DDevice;
+import com.muoniumplayer.core.cine.CineDirector.OverlaySnapshot;
+import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.Paint;
 import io.github.humbleui.skija.PictureRecorder;
@@ -40,6 +43,100 @@ class DxInteropTest {
             v[11] = z;
             assertFalse(DxLyrics.project(projection(0), v, 0, 320, 160, x, y, w));
         }
+    }
+
+    @Test void compositionPresentsWithoutGlSwapsAndRebindsSameWindow() throws InterruptedException {
+        String dll = System.getenv("MUONIUM_DX12_NATIVE");
+        assumeTrue(dll != null && !dll.isBlank(), "Requires the Win64 composition bridge");
+        assertTrue(SkijaNatives.ensureLoaded(), SkijaNatives.failure());
+        assertTrue(SDL_Init(SDL_INIT_VIDEO), SDL_GetError());
+        long window = 0;
+        try {
+            window = SDL_CreateWindow("DXGI composition", 320, 160, SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN);
+            assertNotEquals(0L, window, SDL_GetError());
+            long hwnd = org.lwjgl.sdl.SDLProperties.SDL_GetPointerProperty(
+                    SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0);
+            assertNotEquals(0L, hwnd);
+            for (int width : new int[]{320, 256}) {
+                try (D3DDevice device = D3DDevice.composition(Path.of(dll), hwnd, width, 160);
+                     DirectContext context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
+                     DxWorker.Targets buffers = new DxWorker.Targets()) {
+                    assertThrows(IllegalStateException.class, device::exports);
+                    buffers.create(device, context, width, 160);
+                    try {
+                        int used = 0;
+                        for (int i = 0; i < 12; i++) {
+                            int index = device.nextBuffer();
+                            for (int retry = 0; index == -1 && retry < 20; retry++) index = device.nextBuffer();
+                            assertTrue(index >= 0 && index < 3, "No writable buffer: " + index);
+                            used |= 1 << index;
+                            var surface = buffers.surface(index);
+                            surface.getCanvas().clear(0x8000ff00 | i);
+                            context.flush(surface);
+                            assertTrue(context.submit(false));
+                            device.present(index);
+                        }
+                        assertEquals(7, used);
+                    } finally {
+                        device.retire(0);
+                    }
+                }
+            }
+            verifyIndependentTransition(hwnd);
+        } finally {
+            if (window != 0) SDL_DestroyWindow(window);
+            SDL_Quit();
+        }
+    }
+
+    private static void verifyIndependentTransition(long hwnd) throws InterruptedException {
+        assertFalse(CompositionWorker.PROBE, "This must exercise the normal animation clock");
+        try (CompositionWorker worker = new CompositionWorker(hwnd, 320, 160)) {
+            long timeout = System.nanoTime() + 10_000_000_000L;
+            while (!worker.ready() && worker.alive() && System.nanoTime() < timeout) Thread.sleep(10);
+            assertTrue(worker.ready(), () -> "Failed to attach: " + worker.failure());
+            long initial = worker.presentCount();
+            long now = System.nanoTime();
+            worker.submit(null, 0, false, new OverlaySnapshot(.1f, 1, now, now, now + 700_000_000L, true));
+            // No more game updates or GL swaps. The reveal must finish, then go idle.
+            Thread.sleep(1050);
+            long finished = worker.presentCount();
+            assertTrue(finished >= initial + 3, () -> "Incomplete transition: " + worker.failure());
+            Thread.sleep(150);
+            assertEquals(finished, worker.presentCount());
+            worker.submit(null, 0, false, null);
+            timeout = System.nanoTime() + 2_000_000_000L;
+            while (worker.presentCount() == finished && System.nanoTime() < timeout) Thread.sleep(10);
+            assertEquals(finished + 1, worker.presentCount(), "Removing the bars needs one transparent frame");
+            // Release the game-side recording immediately. No probe, replay callback or GL swap
+            // will advance the slider. Its media clock must produce more than one visible frame.
+            long baseline = worker.presentCount();
+            try (DxCapture capture = new DxCapture(true);
+                 var scratch = io.github.humbleui.skija.Surface.makeRasterN32Premul(320, 160)) {
+                var hud = (CompositionCanvas) capture.begin(scratch.getCanvas(), 320, 160, true, true);
+                var clock = new CompositionPlayback.Clock(System.nanoTime(), 0, 500, 1);
+                hud.insert(new CompositionPlayback.Bar(clock, 10, 20, 300, 8, 0, -1, 0, 0, 0, 0, false));
+                assertTrue(capture.finish());
+                assertTrue(worker.submit(capture, DxCapture.HUD, false, null));
+            }
+            timeout = System.nanoTime() + 2_000_000_000L;
+            while (worker.presentCount() < baseline + 3 && System.nanoTime() < timeout) Thread.sleep(10);
+            assertTrue(worker.presentCount() >= baseline + 3, "No independent progress updates");
+            assertNull(worker.failure());
+        }
+    }
+
+    @Test void transitionWaitsForGameCut() {
+        var cover = new OverlaySnapshot(.1f, 1, 10, 20, 30, false);
+        assertTrue(cover.advancing(15));
+        assertFalse(cover.advancing(20));
+        assertTrue(cover.at(35).covering());
+        assertEquals(1d, cover.at(35).progress());
+        var reveal = new OverlaySnapshot(.1f, 1, 10, 20, 30, true);
+        assertFalse(reveal.at(25).covering());
+        assertEquals(.5d, reveal.at(25).progress());
+        assertFalse(reveal.advancing(30));
+        assertNull(reveal.at(30));
     }
 
     @Test void roundTripOnWin64() {

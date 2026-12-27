@@ -178,6 +178,7 @@ public final class SkijaHost {
 
     public static boolean deferPostCompositeCineOverlay(Runnable overlay) {
         if (overlay == null || disabled || context == null) return false;
+        if (!vulkan && !DEBUG_DRAW_DIRECT && DxSession.deferCine()) return true;
         cineOverlay = overlay;
         return true;
     }
@@ -855,7 +856,7 @@ public final class SkijaHost {
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
-        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null || cineOverlay != null);
+        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null || cineOverlay != null, targetFbo);
         try {
             composeLayers(targetFbo);
         } finally {
