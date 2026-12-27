@@ -576,12 +576,13 @@ public final class SkijaHost {
      * 否则下一帧会在旧内容上继续画。
      */
     public static void compositeFrame() {
-        if (!DxSession.active() || DEBUG_DRAW_DIRECT) {
+        if (!DxSession.needsFrame() || DEBUG_DRAW_DIRECT) {
             composeLayers();
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
-        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null);
+        postCompositeOverlay = DxSession.beginComposite(w.getWidth(), w.getHeight(), 0,
+                postCompositeOverlay, false);
         try {
             composeLayers();
         } finally {
@@ -599,7 +600,7 @@ public final class SkijaHost {
         boolean hadContent = pendingComposite;
         pendingComposite = false;
         frameCleared = false;
-        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.liveUi() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             return;
         }
         if (inFrame) {
@@ -615,13 +616,13 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
-        if (DxSession.ready()) {
+        if (DxSession.liveUi()) {
             topHudCacheValid = false;
             frameGuiWidth = window.getGuiScaledWidth();
             frameGuiHeight = window.getGuiScaledHeight();
             frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
-            DxSession.present(client.screen != null, hadHudContent, hadContent,
-                    hudRedrewThisFrame, topOverlay, null);
+            DxSession.presentWindow(0, client.screen != null, true, hadHudContent, hadContent,
+                    hudRedrewThisFrame, topOverlay, null, null);
             return;
         }
         GlassBackdrop.captureNow(0, window.getWidth(), window.getHeight(),

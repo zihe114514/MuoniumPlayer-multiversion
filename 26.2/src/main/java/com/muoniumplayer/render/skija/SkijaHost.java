@@ -86,6 +86,14 @@ public final class SkijaHost {
         log("Vulkan 设备已接入，界面与 HUD 使用 Skia Vulkan");
     }
 
+    public static void offerIndependentVulkan(int width, int height) {
+        if (!vulkan || disabled || inFrame || !DxSession.needsFrame()) return;
+        if (DxSession.appendOverlay(postCompositeOverlay, width, height, 0)) postCompositeOverlay = null;
+        if (DxSession.offerVulkan(width, height, pendingHudComposite && hudOffscreen != null,
+                pendingComposite && offscreen != null, postCompositeOverlay != null, vulkanCine != null,
+                hudOffscreen, offscreen)) discardVulkanFrame();
+    }
+
     public static boolean hasVulkanFrame() {
         return vulkan && !disabled && (pendingComposite || pendingHudComposite
                 || postCompositeOverlay != null || vulkanCine != null);
@@ -539,7 +547,7 @@ public final class SkijaHost {
             offscreenHeight = pixelHeight;
         }
         Canvas c = offscreen.getCanvas();
-        Canvas selected = vulkan ? c : DxSession.begin(c, pixelWidth, pixelHeight, false, !frameCleared);
+        Canvas selected = DxSession.begin(c, pixelWidth, pixelHeight, false, !frameCleared);
         if (selected != c) {
             frameCleared = true;
             return selected;
@@ -720,7 +728,8 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            if (vulkan || DxSession.finish()) {
+            boolean recorded = DxSession.finish();
+            if (vulkan || recorded) {
                 pendingComposite = true;
             } else if (DEBUG_DRAW_DIRECT) {
                 // 直连模式没有离屏图，本来就是即时画到 MC 的 FBO 上，只需要提交。
@@ -785,12 +794,13 @@ public final class SkijaHost {
 
     /** Explicit destination for the whole composite, including both glass captures. */
     public static void compositeFrame(int targetFbo) {
-        if (!DxSession.active() || DEBUG_DRAW_DIRECT || vulkan) {
+        if (!DxSession.needsFrame() || DEBUG_DRAW_DIRECT || vulkan) {
             composeLayers(targetFbo);
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
-        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null);
+        postCompositeOverlay = DxSession.beginComposite(w.getWidth(), w.getHeight(), targetFbo,
+                postCompositeOverlay, false);
         try {
             composeLayers(targetFbo);
         } finally {
@@ -810,7 +820,7 @@ public final class SkijaHost {
         frameCleared = false;
         // 渲染层停用时没有 Skija 界面也没有玻璃采集，歌词直画照旧独立执行
         //（保持停用前的行为）；渲染层活着时它插在玻璃采集之后、合成之前。
-        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.liveUi() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
             return;
         }
@@ -827,13 +837,15 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
-        if (DxSession.ready()) {
+        if (DxSession.liveUi()) {
             topHudCacheValid = false;
             frameGuiWidth = window.getGuiScaledWidth();
             frameGuiHeight = window.getGuiScaledHeight();
             frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
-            DxSession.present(client.gui != null && client.gui.screen() != null, hadHudContent, hadContent,
-                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
+            DxSession.presentWindow(targetFbo, client.gui != null && client.gui.screen() != null, true,
+                    hadHudContent, hadContent, hudRedrewThisFrame, topOverlay,
+                    com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentComposite,
+                    com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
             return;
         }
         GlassBackdrop.captureNow(targetFbo, window.getWidth(), window.getHeight(),
@@ -1012,7 +1024,7 @@ public final class SkijaHost {
                 hudOffscreenHeight = pixelHeight;
             }
             Canvas c = hudOffscreen.getCanvas();
-            canvas = vulkan ? c : DxSession.begin(c, pixelWidth, pixelHeight, true, true);
+            canvas = DxSession.begin(c, pixelWidth, pixelHeight, true, true);
             if (canvas == c) {
                 if (hudOffscreenOwned) clearHudOwnedRaw();
                 else c.clear(0);
@@ -1053,7 +1065,8 @@ public final class SkijaHost {
                     if (canvas != null) {
                         canvas.restore();
                     }
-                    if (!vulkan && !DxSession.finish() && hudOffscreen != null) {
+                    boolean recorded = DxSession.finish();
+                    if (!vulkan && !recorded && hudOffscreen != null) {
                         context.flushAndSubmit(hudOffscreen);
                     }
                 } catch (Throwable t) {

@@ -1320,7 +1320,7 @@ public final class SkijaHost {
             Window window = client == null ? null : client.getWindow();
             if (client == null || window == null) return;
             if (client.screen == null && !com.muoniumplayer.core.rendering.DownloadDynamicIsland.needsLivePostCompositeBackdrop()) return;
-            if (DxSession.ready()) {
+            if (DxSession.liveUi()) {
                 DxSession.backdrop(savedFbo, window.getWidth(), window.getHeight(), client.screen != null);
                 return;
             }

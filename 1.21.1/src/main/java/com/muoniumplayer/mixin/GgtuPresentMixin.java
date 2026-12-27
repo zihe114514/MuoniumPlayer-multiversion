@@ -24,10 +24,7 @@ abstract class GgtuPresentMixin {
         if (target.frameBufferId <= 0) return;
         GgtuFrame.beforeGeneration(() -> {
             SkijaHost.drawPostCompositeCineOverlay();
-            if (DxSession.active()) {
-                DxSession.before(target.width, target.height, false);
-                DxSession.end(target.frameBufferId);
-            }
+            DxSession.finishImmediateFrame(target.width, target.height, target.frameBufferId);
         });
     }
 

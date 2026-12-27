@@ -117,12 +117,12 @@ public final class MuoniumPlayerForge {
 
     // Forge 47 posts END before unbindWrite and the main framebuffer blit.
     private void finishGraphicsFrame(TickEvent.RenderTickEvent event) {
-        if (graphicsClosed || event.phase != TickEvent.Phase.END || !DxSession.active()) return;
+        if (graphicsClosed || event.phase != TickEvent.Phase.END || !DxSession.needsFrame()) return;
         Minecraft client = Minecraft.getInstance();
         var window = client.getWindow();
-        DxSession.before(window.getWidth(), window.getHeight(), false);
-        DxSession.end(client.getMainRenderTarget().frameBufferId);
-        DxSession.afterSwap();
+        // This loader uses the game bus, not the Fabric GameRenderer mixin.
+        if (com.muoniumplayer.core.cine.CineDirector.isActive()) DxSession.queueCine();
+        DxSession.finishImmediateFrame(window.getWidth(), window.getHeight(), client.getMainRenderTarget().frameBufferId);
     }
 
     /**

@@ -18,6 +18,8 @@ NeoForge 26.4.0.34-beta 在 `Minecraft.exitWorldAndClose` 开头经 `ClientLifec
 
 ### Vulkan 窗口与 DXGI（2026-12-27，#66）
 
+2026-12-28 增补。Fabric 与 NeoForge 的 SDL3 HWND 由本树 Display 提供。GlSurface.present 进入共享 beginComposite。VulkanGpuSurface 和 D3D12GpuSurface 在真正的 blitFromTexture 回调内进入 SkijaVulkanLayer.renderUi，先处理独立 UI 的交接，再执行本树原有合成与世界歌词。设置只切换模组界面。用 `muonium.dx12.composition.stats=true` 核对 game surface 与 renderer 两个独立字段，分别验证 preferDXGIPresent 开、关和 OpenGL 宿主。
+
 分别核对 Fabric 0.20.1 / API 0.169.4+26.4 和 NeoForge 26.4.0.34-beta 的编译依赖。RenderPearl 的 `VulkanDevice.createSurface(long, BooleanSupplier, boolean)` 在 DXGI 可用且请求开启时创建 `D3D12GpuSurface`，普通路径创建 `VulkanGpuSurface`。两者均在渲染线程由 `Minecraft.renderFrame` 经 `FrontendGpuSurface.blitFromTexture` 进入 `blitFromTexture(CommandEncoderBackend, GpuTextureView): void`。共用 `VulkanSurfaceMixin` 在 HEAD 合成，`present()V` RETURN 计帧，`close()V` HEAD 释放。两端原有 Mixin 配置均已登记此类。
 
 设备取自 `RenderSystem.getDevice(): GpuDevice`，经已注册的 `FrontendDeviceAccessor` 读取 `FrontendGpuDevice.backend: GpuDeviceBackend`。两个窗口字段分别名为 `vulkanDevice` 和 `device`，不能在多目标 Mixin 上共用字段别名。探针验收须核对日志中的实际窗口类、缩放、回读和呈现计数，仅看到 DXGI 能力启用不足以确认实际走了 DXGI。

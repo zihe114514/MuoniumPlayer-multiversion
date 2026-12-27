@@ -55,6 +55,8 @@
 
 保留 `Port2612StaticTest`、双加载器/依赖、按键与渲染层守卫。世界歌词、屏幕提示、GUI 合成等变化须运行实测。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端通过 Window.handle() 获取 GLFW 窗口。主 RenderTarget.blitToScreen()V TAIL 在真实帧调用 beginComposite，GGTU 已处理帧不得重复消费。在 Window.close()V HEAD 关闭。独立界面模式仍在游戏内调用 WorldLyricsHudDraw.presentComposite。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。

@@ -74,6 +74,8 @@ NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleCl
 
 保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证。共享改动按根规范第 8.2 节选择验证组合。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 的 `com.mojang.blaze3d.opengl.GlSurface` 使用 `present()V` HEAD 合成、RETURN 统计探针和 `close()V` HEAD 释放。Vulkan 窗口沿用游戏渲染。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端用 GLFW 窗口句柄。Blaze3D 的 GlSurface 在 present()V HEAD 调用 beginComposite，RETURN 更新真实帧计数，close()V 释放。VulkanGpuSurface 经 SkijaVulkanLayer.renderUi 先交接 UI，再执行世界歌词与必要的游戏内回放。单独验证 NeoForge 早期窗口设置与 Fabric 的 Vulkan 启动。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。

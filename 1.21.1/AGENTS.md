@@ -62,6 +62,8 @@
 - 依据为本树实际解析的 Fabric MC 1.21.1 Mojmap JAR 与 NeoForge 21.1.249 JAR 中 `VertexConsumer.addVertex(Matrix4f,float,float,float)`、`MultiBufferSource.immediate(ByteBufferBuilder)`、`ByteBufferBuilder.close()`；两侧已分别核实声明。`Port1211StaticTest` 覆盖提交坐标与 HUD 收批边界，不证明 Iris/Sodium 运行兼容。
 - 本次兼容性隔离不改共享回屏保持算法、不关闭光晕或现代化风格，也不直接移植到其他车道。指定光影组合实测前不能将它称为已证实的唯一根因修复；具体证据与复测清单见内部实现约定。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 在 `RenderTarget.blitToScreen(II)V` TAIL 处理主目标帧末，在 `Window.close()V` HEAD 释放。播放器和 HUD 在原绘制点按保存的 FBO 即时合成。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端通过 Window.getWindow() 取 GLFW 窗口。普通 UI 回调在绘制点收集，主 RenderTarget.blitToScreen(II)V TAIL 用 finishImmediateFrame 一次交接 HUD、主界面与运镜。GGTU 真实帧提前交接时不得重复。Window.close()V HEAD 释放。游戏内回退仍写入原绘制点保存的 FBO，世界歌词调用不变。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
