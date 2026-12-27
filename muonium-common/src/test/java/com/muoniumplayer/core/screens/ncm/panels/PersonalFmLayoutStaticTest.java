@@ -37,6 +37,23 @@ class PersonalFmLayoutStaticTest {
             "com", "muoniumplayer", "core", "ncm", "music", "PersonalFmManager.java"));
 
     @Test
+    @DisplayName("窗口缩放时唱片和操作区不相交，刻度在标题和按钮之间")
+    void resizingKeepsTheRecordAndDialClear() {
+        for (int width : new int[]{260, 295, 350, 420, 530, 754, 928, 1200}) {
+            for (int height : new int[]{240, 288, 336, 395, 473, 600}) {
+                FmLayout card = FmLayout.measure(width, height);
+                double free = width - 2 * (12 + 14) - card.offset();
+                assertTrue(free >= 168 - 1e-6, "操作行必须完整落在文字列内");
+                assertTrue(card.cover() > 0 && card.cover() + 28 <= card.height() + 1e-6);
+                assertTrue(card.recordEdge() <= card.cover() * .38);
+                assertTrue(card.dialY() >= card.titleY() + (card.height() >= 148 ? 35 : 26) + 14);
+                assertTrue(card.controlsY() - card.dialY() >= 24);
+                assertTrue(height - 44 - card.height() - 12 - 30 - 8 >= 30, "末行至少能滚进一首歌");
+            }
+        }
+    }
+
+    @Test
     @DisplayName("标签每组只占一行，不再随窗口宽度换行堆高")
     void eachSceneGroupIsOneScrollingRow() throws IOException {
         String body = read(PANEL);
@@ -79,17 +96,18 @@ class PersonalFmLayoutStaticTest {
                 "在装配时就取了面板宽度：那一刻它还是 1，整张卡会宽 1 像素");
         assertFalse(body.contains("double top = SCENE_TOP + sceneHeight()"),
                 "hero 卡的顶在装配时算了一次：标签区正在展开的那两百毫秒里卡片不会跟着走");
-        assertTrue(body.contains("heroTop() + (HERO_H - COVER_BOX)"),
+        assertTrue(body.contains("heroTop() + (layout.height() - layout.cover())"),
                 "封面没跟着卡片一起走");
         assertTrue(body.contains("private double coverTop()"),
                 "封面槽位没有收成一个逐帧问的式子");
-        // 装配那一刻取一次 heroTop() 再塞进 final 变量，是这一页最难自己看出来的一处错：
-        // 重新进入这一页时标签区从零展开，卡片往下走 96 逻辑像素，封面留在原地压在那四行标签上。
+        // 在小窗中切换尺寸后，封面仍然要相对于主卡居中。
         assertFalse(body.contains("final double coverTop") || body.contains("final double staleTop"),
                 "封面的顶又变成了装配时算好的常量：播放中切走再切回来，封面会留在标签行上");
         assertFalse(body.contains("double textLimit = heroTextWidth(textX)"),
                 "文字列的限宽在装配时算了一次：那一刻面板宽度还不是本帧的，曲名会被裁到看不见");
-        assertTrue(count(body, ".setMaxWidth(heroTextWidth(textX))") == 3,
+        assertEquals(1, count(body, ".setMaxWidth(Math.max(0, heroTextWidth(textX) - badgeWidth))"),
+                "歌名的实时限宽必须预留徽标");
+        assertTrue(count(body, ".setMaxWidth(heroTextWidth(textX))") == 2,
                 "三行文字不是每帧各取一次限宽");
         assertTrue(body.contains("historyTop() + 18.0"), "「刚才推荐过」那一列没有跟着 hero 卡走");
     }
@@ -145,11 +163,13 @@ class PersonalFmLayoutStaticTest {
     }
 
     @Test
-    @DisplayName("换一首时封面与文字是同一趟，新封面没到位就先用上一张顶着")
+    @DisplayName("换一首时文字立即响应，封面独立等待新纹理")
     void relayIsOneClockAndHistoryDoesNotReplay() throws IOException {
         String body = read(PANEL);
         assertTrue(body.contains("private double lineReveal(int line)"),
-                "文字行没有跟着封面走：会出现图已经换了、字还是上一首");
+                "文字需要逐行出现");
+        assertTrue(slice(body, "private double lineReveal").contains("(songT - line"),
+                "封面延迟时不能连带阻塞歌名出现");
         assertTrue(body.contains("TransitionCurveCache.SPRING_LAND.at(heroSwapT)"),
                 "新封面没有落位那一下：只剩一次淡入，读起来像换了张贴图");
         assertTrue(body.contains("heroPreviousCover != null && TextureManager.getInstance().getTexture(heroCurrentCover) == null"),
@@ -217,7 +237,8 @@ class PersonalFmLayoutStaticTest {
     void currentTrackIsTheSubjectAndHistoryFollows() throws IOException {
         String panel = read(PANEL);
         assertTrue(panel.contains("new RoundedImageWidget"), "hero 卡没有大封面");
-        assertTrue(panel.contains("FontManager.pf18bold"), "曲名还是列表行那个字号，撑不起主体");
+        assertTrue(panel.contains("name.setFont(layout.height() >= 148 ? SPlayerStyle.text3xl() : SPlayerStyle.textXl())"),
+                "大屏和紧凑窗口的曲名都要使用播放器的标题字号");
         assertTrue(panel.contains("row.setEntranceAnimation(this.revealQueue)"),
                 "历史行走的是老路子：第一帧就画满");
         assertTrue(panel.contains("this.revealQueue.beginFrame()"),
@@ -228,6 +249,17 @@ class PersonalFmLayoutStaticTest {
         // 四条换批路径：网易云、酷狗、汽水发现流（468d911 接入时漏更新了这里）、接进播放。
         assertEquals(4, count(manager, "retireToHistory();"),
                 "有一处换批没压历史：网易云、酷狗、汽水发现流、接进播放四条路径都得记");
+    }
+
+    @Test
+    @DisplayName("普通换歌只取新推荐，碎心操作才提交负反馈")
+    void changingTracksDoesNotDislikeTheCurrentSong() throws IOException {
+        String body = read(PANEL);
+        String skip = between(body, "skip.onPrimaryClick(", "private static void feedback(");
+        assertTrue(skip.contains("PersonalFmManager.openOrRefresh()"));
+        assertFalse(skip.contains("skipCurrentAndRequestNext"));
+        assertTrue(body.contains("dislike.onPrimaryClick(PersonalFmManager::skipCurrentAndRequestNext)"));
+        assertEquals(1, count(body, "skipCurrentAndRequestNext"));
     }
 
     @Test

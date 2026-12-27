@@ -263,3 +263,11 @@ OpenGL 普通玻璃模式可复用 Skia 自管或宿主自持的顶层，保持�
 HudRegions 在 reset 时清空面积。在 add 合并时逐个扣除旧矩形，最后只加一次合并后的包围框。size 只检查有效性、窗口尺寸和原有 75% 面积阈值，不按显示帧重复遍历。OpenGL 与 Vulkan 保持相同的区域判定。SkijaGlBlit 在已有 GL 状态快照内核对绘制帧缓冲、视口、颜色掩码、深度测试与写入、面剔除和混合开关，相同时跳过设置和恢复。裁剪框、纹理单元、混合因子和着色器的保护仍按原流程。没有跨帧缓存外部 GL 状态，不调整底图采集、分辨率、歌词时间或动画周期。
 
 回归覆盖 HudRegionsTest、SkijaTrailGpuTest.cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild 以及 Gnetum 同装的四组客户端画面读回。对照开关与逐帧计数只放在开发探针。
+
+### 私人 FM 唱片与调频刻度（2026-12-27）
+
+共享 PersonalFmPanel 在渲染前按本帧内容宽高计算 FmLayout。页眉、歌曲和推荐模式行固定。分组场景行与最近推荐共享下方纵向 ScrollPanel，首项在排版前就给出展开高度。场景行保留独立的横向滚动位置，内容完全可见时滚轮交回纵向列表。QQ 不显示网易云模式，汽水使用自己的分组快照。
+
+FmConsole 沿用 SPlayerStyle 调色和绘制。调频刻度只读当前 FM 曲目的播放进度。封面经 HomeSections.requestCover 和原封面服务加载，缺图时绘制日落封套，面板无需持有原生纹理。切歌时文字和唱片立即进场，旧图最多等新图 1200 毫秒。动画状态属于面板实例，原地重排时保留。切模式的请求结束后，即使返回同一首也应退出等待态。
+
+封面和播放键对当前歌曲切换暂停。普通换歌使用 openOrRefresh。只有支持负反馈的当前 FM 曲目才允许通过碎心图标调用 skipCurrentAndRequestNext。喜欢仍走 LikeButton。验证用 PersonalFmLayoutStaticTest、PersonalFmModeStaticTest、SheetGlassCoverageStaticTest 和宽窄窗口离屏绘制。真实账号下的推荐、反馈和播放需另作客户端验证。
