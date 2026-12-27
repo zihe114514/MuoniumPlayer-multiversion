@@ -1240,10 +1240,30 @@ public final class MuQQApi {
         return result;
     }
 
-    private JsonObject findOwnedPlaylist(long tid) {
+    JsonObject likedPlaylistDirectory() {
+        return likedPlaylistDirectory(accountPlaylistDirectories());
+    }
+
+    static JsonObject likedPlaylistDirectory(JsonArray directories) {
+        if (directories == null) return null;
+        for (JsonElement item : directories) {
+            if (!item.isJsonObject()) continue;
+            JsonObject row = item.getAsJsonObject();
+            if (longOr(row, "dirId", -1L) != 201L) continue;
+            long tid = longOr(row, "tid", 0L);
+            if (tid > 0L) return row;
+        }
+        return null;
+    }
+
+    private JsonArray accountPlaylistDirectories() {
         JsonObject data = musicu("music.musicasset.PlaylistBaseRead", "GetPlaylistByUin",
                 linked("uin", musicid), false, null, "req", null);
-        JsonArray playlists = JsonExt.arrOrNull(data, "v_playlist");
+        return JsonExt.arrOrNull(data, "v_playlist");
+    }
+
+    private JsonObject findOwnedPlaylist(long tid) {
+        JsonArray playlists = accountPlaylistDirectories();
         if (playlists == null) return null;
         JsonObject match = null;
         for (JsonElement item : playlists) {

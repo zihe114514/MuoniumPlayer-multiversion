@@ -495,6 +495,17 @@ public final class QQMusicService {
         return playlists.snapshot();
     }
 
+    /** 由喜欢页的后台加载器调用。201 是账号目录号，详情接口需要对应的 tid。 */
+    public PlayList likedQQPlaylist() {
+        long request = currentGeneration();
+        if (!api.getLoggedIn()) return null;
+        JsonObject row = api.likedPlaylistDirectory();
+        if (row == null || request != generation || !api.getLoggedIn()) return null;
+        return createQQPlaylist(firstString(row, "tid"), "我喜欢的音乐",
+                firstString(row, "logo", "picurl", "coverUrl"),
+                firstInt(row, "songCnt", "songNum", "song_cnt", "songnum"), "", false);
+    }
+
     /** 仅返回 QQ 明确标记为本人创建、且具有可管理数字 tid 的歌单。 */
     public List<PlayList> getQQWritableUserPlaylistsSnapshot() {
         List<PlayList> writable = new ArrayList<>();
@@ -703,7 +714,7 @@ public final class QQMusicService {
         return object;
     }
 
-    private void appendQQAccountPlaylists(Map<String, PlayList> destination, JsonObject root,
+    void appendQQAccountPlaylists(Map<String, PlayList> destination, JsonObject root,
                                                   boolean subscribed, String... arrayNames) {
         JsonArray array = findArray(root, arrayNames);
         if (array == null) return;
@@ -711,9 +722,14 @@ public final class QQMusicService {
             if (element == null || !element.isJsonObject()) continue;
             try {
                 JsonObject object = element.getAsJsonObject();
-                String id = firstString(object, "dissid", "tid", "id", "dirid");
+                String id = firstString(object, "dissid", "tid", "id").trim();
+                if (Long.parseLong(id) <= 0L) continue;
                 String name = firstString(object, "diss_name", "dissname", "name", "title", "dirname");
-                if (isBlank(id) || isBlank(name)) continue;
+                if (isBlank(name)) continue;
+                if (!subscribed) {
+                    int dir = firstInt(object, "dirid", "dirId");
+                    if (dir >= 200 || (dir == 0 && "QZone背景音乐".equalsIgnoreCase(name.trim()))) continue;
+                }
                 String cover = firstString(object, "logo", "logoUrl", "picurl", "coverUrl", "cover");
                 int count = firstInt(object, "song_cnt", "songnum", "song_count", "trackCount");
                 String description = firstString(object, "desc", "description", "dissdesc");

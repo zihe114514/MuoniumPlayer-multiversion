@@ -26,7 +26,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * 给不出的如实落到空态，不拼假数据。能力矩阵：</p>
  *
  * <ul>
- *   <li><b>喜欢的音乐</b>：网易（红心歌单）、酷狗（{@code listid=2} 歌单）、波点（fond 虚拟单）、
+ *   <li><b>喜欢的音乐</b>：网易（红心歌单）、QQ（账号目录 201）、酷狗（{@code listid=2} 歌单）、波点（fond 虚拟单）、
  *       汽水（账号系统建的「我喜欢的音乐」歌单，快照认不出时退回收藏歌曲流）、
  *       YouTube（{@code LM} 歌单）；其余音源只有「这首喜没喜欢过」的查询，给不出列表。</li>
  *   <li><b>收藏 · 歌单</b>：网易 / QQ / 波点按 {@code subscribed} 过滤；汽水（收藏列表）、YouTube
@@ -122,6 +122,8 @@ public final class FavoritePages {
         switch (platform) {
             case NETEASE:
                 return NeteaseLibrary.likedNeteasePlaylist();
+            case QQ:
+                return MusicServices.QQ.likedQQPlaylist();
             case KUGOU:
                 return KuGouMusicService.likedKugouPlaylist();
             case BODIAN:
