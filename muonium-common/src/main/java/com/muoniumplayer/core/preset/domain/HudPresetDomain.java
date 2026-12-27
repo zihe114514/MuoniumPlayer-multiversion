@@ -37,7 +37,7 @@ public final class HudPresetDomain implements PresetDomain {
                     "worldLyricsScreenAnchor",
                     "worldLyricsModernStyle", "worldLyricsSplitLines", "worldLyricsGlowEnabled", "worldLyricsGlowStrength", "worldLyricsGlowSpread",
                     "worldLyricsGlowColorRgb", "worldLyricsGlowColorMode", "worldLyricsColorRgb", "worldLyricsColorCustom", "worldLyricsWordPop",
-                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsSonnet", "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
+                    "worldLyricsTextFlash", "worldLyricsCadenza", "worldLyricsHuiguang", "worldLyricsHuiguangTrails", "worldLyricsSonnet", "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora", "worldLyricsSonnetDecorations", "worldLyricsSonnetGlyphEffects", "worldLyricsKeywordColors", "worldLyricsStayOnScreen",
                     "worldLyricsKeepDistance", "worldLyricsAboveGround", "worldLyricsTranslation", "worldLyricsTransEffects", "worldLyricsCoverColorMode",
                     "worldLyricsCoverGradient", "worldLyricsCoverPaletteRgb0", "worldLyricsCoverPaletteRgb1", "worldLyricsCoverPaletteRgb2",
                     "worldLyricsCoverPaletteRgb3", "worldLyricsGlowMode")
@@ -143,7 +143,8 @@ public final class HudPresetDomain implements PresetDomain {
             /* 177 */ "worldLyricsDistanceMin",
             /* 178 */ "worldLyricsDistanceMax",
             /* 179 */ "worldLyricsDistanceStepPercent",
-            /* 180 */ "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora"));
+            /* 180 */ "worldLyricsBlossom", "worldLyricsBlossomPetals", "worldLyricsBlossomButterfly", "worldLyricsAurora",
+            /* 184 */ "worldLyricsHuiguangTrails"));
     public String id() { return ID; }
     public String displayName() { return "HUD 与歌词"; }
     public int fragmentVersion() { return 1; }

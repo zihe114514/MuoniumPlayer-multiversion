@@ -246,6 +246,11 @@ class HuiguangTrailCanvasTest {
             glyphs.huiguangElapsedMs = 350;
             WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now, 0);
             assertEquals(1, uploads.size());
+            settings.huiguangTrails = false;
+            WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 1, 0);
+            assertTrue(reused.isEmpty(), "关闭拖尾后不能复用上一帧的光迹");
+            assertEquals(1, uploads.size(), "关闭拖尾后不能上传新光迹");
+            settings.huiguangTrails = true;
             glyphs.glyphs.get(0).x -= 100;
             WorldLyricsRenderer.drawTrails(host, row, glyphs, metrics, settings, 0xFFFFFF, now + 4_000_000L, 0);
             assertEquals(uploads, reused, "同一时刻用原矩形提交，不重复上传");

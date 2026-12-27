@@ -104,6 +104,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean cadenza;
     /** 绘光动效模式（仅现代化引擎生效）：换句逐字飞行重排 + 径迹拖尾 + 卡拉OK点亮。 */
     public boolean huiguang;
+    public boolean huiguangTrails = true;
     /** 商籁文字 PV：海报构图、词块动入场、字面回声与 hero 闪点；不绘制背景。 */
     public boolean sonnet;
     public boolean blossom;
@@ -223,6 +224,7 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
         s.textFlash = HudConfig.worldLyricsTextFlash;
         s.cadenza = HudConfig.worldLyricsCadenza;
         s.huiguang = HudConfig.worldLyricsHuiguang;
+        s.huiguangTrails = HudConfig.worldLyricsHuiguangTrails;
         s.sonnet = HudConfig.worldLyricsSonnet;
         s.blossom = HudConfig.worldLyricsBlossom && !s.sonnet && !s.huiguang && !s.cadenza;
         s.sonnetDecorations = HudConfig.worldLyricsSonnetDecorations;

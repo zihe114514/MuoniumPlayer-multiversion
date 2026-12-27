@@ -433,6 +433,7 @@ public final class HudConfig {
     public static boolean worldLyricsCadenza = false;
     /** 绘光动效模式（现代化引擎）：换句逐字飞行重排 + 径迹拖尾 + 卡拉OK点亮（绘光移植）。 */
     public static boolean worldLyricsHuiguang = false;
+    public static boolean worldLyricsHuiguangTrails = true;
     public static boolean worldLyricsSonnet = false;
     public static boolean worldLyricsBlossom = false;
     public static boolean worldLyricsBlossomPetals = true;
@@ -862,6 +863,7 @@ public final class HudConfig {
         worldLyricsTextFlash = false;
         worldLyricsCadenza = false;
         worldLyricsHuiguang = false;
+        worldLyricsHuiguangTrails = true;
         worldLyricsSonnet = false;
         worldLyricsBlossom = false;
         worldLyricsBlossomPetals = true;
@@ -1119,6 +1121,7 @@ public final class HudConfig {
             worldLyricsTextFlash = getBoolean(o, "worldLyricsTextFlash", worldLyricsTextFlash);
             worldLyricsCadenza = getBoolean(o, "worldLyricsCadenza", worldLyricsCadenza);
             worldLyricsHuiguang = getBoolean(o, "worldLyricsHuiguang", worldLyricsHuiguang);
+            worldLyricsHuiguangTrails = getBoolean(o, "worldLyricsHuiguangTrails", worldLyricsHuiguangTrails);
             worldLyricsSonnet = getBoolean(o, "worldLyricsSonnet", worldLyricsSonnet);
             worldLyricsBlossom = getBoolean(o, "worldLyricsBlossom", worldLyricsBlossom);
             worldLyricsBlossomPetals = getBoolean(o, "worldLyricsBlossomPetals", worldLyricsBlossomPetals);
@@ -1375,6 +1378,7 @@ public final class HudConfig {
             o.addProperty("worldLyricsTextFlash", worldLyricsTextFlash);
             o.addProperty("worldLyricsCadenza", worldLyricsCadenza);
             o.addProperty("worldLyricsHuiguang", worldLyricsHuiguang);
+            o.addProperty("worldLyricsHuiguangTrails", worldLyricsHuiguangTrails);
             o.addProperty("worldLyricsSonnet", worldLyricsSonnet);
             o.addProperty("worldLyricsBlossom", worldLyricsBlossom);
             o.addProperty("worldLyricsBlossomPetals", worldLyricsBlossomPetals);

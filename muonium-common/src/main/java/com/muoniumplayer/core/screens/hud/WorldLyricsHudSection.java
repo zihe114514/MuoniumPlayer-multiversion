@@ -20,7 +20,7 @@ final class WorldLyricsHudSection {
                 new String[] {"不加动画。",
                         "唱到的词弹一下。",
                         "整行分成几块，带呼吸感地进出。",
-                        "换句时文字飞起来重新排好，带光迹。",
+                        "换句时文字飞起来重新排好，可开启拖尾。",
                         "词块飞入，外加描边大字和镜头转场。",
                         "藤蔓随歌声生长，花朵逐字绽开。选择时会开启现代化渲染。"});
         Entry sonnetDecorationsToggle = toggle("商籁文字装饰",
@@ -49,8 +49,13 @@ final class WorldLyricsHudSection {
                         HudConfig.worldLyricsEnabled = !HudConfig.worldLyricsEnabled;
                         saveNow();
                     }),
-            // 动效风格紧跟总开关（换得最多）；两个商籁子开关跟着它。
+            // 动效风格紧跟总开关（换得最多）；各风格的子开关跟在后面。
             worldEffectChoice,
+            toggle("绘光拖尾", "换句时，飞动的文字会留下光迹。关闭后仍保留飞行和逐字点亮。",
+                    () -> HudConfig.worldLyricsHuiguangTrails,
+                    () -> { HudConfig.worldLyricsHuiguangTrails = !HudConfig.worldLyricsHuiguangTrails; saveNow(); },
+                    () -> HudConfig.worldLyricsEnabled && HudConfig.worldLyricsModernStyle
+                            && HudConfig.worldLyricsHuiguang),
             toggle("花信飘瓣", "花开时洒落花瓣，换句时随风散去。",
                     () -> HudConfig.worldLyricsBlossomPetals,
                     () -> { HudConfig.worldLyricsBlossomPetals = !HudConfig.worldLyricsBlossomPetals; saveNow(); },

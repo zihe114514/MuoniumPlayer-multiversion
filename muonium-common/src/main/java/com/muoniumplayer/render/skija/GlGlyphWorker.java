@@ -40,7 +40,8 @@ public final class GlGlyphWorker implements Runnable {
     private final AtomicInteger conversion = new AtomicInteger();
     private final AtomicInteger strokeProgram = new AtomicInteger();
     private final AtomicInteger tileProgram = new AtomicInteger();
-    private final boolean prepareTrails = com.muoniumplayer.core.settings.HudConfig.worldLyricsHuiguang;
+    private final boolean prepareTrails = com.muoniumplayer.core.settings.HudConfig.worldLyricsHuiguang
+            && com.muoniumplayer.core.settings.HudConfig.worldLyricsHuiguangTrails;
     private final Object generation = new Object();
     private final Thread thread = new Thread(this, "Muonium-LyricGL");
     private volatile boolean ready, stopped;

@@ -502,7 +502,7 @@ public final class WorldLyricsRenderer {
                 early = false;
             }
             if (frame == null || frame.rows.isEmpty()) {
-                if (early && settings.huiguang && upcoming.timestamp - snap.positionMs > 600
+                if (early && settings.huiguang && settings.huiguangTrails && upcoming.timestamp - snap.positionMs > 600
                         && host instanceof StrokeHost strokes) strokes.prepareTrailStrokes();
                 if (early) prewarmNextLine(upcoming, settings, inkColor(settings), nightLevel(host),
                         upcoming.timestamp - snap.positionMs, state.upcomingEndMs());
@@ -552,7 +552,7 @@ public final class WorldLyricsRenderer {
                         settings, inkRgb, !anyDrawn && early ? nightLevel(host) : night,
                         upcoming != null && snap.playing ? upcoming.timestamp - snap.positionMs : 0, state.upcomingEndMs());
             }
-            if (!anyDrawn || !settings.styleModern || !settings.huiguang || settings.sonnet) {
+            if (!anyDrawn || !settings.styleModern || !settings.huiguang || !settings.huiguangTrails || settings.sonnet) {
                 releaseTrails();
             } else {
                 for (int i = canvasSlot; i < TRAIL_SLOTS.length; i++) TRAIL_SLOTS[i].clear();
@@ -1108,6 +1108,7 @@ public final class WorldLyricsRenderer {
     static void drawTrails(Host host, WorldLyricsState.Row row, WorldLyricsState.LyricGlyphs glyphs,
                            WorldLyricsState.PixelWidthOf metrics, WorldLyricsSettings settings,
                            int inkRgb, long nowNanos, int canvasSlot) {
+        if (!settings.huiguangTrails) return;
         long elapsed = glyphs.huiguangElapsedMs;
         TrailSlot slot = canvasSlot >= 0 && canvasSlot < TRAIL_SLOTS.length ? TRAIL_SLOTS[canvasSlot] : null;
         if (elapsed <= 0 || elapsed > HuiguangMotion.ENTRY_WINDOW_MS + HuiguangMotion.TRACK_TIME_S * 1000f
