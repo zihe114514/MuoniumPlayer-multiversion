@@ -220,6 +220,14 @@ Vulkan 沿用首次窗口 blit 创建的 SkijaVulkanLayer，在真实帧入口�
 
 本次在隔离构建快照中完成七树 Fabric 测试与双端构建，客户端仅实测表中七个 Fabric 组合。OpenGL、MakeUp-UltraFast 9.6、开启超分与 2 倍插帧，按上表 Fabric 顺序，真实帧和生成帧各自命中 60/60、60/60、59/59、77/77、77/77、77/77、77/77 个标记。26.3 在 present 入口临时强制切换窗口尺寸的单独压力测试中，两次主图与窗口异尺寸的当帧未读到标记，尺寸一致后恢复。缺 Iris 的 1.20.1 和 1.21.11 对照均在 GGTU FrameGenerator.generate 中发生纹理槽 12 越界。26.1.2 与 26.2 的 Sodium 0.9.4 元数据排除 Iris 1.11.4，两版均用 Sodium 0.9.2 与 Iris 1.11.4 完成实测。
 
+### 播放器 HUD 与 Gnetum 自动缓存（2026-12-28）
+
+除 26.3 外，七棵现代树在现有播放器 HUD 回调内调用共享 `GnetumCompat.onHudRender()`。Skija 的合成结果不在 Gnetum 缓存里，跳过回调会使卡片间歇消失。不要在 tick 猜测元素键、读写 gnetum.json 或 reload。26.3 保留下节的独立入口，1.7.10 无此接线。
+
+在客户端渲染线程，仅读取 `me.decce.gnetum.Gnetum` 的静态字段 `boolean rendering` 和 `currentElement`。仅分帧渲染且当前元素非空时调用 `public static void disableCachingForCurrentElement(String)`。Gnetum 对生效中的 AUTO 修改临时默认值并丢弃当前缓存帧，显式 ON/OFF 保持原样。未解析归属的回调可能共用一个元素，按上游分组生效。只缓存反射入口，不持有元素或配置，重载后重新按当前元素处理。缺少 Gnetum 时跳过，接口不匹配时记录一次并停用此兼容。
+
+逐包核对的 Gnetum 字节码范围如下。1.20.1 Forge 2.5.2、1.21.1 NeoForge 3.3.6 和 3.3.7 在 Post 监听器前设置字符串键与 POST 类型，读取 mapModdedElementsPost。4.7.0 和 4.8.0 的 1.21.1 Fabric、1.21.11 及 26.1.2、26.2、26.4 双端由 CachedElement.begin/end 包围回调。1.20.1 Fabric、1.21.10 双端及 1.7.10 未在本次发行清单找到对应包。回归看 GnetumCompatStaticTest，游戏内另测无配置首次进世界、播放、F1、切屏、重载、关闭 Gnetum 与退出重进，逐帧查看卡片。
+
 ### 26.3 双后端 HUD 与 Gnetum（2026-12-26）
 
 范围限 26.3。Fabric 0.19.5、API 0.161.0+26.3 与 NeoForge 26.3.0.16-beta 均使用原名。分别对 compile-classpath 中的 merged 与 patched JAR 执行 javap -p -c。GameRenderer.extract 内偏移 136 调用 Gui.extractRenderState(DeltaTracker, boolean, boolean)，其中调用 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 的字节码偏移分别为 104、103。两者返回 void。HudFrameMixin 在调用后、Screen 提取前驱动播放器，保留 Hud.isHidden()、LevelLoadingScreen 以及界面判定。NeoForge 的 GuiLayerManager.render(GuiGraphicsExtractor, DeltaTracker) 在 Pre 取消时直接返回，正常分支偏移 30 调用同参私有 renderInner，独立外壳只记录这一决定。两端事件继续提交原版故障提示。

@@ -271,15 +271,6 @@ public final class MuoniumPlayerClient {
                 });
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
 
-        // ---- Gnetum 共存兼容：检测 + 自动关 Muonium HUD 元素缓存 + 聊天栏告知 ----
-        // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
-        // 帧末合成的旁路渲染，它的缓存 FBO 里没有我们的像素，回调被跳帧 = HUD 整块消失
-        //（闪烁）。Fabric 走完整元素 ID，原地更新 Gnetum 缓存开关以保留分帧计时。
-        // 内部自带「本次启动只查一次」「已关就不说话」闸门，未装 Gnetum 时零成本。
-        com.muoniumplayer.core.thirdparty.GnetumCompat.clientTick(
-                mc.player != null && mc.level != null, this.api,
-                "fabric".equals(loaderId) ? MOD_ID + ":" + PLAYER_HUD_PATH : null);
-
         // ---- 驱动所有注册的 EventHandler（如 MuoniumPlayerEventHandler 的调度队列）----
         for (EventHandler handler : this.api.getEventHandlers()) {
             handler.onLoop();
@@ -489,6 +480,7 @@ public final class MuoniumPlayerClient {
         }
         try {
             if (hudRenderDisabled) return;
+            com.muoniumplayer.core.thirdparty.GnetumCompat.onHudRender();
             Screen open = Minecraft.getInstance().gui.screen();
             if (open != null && !(open instanceof NCMScreen) && !(open instanceof MusicCardOverlay)
                     && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
