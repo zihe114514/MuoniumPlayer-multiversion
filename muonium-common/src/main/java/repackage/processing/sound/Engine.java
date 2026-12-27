@@ -309,6 +309,13 @@ public class Engine {
 		return engine != null && engine.synth != null && engine.synth.isRunning();
 	}
 
+	/** Process exit only. Avoid lazy device creation and let the synthesis thread close its own streams. */
+	public static void shutdownOutput() {
+		Engine engine = Engine.singleton;
+		Synthesizer output = engine == null ? null : engine.synth;
+		if (output != null) output.stop();
+	}
+
 	/** 若引擎线程已因输出故障退出，则用当前默认输出重新启动合成器。 */
 	public static synchronized boolean restartSynthIfStopped() {
 		Engine engine = Engine.singleton;
