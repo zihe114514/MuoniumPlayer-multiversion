@@ -31,6 +31,8 @@
 ## 运行要求与排障
 
 - 需要 D3D12 feature level 11_0 或更高。普通独立界面无需 GL 导入共享纹理。实时游戏纹理采样与共享纹理兼容路径要求同一适配器、单节点和 OpenGL 扩展 GL_EXT_memory_object、GL_EXT_memory_object_win32、GL_EXT_semaphore、GL_EXT_semaphore_win32。仅凭系统的 DirectX 版本不能判断是否可用。
+- 游戏使用核显且缺少共享扩展时，普通界面仍可独立呈现。设置页显示「本帧含游戏合成图层」表示玻璃、特效或顶层元素需要游戏合成。恢复普通界面后会自动恢复独立提交。
+- 26.2 NeoForge 26.2.0.72 使用游戏原生 Vulkan 时，如果加载阶段出现 GLFW 65540 并要求 GLFW_NO_API，可在关闭游戏并备份实例的 `config/fml.toml` 后测试 `earlyWindowControl = false`。仅切换播放器到 Vulkan 无需调整。模组不会代改该文件。
 - 独立 Vulkan 要求用于界面的显卡支持 D3D12、Vulkan 1.2、时间线信号量、`VK_KHR_external_memory_win32` 和 `VK_KHR_external_semaphore_win32`，并能导入 D3D12 资源及 Fence。仅在选择 Vulkan 时加载系统 Vulkan 运行库。双显卡电脑优先检查游戏提供的显卡标识，能力不足时查找可互通的另一块显卡。界面设备与 DXGI 使用相同的显卡，游戏保留原来的设备。「窗口与显卡」与启动日志会标明独立界面使用的显卡。
 - 首次启用时从 JAR 解出 ABI 4 库，按 SHA-256 存在数据目录的 `runtime/dx12` 或实例的 `config/muonium/native/dx12`。独立 Vulkan 需要 ABI 4，独立 DX12 也可用 ABI 3，旧共享纹理兼容路径还可用 ABI 2。设备、驱动互通或库加载失败时检查设置页与游戏日志的 `Muonium/DComp` 和 `Muonium/DX12`。修复后切回「跟随游戏」，再重新选择独立后端。更换已加载的 DLL 需要重启。
 - 日志 `Imported 3 RGBA8 textures and 2 fences` 表示共享资源导入成功。`UI composed layers=` 或 `Live layers=` 表示已合成，图层位分别是 HUD 1、播放器和设置 2、顶层 4、世界歌词 8。旧版即时合成入口没有全部图层日志。
@@ -51,6 +53,13 @@ Set-Location 26.3
 
 在具备相应设备的 Windows 主机上，设置 `MUONIUM_DX12_NATIVE` 为新库的绝对路径和 `MUONIUM_VULKAN_INTEROP=1`，在 26.3 执行 `:fabric:test --tests '*DxInteropTest'`。测试在同一窗口重新绑定两种后端，检查独立动画、空闲、清屏及共享纹理。1.7.10 使用本树 `:client:test`、`:client:build` 和实例验证。
 
+## 客户端验证
+
+1. 使用与当前目标匹配的主包与签名，在独立实例播放一首本地曲目。开启上面的统计参数，保留普通主题，先确认游戏内界面。
+2. 切到 Direct3D 12，打开全局设置和 HUD 工作室。切到 Vulkan，调整窗口大小，检查新尺寸。进入模板管理，切回 Direct3D 12，再选「跟随游戏」。每次切换确认运行详情、画面和鼠标交互，检查旧图层消失且游戏的后端保持不变。
+3. 再次启用独立提交。用真实玻璃主题检查实时采样或游戏合成提示，在游戏世界内打开 3D 歌词检查深度与位置。保留独立后端并退出，核对工作线程 retired 记录。分别验证每个加载器，游戏能选 Vulkan 的目标需要另起一次该游戏后端的实例。
+4. 对比同一个统计窗口内的 gameSwaps 和 dxgiPresents。uiBetweenUpdates 代表没有新游戏输入时由播放动画驱动的提交次数。Present 次数与最终显示的刷新次数不同，游戏自带截图可能不包含独立界面。
+
 ## 现代版本的共享纹理诊断
 
 在隔离的开发实例临时加以下参数，测试将调整窗口并退出客户端。
@@ -62,4 +71,4 @@ Set-Location 26.3
 -Dmuonium.dx12.probe.exit=true
 ```
 
-诊断用测试图替代 DX12 界面，在合成前后读取 48×1 像素，验证变色块、半透明红色和未覆盖区域。第 60 次合成后改变尺寸。预期日志为 `[Muonium/DX12Probe] PASS checked=120 mismatches=0 swaps=120 resized=true`。26.2、26.3 在 present 返回处计数，早期版本在窗口交换前的合成回调计数。正常模式不执行这些读取。诊断后去掉参数，再单独检查真实界面。
+诊断用测试图替代 DX12 界面，在合成前后读取 48×1 像素，验证变色块、半透明红色和未覆盖区域。第 60 次合成后改变尺寸。预期日志为 `[Muonium/DX12Probe] PASS checked=120 mismatches=0 swaps=120 resized=true`。26.2 至 26.4 在 present 返回处计数，早期版本在窗口交换前的合成回调计数。正常模式不执行这些读取。诊断后去掉参数，再单独检查真实界面。
