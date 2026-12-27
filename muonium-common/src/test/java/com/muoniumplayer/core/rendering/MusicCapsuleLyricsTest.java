@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
@@ -145,6 +146,43 @@ class MusicCapsuleLyricsTest extends MusicCardRenderFixture {
         assertEquals(0.0, lyrics.offset(viewport, 13_080L));
         lyrics.prepare(null, "新歌名", FontManager.pf16);
         assertEquals(0.0, lyrics.offset(10.0, 200_000L));
+    }
+
+    @Test
+    void preparingAnotherStyleOrAFittingRowDoesNotVisitWordTiming() {
+        LyricLine line = new LyricLine(10_000L, "Layout AV 0123") {
+            @Override public boolean hasTimedWords() {
+                throw new AssertionError("no scrolling means no timing work");
+            }
+        };
+        MusicCapsuleLyrics lyrics = new MusicCapsuleLyrics();
+        lyrics.prepare(line, line.lyric, FontManager.pf16);
+        assertEquals(FontManager.pf16.getStringWidthD(line.lyric), lyrics.width());
+        assertEquals(0.0, lyrics.offset(lyrics.width(), 11_000L));
+        assertEquals(0.0, lyrics.offset(0.0, 11_000L));
+    }
+
+    @Test
+    void timedEdgesMatchMeasuredPrefixesIncludingShapingAndFormatting() {
+        MusicCapsuleLyrics lyrics = new MusicCapsuleLyrics();
+        for (String text : new String[]{"AV To 0.3 测试! Wi", "A（混排）Z", "ab\u00a7cWX\u00a7rY",
+                "A\ne\u0301 BC", "e\u0301中\ud83c\udfa7 YZ"}) {
+            LyricLine line = new LyricLine(10_000L, text);
+            line.words.add(new LyricLine.Word(text, line.timestamp, 16_000L));
+            lyrics.prepare(line, text, FontManager.pf16);
+            double viewport = 1.0;
+            double revealed = 0;
+            int end = 0;
+            for (LyricGraphemeTimeline.Glyph glyph : LyricGraphemeTimeline.of(line)) {
+                end += glyph.text.length();
+                if (glyph.wordIndex < 0) continue;
+                assertTrue(glyph.duration > 160);
+                revealed = Math.max(revealed, FontManager.pf16.getStringWidthD(text.substring(0, end)));
+                double expected = MusicCapsuleLyrics.followOffset(lyrics.width(), viewport, revealed);
+                assertEquals(expected, lyrics.offset(viewport, glyph.timestamp + 160L), 1e-8);
+            }
+            assertTrue(revealed > viewport);
+        }
     }
 
     @Test

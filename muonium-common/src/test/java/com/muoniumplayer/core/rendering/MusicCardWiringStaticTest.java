@@ -150,11 +150,16 @@ class MusicCardWiringStaticTest {
         assertTrue(island.contains("IslandVisibilityGate.allowTrackNoticeOverlay("));
         assertTrue(island.contains("dismissEvent()"));
         assertTrue(island.contains("if (!chat && !INSTANCE.musicCardInteraction.eventLocked())"));
-        int detector = island.indexOf("private static void startTrackNoticeIfNeeded()");
+        int detector = island.indexOf("private static void startTrackNoticeIfNeeded(boolean chat, boolean allowed)");
         int context = island.indexOf("public static void maintainMusicCardContext()", detector);
         assertFalse(island.substring(detector, context).contains("suspendEvent()"), "new track cannot erase current pose");
         int endContext = island.indexOf("private static boolean musicCardClaimsSurface()", context);
-        assertFalse(island.substring(context, endContext).contains("trackNoticeSession = Long.MIN_VALUE"),
+        String maintenance = island.substring(context, endContext);
+        assertTrue(maintenance.contains("startTrackNoticeIfNeeded(chat, allowed)"));
+        assertTrue(maintenance.contains("IslandVisibilityGate.capture()"));
+        assertEquals(maintenance.indexOf("IslandVisibilityGate.capture()"),
+                maintenance.lastIndexOf("IslandVisibilityGate.capture()"), "sample the scene once per context check");
+        assertFalse(maintenance.contains("trackNoticeSession = Long.MIN_VALUE"),
                 "dropped track identity must survive surface reset to avoid catch-up popups");
     }
 
@@ -166,7 +171,11 @@ class MusicCardWiringStaticTest {
         int capture = island.indexOf("boolean ownershipChanged = cardTransitionActive != previousCardTransitionActive;", active);
         int card = island.indexOf("MusicCardTransitionSurface.draw(cardFrame", capture);
         assertTrue(draw >= 0 && active > draw && capture > active && card > capture);
-        assertTrue(island.substring(capture, card).contains("liveAnchorLocalWidth"));
+        String geometry = island.substring(capture, card);
+        assertTrue(geometry.contains("MusicCardMotion.frame("));
+        assertEquals(geometry.indexOf("MusicCardMotion.frame("), geometry.lastIndexOf("MusicCardMotion.frame("),
+                "anchor, blur and input must use the same transition frame");
+        assertTrue(geometry.contains("liveAnchorLocalWidth"));
         assertTrue(island.substring(capture, card).contains("liveAnchorLocalHeight"));
         assertTrue(island.substring(capture, card).contains("previousCardTransitionActive = cardTransitionActive"));
         assertTrue(island.contains("boolean cardTransitionActive = cardOwnsFrame && musicCardInteraction.animationActive()"),

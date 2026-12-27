@@ -6,11 +6,13 @@ import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.Image;
 import io.github.humbleui.skija.ImageInfo;
+import io.github.humbleui.skija.Path;
 import io.github.humbleui.skija.SamplingMode;
 import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.Rect;
 
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Supplier;
 
 /** Render-thread only. Each slot owns one transparent snapshot, never the host or a borrowed texture. */
 public final class MusicCardLayers {
@@ -21,7 +23,16 @@ public final class MusicCardLayers {
     static final Slot TRANSPORT = new Slot();
     static final Slot COVER = new Slot();
     private static DirectContext owner;
-    private static boolean enabled, captured;
+    private static MusicCardMotion.Frame outlineFrame;
+    private static Path outline;
+    private static boolean drawing, enabled, captured;
+    // 各层只用两套坐标，外轮廓使用原矩阵，内容使用平移缩放后的设计坐标。
+    private static float[] transform;
+
+    static void sampleTransform() {
+        transform = enabled ? SkijaGfx.canvas().getLocalToDeviceAsMatrix33().getMat() : null;
+    }
+
     private static final boolean PROFILE = Boolean.getBoolean("muonium.card.profile");
     private static CompletableFuture<Void> pendingReport;
     private static long frames, surfaceTime, contentTime, filteredTime, hits, misses, filters;
@@ -41,11 +52,14 @@ public final class MusicCardLayers {
             clear();
             owner = current;
         }
-        enabled = settled && current != null && !GlassMobileTier.active();
+        drawing = current != null && !GlassMobileTier.active();
+        enabled = settled && drawing;
+        sampleTransform();
     }
 
     static void end(long start, long contentStart, boolean filtered) {
-        enabled = false;
+        drawing = enabled = false;
+        transform = null;
         if (!PROFILE) return;
         long now = System.nanoTime();
         surfaceTime += (contentStart == 0 ? now : contentStart) - start;
@@ -67,8 +81,26 @@ public final class MusicCardLayers {
         }
     }
 
+    // 稳定后仍需裁剪实时背景和内容。复用相同轮廓，保留 Skia 的路径标识。
+    static Path outline(MusicCardMotion.Frame frame) {
+        if (enabled && outline != null && frame.x() == outlineFrame.x() && frame.y() == outlineFrame.y()
+                && frame.width() == outlineFrame.width() && frame.height() == outlineFrame.height()
+                && frame.radius() == outlineFrame.radius()) return new Path(outline);
+        Path current = MusicCardShape.outline(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius());
+        if (enabled) {
+            if (outline != null) outline.close();
+            outline = new Path(current);
+            outlineFrame = frame;
+        }
+        return current;
+    }
+
     public static void clear() {
-        enabled = false;
+        if (outline != null) outline.close();
+        outline = null;
+        outlineFrame = null;
+        drawing = enabled = false;
+        transform = null;
         owner = null;
         SHADOW.reset();
         BEAM.reset();
@@ -76,6 +108,30 @@ public final class MusicCardLayers {
         HEADER.reset();
         TRANSPORT.reset();
         COVER.reset();
+        for (Outline fixed : Outline.values()) fixed.reset();
+    }
+
+    // 固定设计坐标的形状由 SkPath 共享只读几何。每次绘制仍持有独立可关闭的引用。
+    enum Outline {
+        COVER, PREVIOUS, NEXT, PLAY, PAUSE;
+        private Path path;
+
+        static Outline transport(MusicCardEffects.Icon icon, double pause) {
+            if (icon == MusicCardEffects.Icon.PREVIOUS) return PREVIOUS;
+            if (icon == MusicCardEffects.Icon.NEXT) return NEXT;
+            return pause == 0 ? PLAY : pause == 1 ? PAUSE : null;
+        }
+
+        Path copy(Supplier<Path> create) {
+            if (!drawing) return create.get();
+            if (path == null) path = create.get();
+            return new Path(path);
+        }
+
+        void reset() {
+            if (path != null) path.close();
+            path = null;
+        }
     }
 
     static final class Slot {
@@ -100,7 +156,7 @@ public final class MusicCardLayers {
         boolean draw(Object state, double x, double y, double width, double height, double offset, Runnable paint) {
             if (!enabled) return false;
             Canvas host = SkijaGfx.canvas();
-            float[] m = host.getLocalToDeviceAsMatrix33().getMat();
+            float[] m = transform;
             if (!(m[0] > 0 && m[4] > 0) || m[1] != 0 || m[3] != 0 || m[6] != 0 || m[7] != 0 || m[8] != 1)
                 return false;
             if (!state.equals(key) || sx != m[0] || sy != m[4] || tx != m[2] || ty != m[5]) {
