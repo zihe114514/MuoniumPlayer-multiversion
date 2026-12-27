@@ -153,6 +153,7 @@ public final class SkijaHost {
                     return null;
                 }
                 log("DirectContext 创建成功");
+                com.muoniumplayer.render.d3d12.RenderMode.window("OpenGL", RawGl.glGetString(org.lwjgl.opengl.GL11.GL_RENDERER));
                 try {
                     log("GL 身份: " + RawGl.glGetString(org.lwjgl.opengl.GL11.GL_VERSION)
                             + " | " + RawGl.glGetString(org.lwjgl.opengl.GL11.GL_VENDOR)
@@ -164,7 +165,7 @@ public final class SkijaHost {
             long now = System.nanoTime();
             if (now - lastBackdropCaptureNanos >= BACKDROP_GATE_NANOS) {
                 try {
-                    GlassBackdrop.captureNow(savedFbo, pixelWidth, pixelHeight, false);
+                    DxSession.backdrop(savedFbo, pixelWidth, pixelHeight, false);
                 } catch (Throwable backdropErr) {
                     log("GlassBackdrop 采集失败（已降级，不影响播放器界面）: " + backdropErr);
                 }
@@ -240,6 +241,8 @@ public final class SkijaHost {
             offscreenHeight = pixelHeight;
         }
         Canvas c = offscreen.getCanvas();
+        Canvas selected = DxSession.begin(c, pixelWidth, pixelHeight, false, true);
+        if (selected != c) return selected;
         if (offscreenOwned) {
             clearOwnedOffscreenRaw();
         }
@@ -354,6 +357,7 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
+            if (!DEBUG_DRAW_DIRECT && DxSession.finish() && DxSession.immediate(false, savedFbo, offscreen)) return;
             if (DEBUG_DRAW_DIRECT) {
                 context.flushAndSubmit(directSurface);
             } else {
@@ -469,6 +473,7 @@ public final class SkijaHost {
         }
         if (!SkijaHudCache.shouldRedraw(bypassThrottle, idle, pixelWidth, pixelHeight, hudOffscreen != null)) {
             int targetFbo = RawGl.glGetInteger(org.lwjgl.opengl.GL30.GL_DRAW_FRAMEBUFFER_BINDING);
+            if (hudOffscreen != null && DxSession.immediate(true, targetFbo, hudOffscreen)) return true;
             if (hudOffscreenOwned && hudOwnedTexture != 0
                     && SkijaGlBlit.blitPremul(hudOwnedTexture, targetFbo,
                             hudOffscreenWidth, hudOffscreenHeight)) {
@@ -502,7 +507,7 @@ public final class SkijaHost {
             long now = System.nanoTime();
             if (now - lastBackdropCaptureNanos >= BACKDROP_GATE_NANOS) {
                 try {
-                    GlassBackdrop.captureNow(savedFbo, pixelWidth, pixelHeight, false);
+                    DxSession.backdrop(savedFbo, pixelWidth, pixelHeight, false);
                 } catch (Throwable ignored) {
                 }
                 lastBackdropCaptureNanos = now;
@@ -530,12 +535,11 @@ public final class SkijaHost {
                 hudOffscreenHeight = pixelHeight;
             }
             Canvas c = hudOffscreen.getCanvas();
-            if (hudOffscreenOwned) {
-                clearHudOwnedRaw();
-            } else {
-                c.clear(0);
+            canvas = DxSession.begin(c, pixelWidth, pixelHeight, true, true);
+            if (canvas == c) {
+                if (hudOffscreenOwned) clearHudOwnedRaw();
+                else c.clear(0);
             }
-            canvas = c;
             canvas.save();
             float scaleX = (float) pixelWidth / (float) guiWidth;
             float scaleY = (float) pixelHeight / (float) guiHeight;
@@ -573,7 +577,9 @@ public final class SkijaHost {
                     if (canvas != null) {
                         canvas.restore();
                     }
-                    if (hudOffscreen != null) {
+                    if (DxSession.finish() && drewOk && DxSession.immediate(true, savedFbo, hudOffscreen)) {
+                        blittedBySkia = true;
+                    } else if (hudOffscreen != null) {
                         context.flushAndSubmit(hudOffscreen);
                         if (!hudOffscreenOwned || hudOwnedTexture == 0 || !SkijaGlBlit.isAvailable()) {
                             compositeSurface(hudOffscreen, hudOffscreenWidth, hudOffscreenHeight, savedFbo);
@@ -1194,7 +1200,7 @@ public final class SkijaHost {
     }
 
     static DirectContext context() {
-        return context;
+        return DxSession.context(context);
     }
 
     public static void beginOffscreenBatch() {
@@ -1229,6 +1235,10 @@ public final class SkijaHost {
                     && !com.muoniumplayer.core.rendering.DownloadDynamicIsland.needsLivePostCompositeBackdrop()) {
                 return;
             }
+            if (DxSession.liveUi()) {
+                DxSession.backdrop(savedFbo, Display.getWidth(), Display.getHeight(), client.currentScreen != null);
+                return;
+            }
             GlassBackdrop.captureTopmostNow(savedFbo, Display.getWidth(), Display.getHeight());
             if (context != null) context.resetAll();
         } catch (Throwable ignored) {
@@ -1249,7 +1259,7 @@ public final class SkijaHost {
     /** Borrowed only between beginFrame and endFrame. The host retains ownership. */
     public static Surface currentSurface() {
         if (!inFrame) throw new IllegalStateException("Outside a player Skija frame");
-        return DEBUG_DRAW_DIRECT ? directSurface : offscreen;
+        return DEBUG_DRAW_DIRECT ? directSurface : DxSession.borrowedSurface(canvas, offscreen);
     }
 
     public static Canvas canvas() {
@@ -1274,6 +1284,8 @@ public final class SkijaHost {
     }
 
     public static void shutdown() {
+        DxSession.close();
+        if (context == null) return;
         com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
         GlLyricBatch.release();
@@ -1306,6 +1318,7 @@ public final class SkijaHost {
     }
 
     private static void closeHudOffscreen() {
+        DxSession.clearHud();
         SkijaHudCache.invalidate();
         if (hudOffscreen != null) {
             hudOffscreen.close();
@@ -1375,6 +1388,7 @@ public final class SkijaHost {
     }
 
     private static void fail(String message, Throwable t) {
+        DxSession.fail(t);
         disabled = true;
         SkijaHudCache.invalidate();
         resumeAtNanos = System.nanoTime() + RESUME_INTERVAL_NANOS;

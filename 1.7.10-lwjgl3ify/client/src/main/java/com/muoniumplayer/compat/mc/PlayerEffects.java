@@ -13,6 +13,16 @@ import org.lwjgl.opengl.GL11;
 /** Called from the vanilla render and motion paths, never from the audio thread. */
 public final class PlayerEffects {
     private PlayerEffects() {}
+
+    /** Executed on the game thread while Display and its native context still exist. */
+    public static void releaseUi() {
+        try {
+            com.muoniumplayer.render.skija.SkijaHost.shutdown();
+        } catch (RuntimeException | LinkageError failure) {
+            System.err.println("[MuoniumPlayer] UI shutdown failed: " + failure);
+            failure.printStackTrace();
+        }
+    }
     static boolean ready;
 
     public static boolean camera(float t) {
