@@ -34,4 +34,53 @@ final class StatisticsGeometry {
         return safeRows == 0 ? 0.0 : safeRows * Math.max(0.0, rowHeight)
                 + Math.max(0, safeRows - 1) * Math.max(0.0, rowGap);
     }
+
+    // Let the last card occupy the whole row when it would otherwise sit alone.
+    static double span(double width, int columns, double gap, int index, int count) {
+        return index == count - 1 && index % columns == 0 ? width : cellWidth(width, columns, gap);
+    }
+
+    static final double RANK_TOP = SPlayerStyle.px(48);
+    static final double FEATURE = SPlayerStyle.px(60);
+    static final double ROW = SPlayerStyle.px(44);
+    static final double INSET = SPlayerStyle.px(10);
+
+    static double rankTop(int index) {
+        return index == 0 ? RANK_TOP : RANK_TOP + FEATURE + SPlayerStyle.px(4) + (index - 1) * ROW;
+    }
+
+    static double rankHeight(int count) {
+        return count == 0 ? SPlayerStyle.px(150) : rankTop(count) + INSET;
+    }
+
+    static int rankAt(double x, double y, double width, int count) {
+        if (x < INSET || x >= width - INSET || y < RANK_TOP) return -1;
+        if (y < RANK_TOP + FEATURE) return count > 0 ? 0 : -1;
+        if (y < rankTop(1)) return -1;
+        // Compare the painted boundaries directly. Dividing by a fractional row height can round down.
+        for (int index = 1; index < count; index++) {
+            if (y < rankTop(index + 1)) return index;
+        }
+        return -1;
+    }
+
+    record CalendarGrid(int leading, int days, double width, double height) {
+        int columns() {
+            return (leading + days + 6) / 7;
+        }
+
+        double stepX() {
+            return width / columns();
+        }
+
+        double stepY() {
+            return height / 7;
+        }
+
+        int dayAt(double x, double y) {
+            if (!(x >= 0 && x < width && y >= 0 && y < height)) return -1;
+            int index = (int) (x / stepX()) * 7 + (int) (y / stepY()) - leading;
+            return index >= 0 && index < days ? index : -1;
+        }
+    }
 }

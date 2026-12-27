@@ -271,3 +271,11 @@ HudRegions 在 reset 时清空面积。在 add 合并时逐个扣除旧矩形，
 FmConsole 沿用 SPlayerStyle 调色和绘制。调频刻度只读当前 FM 曲目的播放进度。封面经 HomeSections.requestCover 和原封面服务加载，缺图时绘制日落封套，面板无需持有原生纹理。切歌时文字和唱片立即进场，旧图最多等新图 1200 毫秒。动画状态属于面板实例，原地重排时保留。切模式的请求结束后，即使返回同一首也应退出等待态。
 
 封面和播放键对当前歌曲切换暂停。普通换歌使用 openOrRefresh。只有支持负反馈的当前 FM 曲目才允许通过碎心图标调用 skipCurrentAndRequestNext。喜欢仍走 LikeButton。验证用 PersonalFmLayoutStaticTest、PersonalFmModeStaticTest、SheetGlassCoverageStaticTest 和宽窄窗口离屏绘制。真实账号下的推荐、反馈和播放需另作客户端验证。
+
+### 播放器统计页（2026-12-27）
+
+共享 StatisticsPanel 在 ScrollPanel 排版前按本帧宽度测量所有分区。概览、图表和榜单各自换列，最后一项单独成行时占满整行。榜单按同行最多条目确定高度。点击与悬停共用 StatisticsGeometry.rankAt 和实际行边界，反馈动画不移动命中区。歌曲与专辑沿用代表曲目播放，歌手沿用历史搜索入口。
+
+ListeningStats.snapshot(90) 在后台生成快照，客户端收到后由 StatisticsCharts 取得起始日期、每小时播放次数和最近七天收听秒数。小时分布沿用原始统计范围。记录不含可靠的音频格式，不按当前音质推算历史。热力图和七天图使用同一快照的日期，空白周格不显示读数。StatisticsMotion 从首次绘制有数据的页面开始按 SPlayerStyle.frameNanos 计时，定期刷新不重置进度。图表不持有原生资源，曲线与渐变绘制后当帧关闭。封面由原有服务和 RoundedImageWidget 管理。
+
+验证用 StatisticsGeometryTest、StatisticsArtistUiStaticTest 和 ListeningStatsTest。离屏按宽窄布局检查跨月、空记录、悬停读数、长标题和榜尾，游戏实测另查真实封面加载、导航返回与播放操作。
