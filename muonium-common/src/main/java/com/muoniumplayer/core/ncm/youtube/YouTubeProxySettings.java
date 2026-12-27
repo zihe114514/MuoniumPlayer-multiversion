@@ -4,6 +4,8 @@ import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
+import com.sun.jna.platform.win32.Advapi32Util;
+import com.sun.jna.platform.win32.WinReg;
 
 import java.io.File;
 import java.net.InetSocketAddress;
@@ -27,6 +29,8 @@ public final class YouTubeProxySettings {
     private static volatile boolean loaded;
     private static boolean enabled;
     private static String endpoint = "";
+    private static boolean automatic;
+    private static long nextCheck;
 
     private YouTubeProxySettings() {
     }
@@ -38,7 +42,10 @@ public final class YouTubeProxySettings {
 
             try {
                 File file = ConfigPaths.YOUTUBE_PROXY;
-                if (!file.isFile()) return;
+                if (!file.isFile()) {
+                    automatic = System.getProperty("os.name", "").startsWith("Windows");
+                    return;
+                }
                 JsonObject root = JsonConfigStorage.readObject(file, GSON);
                 if (root == null) return;
 
@@ -53,6 +60,41 @@ public final class YouTubeProxySettings {
                 endpoint = "";
             }
         }
+    }
+
+    /** 只在 YouTube 网络工作线程检查。用户保存过任何选择（含关闭）后不再自动选择。 */
+    static void refreshSystemProxy() {
+        load();
+        synchronized (LOCK) {
+            if (!automatic || nextCheck != 0 && System.nanoTime() - nextCheck < 0) return;
+            nextCheck = System.nanoTime() + 30_000_000_000L;
+        }
+        String detected = "";
+        String key = "Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+        try {
+            if (Advapi32Util.registryGetIntValue(WinReg.HKEY_CURRENT_USER, key, "ProxyEnable") == 1) {
+                detected = localProxy(Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, key, "ProxyServer"));
+            }
+        } catch (RuntimeException | LinkageError unavailable) {
+            // 无本地系统代理或注册表不可读，沿用 JVM 默认网络配置。
+        }
+        synchronized (LOCK) {
+            if (!automatic) return;
+            endpoint = detected;
+            enabled = !detected.isEmpty();
+        }
+    }
+
+    static String localProxy(String value) {
+        if (value == null) return "";
+        for (String entry : value.split(";")) {
+            String candidate = entry.trim();
+            if (candidate.regionMatches(true, 0, "https=", 0, 6)) candidate = candidate.substring(6);
+            else if (value.contains("=")) continue;
+            if (!candidate.matches("(?i)(?:http://)?(?:127\\.0\\.0\\.1|localhost):[0-9]{1,5}")) continue;
+            return normalizeEndpoint(candidate);
+        }
+        return "";
     }
 
     /** 代理当前是否真正参与 YouTube 请求。无效地址会被视为未启用。 */
@@ -85,11 +127,14 @@ public final class YouTubeProxySettings {
 
         load();
         synchronized (LOCK) {
+            automatic = false;
             enabled = enable;
             endpoint = normalized;
             saveLocked();
-            return true;
         }
+        com.muoniumplayer.core.ncm.music.HomeRecommendations.invalidate(
+                com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
+        return true;
     }
 
     /** 返回 YouTube 请求应使用的 HTTP 代理；未启用时返回 {@code null}。 */
@@ -110,7 +155,11 @@ public final class YouTubeProxySettings {
     }
 
     public static String describe() {
-        if (!isConfigured()) return "未配置 · YouTube 使用直连";
+        load();
+        synchronized (LOCK) {
+            if (automatic) return enabled ? "跟随系统代理 · " + endpoint : "自动检测系统本机代理";
+        }
+        if (!isConfigured()) return "未配置 · YouTube 使用默认网络";
         String address = getEndpoint();
         return isEnabled() ? "已启用 · HTTP " + address : "已保存 · " + address + "（未启用）";
     }

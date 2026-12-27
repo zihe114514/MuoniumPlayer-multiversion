@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.youtube;
 
 import com.muoniumplayer.core.ncm.music.library.PlaylistPages;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
 import com.muoniumplayer.core.ncm.music.Quality;
 
 import com.google.gson.JsonArray;
@@ -63,22 +64,9 @@ public final class YouTubeMusicService {
     private static final int CONNECT_TIMEOUT_MS = 10_000;
     private static final int REQUEST_TIMEOUT_MS = 25_000;
     private static final int SEARCH_TIMEOUT_MS = 8_000;
-    /**
-     * 一段音频的响应头超时。1 MiB 走代理可能要十几秒，比 JSON 那一档宽松。
-     *
-     * <p>注意这一档只管到**响应头到达**；整个交换（含响应体）的截止在
-     * {@link #WINDOW_EXCHANGE_TIMEOUT_MS}，见 {@link #exchange}。</p>
-     */
-    private static final int STREAM_REQUEST_TIMEOUT_MS = 60_000;
-    /**
-     * 一次音频交换的截止：响应头 + 响应体读满都算在这一个数里。
-     *
-     * <p>原来用 {@code send()} + {@code ofInputStream()}，{@code HttpRequest.timeout} 只管到
-     * 响应头，body 读满不受它约束 —— 代理中途 stall 就会把调用线程永久挂在 body 队列上
-     * （实测换段那次 {@code player} 请求挂在 {@code HttpResponseInputStream.read} 上 388 秒不动），
-     * 播放器那边是整条队列卡死：没有超时，也就走不到换源。120 秒够一段 1 MiB 慢慢走完。</p>
-     */
-    private static final int WINDOW_EXCHANGE_TIMEOUT_MS = 120_000;
+    private static final int HOME_TIMEOUT_MS = 12_000;
+    // 一次只取有限长度，截止覆盖整个响应体。外层下载在 45 秒内需要看到有效进展。
+    private static final int WINDOW_EXCHANGE_TIMEOUT_MS = 16_000;
     /**
      * 一次音频交换最多收多少字节。窗口本身 1 MiB，留到 32 MiB 是为了容纳
      * 「服务端不理 Range、直接回整首 200」那种情况；再大就宁可失败换源，
@@ -185,7 +173,7 @@ public final class YouTubeMusicService {
         if (videoId == null || videoId.trim().isEmpty()) return null;
 
         try {
-            JsonObject response = playerResponse(videoId);
+            JsonObject response = playerResponse(videoId, null, REQUEST_TIMEOUT_MS);
             JsonObject streamingData = object(response, "streamingData");
             JsonArray formats = array(streamingData, "adaptiveFormats");
             if (formats == null) formats = array(streamingData, "formats");
@@ -202,7 +190,7 @@ public final class YouTubeMusicService {
     }
 
     /** 一次 {@code player} 调用。播放状态不是 OK 时抛出，把服务端给的原因带出去。 */
-    private static JsonObject playerResponse(String videoId) throws IOException, InterruptedException {
+    private static JsonObject playerResponse(String videoId, ChunkedAudioStream stream, int timeout) throws IOException, InterruptedException {
         JsonObject playbackContext = new JsonObject();
         JsonObject contentPlaybackContext = new JsonObject();
         contentPlaybackContext.addProperty("signatureTimestamp", signatureTimestamp());
@@ -215,7 +203,7 @@ public final class YouTubeMusicService {
         body.addProperty("racyCheckOk", true);
         body.add("context", clientContext());
 
-        JsonObject response = post("player", body, MAX_BYTES);
+        JsonObject response = post("player", body, MAX_BYTES, stream, timeout);
         JsonObject playability = object(response, "playabilityStatus");
         String status = string(playability, "status");
         if (!"OK".equals(status)) {
@@ -231,48 +219,30 @@ public final class YouTubeMusicService {
                 longValue(format, "contentLength"));
     }
 
-    /** 按 itag 找一条**新解析**出来的同格式链接；找不到时返回空串。 */
-    private static String refreshStreamUrl(String videoId, int itag) {
-        try {
-            JsonObject streamingData = object(playerResponse(videoId), "streamingData");
-            JsonArray formats = array(streamingData, "adaptiveFormats");
-            if (formats == null) formats = array(streamingData, "formats");
-            if (formats == null) return "";
-            for (JsonElement element : formats) {
-                if (element == null || !element.isJsonObject()) continue;
-                JsonObject format = element.getAsJsonObject();
-                if (longValue(format, "itag") != itag) continue;
-                String url = string(format, "url").trim();
-                if (!url.isEmpty()) return url;
-            }
-        } catch (Throwable throwable) {
-            System.err.println("[Music/YouTube] Stream refresh failed for " + videoId
-                    + " itag " + itag + ": " + describe(throwable));
+    // 同一 itag 可能有多种语言的音轨，不能将另一份音频的尾部拼进来。
+    static String matchingStreamUrl(JsonArray formats, int itag, String previous, long total) {
+        if (formats == null || itag <= 0) return "";
+        for (JsonElement element : formats) {
+            if (!element.isJsonObject()) continue;
+            JsonObject format = element.getAsJsonObject();
+            if (longValue(format, "itag") != itag || !isDecodableAudioFormat(format)) continue;
+            String url = string(format, "url");
+            if (url.isEmpty()) continue;
+            long length = longValue(format, "contentLength");
+            if (length <= 0) length = longParam(queryParam(url, "clen"));
+            if (total > 0 && length != total) continue;
+            if (!queryParam(previous, "xtags").equals(queryParam(url, "xtags"))
+                    || !queryParam(previous, "lmt").equals(queryParam(url, "lmt"))) continue;
+            return url;
         }
         return "";
     }
 
     // ════════════════════ 分片读流：配额是一台出口 IP 的字节余额 ════════════════════
 
-    /**
-     * 一次请求最多要这么多字节。
-     *
-     * <p>这是「单发请求的上限」，不是「一定给这么多」：余额够时 1 MiB 整给满（206）、多一字节就
-     * 回 403；余额不足时同一条链接要 1 MiB 也回 403，而 64 KiB、256 KiB 照样 206 —— 这一发是
-     * 2026-09-23 在一个从没请求过的视频上量到的。所以真正要面对的是「余额」，光把整首切成
-     * 1 MiB 一段并不总走得动，见 {@link #WINDOW_LADDER}。</p>
-     */
+    /** 先取 1 MiB 让上层尽早看到进度，再尝试较大的后续段。 */
     public static final int STREAM_WINDOW_BYTES = 1024 * 1024;
 
-    /**
-     * 被拒之后往下退的档位：一次要不满，就退而求其次要小的那截。
-     *
-     * <p>2026-09-23 晚上量到一件此前判错的事：**没有「单发最多 1 MiB」这个上限**。一发
-     * {@code bytes=0-4194303}（4 MiB）的要法当场给了整首 1 631 333 字节，2.6 秒走完
-     * （≈640 KB/s）。也就是说卡我们的只有「这台出口 IP 此刻攒下多少余额」，要得比余额多就整发拒，
-     * 而不是每次只能要 1 MiB。所以顶档直接要「剩下的全部」：空闲一会儿之后的第一首通常一发就拿完，
-     * 被拒再降档，一路降到 64 KiB 总能把刚攒下的那点取走。</p>
-     */
     static final long[] WINDOW_LADDER = {
             Long.MAX_VALUE,          // 顶档：剩下的全要
             4L * 1024 * 1024,
@@ -308,23 +278,10 @@ public final class YouTubeMusicService {
         return Math.max(offset, end - 1L);
     }
 
-    /**
-     * 窗口被拒后隔多久再要下一段。
-     *
-     * <p>itag 140 = 130 kbps ≈ 16.3 KB/s，而每 60～70 秒放行 1 MiB —— 正好是「一秒给一秒的
-     * 播放量」。所以等待步长取 20 秒，够余额挪一小截又不至于白等。</p>
-     */
+    /** 只有已收到有效分段的流才允许一次短暂等待。 */
     static final long WINDOW_RETRY_DELAY_MS = 20_000L;
-    /**
-     * 单段最多试几发。里面既有降档（{@link #WINDOW_LADDER} 有 5 档，即 4 次降档），
-     * 也有到最小档之后的等待轮次（4 轮 × 20 秒），加起来才是「一段的等待上限」。
-     */
     static final int MAX_WINDOW_WAITS = 9;
-    /**
-     * 整首的累计等待上限。超过它就不如让 {@code CrossSourceSwitcher} 换到别的源：
-     * 用户已经点下播放，五分钟以上才出声音不算能用。
-     */
-    static final long MAX_STREAM_WAIT_MS = 4 * 60_000L;
+    static final long MAX_STREAM_WAIT_MS = 150_000L;
     /**
      * 最多分多少段。挡住的是 {@code contentLength} 异常时的死循环，不是配额：
      * 降档之后一段可以只有 64 KiB，一首 5 MB 的歌就要八十来段，所以这个上限要放宽到几百段。
@@ -351,9 +308,7 @@ public final class YouTubeMusicService {
      * 需要的两样东西读回来：{@code itag}（换链接时要对齐同一条流，混进别的格式字节就废了）与
      * {@code clen}（总字节数，用来算最后一段和停止条件）。</p>
      *
-     * <p>每读完一段就重新调一次 {@code player} 换一条新链接：一条链接能给的量由那台出口 IP
-     * 的余额决定（见 {@link #WINDOW_LADDER}），换链接不是为了扩容，是为了拿到一条还能读下去的
-     * 地址。一首 4～5 MB 的 AAC 就是四五次解析加四五次传输，中间夹着等余额的时间。</p>
+     * <p>后续段复用原始链接。仅当服务端拒绝且无法继续缩短分段时，尝试刷新同一音轨。</p>
      */
     public static InputStream openStream(String videoId, String playUrl) throws IOException {
         String id = videoId == null ? "" : videoId.trim();
@@ -361,7 +316,7 @@ public final class YouTubeMusicService {
         if (id.isEmpty() || url.isEmpty()) throw new IOException("YouTube 取流参数为空");
         int itag = (int) longParam(queryParam(url, "itag"));
         long declared = longParam(queryParam(url, "clen"));
-        return new ChunkedAudioStream(id, itag, url, declared);
+        return new ChunkedAudioStream(id, itag, url, declared, httpClient());
     }
 
     /** 用已经解析好的结果开流，省掉一次从 URL 反解 itag/clen。 */
@@ -374,11 +329,12 @@ public final class YouTubeMusicService {
                 : (int) longParam(queryParam(resolved.url, "itag"));
         long declared = resolved.contentLength > 0 ? resolved.contentLength
                 : longParam(queryParam(resolved.url, "clen"));
-        return new ChunkedAudioStream(videoId.trim(), itag, resolved.url.trim(), declared);
+        return new ChunkedAudioStream(videoId.trim(), itag, resolved.url.trim(), declared, httpClient());
     }
 
     /** 顺序把一段段窗口接起来，对上层就是一整条流。 */
-    private static final class ChunkedAudioStream extends InputStream {
+    static final class ChunkedAudioStream extends InputStream {
+        private final HttpClient client;
         private final String videoId;
         private final int itag;
         private String url;
@@ -386,9 +342,10 @@ public final class YouTubeMusicService {
         private long offset;
         private long windowLeft;
         private int windows;
-        private long waitedMillis;
-        /** 当前在这一段的档位上（0 = 最大档），被拒就往下缩。 */
-        private int windowStep;
+        private final long started = System.nanoTime();
+        private final CompletableFuture<Void> cancelled = new CompletableFuture<>();
+        private volatile CompletableFuture<?> pending;
+        private int windowStep = 2;
         private final byte[] single = new byte[1];
         private volatile boolean closed;
         private volatile InputStream current;
@@ -399,7 +356,8 @@ public final class YouTubeMusicService {
             }
         }
 
-        ChunkedAudioStream(String videoId, int itag, String url, long total) {
+        ChunkedAudioStream(String videoId, int itag, String url, long total, HttpClient client) {
+            this.client = client;
             this.videoId = videoId;
             this.itag = itag;
             this.url = url;
@@ -443,6 +401,9 @@ public final class YouTubeMusicService {
         @Override
         public void close() throws IOException {
             closed = true;
+            cancelled.complete(null);
+            CompletableFuture<?> request = pending;
+            if (request != null) request.cancel(true);
             closeWindow();
         }
 
@@ -454,80 +415,86 @@ public final class YouTubeMusicService {
             if (windows > MAX_STREAM_WINDOWS) {
                 throw new IOException("YouTube 音频分片超过 " + MAX_STREAM_WINDOWS + " 段上限");
             }
-            if (windows > 1) {
-                String refreshed = refreshStreamUrl(videoId, itag);
-                if (refreshed.isEmpty()) throw new IOException("YouTube 换段重新解析失败");
-                url = refreshed;
-            }
-            long high = windowHighFor(offset, total, windowStep);
-
-            IOException last = null;
+            long windowStart = System.nanoTime();
+            boolean refreshed = false;
+            boolean retried = false;
             for (int attempt = 0; attempt <= MAX_WINDOW_WAITS; attempt++) {
                 checkOpen();
+                long high = windowHighFor(offset, total, windowStep);
+                int status;
                 try {
-                    openWindow(high);
-                    // 这一段拿到了：下一段重新从最大档试起，反正余额又攒回来一点了。
-                    windowStep = 0;
-                    return true;
-                } catch (IOException rejected) {
+                    status = openWindow(high, Math.min(WINDOW_EXCHANGE_TIMEOUT_MS, remaining(windowStart)));
+                } catch (java.net.SocketTimeoutException timeout) {
+                    throw timeout;
+                } catch (IOException failure) {
                     checkOpen();
-                    last = rejected;
-                    if (attempt == MAX_WINDOW_WAITS) break;
-                    if (windowStep < WINDOW_LADDER.length - 1) {
-                        /*
-                         * 403 的常见成因是「余额不足这一档」而不是「还没回血」——实测同一个视频上
-                         * 1 MiB 被拒而 64 KiB 立刻 206。所以先降档、立刻再发一次，不白等那 20 秒：
-                         * 已经攒下的那几百 KB 现在就能取走，进度条也就一直在动。
-                         */
-                        windowStep++;
-                        high = windowHighFor(offset, total, windowStep);
-                        continue;
-                    }
-                    // 已经缩到最小档还不给，那才是在等回血（实测约「一秒给一秒的播放量」）。
+                    if (retried || failure instanceof java.net.ProtocolException) throw failure;
+                    retried = true;
+                    continue;
+                }
+                if (status == 200 || status == 206) {
+                    windowStep = Math.max(1, windowStep - 1);
+                    return true;
+                }
+                if (status != 403) throw new IOException("YouTube 音频段 HTTP " + status);
+                // 尾段可能落在好几个档位内，跳过相同的 Range。
+                while (windowStep < WINDOW_LADDER.length - 1
+                        && windowHighFor(offset, total, windowStep) >= high) windowStep++;
+                if (windowHighFor(offset, total, windowStep) < high) continue;
+                if (refreshed || itag <= 0) throw new IOException("YouTube 音频段 HTTP 403");
+                if (offset > 0 && remaining(windowStart) > WINDOW_RETRY_DELAY_MS + SEARCH_TIMEOUT_MS) {
                     try {
-                        Thread.sleep(WINDOW_RETRY_DELAY_MS);
+                        cancelled.get(WINDOW_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+                    } catch (TimeoutException elapsed) {
+                        // 仍在播放这首歌，继续刷新链接。
                     } catch (InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
-                        throw new IOException("YouTube 取流被中断", interrupted);
+                        throw new java.io.InterruptedIOException("YouTube 取流被中断");
+                    } catch (ExecutionException failure) {
+                        throw new IOException(failure);
                     }
-                    waitedMillis += WINDOW_RETRY_DELAY_MS;
-                    if (waitedMillis > MAX_STREAM_WAIT_MS) {
-                        throw new IOException("YouTube 字节窗口太慢（已等 " + waitedMillis / 1000
-                                + " 秒，读到 " + offset + " 字节），交给跨源换轨", rejected);
-                    }
-                    checkOpen();
-                    String refreshed = refreshStreamUrl(videoId, itag);
-                    if (refreshed.isEmpty()) throw rejected;
-                    url = refreshed;
                 }
+                checkOpen();
+                JsonObject response;
+                try {
+                    response = playerResponse(videoId, this, Math.min(SEARCH_TIMEOUT_MS, remaining(windowStart)));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new java.io.InterruptedIOException("YouTube 刷新被中断");
+                }
+                JsonObject data = object(response, "streamingData");
+                JsonArray formats = array(data, "adaptiveFormats");
+                if (formats == null) formats = array(data, "formats");
+                url = matchingStreamUrl(formats, itag, url, total);
+                if (url.isEmpty()) throw new IOException("YouTube 未找到相同音轨");
+                refreshed = true;
             }
-            throw last == null ? new IOException("YouTube 音频段打不开") : last;
+            throw new IOException("YouTube 音频段重试次数超限");
         }
 
-        private void openWindow(long high) throws IOException {
+        private int remaining(long windowStart) throws IOException {
+            long now = System.nanoTime();
+            long left = Math.min(40_000L - TimeUnit.NANOSECONDS.toMillis(now - windowStart),
+                    MAX_STREAM_WAIT_MS - TimeUnit.NANOSECONDS.toMillis(now - started));
+            if (left <= 0) throw new java.net.SocketTimeoutException("YouTube 音频下载超时");
+            return (int) left;
+        }
+
+        private int openWindow(long high, int timeout) throws IOException {
             HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                    .timeout(Duration.ofMillis(STREAM_REQUEST_TIMEOUT_MS))
+                    .timeout(Duration.ofMillis(timeout))
                     .header("Accept", "*/*")
                     .header("User-Agent", USER_AGENT)
                     .header("Range", "bytes=" + offset + "-" + high)
                     .GET().build();
-            /*
-             * 一整段收进内存再交出去（一段最多 1 MiB）。不流式的原因见
-             * WINDOW_EXCHANGE_TIMEOUT_MS 的注释：CDN 与代理会在中途把连接晾着，而这条流是
-             * 在播放线程上读的，挂着就等于整首放不出来又不换源。收完再给，windowLeft 也就是
-             * 实际拿到的字节数，不用信 Content-Range 说给了多少。
-             */
-            HttpResponse<byte[]> response = exchange(request, AUDIO_EXCHANGE_MAX_BYTES,
-                    WINDOW_EXCHANGE_TIMEOUT_MS);
+            HttpResponse<byte[]> response = exchange(request, AUDIO_EXCHANGE_MAX_BYTES, timeout, this);
             int status = response.statusCode();
-            if (status != 200 && status != 206) {
-                throw new IOException("YouTube 音频段 HTTP " + status + " (offset " + offset + ")");
-            }
+            if (status != 200 && status != 206) return status;
             byte[] body = response.body() == null ? new byte[0] : response.body();
             String range = response.headers().firstValue("content-range").orElse("");
             long declared = contentRangeTotal(range);
             if (!matchesWindow(status, offset, total, range, body.length)) {
-                throw new IOException("YouTube 音频分段位置或长度变化");
+                throw new java.net.ProtocolException("YouTube 音频分段位置或长度变化");
             }
             if (declared > 0) total = declared;
             if (status == 200 && total <= 0) total = offset + body.length;
@@ -535,6 +502,7 @@ public final class YouTubeMusicService {
             checkOpen();
             current = new ByteArrayInputStream(body);
             windowLeft = body.length;
+            return status;
         }
 
         private void closeWindow() throws IOException {
@@ -762,7 +730,7 @@ public final class YouTubeMusicService {
         int declared = 0;
         try {
             JsonObject body = new JsonObject();
-            body.addProperty("browseId", "LM".equals(id) ? "LM" : PLAYLIST_PREFIX + id);
+            body.addProperty("browseId", PLAYLIST_PREFIX + id);
             String continuation = null;
             Set<String> cursors = new HashSet<>();
             int pages = library ? 500 : MAX_PAGES;
@@ -1037,29 +1005,78 @@ public final class YouTubeMusicService {
         return result;
     }
 
-    /**
-     * Personalized radio songs for the home page. Liked tracks are only seeds; account playlists
-     * themselves stay in the account sidebar and are never merged into home recommendations.
-     */
+    /** 首页直接展示歌曲。空收藏、新账号和游客都不依赖「喜欢的音乐」作为电台种子。 */
     public static List<Track> accountRecommendations(int limit) {
-        if (!YouTubeSessionStore.isLoggedIn()) return java.util.Collections.emptyList();
+        var owner = MusicSourceIdentity.capture(MusicPlatform.YOUTUBE);
         int cap = Math.max(1, Math.min(100, limit));
-        Playlist liked = getPlaylist("LM", 100);
-        if (liked == null || liked.tracks.isEmpty()) return java.util.Collections.emptyList();
-        // Recommendation seeds are a partial page, never an authoritative library snapshot.
-
-        List<Track> result = new ArrayList<>();
-        Set<String> seen = new HashSet<>();
-        int radioCount = Math.min(3, liked.tracks.size());
-        for (int radio = 0; radio < radioCount && result.size() < cap; radio++) {
-            int seedIndex = radioCount == 1 ? 0 : radio * (liked.tracks.size() - 1) / (radioCount - 1);
-            Track seed = liked.tracks.get(seedIndex);
-            for (Track track : getRadio(seed.videoId, Math.min(50, cap - result.size()))) {
-                if (track != null && seen.add(track.videoId)) result.add(track);
-                if (result.size() >= cap) break;
+        boolean signedIn = YouTubeSessionStore.isLoggedIn();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (owner.invalidated() || Thread.currentThread().isInterrupted()) break;
+            try {
+                boolean authenticated = signedIn && attempt == 0;
+                HomeFeed feed = homeFeed(browseHome("FEmusic_home", authenticated), cap);
+                if (owner.invalidated() || Thread.currentThread().isInterrupted()) break;
+                // 游客首页常只有歌单卡片。只展开一个推荐歌单的首屏，避免触发整库分页。
+                if (feed.tracks().isEmpty() && !feed.playlist().isEmpty()) {
+                    feed = homeFeed(browseHome(feed.playlist(), authenticated), cap);
+                }
+                if (!feed.tracks().isEmpty() && !owner.invalidated()) return feed.tracks();
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                break;
+            } catch (IOException | com.google.gson.JsonParseException failed) {
+                Throwable cause = failed.getCause() == null ? failed : failed.getCause();
+                System.err.println("[Music/YouTube] Home request failed: " + cause.getClass().getSimpleName());
             }
         }
-        return result;
+        return List.of();
+    }
+
+    private static JsonObject browseHome(String id, boolean authenticated) throws IOException, InterruptedException {
+        JsonObject body = new JsonObject();
+        body.addProperty("browseId", id);
+        return postMusic("browse", body, MUSIC_CLIENT_NAME, authenticated, HOME_TIMEOUT_MS);
+    }
+
+    record HomeFeed(List<Track> tracks, String playlist) {}
+
+    static HomeFeed homeFeed(JsonObject response, int limit) {
+        List<JsonObject> rows = new ArrayList<>();
+        collectRenderers(response, "musicResponsiveListItemRenderer", rows);
+        Map<String, Track> tracks = new java.util.LinkedHashMap<>();
+        for (JsonObject row : rows) {
+            if (tracks.size() >= limit) break;
+            if (!object(row, "playlistItemData").has("videoId")
+                    && !object(row, "navigationEndpoint").has("watchEndpoint")) continue;
+            Track track = parseListItem(row);
+            if (track != null) tracks.putIfAbsent(track.videoId, track);
+        }
+        List<JsonObject> cards = new ArrayList<>();
+        collectRenderers(response, "musicTwoRowItemRenderer", cards);
+        String playlist = "";
+        for (JsonObject card : cards) {
+            if (tracks.size() >= limit) break;
+            JsonObject navigation = object(card, "navigationEndpoint");
+            String id = string(object(navigation, "browseEndpoint"), "browseId");
+            if (playlist.isEmpty() && id.startsWith(PLAYLIST_PREFIX) && !normalizePlaylistId(id).isEmpty()) {
+                playlist = id;
+            }
+            String video = string(object(navigation, "watchEndpoint"), "videoId");
+            String title = text(card, "title");
+            if (video.isEmpty() || title.isEmpty() || tracks.containsKey(video)) continue;
+            JsonArray runs = array(object(card, "subtitle"), "runs");
+            String artist = "";
+            if (runs != null) for (JsonElement run : runs) {
+                if (!run.isJsonObject()) continue;
+                JsonObject item = run.getAsJsonObject();
+                if (object(item, "navigationEndpoint").has("browseEndpoint")) {
+                    artist = cleanByline(string(item, "text"));
+                    break;
+                }
+            }
+            tracks.put(video, new Track(video, title, artist, 0L, musicThumbnail(card, video)));
+        }
+        return new HomeFeed(List.copyOf(tracks.values()), playlist);
     }
 
     public static boolean isTrackLiked(String videoId) {
@@ -1331,6 +1348,7 @@ public final class YouTubeMusicService {
 
     static Track parseListItem(JsonObject row) {
         String videoId = string(object(row, "playlistItemData"), "videoId");
+        if (videoId.isEmpty()) videoId = string(object(object(row, "navigationEndpoint"), "watchEndpoint"), "videoId");
         if (videoId.isEmpty()) {
             List<JsonObject> watch = new ArrayList<>();
             collectRenderers(row, "watchEndpoint", watch);
@@ -1360,6 +1378,17 @@ public final class YouTubeMusicService {
             }
         }
 
+        JsonArray fixed = array(row, "fixedColumns");
+        if (duration == 0L && fixed != null) for (JsonElement column : fixed) {
+            if (!column.isJsonObject()) continue;
+            duration = parseDuration(text(object(column.getAsJsonObject(),
+                    "musicResponsiveListItemFixedColumnRenderer"), "text"));
+            if (duration > 0L) break;
+        }
+        return new Track(videoId, title, artist, duration, musicThumbnail(row, videoId));
+    }
+
+    private static String musicThumbnail(JsonObject row, String videoId) {
         List<JsonObject> thumbnailNodes = new ArrayList<>();
         collectRenderers(row, "musicThumbnailRenderer", thumbnailNodes);
         String cover = "";
@@ -1368,7 +1397,7 @@ public final class YouTubeMusicService {
             if (!cover.isEmpty()) break;
         }
         if (cover.isEmpty()) cover = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
-        return new Track(videoId, title, artist, duration, cover);
+        return cover;
     }
 
     static Track parseQueueItem(JsonObject renderer) {
@@ -1509,20 +1538,25 @@ public final class YouTubeMusicService {
     /** Android 客户端那一档：www 域、匿名、不带 API key。搜索与取流走这里。 */
     private static JsonObject post(String endpoint, JsonObject body, int maxBytes)
             throws IOException, InterruptedException {
+        return post(endpoint, body, maxBytes, null, "search".equals(endpoint) ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+    }
+
+    private static JsonObject post(String endpoint, JsonObject body, int maxBytes, ChunkedAudioStream stream, int timeout)
+            throws IOException, InterruptedException {
         // 缺了 context 的 InnerTube 请求不会被「忽略」，而是直接 HTTP 400 failedPrecondition
         // （Precondition check failed），实测就是电台那一跳踩到的。搜索与取流本来就自带，
         // 所以这里只在没有时补上，不去改动已经跑通的那两类的请求字节。
         if (!body.has("context")) body.add("context", clientContext());
-        int timeout = "search".equals(endpoint) ? SEARCH_TIMEOUT_MS : REQUEST_TIMEOUT_MS;
         HttpRequest request = HttpRequest.newBuilder(URI.create(API_ENDPOINT + endpoint + "?prettyPrint=false"))
                 .timeout(Duration.ofMillis(timeout))
                 .header("Accept", "application/json")
+                .header("Accept-Encoding", "gzip")
                 .header("Content-Type", "application/json")
                 .header("Origin", "https://www.youtube.com")
                 .header("User-Agent", USER_AGENT)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toString().getBytes(StandardCharsets.UTF_8)))
                 .build();
-        return send(request, maxBytes, timeout);
+        return send(request, maxBytes, timeout, stream);
     }
 
     /**
@@ -1539,6 +1573,11 @@ public final class YouTubeMusicService {
      */
     private static JsonObject postMusic(String endpoint, JsonObject body, String clientName)
             throws IOException, InterruptedException {
+        return postMusic(endpoint, body, clientName, true, REQUEST_TIMEOUT_MS);
+    }
+
+    private static JsonObject postMusic(String endpoint, JsonObject body, String clientName,
+                                        boolean authenticated, int timeout) throws IOException, InterruptedException {
         String version = MOBILE_MUSIC_CLIENT_NAME.equals(clientName)
                 ? MOBILE_MUSIC_CLIENT_VERSION : musicClientVersion(clientName);
         if (body.has("context")) body.remove("context");
@@ -1547,15 +1586,18 @@ public final class YouTubeMusicService {
         String url = MUSIC_API_ENDPOINT + endpoint + "?prettyPrint=false&alt=json"
                 + "&key=" + YouTubeSessionStore.INNERTUBE_API_KEY;
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(url))
-                .timeout(Duration.ofMillis(REQUEST_TIMEOUT_MS))
+                .timeout(Duration.ofMillis(timeout))
                 .header("Accept", "application/json")
+                .header("Accept-Encoding", "gzip")
                 .header("Content-Type", "application/json")
                 .header("User-Agent", MUSIC_USER_AGENT)
                 .setHeader("Origin", YouTubeSessionStore.ORIGIN)
                 .setHeader("Cookie", "SOCS=CAI")
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toString().getBytes(StandardCharsets.UTF_8)));
 
-        String cookie = YouTubeSessionStore.cookieHeader();
+        // 账号请求超时后，公开首页不再复用同一条阻塞的 HTTP/2 连接。
+        if (!authenticated) builder.version(HttpClient.Version.HTTP_1_1);
+        String cookie = authenticated ? YouTubeSessionStore.cookieHeader() : "";
         if (!cookie.isEmpty()) {
             builder.setHeader("Cookie", "SOCS=CAI; " + cookie);
             // Android 系的客户端只认按 www 站签的 SAPISIDHASH：按 music 站算会两跳都 400
@@ -1568,27 +1610,31 @@ public final class YouTubeMusicService {
                 builder.setHeader("X-Goog-AuthUser", "0");
             }
         }
-        return send(builder.build(), METADATA_MAX_BYTES);
+        return send(builder.build(), METADATA_MAX_BYTES, timeout, null);
     }
 
-    private static JsonObject send(HttpRequest request, int maxBytes)
+    private static JsonObject send(HttpRequest request, int maxBytes, long timeout, ChunkedAudioStream stream)
             throws IOException, InterruptedException {
-        return send(request, maxBytes, REQUEST_TIMEOUT_MS);
-    }
-
-    private static JsonObject send(HttpRequest request, int maxBytes, long timeout)
-            throws IOException, InterruptedException {
-        HttpResponse<byte[]> response = exchange(request, maxBytes, timeout);
-        byte[] raw = response.body() == null ? new byte[0] : response.body();
-        String text = new String(raw, StandardCharsets.UTF_8);
+        HttpResponse<byte[]> response = exchange(request, maxBytes, timeout, stream);
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("YouTube HTTP " + response.statusCode()
-                    + (text.isEmpty() ? "" : ": " + text));
+            throw new IOException("YouTube HTTP " + response.statusCode());
         }
-
+        String text = metadataText(response.body(),
+                response.headers().firstValue("Content-Encoding").orElse(""), maxBytes);
         JsonElement parsed = JsonParser.parseString(text);
         if (!parsed.isJsonObject()) throw new IOException("YouTube 返回了非 JSON 对象");
         return parsed.getAsJsonObject();
+    }
+
+    static String metadataText(byte[] raw, String encoding, int maxBytes) throws IOException {
+        if (raw == null) throw new IOException("YouTube 元数据为空");
+        if ("gzip".equalsIgnoreCase(encoding)) {
+            try (var gzip = new java.util.zip.GZIPInputStream(new ByteArrayInputStream(raw))) {
+                raw = gzip.readNBytes(maxBytes + 1);
+            }
+        }
+        if (raw.length > maxBytes) throw new IOException("YouTube 元数据过大");
+        return new String(raw, StandardCharsets.UTF_8);
     }
 
     /**
@@ -1602,20 +1648,27 @@ public final class YouTubeMusicService {
      *
      * <p>响应体最大 {@code maxBytes}，超了直接失败而不是继续吃内存。</p>
      */
-    private static HttpResponse<byte[]> exchange(HttpRequest request, int maxBytes, long timeoutMillis)
+    private static HttpResponse<byte[]> exchange(HttpRequest request, int maxBytes, long timeoutMillis, ChunkedAudioStream stream)
             throws IOException {
+        HttpClient client = stream == null ? httpClient() : stream.client;
         CompletableFuture<HttpResponse<byte[]>> future =
-                httpClient().sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
+                client.sendAsync(request, HttpResponse.BodyHandlers.ofByteArray());
         try {
+            if (stream != null) {
+                stream.pending = future;
+                if (stream.closed) future.cancel(true);
+            }
             HttpResponse<byte[]> response = future.get(timeoutMillis, TimeUnit.MILLISECONDS);
             byte[] body = response.body();
             if (body != null && (long) body.length > maxBytes) {
                 throw new IOException("YouTube 响应过大");
             }
             return response;
+        } catch (java.util.concurrent.CancellationException cancelled) {
+            throw new java.io.InterruptedIOException("YouTube transfer cancelled");
         } catch (TimeoutException timed) {
             future.cancel(true);
-            throw new IOException("YouTube 请求超时 " + timeoutMillis / 1000 + " 秒（含响应体）", timed);
+            throw new java.net.SocketTimeoutException("YouTube 请求超时 " + timeoutMillis / 1000 + " 秒（含响应体）");
         } catch (InterruptedException interrupted) {
             future.cancel(true);
             Thread.currentThread().interrupt();
@@ -1623,7 +1676,9 @@ public final class YouTubeMusicService {
         } catch (ExecutionException failed) {
             future.cancel(true);
             Throwable cause = failed.getCause() == null ? failed : failed.getCause();
-            throw new IOException("YouTube 请求失败: " + cause, cause);
+            throw new IOException("YouTube 请求失败: " + cause.getClass().getSimpleName(), cause);
+        } finally {
+            if (stream != null) stream.pending = null;
         }
     }
 
@@ -1647,6 +1702,7 @@ public final class YouTubeMusicService {
     }
 
     private static HttpClient httpClient() {
+        YouTubeProxySettings.refreshSystemProxy();
         boolean useProxy = YouTubeProxySettings.isEnabled();
         String endpoint = useProxy ? YouTubeProxySettings.getEndpoint() : "";
 
