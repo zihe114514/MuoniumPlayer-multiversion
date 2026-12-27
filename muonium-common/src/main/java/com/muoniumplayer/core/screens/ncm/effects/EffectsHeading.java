@@ -16,7 +16,7 @@ import static com.muoniumplayer.core.screens.ncm.effects.EffectsPaint.alpha;
 /** 栏目标题的两行共用一次换页时刻。仅短暂保留最近两次切换中可见的文字，不持有画布或原生字形。 */
 final class EffectsHeading {
     private static final Pattern CLUSTER = Pattern.compile("\\X");
-    private static final double EXIT_MS = 92;
+    private static final double EXIT_MS = 110;
     // 首次打开某栏可能有一帧很长。限制单帧可跳过的时间，恢复绘制时还看得到后续字的过渡。
     private static final double MAX_STEP_MS = 120;
 
@@ -140,7 +140,7 @@ final class EffectsHeading {
                     exits.remove(i);
                     continue;
                 }
-                double opacity = (1 - out) * (1 - out);
+                double opacity = 1 - EffectsMotion.smooth(out);
                 paintLines(canvas, painter, box.offset(0, -4 * out), exit.title, exit.subtitle,
                         alpha(ink, opacity), alpha(muted, opacity), exit.held);
                 i++;

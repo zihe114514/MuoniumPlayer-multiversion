@@ -33,6 +33,7 @@ import com.muoniumplayer.core.viper.ViperFieldKind;
 import com.muoniumplayer.core.viper.ViperPresetEditor;
 import com.muoniumplayer.core.viper.ViperRuntime;
 import com.muoniumplayer.core.viper.ViperWorkbenchCatalog;
+import com.muoniumplayer.core.viper.ViperWorkbenchCatalog.Category;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
 
@@ -67,9 +68,9 @@ public class EffectsWorkbench extends NcmSheet {
     });
 
     private enum Page {
-        PRESETS("ViPER 预设", "预设", Icon.PRESETS), EQ("图形均衡器", "EQ", Icon.EQ),
-        LOUDNESS("响度均衡", "响度", Icon.LOUDNESS),
-        EFFECTS("ViPER 效果器", "音效", Icon.EFFECTS), TRACKS("多音轨", "分轨", Icon.TRACKS),
+        PRESETS("音效方案", "方案", Icon.PRESETS), EQ("均衡器", "EQ", Icon.EQ),
+        EFFECTS("效果器", "音效", Icon.EFFECTS), LOUDNESS("响度均衡", "响度", Icon.LOUDNESS),
+        TRACKS("多音轨", "分轨", Icon.TRACKS),
         ACOUSTICS("场景声学", "声学", Icon.ROOM),
         AMBIENT("环境选曲", "选曲", Icon.AMBIENT);
         final String title, compact;
@@ -78,7 +79,7 @@ public class EffectsWorkbench extends NcmSheet {
     }
 
     private record View(Page page, ViperPresetEditor editor, int group, ViperWorkbenchCatalog.Category category,
-                        String query, boolean advanced, boolean faders, double scroll,
+                        String query, boolean advanced, boolean faders, double scroll, double browserOffset,
                         int eqBand, int dynamicBand, int arrayBand) { }
     private record Departure(View view, EffectsMotion opacity, EffectsMotion.Spring offset) { }
     private record Popup(List<MenuItem> items, Box anchor, double scroll,
@@ -90,7 +91,7 @@ public class EffectsWorkbench extends NcmSheet {
                           boolean rainfall, int strength, boolean ambient, int stableMs, boolean loudness) { }
     private record Hit(String id, Box box, Box clip, Runnable click, DoubleConsumer drag, boolean vertical,
                        boolean graph, DoubleConsumer graphX) {
-        boolean contains(double x, double y) { return box.contains(x, y) && clip.contains(x, y); }
+        boolean contains(double x, double y) { return inside(id, box, x, y) && clip.contains(x, y); }
     }
     private record MenuItem(String label, Icon icon, boolean danger, Runnable action) { }
     private record Numeric(String title, String unit, double min, double max, boolean integer,
@@ -176,6 +177,8 @@ public class EffectsWorkbench extends NcmSheet {
     private String rayTiming, firstRayStats, secondRayStats;
     private int strength = 100, stableMs = 15_000;
     private String notice = "正在读取音效配置…";
+    private final EffectsMotion statusReveal = new EffectsMotion(1);
+    private String shownStatus;
     private NoticeTone noticeTone = NoticeTone.INFO;
     private boolean loading = true, busy, importing;
     private volatile boolean hostAlive = true;
@@ -185,32 +188,66 @@ public class EffectsWorkbench extends NcmSheet {
     private final List<Hit> hits = new ArrayList<>();
     private final Map<String, EffectsMotion> hover = new HashMap<>(), selection = new HashMap<>();
     private final Map<String, EffectsMotion.Spring> shape = new HashMap<>(), press = new HashMap<>();
+    private final Map<String, EffectsMotion> values = new HashMap<>();
+    private final EffectsMotion refreshTurn = new EffectsMotion(1);
+    private String rotating;
+    private boolean drawingPage, drawingEditor;
     private final EffectsMotion.Spring navigationIndicator = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
-    private final EffectsMotion.Spring pageOffset = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
-    private final EffectsMotion pageOpacity = new EffectsMotion(1);
+    private EffectsMotion.Spring pageOffset = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private EffectsMotion pageOpacity = EffectsMotion.fade(1);
+    private final EffectsHeading heading = new EffectsHeading();
     private final List<Departure> departing = new ArrayList<>();
     private final EffectsMotion.Scroll scroll = new EffectsMotion.Scroll(), menuScroll = new EffectsMotion.Scroll(), dialogScroll = new EffectsMotion.Scroll();
     private Box dialogViewport = new Box(0, 0, 0, 0);
     private Box pageClip = new Box(0, 0, 0, 0);
     private long now, previousFrame;
+    private final EffectsMotion.Scroll browserScroll = new EffectsMotion.Scroll();
+    private final EffectsMotion detailProgress = EffectsMotion.fade(1);
+    private final EffectsMotion resultProgress = EffectsMotion.fade(1);
+    private final EffectsMotion.Spring detailOffset = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private final List<Departure> oldDetails = new ArrayList<>(2);
+    private final EffectGridMotion gridMotion = new EffectGridMotion();
+    private final EffectsIllustrations.Wave wave = new EffectsIllustrations.Wave();
+    private final EffectsMotion.Spring tabCenter = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private final EffectsMotion.Spring tabWidth = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private boolean tabMeasured;
+    private long filterAt;
+    private final EffectsMotion pagerOpacity = EffectsMotion.fade(0);
+    private String pagerLabel;
+    private int visibleGroup = -1;
+    private double effectDetailY;
+    private EffectsMotion.Scroll touchScroll;
     private boolean reducedMotion;
     private boolean paintingLive = true;
     private Hit pressedTarget;
     private boolean wasDown;
     private long suppressClickUntil;
+    private Hit releasedTouch;
     private Hit drag;
     private ViperPresetEditor dragBaseline;
     private int dragStrength, dragStable;
     private boolean dragChanged, touchingScroll, touchGraphOwned;
-    private double mouseX, mouseY;
+    private double mouseX, mouseY, thumbOrigin, thumbScroll;
 
     @Override
     public void onInit() {
         search.setFontRenderer(EffectsTypography.body());
         search.setMaxStringLength(80);
         search.setCanLoseFocus(false);
-        search.setPlaceholder("搜索预设");
-        search.setCallback(text -> { query = text; scroll.reset(); });
+        search.setPlaceholder("搜索音效方案");
+        search.setCallback(text -> {
+            if (query.equals(text)) return;
+            query = text;
+            if (current == Page.EFFECTS) {
+                hits.clear();
+                category = Category.COMMON;
+                selectedGroup = -1;
+                resetBrowser();
+            } else {
+                scroll.reset();
+                revealResults();
+            }
+        });
         input.setFontRenderer(EffectsTypography.body());
         input.setMaxStringLength(80);
         input.setCanLoseFocus(false);
@@ -220,8 +257,7 @@ public class EffectsWorkbench extends NcmSheet {
     /** 由宿主明确交接，不以“有任意模态”判断，否则工作台自己也会永远被禁用。 */
     public void setInteractionOwned(boolean owned) {
         if (ownsInput && !owned) {
-            finishDrag(true);
-            pressedTarget = null;
+            endPointerInteraction();
             search.setFocused(false);
             input.setFocused(false);
             wasDown = Mouse.isButtonDown(0);
@@ -232,30 +268,35 @@ public class EffectsWorkbench extends NcmSheet {
     @Override
     public void onRender(double absoluteX, double absoluteY) {
         super.onRender(absoluteX, absoluteY);
-        now = System.nanoTime();
+        long wall = System.nanoTime();
+        now = EffectsMotion.frameTime(now, previousFrame, wall);
         refreshPalette();
         EffectsLayout.Viewport next = new EffectsLayout.Viewport(getWidth(), getHeight(), WindowAdaptiveScale.DESIGN_PER_LAYOUT);
         if (!next.equals(viewport)) {
-            finishDrag(true);
-            pressedTarget = null;
+            endPointerInteraction();
+            search.setFocused(false);
+            hits.clear();
+            heading.clear();
+            clearEffectTransitions();
             viewport = next;
             closeMenu();
             retiringMenu = null;
         }
         mouseX = viewport.toDesign(absoluteX - getX());
         mouseY = viewport.toDesign(absoluteY - getY());
-        if (previousFrame != 0 && now - previousFrame > 250_000_000L) finishDrag(true);
-        previousFrame = now;
+        if (previousFrame != 0 && wall - previousFrame > 250_000_000L) endPointerInteraction();
+        previousFrame = wall;
         Canvas canvas = SkijaGfx.canvas();
         if (canvas == null || !hostAlive) return;
         if (painter == null) painter = new EffectsPaint();
         painter.setPalette(palette);
         layout = EffectsLayout.calculate(viewport.width(), viewport.height(),
                 reducedMotion ? 0 : (1 - EffectsMotion.spatial(pageFade, EffectsMotion.Scheme.DEFAULT_SPATIAL)) * 22);
+        // 按上一帧用户看到的位置抓取，本帧先应用指针再绘制。
         samplePress(Mouse.isButtonDown(0));
+        advancePointer();
         hits.clear();
         drawInHost(canvas, getAlpha() * presentation);
-        advancePointer();
     }
 
     /** 继承宿主的窗口/GUI 缩放，只在本页将设计轴折回播放器布局轴。 */
@@ -270,7 +311,9 @@ public class EffectsWorkbench extends NcmSheet {
     private void draw(Canvas canvas, double opacity) {
         painter.rect(canvas, new Box(0, 0, viewport.width(), viewport.height()), alpha(0xFF000000, opacity * .48));
         double entrance = reducedMotion ? 1 : EffectsMotion.spatial(pageFade, EffectsMotion.Scheme.DEFAULT_SPATIAL);
-        double radius = 28 + Math.max(0, 1 - entrance) * 12;
+        layout = layout.toolbarRows(hasTools(current, selectedGroup));
+        pageClip = layout.viewport;
+        double radius = 18 + Math.max(0, 1 - entrance) * 6;
         painter.round(canvas, layout.surface.offset(0, 7).inset(2), radius, alpha(0xFF000000, opacity * .12));
         int saved = canvas.saveLayerAlpha(EffectsPaint.rect(layout.surface), (int) Math.round(opacity * 255));
         try {
@@ -278,17 +321,26 @@ public class EffectsWorkbench extends NcmSheet {
             painter.outline(canvas, layout.surface.inset(.5), radius - .5, 1, alpha(OUTLINE, .48));
             canvas.clipRRect(io.github.humbleui.types.RRect.makeXYWH((float) layout.surface.x(),
                     (float) layout.surface.y(), (float) layout.surface.width(), (float) layout.surface.height(), (float) radius), true);
-            drawShell(canvas);
             if (!layout.usable) {
                 painter.centered(canvas, EffectsTypography.section(), "请放大播放器后调音", layout.surface, TEXT);
                 return;
             }
-            drawToolbar(canvas);
+            drawShell(canvas);
             departing.removeIf(layer -> layer.opacity.settled(now));
             for (Departure layer : departing) drawPageLayer(canvas, layer.view,
                     layer.opacity.value(now), layer.offset.value(now), false);
-            double incoming = Math.max(0, Math.min(1, pageOpacity.value(now)));
-            drawPageLayer(canvas, view(), incoming, pageOffset.value(now), incoming > .9);
+            View active = view();
+            double incoming = pageOpacity.value(now);
+            Box headingBox;
+            if (incoming < 1) {
+                int controls = canvas.saveLayerAlpha(EffectsPaint.rect(layout.toolbar), (int) (255 * incoming));
+                try { headingBox = drawToolbar(canvas, active, true, incoming); }
+                finally { canvas.restoreToCount(controls); }
+            } else headingBox = drawToolbar(canvas, active, true, incoming);
+            double textAlpha = reducedMotion ? incoming : 1;
+            heading.draw(canvas, painter, headingBox, current.title, subtitle(),
+                    alpha(TEXT, textAlpha), alpha(MUTED, textAlpha), now);
+            drawPageLayer(canvas, active, incoming, pageOffset.value(now), true);
             drawStatus(canvas);
             if (retiringMenu != null) {
                 if (retiringMenu.opacity.settled(now)) retiringMenu = null;
@@ -304,18 +356,32 @@ public class EffectsWorkbench extends NcmSheet {
         } finally { canvas.restoreToCount(saved); }
     }
 
+    private boolean hasTools(Page page, int group) {
+        return page == Page.PRESETS || page == Page.EFFECTS && !layout.splitEffects() && group < 0
+                || page == Page.TRACKS && PortablePlatform.SUPPORTED;
+    }
+
     private void drawPageLayer(Canvas canvas, View state, double opacity, double offset, boolean interactive) {
         if (opacity <= .003) return;
-        int saved = canvas.saveLayerAlpha(EffectsPaint.rect(layout.viewport), (int) Math.round(opacity * 255));
+        EffectsLayout incoming = layout;
+        if (!interactive) layout = layout.toolbarRows(hasTools(state.page, state.group));
+        Box area = layout.scrollArea(layout.viewport);
+        // 退场的搜索栏、分轨选项和正文一起淡出，裁剪使用各自换页前的几何。
+        Box layer = interactive ? area : new Box(area.x(), layout.toolbar.y(), area.width(), area.bottom() - layout.toolbar.y());
+        int saved = opacity >= 1 ? canvas.save() : canvas.saveLayerAlpha(EffectsPaint.rect(layer), (int) Math.round(opacity * 255));
         boolean wasLive = paintingLive;
         paintingLive = interactive;
-        canvas.clipRect(EffectsPaint.rect(layout.viewport), true);
-        canvas.translate((float) offset, 0);
         try {
-            pageClip = layout.viewport.offset(-offset, 0);
+            if (!interactive) drawToolbar(canvas, state, false, opacity);
+            drawingPage = true;
+            canvas.clipRect(EffectsPaint.rect(area), true);
+            canvas.translate((float) offset, 0);
+            pageClip = area.offset(-offset, 0);
             drawPage(canvas, state, interactive);
         } finally {
+            layout = incoming;
             pageClip = layout.viewport;
+            drawingPage = false;
             paintingLive = wasLive;
             canvas.restoreToCount(saved);
         }
@@ -323,93 +389,131 @@ public class EffectsWorkbench extends NcmSheet {
 
     private View view() {
         return new View(current, editor, selectedGroup, category, query, advanced, faders, scroll.value(now),
-                selectedBand, dynamicBand, arrayBand);
+                browserScroll.value(now), selectedBand, dynamicBand, arrayBand);
     }
 
     private void navigate(Page page, int group) {
         if (current == page && selectedGroup == group) return;
-        finishDrag(true);
+        hits.clear();
+        endPointerInteraction();
         closeMenu();
         search.setFocused(false);
         int direction = page.ordinal() < current.ordinal() || group < 0 && selectedGroup >= 0 ? -1 : 1;
+        Departure returning = null;
+        for (int i = departing.size() - 1; i >= 0; i--) {
+            Departure layer = departing.get(i);
+            if (layer.view.page == page && layer.view.group == group && !layer.opacity.settled(now)) {
+                returning = departing.remove(i);
+                break;
+            }
+        }
         View before = view();
         EffectsMotion fading = pageOpacity.copy();
         EffectsMotion.Spring sliding = pageOffset.copy();
-        fading.retarget(0, now, reducedMotion ? 90 : motionMs(160));
-        sliding.retarget(reducedMotion ? 0 : -18 * direction, now, spatialTime());
+        fading.retarget(0, now, reducedMotion ? 90 : motionMs(154));
+        sliding.retarget(reducedMotion ? 0 : -12 * direction, now, spatialTime());
         departing.add(new Departure(new View(before.page, before.editor == null ? null : before.editor.copy(),
-                before.group, before.category, before.query, before.advanced, before.faders, before.scroll,
+                before.group, before.category, before.query, before.advanced, before.faders, before.scroll, before.browserOffset,
                 before.eqBand, before.dynamicBand, before.arrayBand), fading, sliding));
         if (departing.size() > 2) departing.remove(0);
         current = page;
+        navigationIndicator.retarget(page.ordinal(), now, spatialTime());
         selectedGroup = group;
+        clearEffectTransitions();
+        resultProgress.snap(1);
+        if (before.page != page) {
+            heading.change(now, spatialTime());
+            browserScroll.reset();
+            visibleGroup = -1;
+        }
         advanced = false;
         arrayBand = dynamicBand = 0;
-        query = "";
-        search.setText("");
-        search.setPlaceholder(page == Page.PRESETS ? "搜索预设" : "搜索效果器");
+        if (before.page != Page.EFFECTS || page != Page.EFFECTS) {
+            query = "";
+            search.setText("");
+        }
+        search.setPlaceholder(page == Page.PRESETS ? "搜索音效方案" : "搜索效果器");
         scroll.reset();
-        pageOffset.snap(reducedMotion ? 0 : 24 * direction);
+        if (returning != null) {
+            // 往返切栏从仍可见的上一层折回，不从透明度零和固定起点重放。
+            pageOffset = returning.offset;
+            pageOpacity = returning.opacity;
+        } else {
+            pageOffset.snap(reducedMotion ? 0 : 17 * direction);
+            pageOpacity.snap(0);
+        }
         pageOffset.retarget(0, now, spatialTime());
-        pageOpacity.snap(0);
-        pageOpacity.retarget(1, now, reducedMotion ? 90 : motionMs(180));
+        long delay = reducedMotion || returning != null ? 0 : Math.round(motionMs(46) * 1_000_000);
+        pageOpacity.retarget(1, now + delay, reducedMotion ? 90 : motionMs(218 - 90 * pageOpacity.value(now)));
         hover.clear();
     }
 
     private void drawShell(Canvas canvas) {
-        Box surface = layout.surface;
+        Box surface = layout.surface, nav = layout.navigation;
         if (layout.rail) {
-            painter.round(canvas, new Box(surface.x(), surface.y(), EffectsLayout.NAVIGATION_WIDTH, surface.height()), 28, SURFACE);
-            painter.rect(canvas, new Box(surface.x() + EffectsLayout.NAVIGATION_WIDTH - 28, surface.y(), 28, surface.height()), SURFACE);
+            painter.rect(canvas, new Box(surface.x(), surface.y(), EffectsLayout.NAVIGATION_WIDTH, surface.height()), SURFACE);
+            painter.text(canvas, EffectsTypography.caption(), "调音", nav.x() + 11, nav.y() - 19, 66, MUTED);
+            toggle(canvas, "rail.master", new Box(nav.right() - 113, nav.y() - 35, 107, 32),
+                    enabled, this::flipViper, !loading && !busy, surface);
+            painter.text(canvas, EffectsTypography.caption(), "播放", nav.x() + 11,
+                    nav.y() + 3 * railStep() + 14, nav.width() - 22, MUTED);
         }
-        double reveal = reducedMotion ? 1 : EffectsMotion.spatial(pageFade, EffectsMotion.Scheme.DEFAULT_SPATIAL);
-        painter.emblem(canvas, Icon.EQ, new Box(surface.x() + 20, surface.y() + 18, 34, 34),
-                reveal, PRIMARY_CONTAINER, PRIMARY);
-        painter.text(canvas, EffectsTypography.title(), "音效工作台", surface.x() + 64, surface.y() + 29,
-                Math.max(1, surface.width() - 215), TEXT);
-        painter.text(canvas, EffectsTypography.captionStrong(), "SOUND STUDIO", surface.x() + 64,
-                surface.y() + 49, Math.max(1, surface.width() - 215), MUTED);
-        chip(canvas, "motion.reduce", new Box(surface.right() - 142, surface.y() + 19, 82, 30),
-                "轻动效", reducedMotion, this::flipReducedMotion, true, surface);
-        iconButton(canvas, "close", new Box(surface.right() - 48, surface.y() + 17, 32, 32),
+        painter.text(canvas, EffectsTypography.title(), "音效工作台", surface.x() + 20,
+                surface.y() + (layout.rail ? 35 : 26), Math.min(180, surface.width() - 160), TEXT);
+        Box motion = layout.rail ? new Box(nav.x(), surface.bottom() - 46, nav.width(), 32)
+                : new Box(surface.right() - 132, surface.y() + 11, 76, 30);
+        chip(canvas, "motion.reduce", motion, "轻动效", reducedMotion, this::flipReducedMotion, true, surface);
+        iconButton(canvas, "close", new Box(surface.right() - 45, surface.y() + (layout.rail ? 23 : 10), 32, 32),
                 Icon.CLOSE, this::dispose, true, false, surface);
+        drawNavigation(canvas);
+    }
+
+    private double railStep() {
+        return Math.min(41, (layout.navigation.height() - 30) / Page.values().length);
+    }
+
+    private Box navBox(double index) {
         Box nav = layout.navigation;
+        if (!layout.rail) {
+            double width = nav.width() / Page.values().length;
+            return new Box(nav.x() + index * width, nav.y() + 3, width, 36);
+        }
+        double breakSpace = Math.max(0, Math.min(1, index - 2)) * 30;
+        return new Box(nav.x(), nav.y() + index * railStep() + breakSpace, nav.width(), railStep() - 2);
+    }
+
+    private void drawNavigation(Canvas canvas) {
         navigationIndicator.retarget(current.ordinal(), now, spatialTime());
         double indicator = Math.max(0, Math.min(Page.values().length - 1, navigationIndicator.value(now)));
         double travel = reducedMotion ? 0 : Math.min(1, Math.abs(navigationIndicator.velocity(now)) * .035);
-        Box indicatorBox;
-        double step = Math.min(57, (surface.bottom() - nav.y() - 10) / Page.values().length);
-        double itemHeight = Math.min(48, step - 3);
-        if (layout.rail) indicatorBox = new Box(nav.x() + 2, nav.y() + indicator * step - travel * 3,
-                nav.width() - 4, itemHeight + travel * 6);
-        else {
-            double width = nav.width() / Page.values().length;
-            indicatorBox = new Box(nav.x() + indicator * width + 3 - travel * 3, nav.y() + 3,
-                    Math.max(1, width - 6 + travel * 6), 38);
+        Box mark = navBox(indicator);
+        painter.round(canvas, mark.inset(1), 10 + 3 * travel, PRIMARY_CONTAINER);
+        if (layout.rail) {
+            double length = 19 + travel * 9;
+            painter.round(canvas, new Box(mark.x() + 1, mark.centerY() - length / 2, 3, length), 2, TEXT);
         }
-        painter.round(canvas, indicatorBox, layout.rail ? 18 + travel * 6 : 15 + travel * 4, PRIMARY_CONTAINER);
         for (Page page : Page.values()) {
-            Box target = layout.rail ? new Box(nav.x(), nav.y() + page.ordinal() * step, nav.width(), itemHeight)
-                    : new Box(nav.x() + nav.width() * page.ordinal() / Page.values().length,
-                            nav.y() + 3, nav.width() / Page.values().length, 38);
-            double h = hover("nav." + page, target, true), p = press("nav." + page, true);
-            if (h + p > .01) painter.round(canvas, target.inset(3 + Math.max(0, p)), 16, alpha(PRIMARY, h * .06 + Math.max(0, p) * .08));
+            String id = "nav." + page;
+            Box target = navBox(page.ordinal());
+            double h = hover(id, target, true), p = press(id, true);
             double state = selected("nav.color." + page, current == page);
-            int color = EffectsPaint.mix(MUTED, PRIMARY, state);
+            int color = EffectsPaint.mix(MUTED, TEXT, state + h * .7);
+            painter.round(canvas, target.inset(1 + Math.max(0, p)), 10, alpha(TEXT, h * .055 + p * .08));
             if (layout.rail) {
-                painter.icon(canvas, page.icon, new Box(target.x() + 16, target.centerY() - 10, 20, 20), color);
-                painter.text(canvas, EffectsTypography.label(), page.title, target.x() + 47, target.centerY(), target.width() - 59, color);
-                if (current == page) painter.circle(canvas, target.right() - 15, target.centerY(), 2.5, PRIMARY);
+                painter.symbol(canvas, page.icon, new Box(target.x() + 14 + h * 2, target.centerY() - 10, 20, 20).inset(p),
+                        color, EffectsPaint.mix(color, PRIMARY, state + h * .6), reducedMotion ? 0 : state * .56 + h * .44 - p * .16);
+                painter.text(canvas, EffectsTypography.label(), page.title, target.x() + 46 + h * 2,
+                        target.centerY(), target.width() - 76, color);
+                if (page == Page.EFFECTS) {
+                    int count = EffectBrowser.enabledCount(editor);
+                    if (count > 0) painter.centered(canvas, EffectsTypography.caption(), Integer.toString(count),
+                            new Box(target.right() - 32, target.y(), 28, target.height()), color);
+                }
             } else {
-                boolean icons = target.width() >= 93;
-                painter.buttonLabel(canvas, EffectsTypography.label(), page.compact, icons ? page.icon : null, target.inset(2), color);
+                painter.buttonLabel(canvas, target.width() < 48 ? EffectsTypography.captionStrong() : EffectsTypography.label(),
+                        page.compact, target.width() >= 93 ? page.icon : null, target, color);
             }
-            addHit("nav." + page, target, layout.surface, () -> navigate(page, -1), null, false, false, null, true);
-        }
-        if (layout.rail && nav.y() + step * Page.values().length <= surface.bottom() - 68) {
-            painter.wave(canvas, new Box(nav.x() + 14, surface.bottom() - 66, nav.width() - 28, 14), 0, .65, alpha(PRIMARY, .45));
-            painter.text(canvas, EffectsTypography.caption(), "内部音源 · 本地处理", nav.x() + 12, surface.bottom() - 42, nav.width() - 24, MUTED);
-            painter.text(canvas, EffectsTypography.caption(), current == Page.TRACKS ? "随身听 · 建议戴耳机" : "配置自动保存", nav.x() + 12, surface.bottom() - 23, nav.width() - 24, MUTED);
+            addHit(id, target, layout.navigation, () -> navigate(page, -1), null, false, false, null, true);
         }
     }
 
@@ -417,12 +521,16 @@ public class EffectsWorkbench extends NcmSheet {
         reducedMotion = !reducedMotion;
         pressedTarget = null;
         if (reducedMotion) {
+            heading.clear();
             navigationIndicator.snap(current.ordinal());
             pageOffset.snap(0);
             pageOpacity.snap(1);
             departing.clear();
             retiringMenu = null;
             retiringDialog = null;
+            clearEffectTransitions();
+            resultProgress.snap(1);
+            values.clear();
             shape.clear();
             press.clear();
             menuOffset.snap(0);
@@ -431,78 +539,112 @@ public class EffectsWorkbench extends NcmSheet {
         message(reducedMotion ? "轻动效：保留淡入反馈，关闭位移与形状回弹" : "灵动反馈：形状与位置使用弹性动效", NoticeTone.INFO);
     }
 
-    private void drawToolbar(Canvas canvas) {
+    private Box drawToolbar(Canvas canvas, View state, boolean live, double opacity) {
+        Page page = state.page;
         Box bar = layout.toolbar;
-        String title = current.title;
-        String subtitle = switch (current) {
-            case PRESETS -> "选择完整音效方案，均衡与空间效果分开管理";
-            case EQ -> "编辑：「" + targetName() + "」 · 拖动完成后保存并应用";
-            case LOUDNESS -> "自动平衡不同曲目的音量";
-            case EFFECTS -> !enabled ? "ViPER 总开关已关，打开右上角开关后试听" :
-                    selectedGroup < 0 ? "可逐项开关，听听同一段音乐的变化" : "编辑：「" + targetName() + "」";
-            case ACOUSTICS -> "环境改变声音，不改变正在播放的歌曲";
-            case TRACKS -> PortablePlatform.SUPPORTED ? "戴上耳机 · 轻点音球静音，拖动改变方向和远近" : "仅支持 Windows x64 桌面端";
-            case AMBIENT -> "环境改变选曲，不属于音效处理链";
+        boolean browser = page == Page.EFFECTS && layout.splitEffects();
+        boolean detail = !browser && page == Page.EFFECTS && state.group >= 0 && editor != null;
+        boolean tuning = page == Page.PRESETS || page == Page.EQ || page == Page.EFFECTS;
+        boolean compact = bar.width() < 410;
+        double right = bar.right() - (layout.rail ? 34 : 0);
+        double cy = bar.y() + 27;
+        boolean on = switch (page) {
+            case TRACKS -> tracks.enabled();
+            case ACOUSTICS -> acoustics;
+            case AMBIENT -> ambient;
+            case LOUDNESS -> loudnessEnabled;
+            default -> enabled;
         };
-        double titleX = bar.x();
-        if (current == Page.EFFECTS && selectedGroup >= 0 && editor != null) {
-            title = editor.groupDisplayName(selectedGroup);
-            iconButton(canvas, "group.back", new Box(bar.x() - 5, bar.y() + 8, 30, 30), Icon.BACK,
-                    () -> navigate(Page.EFFECTS, -1), true, false, bar);
-            titleX += 34;
+        if (!tuning || !layout.rail) {
+            double switchWidth = compact ? 54 : 107;
+            Box power = new Box(right - switchWidth, cy - 16, switchWidth, 32);
+            master(canvas, power, on, tuning, !loading && !busy && (page != Page.TRACKS || tracks.configured()));
+            right = power.x() - 6;
         }
-        boolean independent = current == Page.TRACKS || current == Page.ACOUSTICS || current == Page.AMBIENT || current == Page.LOUDNESS;
-        double reserve = independent ? 66 : 132;
-        painter.text(canvas, EffectsTypography.heading(), title, titleX, bar.y() + 20,
-                Math.max(1, bar.width() - reserve - (titleX - bar.x())), TEXT);
-        painter.text(canvas, EffectsTypography.body(), subtitle, bar.x(), bar.y() + 45, bar.width(), MUTED);
-        if (independent) toggle(canvas, "page.master", new Box(bar.right() - 52, bar.y() + 7, 48, 30),
-                current == Page.TRACKS ? tracks.enabled() : current == Page.ACOUSTICS ? acoustics : current == Page.AMBIENT ? ambient : loudnessEnabled,
-                () -> flipEnvironment(current), !loading && !busy && (current != Page.TRACKS || tracks.configured()), bar);
-        else {
-            iconButton(canvas, "undo", new Box(bar.right() - 130, bar.y() + 6, 30, 30), Icon.UNDO, this::undo,
-                    editor != null && edits.canUndo() && !busy, false, bar);
-            iconButton(canvas, "redo", new Box(bar.right() - 94, bar.y() + 6, 30, 30), Icon.REDO, this::redo,
-                    editor != null && edits.canRedo() && !busy, false, bar);
-            toggle(canvas, "viper.master", new Box(bar.right() - 51, bar.y() + 7, 48, 30), enabled,
-                    this::flipViper, !loading && !busy, bar);
-        }
-        if (current == Page.PRESETS || current == Page.EFFECTS && selectedGroup < 0) {
-            double searchWidth = current == Page.PRESETS && bar.width() >= 480
-                    ? Math.min(420, bar.width() - 168) : bar.width();
-            searchBox = new Box(bar.x(), bar.y() + 60, searchWidth, 34);
-            painter.input(canvas, search, EffectsTypography.body(), searchBox, now);
-            addHit("search", searchBox, bar, () -> focus(search, searchBox), null, false, false, null, true);
-        } else {
-            searchBox = new Box(0, 0, 0, 0);
-            if (current == Page.TRACKS) {
-                if (!PortablePlatform.SUPPORTED) return;
-                double option = Math.min(86, (bar.width() - 148) / 2);
-                chip(canvas, "tracks.four", new Box(bar.x(), bar.y() + 60, option, 32),
-                        option < 76 ? "四轨" : "标准四轨", !tracks.six(), () -> tracks.select(false), tracks.canSelect(), bar);
-                chip(canvas, "tracks.six", new Box(bar.x() + option + 5, bar.y() + 60, option, 32),
-                        option < 76 ? "六轨" : "乐器六轨", tracks.six(), () -> tracks.select(true), tracks.canSelect(), bar);
-                double actionX = bar.x() + option * 2 + 14;
-                button(canvas, "tracks.prepare", new Box(actionX, bar.y() + 60, 134, 32),
-                        tracks.action(), null, tracks::act, tracks.available(), true, bar);
-                if (bar.width() > 550) painter.text(canvas, EffectsTypography.caption(), tracks.status(),
-                        actionX + 148, bar.y() + 76, bar.right() - actionX - 148, tracks.enabled() ? GREEN : MUTED);
-                return;
+        if (tuning) {
+            if (page != Page.PRESETS && !compact) {
+                iconButton(canvas, "copy.quick", new Box(right - 30, cy - 15, 30, 30), Icon.COPY, this::openSaveAs,
+                        editor != null && !loading && !busy, false, bar);
+                right -= 36;
             }
-            boolean on = independent
-                    ? current == Page.ACOUSTICS ? acoustics : current == Page.AMBIENT ? ambient : loudnessEnabled
-                    : enabled;
-            String state = switch (current) {
-                case ACOUSTICS -> on ? "场景声学已开启" : "场景声学已关闭";
-                case AMBIENT -> on ? "环境选曲已开启" : "环境选曲已关闭";
-                case LOUDNESS -> on ? "响度均衡已开启" : "响度均衡已关闭";
-                default -> on ? "ViPER 总链开启" : "ViPER 总链关闭 · 可编辑，开启后处理声音";
-            };
-            painter.text(canvas, EffectsTypography.body(), state, bar.x(), bar.y() + 77, bar.width(), on ? GREEN : MUTED);
+            iconButton(canvas, "undo", new Box(right - 66, cy - 15, 30, 30), Icon.UNDO, this::undo,
+                    editor != null && edits.canUndo() && !busy, false, bar);
+            iconButton(canvas, "redo", new Box(right - 32, cy - 15, 30, 30), Icon.REDO, this::redo,
+                    editor != null && edits.canRedo() && !busy, false, bar);
+            right -= 70;
         }
-        if (current == Page.PRESETS && bar.width() >= 480) button(canvas, "import.quick",
-                new Box(bar.right() - 156, bar.y() + 60, 156, 34), importing ? "选择文件中…" : "导入预设", Icon.IMPORT,
-                this::browseForPreset, !loading && !busy && !importing, false, bar);
+        double x = bar.x();
+        if (detail) {
+            iconButton(canvas, "group.back", new Box(x, cy - 16, 32, 32), Icon.BACK,
+                    () -> navigate(Page.EFFECTS, -1), true, false, bar);
+            x += 38;
+        } else if (!compact) {
+            double reveal = reducedMotion ? 1 : opacity;
+            painter.emblem(canvas, page.icon, new Box(x, cy - 20, 40, 40).inset((1 - reveal) * 4),
+                    reveal, HIGH, TEXT);
+            x += 53;
+        }
+        if (live) searchBox = new Box(0, 0, 0, 0);
+        if (page == Page.PRESETS || page == Page.EFFECTS && !detail && !browser) {
+            boolean quickImport = page == Page.PRESETS && bar.width() >= 450;
+            Box field = new Box(bar.x(), bar.bottom() - 40, bar.width() - (quickImport ? 160 : 0), 35);
+            if (live) {
+                searchBox = field;
+                drawInput(canvas, "search", search, field, bar);
+                addHit("search", field, bar, () -> focus(search, field), null, false, false, null, true);
+            } else drawRetiringSearch(canvas, state, field);
+            if (quickImport) button(canvas, "import.quick", new Box(bar.right() - 148, field.y(), 148, 35),
+                    importing ? "选择文件中…" : "导入方案", Icon.IMPORT, this::browseForPreset,
+                    !loading && !busy && !importing, true, bar);
+        } else if (page == Page.TRACKS && PortablePlatform.SUPPORTED) drawTrackTools(canvas, bar);
+        return new Box(x, cy - 26, Math.max(0, right - x - 6), 52);
+    }
+
+    private void drawRetiringSearch(Canvas canvas, View view, Box box) {
+        painter.round(canvas, box, 10, palette.input());
+        String label = view.page == Page.PRESETS ? "搜索音效方案" : "搜索效果器";
+        painter.text(canvas, EffectsTypography.body(), view.query.isEmpty() ? label : view.query, box.x() + 12, box.centerY(),
+                box.width() - 34, view.query.isEmpty() ? MUTED : TEXT);
+        if (view.query.isEmpty()) painter.icon(canvas, Icon.SEARCH, new Box(box.right() - 28, box.centerY() - 8, 16, 16), MUTED);
+    }
+
+    private String subtitle() {
+        return switch (current) {
+            case PRESETS -> enabled ? "ViPER · 选择并管理音效方案" : "ViPER 已关闭 · 仍可编辑方案";
+            case EQ, EFFECTS -> "正在编辑 · " + targetName() + (enabled ? "  ·  自动保存" : "  ·  调音已关闭");
+            case LOUDNESS -> "自动平衡不同曲目的音量";
+            case ACOUSTICS -> "让音乐随周围环境变化";
+            case TRACKS -> PortablePlatform.SUPPORTED ? tracks.status() : "仅支持 Windows x64 桌面端";
+            case AMBIENT -> "根据游戏环境调整接下来的歌曲";
+        };
+    }
+
+    private void master(Canvas canvas, Box box, boolean on, boolean tuning, boolean available) {
+        Page page = current;
+        toggle(canvas, tuning ? "viper.master" : "page.master", box, on,
+                tuning ? this::flipViper : () -> flipEnvironment(page), available, layout.toolbar);
+    }
+
+    private void drawTrackTools(Canvas canvas, Box bar) {
+        double width = Math.min(152, bar.width() * .52);
+        double y = bar.bottom() - 40;
+        Box options = new Box(bar.x(), y, Math.min(196, bar.width() - width - 10), 35);
+        double step = (options.width() - 6) / 2;
+        painter.round(canvas, options, 18, controlColor());
+        double position = shape("tracks.profile", tracks.six());
+        painter.round(canvas, new Box(options.x() + 3 + step * position, y + 3, step, 29), 15, PRIMARY_CONTAINER);
+        for (int i = 0; i < 2; i++) {
+            boolean six = i == 1;
+            String id = six ? "tracks.six" : "tracks.four";
+            String label = six ? step < 80 ? "六轨" : "乐器六轨" : step < 80 ? "四轨" : "标准四轨";
+            Box part = new Box(options.x() + 3 + i * step, y + 3, step, 29);
+            double h = hover(id, part, tracks.canSelect()), p = press(id, tracks.canSelect());
+            painter.round(canvas, part.inset(p), 15, alpha(TEXT, .06 * h + .08 * p));
+            painter.centered(canvas, EffectsTypography.label(), label, part, EffectsPaint.mix(MUTED, TEXT, selected(id, tracks.six() == six)));
+            addHit(id, part, bar, () -> tracks.select(six), null, false, false, null, tracks.canSelect());
+        }
+        button(canvas, "tracks.prepare", new Box(bar.right() - width, y, width, 35),
+                tracks.action(), null, tracks::act, tracks.available(), true, bar);
     }
 
     private void drawPage(Canvas canvas, View view, boolean interactive) {
@@ -525,9 +667,9 @@ public class EffectsWorkbench extends NcmSheet {
             case EQ -> drawEqualizer(canvas, view, interactive);
             case LOUDNESS -> drawLoudness(canvas, view, interactive);
             case EFFECTS -> {
-                if (view.group < 0) drawGroups(canvas, view, interactive);
-                else if ("dynamicEq".equals(view.editor.groupKey(view.group))) drawDynamicEq(canvas, view, interactive);
-                else drawGroup(canvas, view, interactive);
+                if (layout.splitEffects()) drawEffectBrowser(canvas, view, interactive);
+                else if (view.group < 0) drawGroups(canvas, view, interactive);
+                else drawDetailTransition(canvas, layout.viewport, view, interactive);
             }
             case ACOUSTICS -> drawAcoustics(canvas, view, interactive);
             case TRACKS -> drawTracks(canvas, view, interactive);
@@ -537,7 +679,7 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void drawStatus(Canvas canvas) {
         Box status = layout.status;
-        painter.line(canvas, status.x(), status.y(), status.right(), status.y(), 1, alpha(OUTLINE, .45));
+        painter.line(canvas, status.x(), status.y(), status.right(), status.y(), 1, alpha(TEXT, .09));
         int color = edits.error() != null ? ERROR : switch (noticeTone) {
             case INFO -> MUTED;
             case SUCCESS -> GREEN;
@@ -549,8 +691,20 @@ public class EffectsWorkbench extends NcmSheet {
             text = PortablePlatform.SUPPORTED ? tracks.detail() : "当前平台不支持随身多音轨";
             color = MUTED;
         }
-        painter.circle(canvas, status.x() + 4, status.centerY(), 2.5, color);
-        painter.text(canvas, EffectsTypography.caption(), text, status.x() + 16, status.centerY(), Math.max(1, status.width() - (edits.error() == null ? 20 : 72)), color);
+        if (!text.equals(shownStatus)) {
+            if (shownStatus != null && (current != Page.TRACKS || edits.error() != null)) {
+                statusReveal.snap(.42);
+                statusReveal.retarget(1, now, reducedMotion ? 90 : motionMs(180));
+            }
+            shownStatus = text;
+        }
+        double reveal = statusReveal.value(now);
+        if (loading || edits.saving() || busy) {
+            painter.icon(canvas, Icon.REFRESH, new Box(status.x(), status.centerY() - 7, 14, 14), color,
+                    reducedMotion ? 0 : (now / 2_500_000.0) % 360);
+        } else painter.circle(canvas, status.x() + 6, status.centerY(), 2.5 + (reducedMotion ? 0 : 3 * (1 - reveal)), color);
+        painter.text(canvas, EffectsTypography.caption(), text, status.x() + 20, status.centerY() + (reducedMotion ? 0 : (1 - reveal) * 4),
+                Math.max(1, status.width() - (edits.error() == null ? 24 : 80)), alpha(color, reveal));
         if (edits.error() != null) button(canvas, "save.retry", new Box(status.right() - 56, status.y() + 5, 56, 27), "重试", null,
                 this::commitEditor, !busy && !edits.saving(), false, status);
     }
@@ -560,9 +714,28 @@ public class EffectsWorkbench extends NcmSheet {
         EffectsMotion state = hover.computeIfAbsent(id, ignored -> new EffectsMotion(0));
         boolean menuItem = id.startsWith("menu."), dialogItem = id.startsWith("dialog.");
         boolean permitted = dialogTitle != null ? dialogItem : menu != null ? menuItem : true;
-        Box clip = menuItem && menu != null ? menuBox() : dialogItem ? dialogBox() : layout.surface;
-        state.retarget(available && ownsInput && permitted && box.intersect(clip).contains(mouseX, mouseY) ? 1 : 0,
+        Box clip = drawingPage ? pageClip : menuItem && menu != null ? menuBox()
+                : id.equals("dialog.input") ? dialogViewport : layout.surface;
+        double x = drawingPage ? mouseX - pageOffset.value(now) : mouseX;
+        boolean over = clip.contains(x, mouseY) && inside(id, box, x, mouseY);
+        state.retarget(available && ownsInput && permitted && over ? 1 : 0,
                 now, reducedMotion ? 90 : motionMs(140));
+        return state.value(now);
+    }
+
+    private static boolean inside(String id, Box box, double x, double y) {
+        if (!box.contains(x, y)) return false;
+        if (id.equals("tracks.space") || id.startsWith("tracks.node.")) {
+            return Math.hypot(x - box.centerX(), y - box.centerY()) <= box.width() / 2;
+        }
+        return true;
+    }
+
+    private double display(String id, double target, boolean direct) {
+        if (!paintingLive || !Double.isFinite(target)) return target;
+        EffectsMotion state = values.computeIfAbsent(id, ignored -> new EffectsMotion(target));
+        if (reducedMotion || direct) state.snap(target);
+        else state.retarget(target, now, motionMs(280));
         return state.value(now);
     }
 
@@ -604,7 +777,9 @@ public class EffectsWorkbench extends NcmSheet {
         if (!hostAlive) return;
         if (!available || !paintingLive || closing || !ownsInput || presentation < .98
                 || retiringDialog != null && dialogTitle == null || retiringMenu != null && menu == null) return;
-        if (clip.equals(pageClip)) {
+        if ((drawingPage || clip == layout.toolbar) && pageOpacity.value(now) <= .9) return;
+        if (drawingEditor && detailProgress.value(now) <= .9) return;
+        if (drawingPage) {
             double offset = pageOffset.value(now);
             box = box.offset(offset, 0);
             clip = clip.offset(offset, 0);
@@ -612,26 +787,49 @@ public class EffectsWorkbench extends NcmSheet {
         hits.add(new Hit(id, box, clip, click, drag, vertical, graph, graphX));
     }
 
+    private int controlColor() {
+        return EffectsPaint.mix(CONTAINER, TEXT, .038);
+    }
+
+    private double iconAngle(String id, Icon icon, double h, double p) {
+        if (reducedMotion) return 0;
+        if (icon == Icon.REFRESH) return h * 25 + (id.equals(rotating) && !refreshTurn.settled(now) ? 360 * refreshTurn.value(now) : 0);
+        if (icon == Icon.CLOSE) return 12 * h - 6 * p;
+        if (icon == Icon.UNDO || icon == Icon.REDO) return (h + p) * (icon == Icon.UNDO ? -12 : 12);
+        if (id.equals("detail.advanced")) return 90 * shape(id, advanced);
+        if (id.equals("acoustics.speakers")) return 90 * shape(id, speakerDetails);
+        return 0;
+    }
+
+    private void drawInput(Canvas canvas, String id, TextField field, Box box, Box clip) {
+        double h = hover(id, box.intersect(clip), true);
+        double focus = selected(id + ".focus", field.isFocused());
+        painter.input(canvas, field, EffectsTypography.body(), box, now, h, focus);
+        if (field == search && field.getText().isEmpty() && !field.isFocused()) {
+            painter.icon(canvas, Icon.SEARCH, new Box(box.right() - 28, box.centerY() - 8, 16, 16), EffectsPaint.mix(MUTED, TEXT, h));
+        }
+    }
+
     private void button(Canvas canvas, String id, Box box, String label, Icon icon, Runnable action,
                         boolean available, boolean primary, Box clip) {
-        double h = hover(id, box, available), p = press(id, available);
-        double inset = Math.max(0, p) * Math.min(1.5, box.height() * .035);
-        Box face = box.inset(inset);
-        double radius = Math.max(7, face.height() * .5 - Math.max(0, p) * 8);
-        int base = primary ? PRIMARY : CONTAINER, ink = primary ? ON_PRIMARY : TEXT;
-        painter.round(canvas, face, radius,
-                alpha(EffectsPaint.mix(base, primary ? palette.primaryHover() : HIGH, Math.min(1, h + Math.max(0, p) * .55)), available ? 1 : .5));
-        painter.buttonLabel(canvas, EffectsTypography.label(), label, icon, face, alpha(ink, available ? 1 : .45));
+        double h = hover(id, box, available), p = Math.max(0, press(id, available));
+        Box face = box.inset(p * 1.25);
+        int base = primary ? TEXT : controlColor(), ink = primary ? BACKGROUND : TEXT;
+        int fill = EffectsPaint.mix(base, primary ? palette.primaryHover() : PRIMARY_CONTAINER, h * .72 + p * .45);
+        boolean enabledInk = available || drawingEditor && !paintingLive;
+        painter.round(canvas, face, 10 + h - p * 2, alpha(fill, enabledInk ? 1 : .48));
+        painter.buttonLabel(canvas, EffectsTypography.label(), label, icon, face, alpha(ink, enabledInk ? 1 : .52),
+                iconAngle(id, icon, h, p));
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
     private void iconButton(Canvas canvas, String id, Box box, Icon icon, Runnable action,
                             boolean available, boolean danger, Box clip) {
-        double h = hover(id, box, available), p = press(id, available);
-        Box face = box.inset(Math.max(0, p));
-        if (h + p > .01) painter.round(canvas, face, Math.max(8, face.height() * .5 - Math.max(0, p) * 6),
-                alpha(danger ? ERROR : PRIMARY, h * .08 + Math.max(0, p) * .1));
-        painter.icon(canvas, icon, face.inset(7), alpha(danger ? ERROR : MUTED, available ? 1 : .35));
+        double h = hover(id, box, available), p = Math.max(0, press(id, available));
+        Box face = box.inset(p);
+        painter.round(canvas, face, 9, alpha(danger ? ERROR : TEXT, h * .075 + p * .1));
+        int color = danger ? ERROR : EffectsPaint.mix(MUTED, TEXT, h + p);
+        painter.icon(canvas, icon, face.inset(7 - h), alpha(color, available || drawingEditor && !paintingLive ? 1 : .35), iconAngle(id, icon, h, p));
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
@@ -639,57 +837,79 @@ public class EffectsWorkbench extends NcmSheet {
                       boolean available, Box clip) {
         double state = selected(id, on), morph = shape(id, on), h = hover(id, box, available), p = press(id, available);
         Box face = box.inset(Math.max(0, p));
-        double radius = Math.max(7, face.height() * .5 - Math.max(0, morph) * 5 - Math.max(0, p) * 4);
-        painter.round(canvas, face, radius, alpha(EffectsPaint.mix(EffectsPaint.mix(CONTAINER, HIGH, h), PRIMARY_CONTAINER, state), available ? 1 : .5));
-        painter.centered(canvas, EffectsTypography.label(), label, face.inset(4),
-                alpha(EffectsPaint.mix(MUTED, PRIMARY, state), available ? 1 : .5));
+        double radius = 10 + morph * 1.5 - p * 2;
+        int fill = EffectsPaint.mix(EffectsPaint.mix(controlColor(), HIGH, h), PRIMARY_CONTAINER, state);
+        painter.round(canvas, face, radius, alpha(EffectsPaint.mix(fill, TEXT, .055 * h + .05 * p), available ? 1 : .5));
+        Icon icon = id.equals("motion.reduce") && box.width() > 110 ? Icon.MOTION : null;
+        painter.buttonLabel(canvas, EffectsTypography.label(), label, icon, face,
+                alpha(EffectsPaint.mix(EffectsPaint.mix(MUTED, TEXT, .62), TEXT, state + h), available ? 1 : .5));
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
     private void toggle(Canvas canvas, String id, Box box, boolean on, Runnable action, boolean available, Box clip) {
-        double state = selected(id, on), position = Math.max(-.045, Math.min(1.045, shape(id, on))), p = press(id, available);
-        Box track = new Box(box.x(), box.centerY() - 12, box.width(), 24);
-        painter.round(canvas, track, 12, alpha(EffectsPaint.mix(OUTLINE, PRIMARY, state), available ? 1 : .5));
-        double knob = 15 + state * 4 + Math.max(0, p) * 2;
-        double cx = track.x() + 12 + position * (track.width() - 24);
-        painter.circle(canvas, cx, track.centerY(), knob * .5, alpha(EffectsPaint.mix(MUTED, ON_PRIMARY, state), available ? 1 : .8));
-        if (state > .01) painter.icon(canvas, Icon.CHECK, new Box(cx - 5, track.centerY() - 5, 10, 10), alpha(PRIMARY, state));
-        painter.circle(canvas, cx, track.centerY(), 15, alpha(PRIMARY, hover(id, box, available) * .08));
+        String key = id.equals("page.master") ? id + "." + current : id.startsWith("detail.enable.") ? "cover.switch" : id;
+        double state = selected(key, on);
+        double position = shape(key, on);
+        double h = hover(id, box, available), p = Math.max(0, press(id, available));
+        boolean label = box.width() >= 98;
+        Box control = label ? new Box(box.right() - 53, box.y(), 53, box.height()) : box;
+        if (label) {
+            Box text = new Box(box.x(), box.y(), box.width() - 56, box.height());
+            int ink = EffectsPaint.mix(MUTED, TEXT, state + h * .6);
+            if (state < 1) painter.centered(canvas, EffectsTypography.caption(), "已关闭",
+                    text.offset(0, reducedMotion ? 0 : -4 * state), alpha(ink, (1 - state) * (available ? 1 : .65)));
+            if (state > 0) painter.centered(canvas, EffectsTypography.caption(), "已开启",
+                    text.offset(0, reducedMotion ? 0 : 4 * (1 - state)), alpha(ink, state * (available ? 1 : .65)));
+        }
+        painter.audioSwitch(canvas, control, label, state, position, h, p, available || drawingEditor && !paintingLive);
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
     private void section(Canvas canvas, String title, String note, double y, double width) {
         painter.text(canvas, EffectsTypography.section(), title, layout.viewport.x(), y + 13, width, TEXT);
-        if (note != null) painter.text(canvas, EffectsTypography.body(), note, layout.viewport.x(), y + 31, width, MUTED);
+        if (note != null) painter.text(canvas, EffectsTypography.caption(), note, layout.viewport.x(), y + 31, width, MUTED);
     }
 
     private double contentTop(View view) { return layout.viewport.y() + 8 - view.scroll; }
     private void contentBounds(Canvas canvas, double height, boolean live) {
         if (!live) return;
         scroll.bounds(height + 16, layout.viewport.height(), now);
-        if (scroll.max() <= 0) return;
-        double size = Math.max(26, layout.viewport.height() * layout.viewport.height() / (height + 16));
-        double top = layout.viewport.y() + scroll.value(now) / scroll.max() * Math.max(0, layout.viewport.height() - size);
-        painter.round(canvas, new Box(layout.viewport.right() - 3, top, 3, size), 1.5, alpha(MUTED, .32));
+        scrollThumb(canvas, "content.scroll", layout.scrollArea(layout.viewport), scroll);
+    }
+
+    private void scrollThumb(Canvas canvas, String id, Box area, EffectsMotion.Scroll position) {
+        double max = position.max();
+        if (max <= 0 || area.height() < 32) return;
+        double height = Math.max(26, area.height() * area.height() / (area.height() + max));
+        double travel = area.height() - height;
+        double y = area.y() + travel * position.value(now) / max;
+        Box target = new Box(area.right() - 8, y, 8, height);
+        boolean held = drag != null && drag.id.equals(id);
+        double h = hover(id, target, true), engaged = shape(id, held);
+        double width = 3 + h * 1.5 + engaged;
+        painter.round(canvas, new Box(area.right() - width, y, width, height), width * .5, alpha(MUTED, .28 + h * .28 + engaged * .28));
+        addHit(id, target, pageClip, () -> {
+            thumbOrigin = mouseY;
+            thumbScroll = position.value(now);
+        }, pointerY -> {
+            double next = thumbScroll + (pointerY - thumbOrigin) * max / travel;
+            position.drag(next - position.target(), now);
+        }, true, false, null, true);
+    }
+
+    private EffectsMotion.Scroll scrollAt(double x, double y) {
+        if (current == Page.EFFECTS && layout.splitEffects()) {
+            EffectsLayout.Browser panes = layout.browser();
+            if (y < effectDetailY && panes.overList(x - pageOffset.value(now), y)) return browserScroll;
+        }
+        return scroll;
     }
 
     private void drawPresets(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
-        double heroTextWidth = Math.max(1, width - 128);
-        String heroTitle = active == null ? "从一个预设开始" : active;
-        double titleHeight = painter.lines(EffectsTypography.heading(), heroTitle, heroTextWidth).length * painter.lineHeight(EffectsTypography.heading());
-        double noteHeight = painter.lines(EffectsTypography.body(), "切换完整方案不会替你开启总链", Math.max(1, width - 92)).length * painter.lineHeight(EffectsTypography.body());
-        Box hero = new Box(layout.viewport.x(), top, width, Math.max(104, 50 + titleHeight + noteHeight));
-        painter.round(canvas, hero, 26, PRIMARY_CONTAINER);
-        painter.emblem(canvas, Icon.PRESETS, new Box(hero.x() + 16, hero.y() + 21, 44, 44), 1, alpha(PRIMARY, .12), PRIMARY);
-        painter.text(canvas, EffectsTypography.captionStrong(), active == null ? "尚未选用完整方案" : enabled ? "当前方案 · 总链开启" : "当前方案 · 总链关闭",
-                hero.x() + 72, hero.y() + 25, heroTextWidth, PRIMARY);
-        painter.paragraph(canvas, EffectsTypography.heading(), heroTitle, hero.x() + 72, hero.y() + 39, heroTextWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.body(), "切换完整方案不会替你开启总链", hero.x() + 72, hero.y() + 42 + titleHeight, width - 92, MUTED);
-        iconButton(canvas, "preset.active.eq", new Box(hero.right() - 51, hero.y() + 21, 36, 36), Icon.EQ,
-                () -> navigate(Page.EQ, -1), interactive, false, pageClip);
-        top = hero.bottom() + 12;
-        int columns = width >= 590 ? 2 : 1, tools = width >= 450 ? 3 : 2;
+        drawPlanSummary(canvas, view, top, width, interactive);
+        top += 100;
+        int columns = width >= 670 ? 2 : 1, tools = width >= 450 ? 3 : 2;
         double toolWidth = (width - (tools - 1) * 8) / tools;
         button(canvas, "preset.create", new Box(layout.viewport.x(), top, toolWidth, 32), "新建方案", Icon.PLUS,
                 this::newPreset, interactive && !busy, false, pageClip);
@@ -704,42 +924,84 @@ public class EffectsWorkbench extends NcmSheet {
             button(canvas, "preset.refresh", new Box(layout.viewport.x() + toolWidth + 8, top, toolWidth, 32), "刷新文件", Icon.REFRESH,
                     this::reloadPresets, interactive && !busy, false, pageClip);
         }
-        top += 49;
-        section(canvas, "预设库", "选用是明确动作；再次点击当前方案不会误取消", top, width);
-        top += 45;
+        top += 50;
         String filter = view.query.toLowerCase(Locale.ROOT).trim();
         List<String> shown = presets.stream().filter(name -> name.toLowerCase(Locale.ROOT).contains(filter)).toList();
+        String label = filter.isBlank() ? "所有方案" : "搜索结果";
+        painter.text(canvas, EffectsTypography.label(), label + "  ·  " + shown.size(), layout.viewport.x(), top + 13, width, TEXT);
+        top += 35 + (1 - resultProgress.value(now)) * 8;
         if (shown.isEmpty()) {
             Box empty = new Box(layout.viewport.x(), top, width, 94);
-            painter.round(canvas, empty, 18, CONTAINER);
-            painter.centered(canvas, EffectsTypography.section(), presets.isEmpty() ? "导入文件或新建一个方案" : "没有匹配的预设", empty, MUTED);
+            painter.round(canvas, empty, 14, CONTAINER);
+            painter.centered(canvas, EffectsTypography.label(), presets.isEmpty() ? "导入文件或新建一个方案" : "没有匹配的方案", empty, MUTED);
             top += 106;
         } else {
             double cardWidth = (width - (columns - 1) * 10) / columns;
             for (int i = 0; i < shown.size(); i++) {
-                String name = shown.get(i);
-                boolean picked = name.equals(active);
-                Box card = new Box(layout.viewport.x() + (cardWidth + 10) * (i % columns), top + (i / columns) * 112, cardWidth, 101);
+                Box card = new Box(layout.viewport.x() + (cardWidth + 10) * (i % columns), top + (i / columns) * 72, cardWidth, 64);
                 if (card.bottom() < pageClip.y() || card.y() > pageClip.bottom()) continue;
-                double state = selected("preset." + name, picked);
-                painter.round(canvas, card, 18, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state * .75));
-                if (picked) painter.outline(canvas, card.inset(.7), 17.3, 1.3, alpha(PRIMARY, .75));
-                painter.text(canvas, EffectsTypography.section(), name, card.x() + 17, card.y() + 25, card.width() - 58, TEXT);
-                painter.text(canvas, EffectsTypography.body(), picked ? enabled ? "已选用 · 处理播放输出" : "已选用 · 等待开启总链" : "完整 ViPER 音效方案",
-                        card.x() + 17, card.y() + 48, card.width() - 34, picked ? PRIMARY : MUTED);
-                Box useBox = new Box(card.x() + 14, card.bottom() - 36, 106, 26);
-                if (picked) {
-                    painter.round(canvas, useBox, 13, PRIMARY_CONTAINER);
-                    painter.buttonLabel(canvas, EffectsTypography.label(), "已选用", Icon.CHECK, useBox, PRIMARY);
-                } else button(canvas, "preset.use." + name, useBox, "选用", null,
-                        () -> selectPreset(name), interactive && !busy, false, pageClip);
-                iconButton(canvas, "preset.menu." + name, new Box(card.right() - 41, card.y() + 10, 29, 29), Icon.CHEVRON,
-                        () -> openPresetMenu(name, card), interactive && !busy, false, pageClip);
+                drawPlan(canvas, shown.get(i), card, interactive);
             }
-            top += ((shown.size() + columns - 1) / columns) * 112;
+            top += ((shown.size() + columns - 1) / columns) * 72;
         }
-        painter.text(canvas, EffectsTypography.body(), "文件目录：config/muonium/viper/ · presets / kernels / ddc", layout.viewport.x(), top + 16, width, MUTED);
-        contentBounds(canvas, top + 34 - contentTop(view), interactive);
+        contentBounds(canvas, top - contentTop(view), interactive);
+    }
+
+    private void drawPlanSummary(Canvas canvas, View view, double top, double width, boolean live) {
+        Box card = new Box(layout.viewport.x(), top, width, 88);
+        double powered = selected("plan.master", enabled && active != null);
+        painter.round(canvas, card, 14, CONTAINER);
+        painter.emblem(canvas, Icon.PRESETS, new Box(card.x() + 16, top + 22, 44, 44), powered, HIGH, TEXT);
+        double titleWidth = width - 128;
+        if (width >= 590) {
+            double graphWidth = Math.min(260, width * .31);
+            Box chart = new Box(card.right() - graphWidth - 64, top + 8, graphWidth, 72);
+            try {
+                ViperEqualizerModel eq = new ViperEqualizerModel(view.editor);
+                painter.line(canvas, chart.x(), chart.centerY(), chart.right(), chart.centerY(), 1, alpha(MUTED, .15));
+                painter.equalizerCurve(canvas, eq.frequencies(), eq.gains(), chart, EffectsPaint.mix(MUTED, PRIMARY, powered));
+                titleWidth -= graphWidth + 16;
+            } catch (IllegalArgumentException invalid) {
+                // 导入文件的段数可能无效，仍要允许进入均衡器恢复。
+                painter.icon(canvas, Icon.INFO, new Box(card.right() - 88, top + 34, 20, 20), AMBER);
+                titleWidth -= 40;
+            }
+        }
+        String title = active == null ? "还没有选用方案" : active;
+        painter.text(canvas, EffectsTypography.caption(), active == null ? "新建或导入一份方案" :
+                enabled ? "当前方案 · 调音已开启" : "当前方案 · 开启调音后生效",
+                card.x() + 74, top + 29, titleWidth, EffectsPaint.mix(MUTED, PRIMARY, powered));
+        painter.text(canvas, EffectsTypography.heading(), title, card.x() + 74, top + 55, titleWidth, TEXT);
+        iconButton(canvas, "preset.active.eq", new Box(card.right() - 50, top + 26, 36, 36), Icon.EQ,
+                () -> navigate(Page.EQ, -1), live, false, pageClip);
+    }
+
+    private void drawPlan(Canvas canvas, String name, Box card, boolean live) {
+        boolean picked = name.equals(active);
+        String use = "preset.use." + name, options = "preset.menu." + name;
+        double state = selected("preset." + name, picked);
+        boolean small = card.width() < 335;
+        Box choose = new Box(card.right() - 127, card.centerY() - 15, 82, 30);
+        Box more = new Box(card.right() - 39, card.centerY() - 15, 30, 30);
+        double glow = hover("plan.glow." + name, new Box(choose.x(), choose.y(), 104, 30), live && !busy);
+        painter.round(canvas, card, 12, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state * .64 + glow * .3));
+        double left = card.x() + 15;
+        if (!small) {
+            painter.symbol(canvas, Icon.PRESETS, new Box(left, card.centerY() - 10, 20, 20),
+                    EffectsPaint.mix(MUTED, TEXT, state), PRIMARY, reducedMotion ? 0 : state * .5 + glow * .5);
+            left += 32;
+        }
+        double textWidth = choose.x() - left - 8;
+        String[] lines = painter.lines(EffectsTypography.label(), name, textWidth);
+        if (lines.length > 1) {
+            painter.text(canvas, EffectsTypography.label(), lines[0], left, card.centerY() - 10, textWidth, TEXT);
+            painter.text(canvas, EffectsTypography.label(), name.substring(lines[0].length()), left, card.centerY() + 10, textWidth, TEXT);
+        } else painter.text(canvas, EffectsTypography.label(), name, left, card.centerY(), textWidth, TEXT);
+        if (picked) {
+            painter.buttonLabel(canvas, EffectsTypography.captionStrong(), "已选用", Icon.CHECK, choose,
+                    EffectsPaint.mix(TEXT, PRIMARY, state));
+        } else button(canvas, use, choose, "选用", null, () -> selectPreset(name), live && !busy, false, pageClip);
+        iconButton(canvas, options, more, Icon.MORE, () -> openPresetMenu(name, card), live && !busy, false, pageClip);
     }
 
     private void newPreset() {
@@ -748,7 +1010,7 @@ public class EffectsWorkbench extends NcmSheet {
             next.useCheckedRuntimeHooks();
             return next;
         }, value -> { replaceEditor(value); navigate(Page.EQ, -1); },
-                "新建空白方案 · 第一次调整后保存为独立预设");
+                "新建空白方案 · 第一次调整后保存为独立方案");
     }
 
     private void reloadPresets() {
@@ -763,21 +1025,21 @@ public class EffectsWorkbench extends NcmSheet {
         if (!name.equals(active)) menu.add(new MenuItem("选用这个方案", Icon.CHECK, false, () -> selectPreset(name)));
         else menu.add(new MenuItem("解除当前选择", Icon.POWER, false, () -> selectPreset(null)));
         menu.add(new MenuItem("复制为新方案", Icon.COPY, false, () -> duplicatePreset(name)));
-        menu.add(new MenuItem("删除文件…", Icon.DELETE, true, () -> confirm("删除预设", "将删除「" + name + "」的预设文件。卷积核和 DDC 系数不删除，恢复需要重新导入。", () -> {
+        menu.add(new MenuItem("删除文件…", Icon.DELETE, true, () -> confirm("删除方案", "将删除「" + name + "」的方案文件。卷积核和 DDC 系数不删除，恢复需要重新导入。", () -> {
             boolean replace = name.equals(active);
             stateJob(() -> {
                 ViperRuntime.removePreset(name);
-                if (ViperRuntime.hasPreset(name)) throw new IllegalStateException("预设文件未成功删除");
+                if (ViperRuntime.hasPreset(name)) throw new IllegalStateException("方案文件未成功删除");
                 return load();
             }, value -> applyLoaded(value, replace), "已删除「" + name + "」");
         })));
-        openMenu(new Box(anchor.right() - 30, anchor.y() + 40, 1, 1));
+        openMenu(new Box(anchor.right() - 30, anchor.centerY() + 14, 1, 1));
     }
 
     private void duplicatePreset(String name) {
         stateJob(() -> {
             com.google.gson.JsonObject source = ViperRuntime.exportPresetJson(name);
-            if (source == null) throw new IllegalArgumentException("预设不可读取：" + name);
+            if (source == null) throw new IllegalArgumentException("方案不可读取：" + name);
             source.addProperty("name", name + " 副本");
             ViperRuntime.importPresetJson(source, name + " 副本");
             return ViperRuntime.listPresetNames();
@@ -796,84 +1058,66 @@ public class EffectsWorkbench extends NcmSheet {
             return;
         }
         double top = contentTop(view), width = layout.viewport.width();
-        String eqHint = eq.enabled() ? "均衡器开启，ViPER 总链开关独立" : "均衡器旁路，曲线与频段参数保留";
-        double eqHintHeight = painter.lines(EffectsTypography.caption(), eqHint, width - 88).length * painter.lineHeight(EffectsTypography.caption());
-        Box state = new Box(layout.viewport.x(), top, width, Math.max(64, 38 + eqHintHeight));
-        painter.round(canvas, state, 20, CONTAINER);
-        painter.text(canvas, EffectsTypography.section(), "图形 EQ", state.x() + 16, state.y() + 20, width - 88, TEXT);
-        painter.paragraph(canvas, EffectsTypography.caption(), eqHint, state.x() + 16, state.y() + 34, width - 88, MUTED);
-        toggle(canvas, "eq.enable", new Box(state.right() - 65, state.y() + 15, 46, 30), eq.enabled(),
-                () -> edit(() -> new ViperEqualizerModel(editor).setEnabledQuiet(!new ViperEqualizerModel(editor).enabled())), interactive && !busy, pageClip);
-        top = state.bottom() + 12;
-        int count = eq.bandCount();
-        double selectorWidth = width < 520 ? width : 316;
-        int[] counts = ViperEqualizerModel.supportedBandCounts();
-        for (int i = 0; i < counts.length; i++) {
-            int next = counts[i];
-            chip(canvas, "eq.count." + next, new Box(layout.viewport.x() + i * (selectorWidth / 4), top, selectorWidth / 4 - 6, 32),
-                    next + " 段", count == next, () -> edit(() -> new ViperEqualizerModel(editor).setBandCountQuiet(next)), interactive && !busy, pageClip);
-        }
-        if (width >= 520) chip(canvas, "eq.view", new Box(layout.viewport.right() - 118, top, 118, 32), view.faders ? "隐藏推子" : "频段推子",
-                view.faders, () -> { finishDrag(true); faders = !faders; scroll.reset(); }, interactive, pageClip);
-        top += 42;
         String matching = eq.matchingPresetId();
-        String presetName = ViperEqPresets.all().stream().filter(preset -> preset.id.equals(matching)).map(preset -> preset.name).findFirst().orElse("自定义曲线");
-        double resetWidth = Math.min(102, width * .35);
-        button(canvas, "eq.preset.quick", new Box(layout.viewport.x(), top, Math.max(1, width - resetWidth - 8), 32), "音色起点：" + presetName, Icon.CHEVRON,
-                () -> openEqPresets(new Box(layout.viewport.x(), layout.viewport.y() + 96, Math.max(1, width - resetWidth - 8), 32)), interactive && !busy, false, pageClip);
-        button(canvas, "eq.flatten.quick", new Box(layout.viewport.right() - resetWidth, top, resetWidth, 32), "全部归零", null,
+        top = drawEqTools(canvas, view, eq, matching, top, interactive);
+        top = drawBandEditor(canvas, view, eq, top, true, interactive);
+        section(canvas, "音色", "仅调整均衡器，保留其他效果", top, width);
+        top += 47;
+        int presetColumns = Math.max(2, Math.min(4, (int) (width / 135)));
+        List<ViperEqPresets.Preset> eqPresets = ViperEqPresets.all();
+        double cell = (width - (presetColumns - 1) * 8) / presetColumns;
+        for (int i = 0; i < eqPresets.size(); i++) {
+            ViperEqPresets.Preset preset = eqPresets.get(i);
+            Box card = new Box(layout.viewport.x() + (i % presetColumns) * (cell + 8), top + (i / presetColumns) * 78, cell, 70);
+            String id = "eq.preset." + preset.id;
+            double state = selected(id, preset.id.equals(matching));
+            double h = hover(id, card, interactive && !busy), p = press(id, interactive && !busy);
+            int line = EffectsPaint.mix(MUTED, PRIMARY, state + h * .7);
+            painter.round(canvas, card.inset(Math.max(0, p)), 12 - p, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state + .45 * h));
+            painter.text(canvas, EffectsTypography.label(), preset.name, card.x() + 12, card.y() + 19, card.width() - 24,
+                    EffectsPaint.mix(TEXT, PRIMARY, state));
+            painter.text(canvas, EffectsTypography.caption(), eqPresetNote(preset.id), card.x() + 12, card.y() + 36, card.width() - 24, MUTED);
+            double[] points = preset.gains();
+            double amplitude = reducedMotion ? 1.5 : 1.5 + h * .5 - p * .3;
+            for (int k = 0; k < points.length - 1; k++) painter.line(canvas,
+                    card.x() + 12 + k * (cell - 24) / 9, card.bottom() - 15 - points[k] * amplitude,
+                    card.x() + 12 + (k + 1) * (cell - 24) / 9, card.bottom() - 15 - points[k + 1] * amplitude, 1.55, line);
+            addHit("eq.preset." + preset.id, card, pageClip,
+                    () -> edit(() -> new ViperEqualizerModel(editor).applyPresetQuiet(preset.id)), null, false, false, null, interactive && !busy);
+        }
+        top += ((eqPresets.size() + presetColumns - 1) / presetColumns) * 78 + 9;
+        int outputGroup = view.editor.groupIndex("masterLimiter"), outputField = view.editor.fieldIndex(outputGroup, "outputVolume");
+        top = numberRow(canvas, view.editor, "eq.output", "链尾输出补偿", "手动降低输出电平 · 不是 EQ preamp",
+                new Box(layout.viewport.x(), top, width, 76), outputGroup, outputField, -1, interactive);
+        top += 11;
+        double half = (width - 8) / 2;
+        button(canvas, "eq.flatten", new Box(layout.viewport.x(), top, half, 32), "全部频段归零", Icon.REFRESH,
                 () -> edit(() -> new ViperEqualizerModel(editor).flattenQuiet()), interactive && !busy, false, pageClip);
-        top += 42;
-        if (width < 520) {
-            chip(canvas, "eq.view.compact", new Box(layout.viewport.x(), top, width, 32), view.faders ? "隐藏频段推子" : "展开频段推子",
-                    view.faders, () -> { finishDrag(true); faders = !faders; scroll.reset(); }, interactive, pageClip);
-            top += 42;
-        }
-        Box chart = new Box(layout.viewport.x(), top, width, width < 400 ? 188 : 220);
-        painter.round(canvas, chart, 20, SURFACE);
-        painter.text(canvas, EffectsTypography.label(), "目标增益曲线", chart.x() + 16, chart.y() + 19, width - 60, TEXT);
-        painter.text(canvas, EffectsTypography.caption(), "dB", chart.right() - 30, chart.y() + 19, 26, MUTED);
-        Box plot = EffectsLayout.chart(chart);
-        double[] frequencies = eq.frequencies(), gains = eq.gains(), display = gains;
-        // 调音参数和推子始终跟手；只给选段与按压反馈补间，不把回弹写成另一条目标曲线。
-        for (int db = -12; db <= 12; db += 6) {
-            double y = EffectsLayout.gainY(db, plot);
-            painter.line(canvas, plot.x(), y, plot.right(), y, db == 0 ? 1.2 : .7, alpha(OUTLINE, db == 0 ? .9 : .65));
-            painter.text(canvas, EffectsTypography.caption(), (db > 0 ? "+" : "") + db, chart.x() + 9, y, 28, MUTED);
-        }
-        double[] ticks = width < 460 ? new double[]{62, 250, 1000, 4000, 16000}
-                : width < 660 ? new double[]{31, 125, 500, 2000, 8000, 16000}
-                : new double[]{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
-        for (double hz : ticks) {
-            double x = EffectsLayout.frequencyX(hz, plot);
-            painter.line(canvas, x, plot.y(), x, plot.bottom(), .7, alpha(OUTLINE, .3));
-            painter.centered(canvas, EffectsTypography.caption(), frequencyText(hz), new Box(x - 21, plot.bottom() + 10, 42, 19), MUTED);
-        }
-        painter.equalizerCurve(canvas, frequencies, display, plot, eq.enabled() ? PRIMARY : MUTED);
+        button(canvas, "eq.saveAs", new Box(layout.viewport.x() + half + 8, top, half, 32), "保存为新方案", Icon.COPY,
+                this::openSaveAs, interactive && !busy, false, pageClip);
+        top += 45;
+        painter.text(canvas, EffectsTypography.caption(), "目标曲线非实测频响。松手后重配现有链路，不逐帧重载音频引擎。", layout.viewport.x(), top + 12, width, MUTED);
+        contentBounds(canvas, top + 26 - contentTop(view), interactive);
+    }
+
+    private double drawBandEditor(Canvas canvas, View view, ViperEqualizerModel eq, double top,
+                                  boolean includeFaders, boolean interactive) {
+        double width = layout.viewport.width();
+        int count = eq.bandCount();
+        Box chart = new Box(layout.viewport.x(), top, width, width < 400 ? 186 : 214);
+        double[] frequencies = eq.frequencies(), gains = eq.gains();
         int shownBand = Math.max(0, Math.min(count - 1, view.eqBand));
         if (interactive) selectedBand = shownBand;
-        double focus = Math.max(0, Math.min(1, shape("eq.focus", drag != null && drag.id.startsWith("eq."))));
-        for (int i = 0; i < frequencies.length; i++) {
-            double x = EffectsLayout.frequencyX(frequencies[i], plot), y = EffectsLayout.gainY(display[i], plot);
-            double picked = selected("eq.point." + i, i == shownBand);
-            if (picked > .005) painter.circle(canvas, x, y, 8 + focus * 3, alpha(PRIMARY, picked * .16));
-            painter.circle(canvas, x, y, (count > 15 ? 2.6 : 3.4) + picked * 1.1, eq.enabled() ? PRIMARY : MUTED);
+        // 曲线、推子与读数共用同一帧的显示值。写入动作只用编辑器中的真实参数。
+        for (int i = 0; i < count; i++) {
+            boolean captured = drag != null && (drag.id.equals("eq.graph") || drag.id.equals("eq.fader." + i));
+            gains[i] = display("eq.gain." + frequencies[i], gains[i], captured && i == shownBand);
         }
-        addHit("eq.graph", plot, pageClip, () -> { }, value -> new ViperEqualizerModel(editor)
-                .setBandGainQuiet(selectedBand, Math.round(value * 10) / 10.0), true, true, x -> {
-            double[] freqs = new ViperEqualizerModel(editor).frequencies();
-            int nearest = 0;
-            double distance = Double.MAX_VALUE;
-            for (int i = 0; i < freqs.length; i++) {
-                double d = Math.abs(EffectsLayout.frequencyX(freqs[i], plot) + pageOffset.value(now) - x);
-                if (d < distance) { distance = d; nearest = i; }
-            }
-            selectedBand = nearest;
-        }, interactive && !busy);
-        top = chart.bottom() + 11;
+        drawGainChart(canvas, eq, chart, frequencies, gains, shownBand, interactive);
+        top = chart.bottom() + 9;
         double detailHeight = width < 440 ? 90 : 46;
         Box detail = new Box(layout.viewport.x(), top, width, detailHeight);
-        painter.round(canvas, detail, 16, CONTAINER);
+        painter.round(canvas, detail, 12, CONTAINER);
         final int band = shownBand;
         painter.text(canvas, EffectsTypography.section(), frequencyText(frequencies[band]) + " Hz", detail.x() + 16, detail.y() + 22,
                 width < 440 ? width - 118 : width - 258, PRIMARY);
@@ -895,39 +1139,103 @@ public class EffectsWorkbench extends NcmSheet {
                     () -> selectedBand = (selectedBand + 1) % count, interactive, false, pageClip);
         }
         top += detailHeight + 12;
-        if (view.faders) top = drawFaders(canvas, eq, top, shownBand, interactive);
-        section(canvas, "音色起点", "只改 EQ，保留其他效果；听感偏好，不是设备校准", top, width);
-        top += 47;
-        int presetColumns = Math.max(2, Math.min(4, (int) (width / 135)));
-        List<ViperEqPresets.Preset> eqPresets = ViperEqPresets.all();
-        double cell = (width - (presetColumns - 1) * 8) / presetColumns;
-        for (int i = 0; i < eqPresets.size(); i++) {
-            ViperEqPresets.Preset preset = eqPresets.get(i);
-            Box card = new Box(layout.viewport.x() + (i % presetColumns) * (cell + 8), top + (i / presetColumns) * 78, cell, 70);
-            double stateValue = selected("eq.preset." + preset.id, preset.id.equals(matching));
-            painter.round(canvas, card, 14, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, stateValue));
-            painter.text(canvas, EffectsTypography.label(), preset.name, card.x() + 12, card.y() + 19, card.width() - 24, stateValue > .5 ? PRIMARY : TEXT);
-            painter.text(canvas, EffectsTypography.caption(), eqPresetNote(preset.id), card.x() + 12, card.y() + 36, card.width() - 24, MUTED);
-            double[] points = preset.gains();
-            for (int k = 0; k < points.length - 1; k++) painter.line(canvas,
-                    card.x() + 12 + k * (cell - 24) / 9, card.bottom() - 15 - points[k] * 1.5,
-                    card.x() + 12 + (k + 1) * (cell - 24) / 9, card.bottom() - 15 - points[k + 1] * 1.5, 1.4, PRIMARY);
-            addHit("eq.preset." + preset.id, card, pageClip,
-                    () -> edit(() -> new ViperEqualizerModel(editor).applyPresetQuiet(preset.id)), null, false, false, null, interactive && !busy);
+        return includeFaders ? drawFaders(canvas, frequencies, gains, top, shownBand, view.faders, interactive) : top;
+    }
+
+    private double drawEqTools(Canvas canvas, View view, ViperEqualizerModel eq, String matching, double top, boolean live) {
+        double x = layout.viewport.x(), width = layout.viewport.width();
+        boolean wide = width >= 670;
+        Box bar = new Box(x, top, width, 50);
+        painter.round(canvas, bar, 13, CONTAINER);
+        painter.text(canvas, EffectsTypography.label(), "图形均衡", x + 15, top + 25, 72, TEXT);
+        toggle(canvas, "eq.enable", new Box(bar.right() - 58, top + 10, 46, 30), eq.enabled(),
+                () -> edit(() -> new ViperEqualizerModel(editor).setEnabledQuiet(!eq.enabled())), live && !busy, pageClip);
+        double left = wide ? x + 116 : x;
+        double selectorWidth = wide ? 307 : width >= 520 ? 340 : width;
+        if (!wide && width > 372) painter.text(canvas, EffectsTypography.caption(),
+                eq.enabled() ? "与调音总开关相互独立" : "已旁路，保留当前曲线", x + 98, top + 25, width - 170, MUTED);
+        double y = wide ? top + 9 : bar.bottom() + 9;
+        int[] counts = ViperEqualizerModel.supportedBandCounts();
+        for (int i = 0; i < counts.length; i++) {
+            int next = counts[i];
+            double step = selectorWidth / counts.length;
+            chip(canvas, "eq.count." + next, new Box(left + i * step, y, step - 5, 32), next + " 段",
+                    eq.bandCount() == next, () -> edit(() -> new ViperEqualizerModel(editor).setBandCountQuiet(next)),
+                    live && !busy, pageClip);
         }
-        top += ((eqPresets.size() + presetColumns - 1) / presetColumns) * 78 + 9;
-        int outputGroup = view.editor.groupIndex("masterLimiter"), outputField = view.editor.fieldIndex(outputGroup, "outputVolume");
-        top = numberRow(canvas, view.editor, "eq.output", "链尾输出补偿", "手动降低输出电平 · 不是 EQ preamp",
-                new Box(layout.viewport.x(), top, width, 76), outputGroup, outputField, -1, interactive);
-        top += 11;
-        double half = (width - 8) / 2;
-        button(canvas, "eq.flatten", new Box(layout.viewport.x(), top, half, 32), "全部频段归零", Icon.REFRESH,
-                () -> edit(() -> new ViperEqualizerModel(editor).flattenQuiet()), interactive && !busy, false, pageClip);
-        button(canvas, "eq.saveAs", new Box(layout.viewport.x() + half + 8, top, half, 32), "保存为新方案", Icon.COPY,
-                this::openSaveAs, interactive && !busy, false, pageClip);
-        top += 45;
-        painter.text(canvas, EffectsTypography.caption(), "目标曲线非实测频响。松手后重配现有链路，不逐帧重载音频引擎。", layout.viewport.x(), top + 12, width, MUTED);
-        contentBounds(canvas, top + 26 - contentTop(view), interactive);
+        boolean compact = width < 520;
+        double xView = wide ? bar.right() - 186 : compact ? x : bar.right() - 129;
+        double yView = compact ? y + 40 : y;
+        chip(canvas, compact ? "eq.view.compact" : "eq.view", new Box(xView, yView, compact ? width : 118, 32),
+                view.faders ? "隐藏推子" : "展开推子", view.faders, () -> { finishDrag(true); faders = !faders; }, live, pageClip);
+        top = wide ? bar.bottom() + 10 : yView + 42;
+        String presetName = ViperEqPresets.all().stream().filter(preset -> preset.id.equals(matching))
+                .map(preset -> preset.name).findFirst().orElse("自定义曲线");
+        double resetWidth = Math.min(115, width * .38);
+        Box quick = new Box(x, top, Math.min(250, width - resetWidth - 8), 32);
+        button(canvas, "eq.preset.quick", quick, "音色 · " + presetName, Icon.CHEVRON,
+                () -> openEqPresets(quick), live && !busy, false, pageClip);
+        button(canvas, "eq.flatten.quick", new Box(bar.right() - resetWidth, top, resetWidth, 32), "全部归零",
+                resetWidth > 95 ? Icon.REFRESH : null, () -> edit(() -> new ViperEqualizerModel(editor).flattenQuiet()),
+                live && !busy, false, pageClip);
+        return top + 42;
+    }
+
+    private void drawGainChart(Canvas canvas, ViperEqualizerModel eq, Box chart, double[] frequencies, double[] gains,
+                               int selected, boolean live) {
+        Box plot = EffectsLayout.chart(chart);
+        painter.round(canvas, chart, 14, CONTAINER);
+        painter.text(canvas, EffectsTypography.label(), "目标增益曲线", chart.x() + 16, chart.y() + 19, chart.width() - 138, TEXT);
+        painter.text(canvas, EffectsTypography.caption(), "dB", chart.right() - 31, chart.y() + 19, 28, MUTED);
+        for (int db = -12; db <= 12; db += 6) {
+            double y = EffectsLayout.gainY(db, plot);
+            painter.line(canvas, plot.x(), y, plot.right(), y, db == 0 ? 1.2 : .7, alpha(TEXT, db == 0 ? .26 : .1));
+            painter.text(canvas, EffectsTypography.caption(), (db > 0 ? "+" : "") + db, chart.x() + 9, y, 28, MUTED);
+        }
+        double[] ticks = chart.width() < 460 ? new double[]{62, 250, 1000, 4000, 16000}
+                : chart.width() < 660 ? new double[]{31, 125, 500, 2000, 8000, 16000}
+                : new double[]{31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000};
+        for (double hz : ticks) {
+            double x = EffectsLayout.frequencyX(hz, plot);
+            painter.line(canvas, x, plot.y(), x, plot.bottom(), .7, alpha(TEXT, .085));
+            painter.centered(canvas, EffectsTypography.caption(), frequencyText(hz), new Box(x - 21, plot.bottom() + 9, 42, 19), MUTED);
+        }
+        int color = EffectsPaint.mix(MUTED, PRIMARY, selected("eq.curve", eq.enabled()));
+        painter.equalizerCurve(canvas, frequencies, gains, plot, color);
+        boolean dragging = drag != null && drag.id.startsWith("eq.");
+        double hover = hover("eq.graph", plot, live && !busy && !dragging);
+        double focus = Math.max(0, Math.min(1, shape("eq.focus", dragging)));
+        int nearest = nearestBand(frequencies, plot, mouseX - pageOffset.value(now));
+        for (int i = 0; i < frequencies.length; i++) {
+            double x = EffectsLayout.frequencyX(frequencies[i], plot), y = EffectsLayout.gainY(gains[i], plot);
+            double picked = selected("eq.point." + i, i == selected);
+            double over = selected("eq.over." + i, i == nearest) * hover;
+            double lit = Math.max(over, picked);
+            if (lit > .002) {
+                painter.line(canvas, x, plot.y(), x, plot.bottom(), 1, alpha(color, .3 * lit));
+                painter.circle(canvas, x, y, 8 + focus * 3, alpha(color, lit * .16));
+            }
+            painter.circle(canvas, x, y, (frequencies.length > 15 ? 2.65 : 3.4) + lit * 1.35, color);
+            if (lit > .01) painter.circle(canvas, x, y, 2, alpha(CONTAINER, lit));
+        }
+        if (hover > .01 && chart.width() >= 360) {
+            String preview = frequencyText(frequencies[nearest]) + " Hz  ·  " + signed(gains[nearest]) + " dB";
+            painter.centered(canvas, EffectsTypography.captionStrong(), preview,
+                    new Box(chart.centerX() - 74, chart.y() + 7, 148, 24), alpha(color, hover));
+        }
+        addHit("eq.graph", plot, pageClip, () -> { }, value -> new ViperEqualizerModel(editor)
+                .setBandGainQuiet(selectedBand, Math.round(value * 10) / 10.0), true, true,
+                x -> selectedBand = nearestBand(frequencies, plot, x - pageOffset.value(now)), live && !busy);
+    }
+
+    private static int nearestBand(double[] frequencies, Box plot, double x) {
+        int nearest = 0;
+        double distance = Double.MAX_VALUE;
+        for (int i = 0; i < frequencies.length; i++) {
+            double d = Math.abs(EffectsLayout.frequencyX(frequencies[i], plot) - x);
+            if (d < distance) { distance = d; nearest = i; }
+        }
+        return nearest;
     }
 
     private void openEqPresets(Box anchor) {
@@ -955,37 +1263,56 @@ public class EffectsWorkbench extends NcmSheet {
         };
     }
 
-    private double drawFaders(Canvas canvas, ViperEqualizerModel eq, double top, int selected, boolean interactive) {
+    private double drawFaders(Canvas canvas, double[] frequencies, double[] gains, double top, int band,
+                              boolean open, boolean live) {
+        double reveal = reducedMotion ? (open ? 1 : 0) : selected("eq.faders", open);
+        if (reveal < .002) return top;
         double width = layout.viewport.width();
-        double[] gains = eq.gains(), frequencies = eq.frequencies();
         int perRow = Math.min(gains.length, Math.max(4, (int) (width / 58)));
         int rows = (gains.length + perRow - 1) / perRow;
-        double cellWidth = width / perRow;
-        for (int i = 0; i < gains.length; i++) {
-            int band = i;
-            Box cell = new Box(layout.viewport.x() + (i % perRow) * cellWidth, top + (i / perRow) * 156, cellWidth - 3, 147);
-            double state = selected("eq.fader.focus." + i, selected == i);
-            double engagement = Math.max(0, press("eq.fader." + i, interactive));
-            painter.round(canvas, cell, 14, EffectsPaint.mix(SURFACE, PRIMARY_CONTAINER, state));
-            painter.centered(canvas, EffectsTypography.caption(), frequencyText(frequencies[i]), new Box(cell.x(), cell.y() + 5, cell.width(), 21), MUTED);
-            Box track = new Box(cell.x() + 6, cell.y() + 32, Math.max(1, cell.width() - 12), 78);
-            double pos = EffectsLayout.gainY(gains[i], track), center = track.centerY();
-            double thumbWidth = 18 + engagement * 4, gap = 5;
-            painter.round(canvas, new Box(track.centerX() - 3, track.y(), 6, Math.max(0, pos - track.y() - gap)), 3, OUTLINE);
-            painter.round(canvas, new Box(track.centerX() - 3, pos + gap, 6, Math.max(0, track.bottom() - pos - gap)), 3, OUTLINE);
-            if (Math.abs(center - pos) > gap) painter.round(canvas, new Box(track.centerX() - 3,
-                    Math.min(center, pos + gap), 6, Math.max(0, Math.abs(center - pos) - gap)), 3, PRIMARY);
-            painter.round(canvas, new Box(track.centerX() - thumbWidth * .5, pos - 3, thumbWidth, 6), 3, PRIMARY);
-            addHit("eq.fader." + i, track, pageClip, () -> selectedBand = band,
-                    value -> { selectedBand = band; new ViperEqualizerModel(editor).setBandGainQuiet(band, Math.round(value * 10) / 10.0); },
-                    true, true, null, interactive && !busy);
-            Box value = new Box(cell.x() + 3, cell.bottom() - 28, cell.width() - 6, 23);
-            painter.centered(canvas, EffectsTypography.captionStrong(), signed(gains[i]), value, TEXT);
-            addHit("eq.fader.value." + i, value, pageClip, () -> openNumber(new Numeric("增益 · " + frequencyText(frequencies[band]) + " Hz", "dB", -12, 12,
-                    false, () -> new ViperEqualizerModel(editor).gains()[band], v -> new ViperEqualizerModel(editor).setBandGainQuiet(band, v))),
-                    null, false, false, null, interactive && !busy);
+        double height = (rows * 150 + 6) * reveal;
+        Box clip = pageClip;
+        Box viewport = new Box(layout.viewport.x(), top, width, height);
+        int saved = reveal >= 1 ? canvas.save() : canvas.saveLayerAlpha(EffectsPaint.rect(viewport), (int) (255 * reveal));
+        try {
+            pageClip = clip.intersect(viewport);
+            canvas.clipRect(EffectsPaint.rect(pageClip), true);
+            double step = width / perRow;
+            for (int i = 0; i < gains.length; i++) {
+                Box cell = new Box(viewport.x() + (i % perRow) * step, top + (i / perRow) * 150, step - 4, 143);
+                drawFader(canvas, cell, frequencies[i], gains[i], i, i == band, live && open && reveal > .98 && !busy);
+            }
+        } finally {
+            pageClip = clip;
+            canvas.restoreToCount(saved);
         }
-        return top + rows * 156 + 6;
+        return top + height;
+    }
+
+    private void drawFader(Canvas canvas, Box cell, double frequency, double gain, int band, boolean picked, boolean live) {
+        String id = "eq.fader." + band;
+        Box track = new Box(cell.x() + 6, cell.y() + 32, Math.max(1, cell.width() - 12), 76);
+        double h = hover(id, track, live);
+        double state = selected("eq.fader.focus." + band, picked);
+        double engagement = Math.max(0, shape(id, drag != null && drag.id.equals(id)));
+        painter.round(canvas, cell, 11, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state * .8 + h * .45));
+        painter.centered(canvas, EffectsTypography.caption(), frequencyText(frequency),
+                new Box(cell.x(), cell.y() + 5, cell.width(), 21), EffectsPaint.mix(MUTED, TEXT, state + h));
+        double pos = EffectsLayout.gainY(gain, track), center = track.centerY();
+        int tint = EffectsPaint.mix(TEXT, PRIMARY, state + engagement);
+        painter.round(canvas, new Box(track.centerX() - 2, track.y(), 4, track.height()), 2, EffectsPaint.mix(HIGH, TEXT, .095));
+        painter.round(canvas, new Box(track.centerX() - 2, Math.min(center, pos), 4, Math.abs(center - pos)), 2, tint);
+        painter.circle(canvas, track.centerX(), pos, 10 + engagement * 2, alpha(tint, h * .12 + engagement * .06));
+        double thumbWidth = 16 + h * 2 + engagement * 4;
+        painter.round(canvas, new Box(track.centerX() - thumbWidth * .5, pos - 3.5, thumbWidth, 7), 3.5, tint);
+        addHit(id, track, pageClip, () -> selectedBand = band,
+                value -> { selectedBand = band; new ViperEqualizerModel(editor).setBandGainQuiet(band, Math.round(value * 10) / 10.0); },
+                true, true, null, live);
+        Box value = new Box(cell.x() + 3, cell.bottom() - 28, cell.width() - 6, 23);
+        valueLabel(canvas, "eq.fader.value." + band, value, signed(gain), live);
+        addHit("eq.fader.value." + band, value, pageClip, () -> openNumber(new Numeric("增益 · " + frequencyText(frequency) + " Hz", "dB", -12, 12,
+                false, () -> new ViperEqualizerModel(editor).gains()[band], v -> new ViperEqualizerModel(editor).setBandGainQuiet(band, v))),
+                null, false, false, null, live);
     }
 
     private static String frequencyText(double hz) {
@@ -994,88 +1321,456 @@ public class EffectsWorkbench extends NcmSheet {
     }
     private static String signed(double value) { return String.format(Locale.ROOT, "%+.1f", value == 0 ? 0 : value); }
 
-    private void drawGroups(Canvas canvas, View view, boolean interactive) {
-        double top = contentTop(view), width = layout.viewport.width();
-        ViperWorkbenchCatalog.Category[] categories = ViperWorkbenchCatalog.Category.values();
-        String filter = view.query.trim().toLowerCase(Locale.ROOT);
-        boolean searching = !filter.isEmpty();
-        int chipColumns = width >= 600 ? categories.length : width >= 300 ? 4 : 3;
-        double chipWidth = (width - (chipColumns - 1) * 7) / chipColumns;
-        for (int i = 0; i < categories.length; i++) {
-            ViperWorkbenchCatalog.Category next = categories[i];
-            chip(canvas, "category." + next, new Box(layout.viewport.x() + (i % chipColumns) * (chipWidth + 7), top + (i / chipColumns) * 37, chipWidth, 30),
-                    next.title, !searching && view.category == next, () -> {
-                        finishDrag(true);
-                        category = next;
-                        query = "";
-                        search.setText("");
-                        scroll.reset();
-                    }, interactive, pageClip);
+    private void revealResults() {
+        resultProgress.snap(reducedMotion ? 1 : 0);
+        resultProgress.retarget(1, now, motionMs(275));
+    }
+
+    private void clearEffectTransitions() {
+        oldDetails.clear();
+        detailProgress.snap(1);
+        detailOffset.snap(0);
+        gridMotion.clear();
+        wave.clear();
+        tabMeasured = false;
+        filterAt = 0;
+        pagerLabel = null;
+    }
+
+    private void resetBrowser() {
+        finishDrag(true);
+        hits.clear();
+        if (visibleGroup >= 0 && editor != null && layout != null && layout.splitEffects()) {
+            List<EffectBrowser.Entry> rows = EffectBrowser.rows(editor, category, query);
+            if (advanced || rows.isEmpty() || rows.get(0).group() != visibleGroup) beginDetailTransition(visibleGroup);
         }
-        top += ((categories.length + chipColumns - 1) / chipColumns) * 37 + 11;
-        section(canvas, searching ? "搜索结果" : view.category.title,
-                searching ? "搜索全部效果器的名称、用途和配置键" : view.category.description, top, width);
-        top += 45;
-        boolean common = !searching && view.category == ViperWorkbenchCatalog.Category.COMMON;
-        int count = common ? ViperWorkbenchCatalog.COMMON_GROUPS.size() : view.editor.groupCount();
-        int found = 0;
+        gridMotion.changed(now);
+        filterAt = now;
+        browserScroll.reset();
+        scroll.reset();
+        visibleGroup = -1;
+        advanced = false;
+        arrayBand = dynamicBand = 0;
+        revealResults();
+    }
+
+    private void filterEffects(Category next) {
+        if (next == category && query.isEmpty()) {
+            EffectsMotion.Scroll list = layout.splitEffects() ? browserScroll : scroll;
+            list.move(-list.target(), now, reducedMotion ? 0 : motionMs(280));
+            return;
+        }
+        query = "";
+        search.setText("");
+        category = next;
+        selectedGroup = -1;
+        resetBrowser();
+    }
+
+    private void chooseEffect(int group) {
+        if ("equalizer".equals(editor.groupKey(group)) && !layout.splitEffects()) {
+            navigate(Page.EQ, -1);
+        } else if (!layout.splitEffects()) {
+            navigate(Page.EFFECTS, group);
+        } else if (visibleGroup != group) {
+            finishDrag(true);
+            if (visibleGroup >= 0) beginDetailTransition(visibleGroup);
+            gridMotion.changed(now);
+            hits.clear();
+            selectedGroup = group;
+            search.setFocused(false);
+            advanced = false;
+            arrayBand = dynamicBand = 0;
+            scroll.reset();
+        }
+    }
+
+    private void beginDetailTransition(int from) {
+        if (detailProgress.value(now) > .002) {
+            View before = new View(current, editor.copy(), from, category, query, advanced, faders, scroll.value(now),
+                    browserScroll.value(now), selectedBand, dynamicBand, arrayBand);
+            EffectsMotion fading = detailProgress.copy();
+            EffectsMotion.Spring shift = detailOffset.copy();
+            fading.retarget(0, now, reducedMotion ? 90 : motionMs(130));
+            shift.retarget(-7, now, spatialTime());
+            if (oldDetails.size() == 2) oldDetails.remove(0);
+            oldDetails.add(new Departure(before, fading, shift));
+        }
+        detailProgress.snap(0);
+        long delay = reducedMotion ? 0 : Math.round(motionMs(68) * 1_000_000);
+        detailProgress.retarget(1, now + delay, reducedMotion ? 90 : motionMs(199));
+        detailOffset.snap(reducedMotion ? 0 : 12);
+        detailOffset.retarget(0, now, spatialTime());
+    }
+
+    private void drawEditor(Canvas canvas, View view, boolean live, boolean hasCover) {
+        if ("dynamicEq".equals(view.editor.groupKey(view.group))) drawDynamicEq(canvas, view, live, hasCover);
+        else drawGroup(canvas, view, live, hasCover);
+    }
+
+    private void drawEffectBrowser(Canvas canvas, View view, boolean live) {
+        EffectsLayout.Browser panes = layout.browser();
+        if (live) {
+            searchBox = panes.search().offset(pageOffset.value(now), 0);
+            drawInput(canvas, "search", search, panes.search(), pageClip);
+            addHit("search", panes.search(), pageClip, () -> focus(search, searchBox), null, false, false, null, true);
+        } else drawRetiringSearch(canvas, view, panes.search());
+        drawFilters(canvas, view, panes.filters(), live);
+        List<EffectBrowser.Entry> rows = EffectBrowser.rows(view.editor, view.category, view.query);
+        int group = view.group;
+        if (group < 0 && !rows.isEmpty()) group = rows.get(0).group();
+        double extra = panes.rows() > 1 && rows.size() <= panes.columns() ? EffectsLayout.Browser.PITCH : 0;
+        if (live) extra = gridMotion.begin(rows, browserScroll.value(now), extra, now, spatialTime());
+        drawBrowserList(canvas, panes, view, rows, group, extra, live);
+        if (group < 0) {
+            drawEmptyBrowser(canvas, panes, view, live);
+            return;
+        }
+        if (live) visibleGroup = group;
+        View next = new View(view.page, view.editor, group, view.category, view.query, view.advanced, view.faders,
+                view.scroll, view.browserOffset, view.eqBand, view.dynamicBand, view.arrayBand);
+        Box detail = panes.detail();
+        // 剩余一行搜索结果时，把多出来的高度还给参数；重新展开时让出下一行的命中区。
+        if (extra > 0) detail = new Box(detail.x(), detail.y() - extra, detail.width(), detail.height() + extra);
+        if (live) effectDetailY = detail.y();
+        drawDetailTransition(canvas, detail, next, live);
+    }
+
+    private void drawEmptyBrowser(Canvas canvas, EffectsLayout.Browser panes, View view, boolean live) {
+        if (live) {
+            visibleGroup = -1;
+            effectDetailY = 0;
+            scroll.bounds(0, panes.detail().height(), now);
+            oldDetails.removeIf(layer -> layer.opacity.settled(now));
+            for (Departure old : oldDetails) {
+                int saved = canvas.saveLayerAlpha(EffectsPaint.rect(panes.detail()), (int) (255 * old.opacity.value(now)));
+                boolean wasLive = paintingLive;
+                try {
+                    paintingLive = false;
+                    drawDetailTransition(canvas, panes.detail(), old.view, false);
+                } finally {
+                    paintingLive = wasLive;
+                    canvas.restoreToCount(saved);
+                }
+            }
+        }
+        double fade = live ? resultProgress.value(now) : 1;
+        if (fade < .005) return;
+        Box empty = new Box(panes.filters().x(), panes.list().y(), panes.detail().width(),
+                panes.detail().bottom() - panes.list().y()).offset(0, reducedMotion ? 0 : 8 * (1 - fade));
+        String text = !view.query.isBlank() ? "没有匹配的效果器" : view.category == Category.ENABLED ? "还没有开启效果器" : "这个分类暂无效果器";
+        int saved = fade < 1 ? canvas.saveLayerAlpha(EffectsPaint.rect(empty), (int) Math.round(255 * fade)) : -1;
+        try {
+            painter.symbol(canvas, Icon.EFFECTS, new Box(empty.centerX() - 17, empty.centerY() - 53, 34, 34),
+                    TEXT, PRIMARY, reducedMotion ? 0 : fade);
+            painter.centered(canvas, EffectsTypography.label(), text, new Box(empty.x(), empty.centerY() - 11, empty.width(), 22), MUTED);
+            button(canvas, "effects.all", new Box(empty.centerX() - 70, empty.centerY() + 25, 140, 32), "查看全部效果器",
+                    null, () -> filterEffects(Category.COMMON), live && fade > .8, false, pageClip);
+        } finally {
+            if (saved >= 0) canvas.restoreToCount(saved);
+        }
+    }
+
+    private void drawDetailTransition(Canvas canvas, Box pane, View next, boolean live) {
+        if (live) oldDetails.removeIf(layer -> layer.opacity.settled(now));
+        double progress = live ? detailProgress.value(now) : 1;
+        double shift = live ? detailOffset.value(now) : 0;
+        EffectsLayout.Editor editor = EffectsLayout.Editor.fit(pane);
+        Cover cover = editor.cover() == null ? null : measureCover(next, editor.cover());
+        if (cover != null) drawEffectCover(canvas, cover, progress, shift, live);
+        Box controls = cover != null ? editor.controls() : pane;
+        if (live) {
+            for (Departure layer : oldDetails) {
+                drawEditorPane(canvas, controls, layer.view, layer.opacity.value(now), layer.offset.value(now), false, cover != null);
+            }
+        }
+        drawEditorPane(canvas, controls, next, progress, shift, live, cover != null);
+    }
+
+    private void drawEditorPane(Canvas canvas, Box pane, View view, double opacity, double offset, boolean live, boolean hasCover) {
+        if (opacity <= .002) return;
+        Box clip = pageClip;
+        EffectsLayout full = layout;
+        boolean wasLive = paintingLive;
+        Box area = layout.scrollArea(pane);
+        int saved = opacity >= 1 ? canvas.save() : canvas.saveLayerAlpha(EffectsPaint.rect(area), (int) Math.round(255 * opacity));
+        try {
+            pageClip = area.intersect(clip);
+            canvas.clipRect(EffectsPaint.rect(pageClip), true);
+            paintingLive = live;
+            drawingEditor = true;
+            layout = full.inPane(pane.offset(0, reducedMotion ? 0 : offset));
+            if ("equalizer".equals(view.editor.groupKey(view.group))) {
+                double top = hasCover ? contentTop(view) : groupIntro(canvas, view, contentTop(view), paintingLive);
+                drawEmbeddedEq(canvas, view, top, paintingLive);
+            } else drawEditor(canvas, view, paintingLive, hasCover);
+        } finally {
+            drawingEditor = false;
+            paintingLive = wasLive;
+            pageClip = clip;
+            layout = full;
+            canvas.restoreToCount(saved);
+        }
+    }
+
+    private void drawEmbeddedEq(Canvas canvas, View view, double top, boolean live) {
+        Box controls = layout.viewport;
+        button(canvas, "group.eq.editor", new Box(controls.right() - 146, top, 146, 33), "完整均衡器",
+                Icon.EQ, () -> navigate(Page.EQ, -1), live, false, pageClip);
+        ViperEqualizerModel eq;
+        try {
+            eq = new ViperEqualizerModel(view.editor);
+        } catch (IllegalArgumentException invalid) {
+            painter.text(canvas, EffectsTypography.label(), "请进入均衡器修复此方案", controls.x(), top + 16,
+                    controls.width() - 156, AMBER);
+            contentBounds(canvas, top + 44 - contentTop(view), live);
+            return;
+        }
+        painter.text(canvas, EffectsTypography.label(), eq.bandCount() + " 段 · 拖动曲线调整增益",
+                controls.x(), top + 16, controls.width() - 156, TEXT);
+        top = drawBandEditor(canvas, view, eq, top + 45, false, live);
+        contentBounds(canvas, top - contentTop(view), live);
+    }
+
+    private static final Category[] EFFECT_CATEGORIES = Category.values();
+
+    private void drawFilters(Canvas canvas, View view, Box box, boolean live) {
+        boolean compact = box.width() < 420;
+        int count = compact ? 3 : EFFECT_CATEGORIES.length;
+        double unit = Math.min(85, box.width() / (compact ? 4.2 : 8.2));
+        double left = box.x(), marker = 0, length = 0;
         for (int i = 0; i < count; i++) {
-            int gi = common ? view.editor.groupIndex(ViperWorkbenchCatalog.COMMON_GROUPS.get(i)) : i;
-            String key = view.editor.groupKey(gi), title = view.editor.groupDisplayName(gi);
-            ViperWorkbenchCatalog.Category itemCategory = ViperWorkbenchCatalog.category(key);
-            int enableField = view.editor.fieldIndex(gi, "enable");
-            boolean on = enableField < 0 || view.editor.getBoolean(gi, enableField, false);
-            String description = ViperWorkbenchCatalog.description(key);
-            if (searching) {
-                if (!(title + " " + key + " " + description).toLowerCase(Locale.ROOT).contains(filter)) continue;
-            } else if (view.category == ViperWorkbenchCatalog.Category.ENABLED) {
-                if (!on || enableField < 0) continue;
-            } else if (!common && itemCategory != view.category) continue;
-            EffectState state = effectState(view.editor, gi, on);
-            double textWidth = Math.max(1, width - 78);
-            double titleWidth = Math.max(1, width - 164);
-            double titleHeight = painter.lines(EffectsTypography.section(), title, titleWidth).length
-                    * painter.lineHeight(EffectsTypography.section());
-            double descriptionHeight = painter.lines(EffectsTypography.caption(), description, textWidth).length
-                    * painter.lineHeight(EffectsTypography.caption());
-            double stateTop = 18 + titleHeight + descriptionHeight;
-            Box card = new Box(layout.viewport.x(), top, width, Math.max(88, stateTop + 28));
-            painter.round(canvas, card, 18, CONTAINER);
-            painter.icon(canvas, categoryIcon(itemCategory), new Box(card.x() + 15, card.y() + 22, 25, 25), state.color());
-            painter.paragraph(canvas, EffectsTypography.section(), title, card.x() + 54, card.y() + 12, titleWidth, TEXT);
-            painter.paragraph(canvas, EffectsTypography.caption(), description, card.x() + 54, card.y() + 16 + titleHeight, textWidth, MUTED);
-            painter.text(canvas, EffectsTypography.caption(), state.label(),
-                    card.x() + 54, card.y() + stateTop + 12, textWidth, state.color());
-            Box switchBox = new Box(card.right() - 105, card.y() + 10, 42, 30);
-            if ("dynamicEq".equals(key)) {
-                menuSafeDynamicEnable(canvas, "group.toggle." + key, switchBox, on, interactive);
-            } else if (enableField >= 0) toggle(canvas, "group.toggle." + key, switchBox, on,
-                    () -> toggleEffect(gi, enableField, switchBox), interactive && !busy, pageClip);
-            Runnable open = () -> navigate("equalizer".equals(key) ? Page.EQ : Page.EFFECTS, "equalizer".equals(key) ? -1 : gi);
-            iconButton(canvas, "group.open." + key, new Box(card.right() - 46, card.y() + 9, 32, 32), Icon.CHEVRON,
-                    open, interactive, false, pageClip);
-            addHit("group.title." + key, new Box(card.x(), card.y(), card.width() - 110, 42), pageClip,
-                    open, null, false, false, null, interactive);
-            addHit("group.card." + key, new Box(card.x(), card.y() + 42, card.width(), card.height() - 42), pageClip,
-                    open, null, false, false, null, interactive);
-            top = card.bottom() + 10;
-            found++;
+            Category category = EFFECT_CATEGORIES[i];
+            boolean more = compact && i == 2;
+            boolean chosen = more ? view.category.ordinal() >= 2 : view.category == category;
+            String label = more ? chosen ? view.category.title : "分类" : switch (category) {
+                case ENABLED -> "已开启 " + EffectBrowser.enabledCount(view.editor);
+                case COMMON -> "全部";
+                default -> category.title;
+            };
+            String id = more ? "effects.filters" : "category." + category;
+            double weight = more || category == Category.ENABLED || category == Category.DEVICE ? 1.6 : 1;
+            Box part = new Box(left, box.y(), weight * unit, box.height());
+            double h = hover(id, part, live), p = Math.max(0, press(id, live)), pick = selected(id, chosen);
+            int ink = EffectsPaint.mix(MUTED, TEXT, pick + h * .9);
+            painter.round(canvas, part.inset(1 + p), 9, alpha(TEXT, .06 * h + .08 * p));
+            painter.buttonLabel(canvas, EffectsTypography.label(), label, more ? Icon.MULTIBAND : null,
+                    part.offset(0, reducedMotion ? 0 : -1.5 * pick - h + p), ink);
+            if (chosen) {
+                marker = (part.centerX() - box.x()) / box.width();
+                length = Math.min(part.width() - 16, EffectsTypography.label().getStringWidthD(label) + 1);
+            }
+            Runnable action = more ? () -> openCategories(part) : () -> filterEffects(category);
+            addHit(id, part, pageClip, action, null, false, false, null, live);
+            left = part.right();
         }
-        if (found == 0) {
-            painter.centered(canvas, EffectsTypography.section(), searching ? "没有匹配的效果器" : "当前预设没有打开的效果器",
-                    new Box(layout.viewport.x(), top, width, 90), MUTED);
-            top += 90;
+        if (live) {
+            if (!tabMeasured) {
+                tabCenter.snap(marker);
+                tabWidth.snap(length);
+                tabMeasured = true;
+            }
+            long at = filterAt == 0 ? now : filterAt;
+            tabCenter.retarget(marker, at, spatialTime());
+            tabWidth.retarget(length, at, spatialTime());
         }
-        contentBounds(canvas, top - contentTop(view), interactive);
+        double center = box.x() + box.width() * (live ? tabCenter.value(now) : marker);
+        double size = live ? tabWidth.value(now) : length;
+        painter.round(canvas, new Box(center - size / 2, box.bottom() - 2, size, 2.5), 2, PRIMARY);
+    }
+
+    private void openCategories(Box anchor) {
+        menu = new ArrayList<>();
+        for (Category option : EFFECT_CATEGORIES) {
+            String label = option == Category.COMMON ? "全部效果器" : option.title;
+            menu.add(new MenuItem(label, category == option ? Icon.CHECK : categoryIcon(option), false, () -> filterEffects(option)));
+        }
+        openMenu(anchor);
+    }
+
+    private void drawBrowserList(Canvas canvas, EffectsLayout.Browser panes, View view,
+                                 List<EffectBrowser.Entry> rows, int group, double lift, boolean live) {
+        Box list = panes.list();
+        int count = rows.size();
+        boolean scrolling = panes.scrollable(count);
+        if (live) browserScroll.bounds(panes.lines(count) * EffectsLayout.Browser.PITCH, list.height(), now);
+        double offset = live ? browserScroll.value(now) : view.browserOffset;
+        Box area = layout.scrollArea(new Box(list.x(), list.y(), panes.detail().width(), list.height() - lift));
+        int saved = canvas.save();
+        Box clip = pageClip;
+        try {
+            pageClip = area.intersect(clip);
+            canvas.clipRect(EffectsPaint.rect(pageClip), true);
+            List<EffectGridMotion.Tile> targets = new ArrayList<>(panes.columns() * (panes.rows() + 1));
+            Box mark = null;
+            for (int i = 0; i < count; i++) {
+                Box slot = panes.cell(i, count, offset);
+                if (rows.get(i).group() == group) mark = slot;
+                if (slot.bottom() > list.y() && slot.y() < list.bottom()) {
+                    targets.add(new EffectGridMotion.Tile(rows.get(i), slot));
+                }
+            }
+            drawEffectTiles(canvas, view, targets, group, mark, live);
+            if (live && scrolling) scrollThumb(canvas, "effects.list", layout.scrollArea(list), browserScroll);
+        } finally {
+            pageClip = clip;
+            canvas.restoreToCount(saved);
+        }
+        if (panes.rows() > 1) drawBrowserPager(canvas, panes, count, offset, lift, live);
+    }
+
+    private void drawBrowserPager(Canvas canvas, EffectsLayout.Browser panes, int count, double offset, double lift, boolean live) {
+        boolean show = panes.scrollable(count);
+        String label = (1 + panes.page(offset, count)) + "/" + panes.pages(count);
+        double opacity = show ? 1 : 0;
+        if (live) {
+            if (pagerLabel == null) pagerOpacity.snap(opacity);
+            if (show || pagerLabel == null) pagerLabel = label;
+            pagerOpacity.retarget(opacity, now, reducedMotion ? 90 : motionMs(show ? 260 : 125));
+            opacity = pagerOpacity.value(now);
+            label = pagerLabel;
+        }
+        opacity *= 1 - lift / EffectsLayout.Browser.PITCH;
+        if (opacity < .01) return;
+        Box pager = panes.pager();
+        int saved = opacity < 1 ? canvas.saveLayerAlpha(EffectsPaint.rect(new Box(pager.x() - 5, pager.y(),
+                pager.width() + 10, pager.height())), (int) Math.round(255 * opacity)) : -1;
+        try {
+            painter.centered(canvas, EffectsTypography.caption(), label,
+                    new Box(pager.x() - 4, pager.centerY() - 11, pager.width() + 8, 22), MUTED);
+            boolean interactive = live && show && opacity > .8;
+            browserArrow(canvas, new Box(pager.x(), pager.y(), 30, 30), -1, panes, count, interactive);
+            browserArrow(canvas, new Box(pager.x(), pager.bottom() - 30, 30, 30), 1, panes, count, interactive);
+        } finally {
+            if (saved >= 0) canvas.restoreToCount(saved);
+        }
+    }
+
+    private void drawEffectTiles(Canvas canvas, View view, List<EffectGridMotion.Tile> targets,
+                                 int group, Box mark, boolean live) {
+        List<EffectGridMotion.Tile> tiles = live ? gridMotion.compose(targets, now, spatialTime()) : targets;
+        for (var tile : tiles) {
+            Box box = tile.box();
+            if (box.bottom() < pageClip.y() || box.y() > pageClip.bottom()) continue;
+            boolean wasLive = paintingLive;
+            int saved = tile.alpha() < .999
+                    ? canvas.saveLayerAlpha(EffectsPaint.rect(box), (int) Math.round(255 * tile.alpha())) : -1;
+            try {
+                paintingLive = wasLive && tile.interactive();
+                drawBrowserRow(canvas, view.editor, tile.row(), box, live, group == tile.row().group());
+            } finally {
+                paintingLive = wasLive;
+                if (saved >= 0) canvas.restoreToCount(saved);
+            }
+        }
+        Box ring = live ? gridMotion.marker(mark, now, spatialTime()) : mark;
+        if (ring != null) {
+            double travel = live ? gridMotion.travel(now, spatialTime(), ring) : 0;
+            painter.outline(canvas, ring.inset(.65), 13.4 + 5 * travel, 1.3, alpha(PRIMARY, .62 * (1 - travel)));
+            if (travel > .01) {
+                // 长距离移动时把高亮收成一段短线，避免整圈边框扫过中间效果的名称。
+                double length = Math.min(58, ring.width() * .28) * (.56 + .44 * travel);
+                painter.round(canvas, new Box(ring.centerX() - length / 2, ring.bottom() - 2.5, length, 2.5),
+                        2, alpha(PRIMARY, travel * .93));
+            }
+        }
+    }
+
+    private void browserArrow(Canvas canvas, Box box, int direction, EffectsLayout.Browser panes, int count, boolean live) {
+        double target = panes.pageTarget(browserScroll.target(), direction, count);
+        boolean available = live && Math.abs(target - browserScroll.target()) > .1;
+        String id = direction < 0 ? "effects.previous" : "effects.next";
+        double h = hover(id, box, available), p = Math.max(0, press(id, available));
+        painter.round(canvas, box.inset(p), 9, alpha(TEXT, .04 + .05 * h + .07 * p));
+        Box arrow = box.inset(7 - h + p).offset(0, reducedMotion ? 0 : direction * h);
+        painter.icon(canvas, Icon.CHEVRON, arrow, alpha(EffectsPaint.mix(MUTED, TEXT, h), available ? 1 : .34), 90 * direction);
+        addHit(id, box, pageClip, () -> browserScroll.move(target - browserScroll.target(), now, reducedMotion ? 0 : motionMs(265)),
+                null, false, false, null, available);
+    }
+
+    private void drawBrowserRow(Canvas canvas, ViperPresetEditor draft, EffectBrowser.Entry row, Box box, boolean live, boolean chosen) {
+        String id = "group.title." + row.key();
+        Box name = new Box(box.x(), box.y(), box.width() - (row.enable() < 0 ? 0 : 55), box.height());
+        double h = hover(id, name, live), p = Math.max(0, press(id, live));
+        double pick = selected("group.pick." + row.key(), chosen);
+        double on = selected("group.state." + row.key(), row.on());
+        int ink = EffectsPaint.mix(MUTED, TEXT, .68 + h + pick);
+        int tint = EffectsPaint.mix(MUTED, PRIMARY, on * .85 + pick + h * .55);
+        Box face = box.inset(1.4 * p);
+        double radius = 12 + 2 * pick - 2 * p;
+        int base = EffectsPaint.mix(CONTAINER, PRIMARY, .135 * pick + .045 * on);
+        painter.round(canvas, face, radius, EffectsPaint.mix(base, TEXT, .05 * h + .04 * p));
+        if (h > 0) painter.outline(canvas, face.inset(.65), radius, 1.3, alpha(PRIMARY, .15 * h));
+        double size = 21 + (reducedMotion ? 0 : h * 2 + pick - p);
+        painter.symbol(canvas, EffectsIcons.group(row.key()), new Box(box.x() + 23 - size / 2, box.centerY() - size / 2, size, size),
+                EffectsPaint.mix(ink, PRIMARY, .84 * pick), tint, reducedMotion ? 0 : h * .45 + pick * .3 + on * .25);
+        double textX = name.x() + 42 + (reducedMotion ? 0 : 1.5 * h);
+        double space = name.right() - textX - 4;
+        var font = EffectsTypography.label().getStringWidthD(row.title()) <= space ? EffectsTypography.label() : EffectsTypography.captionStrong();
+        boolean caption = box.height() > 54;
+        painter.text(canvas, font, row.title(), textX, name.centerY() - (caption ? 10 : 0), space, ink);
+        if (caption) {
+            EffectState state = effectState(draft, row.group(), row.on());
+            String text = "已关闭".equals(state.label()) ? ViperWorkbenchCatalog.category(row.key()).title : state.label();
+            painter.text(canvas, EffectsTypography.caption(), text, textX, name.centerY() + 11, space, state.color());
+        }
+        addHit(id, name, pageClip, () -> chooseEffect(row.group()), null, false, false, null, live);
+        if (row.enable() >= 0) {
+            Box track = new Box(box.right() - 55, box.y(), 49, box.height());
+            groupToggle(canvas, "group.toggle." + row.key(), track, row.group(), row.key(), row.enable(), row.on(), live);
+        }
+    }
+
+    private void groupToggle(Canvas canvas, String id, Box box, int gi, String key, int enable, boolean on, boolean live) {
+        if ("dynamicEq".equals(key)) menuSafeDynamicEnable(canvas, id, box, on, live);
+        else toggle(canvas, id, box, on, () -> toggleEffect(gi, enable, box), live && !busy, pageClip);
+    }
+
+    private void drawGroups(Canvas canvas, View view, boolean live) {
+        Box pane = layout.viewport;
+        drawFilters(canvas, view, new Box(pane.x(), pane.y() + 5, pane.width(), 34), live);
+        Box list = new Box(pane.x(), pane.y() + 51, pane.width(), Math.max(1, pane.height() - 51));
+        List<EffectBrowser.Entry> rows = EffectBrowser.rows(view.editor, view.category, view.query);
+        int columns = list.width() >= 420 ? 2 : 1;
+        int lines = (rows.size() + columns - 1) / columns;
+        double step = (list.width() + 8) / columns, pitch = 72;
+        double top = list.y() - view.scroll;
+        if (live) gridMotion.begin(rows, view.scroll, 0, now, spatialTime());
+        Box clip = pageClip;
+        int saved = canvas.save();
+        try {
+            pageClip = layout.scrollArea(list).intersect(clip);
+            canvas.clipRect(EffectsPaint.rect(pageClip), true);
+            List<EffectGridMotion.Tile> targets = new ArrayList<>();
+            for (int i = 0; i < rows.size(); i++) {
+                double y = top + (i / columns) * pitch;
+                if (y >= list.bottom()) break;
+                if (y + pitch <= list.y()) continue;
+                Box cell = new Box(list.x() + (i % columns) * step, y, step - 8, pitch - 8);
+                targets.add(new EffectGridMotion.Tile(rows.get(i), cell));
+            }
+            drawEffectTiles(canvas, view, targets, -1, null, live);
+            if (rows.isEmpty()) painter.centered(canvas, EffectsTypography.label(),
+                    view.query.isBlank() ? "这个分类暂无效果器" : "没有匹配的效果器", list, MUTED);
+            if (live) {
+                scroll.bounds(lines * pitch, list.height(), now);
+                scrollThumb(canvas, "content.scroll", layout.scrollArea(list), scroll);
+            }
+        } finally {
+            pageClip = clip;
+            canvas.restoreToCount(saved);
+        }
     }
 
     private static Icon categoryIcon(ViperWorkbenchCatalog.Category category) {
         return switch (category) {
             case TONE -> Icon.EQ;
-            case COMMON, BASS -> Icon.EFFECTS;
+            case COMMON -> Icon.EFFECTS;
+            case BASS -> Icon.BASS;
             case SPACE -> Icon.ROOM;
-            case ENABLED, DYNAMICS -> Icon.POWER;
-            case DEVICE -> Icon.PRESETS;
+            case ENABLED -> Icon.POWER;
+            case DYNAMICS -> Icon.COMPRESSOR;
+            case DEVICE -> Icon.SPEAKER;
         };
     }
 
@@ -1092,7 +1787,7 @@ public class EffectsWorkbench extends NcmSheet {
             if (editor.getString(group, index, "").isBlank()) {
                 List<String> options = "kernelFile".equals(field) ? kernels : ddc;
                 if (options.isEmpty()) {
-                    navigate(Page.EFFECTS, group);
+                    chooseEffect(group);
                     message("请先添加资源文件，再刷新列表", NoticeTone.INFO);
                 } else {
                     openFileOptions(group, index, options, anchor);
@@ -1112,37 +1807,145 @@ public class EffectsWorkbench extends NcmSheet {
         edit(() -> editor.setBooleanQuiet(group, enable, next));
     }
 
-    private double groupIntro(Canvas canvas, View view, double top, boolean interactive) {
+    private record Cover(View view, Box box, Box plot, int enable, boolean on, EffectState state,
+                         String key, String title, String note, double noteY, double statusY) {}
+
+    /** 长提示放不下时使用可滚动的横幅，不能裁掉警告。 */
+    private Cover measureCover(View view, Box box) {
         ViperPresetEditor draft = view.editor;
-        String key = draft.groupKey(view.group);
-        int enable = draft.fieldIndex(view.group, "enable");
-        double textWidth = Math.max(1, layout.viewport.width() - 86);
-        String description = ViperWorkbenchCatalog.description(key);
-        boolean on = enable < 0 || draft.getBoolean(view.group, enable, false);
-        EffectState state = effectState(draft, view.group, on);
-        String hint = state.label();
-        double descriptionHeight = painter.lines(EffectsTypography.label(), description, textWidth).length
-                * painter.lineHeight(EffectsTypography.label());
-        double hintHeight = painter.lines(EffectsTypography.caption(), hint, textWidth).length
-                * painter.lineHeight(EffectsTypography.caption());
-        double height = Math.max(76, 28 + descriptionHeight + hintHeight);
-        Box intro = new Box(layout.viewport.x(), top, layout.viewport.width(), height);
-        painter.round(canvas, intro, 18, CONTAINER);
-        painter.paragraph(canvas, EffectsTypography.label(), description, intro.x() + 16, intro.y() + 13, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.caption(), hint, intro.x() + 16, intro.y() + 18 + descriptionHeight, textWidth, state.color());
-        Box switchBox = new Box(intro.right() - 65, intro.y() + 22, 45, 30);
-        if ("dynamicEq".equals(key)) {
-            menuSafeDynamicEnable(canvas, "detail.enable", switchBox, on, interactive);
-        } else if (enable >= 0) toggle(canvas, "detail.enable", switchBox, on,
-                () -> toggleEffect(view.group, enable, switchBox), interactive && !busy, pageClip);
-        return intro.bottom() + 12;
+        int group = view.group, enable = draft.fieldIndex(group, "enable");
+        String key = draft.groupKey(group);
+        boolean on = enable < 0 || draft.getBoolean(group, enable, false);
+        EffectState state = effectState(draft, group, on);
+        String title = draft.groupDisplayName(group), note = ViperWorkbenchCatalog.description(key);
+        double width = box.width() - 38;
+        var headingFont = EffectsTypography.heading();
+        var caption = EffectsTypography.caption();
+        double titleH = painter.lines(headingFont, title, width).length * painter.lineHeight(headingFont);
+        double statusH = painter.lines(caption, state.label(), width - 15).length * painter.lineHeight(caption);
+        double statusY = box.bottom() - statusH - 19;
+        double noteH = painter.lines(caption, note, width).length * painter.lineHeight(caption);
+        double noteY = statusY - 31 - noteH, chartY = box.y() + 73 + titleH;
+        double chartH = noteY - chartY - 22;
+        if (chartH < 48) return null;
+        return new Cover(view, box, new Box(box.x() + 19, chartY, width, chartH),
+                enable, on, state, key, title, note, noteY, statusY);
     }
 
-    private void drawGroup(Canvas canvas, View view, boolean interactive) {
+    /** 固定封面与开关只绘制一次，字和参数交接时波形直接从上帧的轮廓继续。 */
+    private void drawEffectCover(Canvas canvas, Cover cover, double progress, double shift, boolean live) {
+        Box box = cover.box;
+        double amount = selected("cover.enabled", cover.on);
+        double enter = reducedMotion || !live ? 1 : pageOpacity.value(now);
+        int base = EffectsPaint.mix(CONTAINER, PRIMARY, .066 + .048 * amount);
+        painter.round(canvas, box, 17, base);
+        painter.outline(canvas, box.inset(.5), 16.5, 1, alpha(PRIMARY, .13 + .09 * amount));
+        drawProcessorArt(canvas, cover.view, cover.plot, box.y(), amount, enter, live);
+        boolean same = false;
+        if (live) {
+            for (Departure layer : oldDetails) {
+                if (layer.view.group == cover.view.group) { same = true; continue; }
+                Cover old = measureCover(layer.view, box);
+                if (old != null) drawCoverLabels(canvas, old, layer.opacity.value(now), layer.offset.value(now));
+            }
+        }
+        drawCoverLabels(canvas, cover, same ? 1 : progress, same ? 0 : shift);
+        if (cover.enable >= 0) groupToggle(canvas, "detail.enable." + cover.key,
+                new Box(box.right() - 64, box.y() + 12, 49, 34),
+                cover.view.group, cover.key, cover.enable, cover.on, live);
+    }
+
+    private void drawCoverLabels(Canvas canvas, Cover cover, double opacity, double offset) {
+        if (opacity <= .002) return;
+        double dy = reducedMotion ? 0 : offset * .66;
+        double left = cover.plot.x(), width = cover.plot.width(), y = cover.box.y() + dy;
+        var caption = EffectsTypography.caption();
+        painter.symbol(canvas, EffectsIcons.group(cover.key), new Box(left, y + 18, 22, 22),
+                alpha(TEXT, opacity), alpha(PRIMARY, opacity), reducedMotion ? 0 : opacity * (cover.on ? 1 : .45));
+        painter.text(canvas, EffectsTypography.captionStrong(), ViperWorkbenchCatalog.category(cover.key).title,
+                left + 30, y + 29, width - 84, alpha(PRIMARY, opacity));
+        painter.paragraph(canvas, EffectsTypography.heading(), cover.title, left, y + 55, width, alpha(TEXT, opacity));
+        painter.paragraph(canvas, caption, cover.note, left, cover.noteY + dy, width,
+                alpha(EffectsPaint.mix(MUTED, TEXT, .34), opacity));
+        double line = cover.statusY + dy - 15;
+        painter.line(canvas, left, line, left + width, line, 1, alpha(TEXT, .11 * opacity));
+        int ink = alpha(cover.state.color(), opacity);
+        painter.circle(canvas, left + 3, cover.statusY + dy + painter.lineHeight(caption) / 2, cover.on ? 3.25 : 2.8, ink);
+        painter.paragraph(canvas, caption, cover.state.label(), left + 15, cover.statusY + dy, width - 15, ink);
+    }
+
+    private void drawProcessorArt(Canvas canvas, View view, Box plot, double origin, double amount, double enter, boolean live) {
+        ViperPresetEditor draft = view.editor;
+        int group = view.group;
+        String key = draft.groupKey(group);
+        Category category = ViperWorkbenchCatalog.category(key);
+        double first = .62, second = .33;
+        int found = 0;
+        for (int i = 0; i < draft.fieldCount(group) && found < 2; i++) {
+            ViperFieldKind kind = draft.fieldKind(group, i);
+            if ((kind != ViperFieldKind.INT && kind != ViperFieldKind.FLOAT)
+                    || !draft.fieldRanged(group, i) || draft.fieldUnused(group, i)) continue;
+            double min = draft.fieldMin(group, i), range = draft.fieldMax(group, i) - min;
+            if (!(range > 0)) continue;
+            double value = (draft.getNumber(group, i, min) - min) / range;
+            if (!Double.isFinite(value)) continue;
+            String id = "field." + key + "." + draft.fieldKey(group, i);
+            double level = display(id + ".art", Math.min(1, Math.max(0, value)), drag != null && drag.id.equals(id + ".slider"));
+            if (found++ == 0) first = level;
+            else second = level;
+        }
+        boolean adjusting = drag != null && (drag.id.startsWith("field.") || drag.id.startsWith("deq.") || drag.id.equals("eq.graph"));
+        double lift = shape("cover.touch." + key, adjusting);
+        if (live) {
+            wave.begin(now, spatialTime(), adjusting);
+            plot = wave.plot(plot, origin);
+        }
+        EffectsIllustrations.processor(canvas, painter, plot, palette,
+                category, first, second + .23 * lift, amount, enter, live ? wave : null);
+    }
+
+    /** 单栏状态将图形压成横幅，把下方整行宽度留给滑条。 */
+    private double groupIntro(Canvas canvas, View view, double top, boolean interactive) {
+        ViperPresetEditor draft = view.editor;
+        int group = view.group, enable = draft.fieldIndex(group, "enable");
+        boolean on = enable < 0 || draft.getBoolean(group, enable, false);
+        String key = draft.groupKey(group), title = draft.groupDisplayName(group);
+        String hint = ViperWorkbenchCatalog.description(key);
+        EffectState state = effectState(draft, group, on);
+        var font = EffectsTypography.section();
+        var caption = EffectsTypography.caption();
+        double x = layout.viewport.x(), width = layout.viewport.width(), left = x + 16;
+        double art = width >= 370 ? Math.min(180, width * .28) : 0;
+        double titleWidth = width - 66 - (enable < 0 ? 0 : 54);
+        double bodyWidth = width - 32 - art;
+        double titleH = painter.lines(font, title, titleWidth).length * painter.lineHeight(font);
+        double hintH = painter.lines(caption, hint, bodyWidth).length * painter.lineHeight(caption);
+        double statusH = painter.lines(caption, state.label(), bodyWidth - 14).length * painter.lineHeight(caption);
+        double amount = selected("group.state." + key, on);
+        double hintY = top + Math.max(49, titleH + 25), statusY = hintY + hintH + 7;
+        Box banner = new Box(x, top, width, statusY - top + statusH + 15);
+        painter.round(canvas, banner, 15, EffectsPaint.mix(CONTAINER, PRIMARY, .06 + .045 * amount));
+        painter.symbol(canvas, EffectsIcons.group(key), new Box(left, top + 14, 22, 22),
+                TEXT, PRIMARY, reducedMotion ? 0 : amount);
+        painter.paragraph(canvas, font, title, left + 31, top + 14, titleWidth, TEXT);
+        if (enable >= 0) groupToggle(canvas, "detail.enable." + key,
+                new Box(banner.right() - 61, top + 9, 48, 32), group, key, enable, on, interactive);
+        painter.paragraph(canvas, caption, hint, left, hintY, bodyWidth, EffectsPaint.mix(MUTED, TEXT, .35));
+        painter.circle(canvas, left + 3, statusY + painter.lineHeight(caption) * .5, 2.6, state.color());
+        painter.paragraph(canvas, caption, state.label(), left + 14, statusY, bodyWidth - 14, state.color());
+        if (art > 0) {
+            Box plot = new Box(banner.right() - art, hintY, art - 18, banner.bottom() - hintY - 16);
+            drawProcessorArt(canvas, view, plot, top, amount, reducedMotion ? 1 : detailProgress.value(now), interactive);
+        }
+        return banner.bottom() + 15;
+    }
+
+    private void drawGroup(Canvas canvas, View view, boolean interactive, boolean hasCover) {
         ViperPresetEditor draft = view.editor;
         int gi = view.group;
         String key = draft.groupKey(gi);
-        double top = groupIntro(canvas, view, contentTop(view), interactive), width = layout.viewport.width();
+        double top = hasCover ? contentTop(view) : groupIntro(canvas, view, contentTop(view), interactive);
+        double width = layout.viewport.width();
         boolean multiband = "multibandCompressor".equals(key);
         if (multiband) {
             int bandEnables = draft.fieldIndex(gi, "bandEnables");
@@ -1178,7 +1981,10 @@ public class EffectsWorkbench extends NcmSheet {
                 int f = fi;
                 top = booleanRow(canvas, id, draft.fieldDisplayName(gi, fi), ViperWorkbenchCatalog.fieldHint(key, field),
                         new Box(layout.viewport.x(), top, width, 64), draft.getBoolean(gi, fi, false),
-                        () -> edit(() -> editor.setBooleanQuiet(gi, f, !editor.getBoolean(gi, f, false))), interactive);
+                        () -> {
+                            if (room && "custom".equals(field)) beginDetailTransition(gi);
+                            edit(() -> editor.setBooleanQuiet(gi, f, !editor.getBoolean(gi, f, false)));
+                        }, interactive);
                 top += 10;
             } else if (kind == ViperFieldKind.INT && draft.fieldIntChoices(gi, fi) != null) {
                 top = choiceRow(canvas, draft, id, new Box(layout.viewport.x(), top, width, 67), gi, fi, interactive) + 10;
@@ -1192,28 +1998,19 @@ public class EffectsWorkbench extends NcmSheet {
                 int f = fi;
                 List<String> options = "kernelFile".equals(field) ? kernels : "device".equals(field) ? ddc : List.of();
                 String value = draft.getString(gi, fi, "");
-                Box row = new Box(layout.viewport.x(), top, width, 78);
-                painter.round(canvas, row, 16, CONTAINER);
-                painter.text(canvas, EffectsTypography.label(), draft.fieldDisplayName(gi, fi), row.x() + 16, row.y() + 19, width - 32, TEXT);
-                String prompt = "kernelFile".equals(field) ? "选择卷积文件并开启…" : "选择校正文件并开启…";
-                button(canvas, id, new Box(row.x() + 14, row.y() + 36, width - 28, 29), value.isBlank() ? prompt : value, Icon.CHEVRON,
-                        () -> openFileOptions(gi, f, options, row), interactive && !busy && (!options.isEmpty() || !value.isBlank()), false, pageClip);
-                top += 88;
+                top = resourceRow(canvas, draft, gi, f, value, id, options, top, interactive);
                 if (options.isEmpty()) {
                     String help = "kernelFile".equals(field) ? "将 .irs 或 .wav 文件放入 config/muonium/viper/kernels/ 后刷新。"
                             : "将 .vdc 文件放入 config/muonium/viper/ddc/ 后刷新。";
                     top = readonly(canvas, "目录中暂无文件", help, new Box(layout.viewport.x(), top, width, 55)) + 10;
                 }
-                button(canvas, id + ".refresh", new Box(layout.viewport.x(), top, width, 32), "刷新并重新加载文件",
-                        Icon.REFRESH, this::refreshResources, interactive && !busy && edits.error() == null, false, pageClip);
-                top += 42;
             } else if (kind.isArray()) {
                 if (multiband && !"crossovers".equals(field)) {
                     int f = fi, band = view.arrayBand;
                     if (kind == ViperFieldKind.BOOL_ARRAY) {
                         boolean[] values = draft.getBooleanArray(gi, fi);
                         if (band >= values.length) {
-                            top = readonly(canvas, draft.fieldDisplayName(gi, fi), "此预设未提供该频段的值，恢复字段默认可补齐",
+                            top = readonly(canvas, draft.fieldDisplayName(gi, fi), "此方案未提供该频段的值，恢复字段默认可补齐",
                                     new Box(layout.viewport.x(), top, width, 55)) + 10;
                         } else {
                             top = booleanRow(canvas, id, draft.fieldDisplayName(gi, fi) + " · 频段 " + (band + 1), ViperWorkbenchCatalog.fieldHint(key, field),
@@ -1223,7 +2020,7 @@ public class EffectsWorkbench extends NcmSheet {
                     } else {
                         double[] values = draft.getArray(gi, fi);
                         if (band >= values.length) {
-                            top = readonly(canvas, draft.fieldDisplayName(gi, fi), "此预设未提供该频段的值，恢复字段默认可补齐",
+                            top = readonly(canvas, draft.fieldDisplayName(gi, fi), "此方案未提供该频段的值，恢复字段默认可补齐",
                                     new Box(layout.viewport.x(), top, width, 55)) + 10;
                         } else top = numberRow(canvas, draft, id, draft.fieldDisplayName(gi, fi) + " · 频段 " + (band + 1), ViperWorkbenchCatalog.fieldHint(key, field),
                                 new Box(layout.viewport.x(), top, width, 80), gi, fi, band, interactive) + 10;
@@ -1238,15 +2035,53 @@ public class EffectsWorkbench extends NcmSheet {
         }
         if (hidden > 0 || (view.advanced && (!room || custom))) {
             button(canvas, "detail.advanced", new Box(layout.viewport.x(), top, width, 33), view.advanced ? "收起高级参数" : "展开高级参数（" + hidden + "）", Icon.CHEVRON,
-                    () -> { finishDrag(true); advanced = !advanced; }, interactive, false, pageClip);
+                    () -> {
+                        finishDrag(true);
+                        beginDetailTransition(gi);
+                        advanced = !advanced;
+                        hits.clear();
+                    }, interactive, false, pageClip);
             top += 46;
         }
-        double half = (width - 8) / 2;
-        button(canvas, "detail.reset", new Box(layout.viewport.x(), top, half, 33), "恢复本组默认", Icon.REFRESH,
+        double half = Math.min(hasCover ? 146 : width, (width - 8) / 2);
+        double start = hasCover ? layout.viewport.right() - 2 * half - 8 : layout.viewport.x();
+        button(canvas, "detail.reset", new Box(start, top, half, 33), "恢复本组默认", Icon.REFRESH,
                 () -> confirm("恢复效果器默认", "仅重置「" + draft.groupDisplayName(gi) + "」的已知字段，其他效果和未知扩展字段保留。", () -> edit(() -> editor.resetGroupQuiet(gi))), interactive && !busy, false, pageClip);
-        button(canvas, "detail.saveAs", new Box(layout.viewport.x() + half + 8, top, half, 33), "保存副本", Icon.COPY,
+        button(canvas, "detail.saveAs", new Box(start + half + 8, top, half, 33), "保存副本", Icon.COPY,
                 this::openSaveAs, interactive && !busy, false, pageClip);
-        contentBounds(canvas, top + 44 - contentTop(view), interactive);
+        contentBounds(canvas, top + (hasCover ? 33 : 44) - contentTop(view), interactive);
+    }
+
+    private double resourceRow(Canvas canvas, ViperPresetEditor draft, int group, int field, String value,
+                               String id, List<String> options, double top, boolean live) {
+        double width = layout.viewport.width(), x = layout.viewport.x();
+        String hint = ViperWorkbenchCatalog.fieldHint(draft.groupKey(group), draft.fieldKey(group, field));
+        boolean wide = wideParameters(width);
+        double chooseWidth = wide ? Math.min(282, width * .56) : width - 64;
+        double textWidth = wide ? width - chooseWidth - 56 : width - 32;
+        double hintWidth = wide ? width - 4 : width - 32;
+        double textHeight = 36 + painter.lines(EffectsTypography.caption(), hint, hintWidth).length
+                * painter.lineHeight(EffectsTypography.caption());
+        double height = textHeight + (wide ? 16 : 51);
+        Box row = new Box(x, top, width, height);
+        if (!wide) painter.round(canvas, row, 12, CONTAINER);
+        double left = x + (wide ? 2 : 15);
+        painter.text(canvas, EffectsTypography.label(), draft.fieldDisplayName(group, field), left, top + 18, textWidth, TEXT);
+        painter.paragraph(canvas, EffectsTypography.caption(), hint, left, top + 35, hintWidth, MUTED);
+        double cy = wide ? top + 17 : row.bottom() - 27;
+        Box choose = new Box(wide ? row.right() - 37 - chooseWidth : left, cy - 16, chooseWidth, 32);
+        button(canvas, id, choose, value.isBlank() ? "选择文件并开启" : value, value.isBlank() ? Icon.IMPORT : Icon.CHEVRON,
+                () -> openFileOptions(group, field, options, choose), live && !busy && (!options.isEmpty() || !value.isBlank()), false, pageClip);
+        iconButton(canvas, id + ".refresh", new Box(row.right() - (wide ? 32 : 43), cy - 16, 32, 32), Icon.REFRESH,
+                this::refreshResources, live && !busy && edits.error() == null, false, pageClip);
+        if (wide) parameterRule(canvas, row);
+        return row.bottom() + (wide ? 11 : 7);
+    }
+
+    private static boolean wideParameters(double width) { return width >= 396; }
+
+    private void parameterRule(Canvas canvas, Box row) {
+        painter.line(canvas, row.x() + 2, row.bottom(), row.right() - 2, row.bottom(), 1, alpha(TEXT, .1));
     }
 
     private double booleanRow(Canvas canvas, String id, String title, String hint, Box row, boolean value, Runnable action, boolean interactive) {
@@ -1254,12 +2089,16 @@ public class EffectsWorkbench extends NcmSheet {
                 * painter.lineHeight(EffectsTypography.label());
         double hintHeight = painter.lines(EffectsTypography.caption(), hint, row.width() - 90).length
                 * painter.lineHeight(EffectsTypography.caption());
-        double height = Math.max(row.height(), 24 + titleHeight + 5 + hintHeight);
+        boolean wide = wideParameters(row.width());
+        boolean tight = wide && layout.viewport.height() < 420;
+        double height = tight ? 15 + titleHeight + hintHeight : Math.max(row.height(), 29 + titleHeight + hintHeight);
         Box actual = new Box(row.x(), row.y(), row.width(), height);
-        painter.round(canvas, actual, 16, CONTAINER);
-        painter.paragraph(canvas, EffectsTypography.label(), title, actual.x() + 16, actual.y() + 12, actual.width() - 90, TEXT);
-        painter.paragraph(canvas, EffectsTypography.caption(), hint, actual.x() + 16, actual.y() + 17 + titleHeight, actual.width() - 90, MUTED);
-        toggle(canvas, id, new Box(actual.right() - 63, actual.y() + 17, 45, 30), value, action, interactive && !busy, pageClip);
+        if (wide) parameterRule(canvas, actual);
+        else painter.round(canvas, actual, 16, CONTAINER);
+        double left = actual.x() + (wide ? 2 : 16);
+        painter.paragraph(canvas, EffectsTypography.label(), title, left, actual.y() + (tight ? 5 : 12), actual.width() - 90, TEXT);
+        painter.paragraph(canvas, EffectsTypography.caption(), hint, left, actual.y() + (tight ? 8 : 17) + titleHeight, actual.width() - 90, MUTED);
+        toggle(canvas, id, new Box(actual.right() - (wide ? 48 : 63), actual.centerY() - 15, 45, 30), value, action, interactive && !busy, pageClip);
         return actual.bottom();
     }
 
@@ -1276,9 +2115,8 @@ public class EffectsWorkbench extends NcmSheet {
     }
 
     private double choiceRow(Canvas canvas, ViperPresetEditor draft, String id, Box row, int gi, int fi, boolean interactive) {
-        painter.round(canvas, row, 16, CONTAINER);
         String group = draft.groupKey(gi), key = draft.fieldKey(gi, fi);
-        painter.text(canvas, EffectsTypography.label(), draft.fieldDisplayName(gi, fi), row.x() + 16, row.y() + 19, row.width() - 32, TEXT);
+        String title = draft.fieldDisplayName(gi, fi);
         int value = draft.getInt(gi, fi, 0);
         String name = draft.fieldIntChoiceName(gi, fi, value);
         if (name == null) name = switch (group + "." + key) {
@@ -1287,6 +2125,20 @@ public class EffectsWorkbench extends NcmSheet {
             case "analogX.mode" -> value == 0 ? "轻度染色" : value == 1 ? "中度染色" : "强烈染色";
             default -> "档位 " + value;
         };
+        if (wideParameters(row.width())) {
+            double width = Math.min(266, row.width() * .53);
+            double titleW = row.width() - width - 17;
+            double height = Math.max(47, 21 + painter.lines(EffectsTypography.label(), title, titleW).length
+                    * painter.lineHeight(EffectsTypography.label()));
+            Box control = new Box(row.right() - width, row.y(), width, 32);
+            painter.paragraph(canvas, EffectsTypography.label(), title, row.x() + 2, row.y() + 7, titleW, TEXT);
+            button(canvas, id, control, name, Icon.CHEVRON, () -> openChoices(draft, gi, fi, control),
+                    interactive && !busy, false, pageClip);
+            parameterRule(canvas, new Box(row.x(), row.y(), row.width(), height));
+            return row.y() + height;
+        }
+        painter.round(canvas, row, 16, CONTAINER);
+        painter.text(canvas, EffectsTypography.label(), title, row.x() + 16, row.y() + 19, row.width() - 32, TEXT);
         button(canvas, id, new Box(row.x() + 14, row.y() + 32, row.width() - 28, 27), name, Icon.CHEVRON,
                 () -> openChoices(draft, gi, fi, row), interactive && !busy, false, pageClip);
         return row.bottom();
@@ -1365,7 +2217,13 @@ public class EffectsWorkbench extends NcmSheet {
             return ViperWorkbenchCatalog.toDisplay(group, field, stored);
         }, write);
         final boolean editable = interactive && !busy;
-        String displayValue = format(value, integer) + (unit.isBlank() ? "" : " " + unit);
+        boolean adjusting = drag != null && drag.id.equals(id + ".slider");
+        double shown = display(id + ".readout", value, adjusting);
+        String displayValue = format(shown, integer) + (unit.isBlank() ? "" : " " + unit);
+        if (wideParameters(row.width())) {
+            return parameterNumber(canvas, id, title, hint, row, displayValue, value, number,
+                    ViperWorkbenchCatalog.logarithmic(group, field), () -> edit(() -> editor.resetFieldQuiet(gi, fi)), editable);
+        }
         double valueWidth = Math.max(102, EffectsTypography.label().getStringWidthD(displayValue) + 30);
         double titleWidth = EffectsTypography.label().getStringWidthD(title);
         boolean stacked = row.width() < 420 || titleWidth + valueWidth + 62 > row.width();
@@ -1393,19 +2251,46 @@ public class EffectsWorkbench extends NcmSheet {
         return actual.bottom();
     }
 
+    private double parameterNumber(Canvas canvas, String id, String title, String hint, Box row, String text,
+                                double value, Numeric number, boolean log, Runnable reset, boolean live) {
+        double width = row.width();
+        double valueWidth = Math.min(width * .42, Math.max(84, EffectsTypography.label().getStringWidthD(text) + 24));
+        double valueX = row.right() - valueWidth - (reset == null ? 0 : 35);
+        double labelWidth = valueX - row.x() - 14;
+        double titleHeight = painter.paragraph(canvas, EffectsTypography.label(), title,
+                row.x() + 2, row.y() + 7, labelWidth, TEXT);
+        Box valueBox = new Box(valueX, row.y() + 1, valueWidth, 30);
+        button(canvas, id + ".value", valueBox, text, null, () -> openNumber(number), live, false, pageClip);
+        if (reset != null) iconButton(canvas, id + ".reset", new Box(row.right() - 31, row.y() + 1, 31, 30),
+                Icon.REFRESH, reset, live, false, pageClip);
+        boolean tight = layout.viewport.height() < 420;
+        double hintTop = row.y() + Math.max(tight ? 32 : 34, titleHeight + (tight ? 9 : 12));
+        double hintHeight = painter.paragraph(canvas, EffectsTypography.caption(), hint, row.x() + 2, hintTop, width - 4, MUTED);
+        Box track = new Box(row.x() + 9, hintTop + hintHeight + (tight ? 3 : 6), width - 18, tight ? 27 : 29);
+        slider(canvas, reset == null ? id : id + ".slider", track, value, number.min, number.max, log, number.write, live);
+        double bottom = track.bottom() + (tight ? 7 : 11);
+        parameterRule(canvas, new Box(row.x(), row.y(), width, bottom - row.y()));
+        return bottom;
+    }
+
     private void slider(Canvas canvas, String id, Box box, double value, double min, double max, boolean logarithmic,
                         DoubleConsumer write, boolean interactive) {
-        boolean log = logarithmic && min > 0;
+        boolean log = logarithmic && min > 0 && max > min;
         double t = log ? Math.log(Math.max(min, value) / min) / Math.log(max / min) : (value - min) / Math.max(1e-9, max - min);
         t = Math.max(0, Math.min(1, t));
-        double feedback = Math.max(0, press(id, interactive));
-        double active = Math.max(0, Math.min(1, shape(id + ".engaged", drag != null && id.equals(drag.id))));
-        double x = box.x() + t * box.width();
-        double gap = 5, trackHeight = 8 + active * 2;
-        painter.round(canvas, new Box(box.x(), box.centerY() - trackHeight * .5, Math.max(0, x - box.x() - gap), trackHeight), 4, PRIMARY);
-        painter.round(canvas, new Box(x + gap, box.centerY() - trackHeight * .5, Math.max(0, box.right() - x - gap), trackHeight), 4, OUTLINE);
-        painter.circle(canvas, x, box.centerY(), 11 + active * 2, alpha(PRIMARY, hover(id, box, interactive) * .08));
-        painter.round(canvas, new Box(x - 2.5 - feedback, box.centerY() - 9 - active, 5 + feedback * 2, 18 + active * 2), 3, PRIMARY);
+        boolean adjusting = drag != null && id.equals(drag.id);
+        double h = hover(id, box, interactive && !busy);
+        double active = Math.max(0, Math.min(1, shape(id + ".engaged", adjusting)));
+        double x = box.x() + display(id, t, adjusting) * box.width();
+        double cy = box.centerY(), thickness = 4.5 + h + active;
+        if (id.startsWith("field.") || id.startsWith("deq.")) {
+            painter.parameterTrack(canvas, box, x, h, active);
+        } else {
+            painter.round(canvas, new Box(box.x(), cy - thickness * .5, box.width(), thickness), 4, EffectsPaint.mix(HIGH, TEXT, .09));
+            painter.round(canvas, new Box(box.x(), cy - thickness * .5, x - box.x(), thickness), 4, TEXT);
+            painter.circle(canvas, x, cy, 10 + active * 2, alpha(TEXT, h * .09 + active * .075));
+            painter.circle(canvas, x, cy, 5.5 + h + active, TEXT);
+        }
         addHit(id, box, pageClip, () -> { }, pct -> write.accept(log ? min * Math.pow(max / min, pct) : min + (max - min) * pct),
                 false, false, null, interactive && !busy);
     }
@@ -1419,7 +2304,7 @@ public class EffectsWorkbench extends NcmSheet {
         toggle(canvas, id, box, on, () -> edit(() -> new ViperDynamicEqModel(editor).setEnabledQuiet(!on)), interactive && !busy, pageClip);
     }
 
-    private void drawDynamicEq(Canvas canvas, View view, boolean interactive) {
+    private void drawDynamicEq(Canvas canvas, View view, boolean interactive, boolean hasCover) {
         ViperDynamicEqModel model;
         try { model = new ViperDynamicEqModel(view.editor); }
         catch (IllegalArgumentException invalid) {
@@ -1431,7 +2316,8 @@ public class EffectsWorkbench extends NcmSheet {
             return;
         }
         int count = model.bandCount();
-        double top = groupIntro(canvas, view, contentTop(view), interactive), width = layout.viewport.width();
+        double top = hasCover ? contentTop(view) : groupIntro(canvas, view, contentTop(view), interactive);
+        double width = layout.viewport.width();
         painter.text(canvas, EffectsTypography.label(), "动态频段 · " + count + " 段", layout.viewport.x(), top + 14, width - 110, TEXT);
         button(canvas, "deq.count", new Box(layout.viewport.right() - 103, top, 103, 28), "修改段数", Icon.CHEVRON,
                 () -> {
@@ -1454,7 +2340,7 @@ public class EffectsWorkbench extends NcmSheet {
         }
         top += ((count + columns - 1) / columns) * 37 + 12;
         if (count <= 0) {
-            readonly(canvas, "此预设没有活动动态频段", "选择 1–10 段后生成完整的安全参数数组", new Box(layout.viewport.x(), top, width, 68));
+            readonly(canvas, "此方案没有活动动态频段", "选择 1–10 段后生成完整的安全参数数组", new Box(layout.viewport.x(), top, width, 68));
             contentBounds(canvas, top + 80 - contentTop(view), interactive);
             return;
         }
@@ -1478,7 +2364,14 @@ public class EffectsWorkbench extends NcmSheet {
             DoubleConsumer write = v -> new ViperDynamicEqModel(editor).setValueQuiet(field, band, v);
             Numeric number = new Numeric(title, unit, min, max, "freqs".equals(field), () -> new ViperDynamicEqModel(editor).value(field, band), write);
             String hint = ViperWorkbenchCatalog.fieldHint("dynamicEq", field);
-            String valueText = format(value, "freqs".equals(field)) + (unit.isBlank() ? "" : " " + unit);
+            boolean adjusting = drag != null && drag.id.equals("deq." + field);
+            double shown = display("deq." + field + ".readout", value, adjusting);
+            String valueText = format(shown, "freqs".equals(field)) + (unit.isBlank() ? "" : " " + unit);
+            if (wideParameters(width)) {
+                top = parameterNumber(canvas, "deq." + field, title, hint, new Box(layout.viewport.x(), top, width, 0),
+                        valueText, value, number, "freqs".equals(field), null, interactive && !busy) + 8;
+                continue;
+            }
             double valueWidth = Math.min(width - 32, Math.max(112, EffectsTypography.label().getStringWidthD(valueText) + 30));
             boolean stacked = width < 420 || EffectsTypography.label().getStringWidthD(title) + valueWidth + 48 > width;
             double hintHeight = painter.lines(EffectsTypography.caption(), hint, width - 32).length
@@ -1502,6 +2395,7 @@ public class EffectsWorkbench extends NcmSheet {
 
     private final PortableTracks tracks = PortableTracks.INSTANCE;
     private static final int[] TRACK_COLORS = {0xFF68D3C4, 0xFF91B8FF, 0xFFFF9FC6, 0xFFFFCA80, 0xFFBBA3FF, 0xFFA6E594};
+    private final TrackMotion trackMotion = new TrackMotion();
     private int trackSelected;
     private TrackGesture trackGesture;
 
@@ -1513,99 +2407,44 @@ public class EffectsWorkbench extends NcmSheet {
         }
         TrackField field = tracks.field();
         double y = contentTop(view), x = layout.viewport.x(), w = layout.viewport.width() - 6;
-        if (layout.toolbar.width() <= 550) {
-            painter.text(canvas, EffectsTypography.caption(), tracks.status(), x + 2, y + 7, w, tracks.enabled() ? GREEN : MUTED);
-            y += 22;
-        }
-        boolean split = w >= 780;
-        double column = split ? Math.min(446, w * .44) : w;
-        double height = split ? Math.min(586, Math.max(460, layout.viewport.height() - 90))
-                : Math.min(w, Math.max(304, Math.min(380, layout.viewport.height() * .51)));
-        Box orbit = new Box(x, y, split ? w - column - 18 : w, height);
+        boolean split = w >= 652;
+        double column = split ? Math.min(494, w * .47) : w;
+        double orbitWidth = split ? w - column - 16 : w;
+        double height = split ? Math.min(558, Math.max(352, Math.min(orbitWidth + 46, layout.viewport.height() - 62)))
+                : Math.max(278, Math.min(392, orbitWidth + 24));
+        Box orbit = new Box(x, y, orbitWidth, height);
         drawOrbit(canvas, orbit, field, live);
         double left = x + w - column, top = split ? y : orbit.bottom() + 12;
-        painter.text(canvas, EffectsTypography.section(), "空间预设", left, top + 13, column - 92, TEXT);
-        button(canvas, "tracks.reset", new Box(left + column - 82, top, 82, 28),
+        painter.text(canvas, EffectsTypography.label(), "空间预设", left, top + 13, column - 92, TEXT);
+        button(canvas, "tracks.reset", new Box(left + column - 76, top, 76, 28),
                 "重置", Icon.REFRESH, tracks::reset, live, false, pageClip);
-        top += 38;
+        top += 36;
         int cell = 0;
         for (TrackField.Preset preset : TrackField.Preset.values()) {
             if (preset == TrackField.Preset.CUSTOM || !field.ai() && preset == TrackField.Preset.VOCAL) continue;
             double pitch = (column + 6) / 3;
-            Box box = new Box(left + cell % 3 * pitch, top + cell / 3 * 38, pitch - 6, 32);
+            Box box = new Box(left + cell % 3 * pitch, top + cell / 3 * 37, pitch - 6, 31);
             chip(canvas, "tracks.preset." + preset, box, preset.label, field.preset == preset,
                     () -> tracks.preset(preset), live, pageClip);
             cell++;
         }
-        top += 86;
-        if (field.moving()) {
-            painter.text(canvas, EffectsTypography.captionStrong(), "运动速度", left, top + 14, 72, MUTED);
-            double step = (column - 80) / 3;
-            for (int k = 0; k < 3; k++) {
-                double speed = k == 0 ? .5 : k == 1 ? 1 : 2;
-                chip(canvas, "tracks.speed." + k, new Box(left + 80 + k * step, top, step - 4, 28),
-                        k == 0 ? "慢" : k == 1 ? "标准" : "快", field.speed == speed,
-                        () -> tracks.speed(speed), live, pageClip);
-            }
-            top += 42;
-        }
-        painter.text(canvas, EffectsTypography.section(), field.count() == 6 ? "六轨混音" : field.ai() ? "四轨混音" : "双声道预听",
+        top += 81;
+        top = drawTrackSpeed(canvas, field, live, left, top, column);
+        painter.text(canvas, EffectsTypography.label(), field.count() == 6 ? "六轨混音" : field.ai() ? "四轨混音" : "双声道预听",
                 left, top + 12, column * .5, TEXT);
-        painter.text(canvas, EffectsTypography.caption(), "点击分贝值归零", left + column - 100, top + 12, 100, MUTED);
-        top += 32;
-        for (int i = 0; i < field.count(); i++) {
-            int index = i;
-            Box row = new Box(left, top, column, 52);
-            boolean active = trackSelected == i;
-            painter.round(canvas, row, 15, active ? PRIMARY_CONTAINER : CONTAINER);
-            int tint = TRACK_COLORS[i];
-            if (active) painter.outline(canvas, row, 15, 1.3, alpha(tint, .62));
-            double level = field.audible(i) && !reducedMotion ? Math.sqrt(tracks.meter(i)) : 0;
-            painter.round(canvas, new Box(left + 12, top + 14, 5, 24), 2.5, alpha(tint, .24));
-            painter.round(canvas, new Box(left + 12, top + 38 - (5 + level * 19), 5, 5 + level * 19), 2.5,
-                    field.audible(i) ? tint : OUTLINE);
-            painter.text(canvas, EffectsTypography.label(), field.name(i), left + 25, top + 26, 39, TEXT);
-            addHit("tracks.select." + i, new Box(left, top, 64, 52), pageClip,
-                    () -> trackSelected = index, null, false, false, null, live);
-            double right = row.right();
-            slider(canvas, "tracks.level." + i, new Box(left + 72, top + 9, Math.max(24, column - 258), 34),
-                    field.gain(i), -24, 6, false, v -> { if (index < tracks.field().count()) tracks.gain(index, v); }, live);
-            painter.centered(canvas, EffectsTypography.captionStrong(), (int) field.gain(i) + " dB",
-                    new Box(right - 179, top, 56, 52), TEXT);
-            addHit("tracks.unity." + i, new Box(right - 179, top, 56, 52), pageClip,
-                    () -> tracks.gain(index, 0), null, false, false, null, live);
-            chip(canvas, "tracks.solo." + i, new Box(right - 119, top + 10, 53, 32), "独听",
-                    field.solo == i, () -> tracks.solo(index), live, pageClip);
-            chip(canvas, "tracks.mute." + i, new Box(right - 61, top + 10, 53, 32), "静音",
-                    field.muted(i), () -> tracks.mute(index), live, pageClip);
-            top += 59;
-        }
+        painter.text(canvas, EffectsTypography.caption(), "点击分贝值归零", left + column - 96, top + 12, 96, MUTED);
+        top = drawMixer(canvas, field, live, left, top + 30, column);
         if (!field.ai()) {
-            top += 8;
-            painter.text(canvas, EffectsTypography.label(), tracks.six() ? "分开听吉他和钢琴" : "分开听人声和乐队", left, top + 12, column, TEXT);
-            top += 29;
             String tip = tracks.six() ? "六轨会从伴奏中再分离吉他和钢琴。乐器较弱时会有串音，建议先独听。"
                     : "四轨包含人声、鼓组、贝斯和伴奏。无需下载即可试摆左右声道。";
-            painter.paragraph(canvas, EffectsTypography.body(), tip, left, top, column, MUTED);
-            top += painter.lines(EffectsTypography.body(), tip, column).length * painter.lineHeight(EffectsTypography.body());
+            top += 10;
+            top += painter.paragraph(canvas, EffectsTypography.caption(), tip, left, top, column, MUTED);
         }
-        top = Math.max(orbit.bottom(), top) + 15;
-        painter.text(canvas, EffectsTypography.label(), "播放时自动分轨", x, top + 15, w - 64, TEXT);
-        toggle(canvas, "tracks.auto", new Box(x + w - 50, top, 48, 30),
-                tracks.automatic(), tracks::toggleAutomatic, tracks.configured() && live && !busy, pageClip);
-        top += 36;
-        String autoHint = "开启后随身听从当前歌曲开始自动分轨，切歌和重启后继续生效。取消分轨只跳过本曲。";
-        painter.paragraph(canvas, EffectsTypography.caption(), autoHint, x, top, w, MUTED);
-        top += painter.lines(EffectsTypography.caption(), autoHint, w).length
-                * painter.lineHeight(EffectsTypography.caption()) + 12;
-        painter.text(canvas, EffectsTypography.label(), "智能预分下一首", x, top + 15, w - 64, TEXT);
-        toggle(canvas, "tracks.next", new Box(x + w - 50, top, 48, 30),
-                tracks.prefetchNext(), tracks::togglePrefetch, tracks.configured() && live && !busy, pageClip);
-        top += 36;
-        String advance = "自动分轨或世界舞台使用中，在曲尾提前处理下一首开头，缩短切歌等待。";
-        painter.paragraph(canvas, EffectsTypography.caption(), advance, x, top, w, MUTED);
-        top += painter.lines(EffectsTypography.caption(), advance, w).length
-                * painter.lineHeight(EffectsTypography.caption()) + 12;
+        top = Math.max(orbit.bottom(), top) + 14;
+        top = trackOption(canvas, "tracks.auto", "播放时自动分轨", "从当前歌曲开始，切歌和重启后继续生效。取消分轨只跳过本曲。",
+                new Box(x, top, w, 56), tracks.automatic(), tracks::toggleAutomatic, live, true);
+        top = trackOption(canvas, "tracks.next", "智能预分下一首", "自动分轨或世界舞台使用中，在曲尾提前处理下一首开头，缩短切歌等待。",
+                new Box(x, top, w, 56), tracks.prefetchNext(), tracks::togglePrefetch, live, false) + 14;
         String hint = "六轨模型约 130 MiB · 智能混音和世界舞台共用。四轨可合并吉他与钢琴，兼容旧模型。"
                 + "运行组件约 34 MiB，音频只在本机处理。";
         if (tracks.canClean()) {
@@ -1620,29 +2459,125 @@ public class EffectsWorkbench extends NcmSheet {
                 * painter.lineHeight(EffectsTypography.caption()) + 8, live);
     }
 
+    private double trackOption(Canvas canvas, String id, String title, String hint, Box row, boolean on,
+                               Runnable action, boolean live, boolean first) {
+        double width = row.width() - 92;
+        double height = Math.max(row.height(), 37 + painter.lines(EffectsTypography.caption(), hint, width).length
+                * painter.lineHeight(EffectsTypography.caption()));
+        Box face = new Box(row.x(), row.y(), row.width(), height);
+        painter.round(canvas, face, 13, CONTAINER);
+        painter.rect(canvas, new Box(row.x(), first ? face.bottom() - 13 : row.y(), row.width(), 13), CONTAINER);
+        if (!first) painter.line(canvas, row.x() + 16, row.y(), row.right() - 16, row.y(), 1, alpha(TEXT, .065));
+        painter.text(canvas, EffectsTypography.label(), title, row.x() + 16, row.y() + 19, width, TEXT);
+        painter.paragraph(canvas, EffectsTypography.caption(), hint, row.x() + 16, row.y() + 28, width, MUTED);
+        toggle(canvas, id, new Box(row.right() - 58, face.centerY() - 15, 48, 30), on, action,
+                tracks.configured() && live && !busy, pageClip);
+        return face.bottom();
+    }
+
+    private double drawTrackSpeed(Canvas canvas, TrackField field, boolean live, double left, double top, double width) {
+        double reveal = reducedMotion ? field.moving() ? 1 : 0 : selected("tracks.motion", field.moving());
+        if (reveal <= .001) return top;
+        Box clip = new Box(left, top, width, 40 * reveal);
+        int saved = canvas.saveLayerAlpha(EffectsPaint.rect(clip), (int) Math.round(255 * reveal));
+        try {
+            canvas.clipRect(EffectsPaint.rect(clip), true);
+            painter.text(canvas, EffectsTypography.captionStrong(), "运动速度", left, top + 14, 72, MUTED);
+            double step = (width - 74) / 3;
+            for (int k = 0; k < 3; k++) {
+                double speed = k == 0 ? .5 : k == 1 ? 1 : 2;
+                chip(canvas, "tracks.speed." + k, new Box(left + 74 + k * step, top, step - 4, 28),
+                        k == 0 ? "慢" : k == 1 ? "标准" : "快", field.speed == speed,
+                        () -> tracks.speed(speed), live && field.moving() && reveal > .9, pageClip);
+            }
+        } finally { canvas.restoreToCount(saved); }
+        return top + 40 * reveal;
+    }
+
+    private double drawMixer(Canvas canvas, TrackField field, boolean live, double left, double top, double width) {
+        boolean tight = width < 303;
+        double height = tight ? 76 : 48;
+        Box mixer = new Box(left, top, width, field.count() * height + 2);
+        painter.round(canvas, mixer, 13, CONTAINER);
+        for (int i = 0; i < field.count(); i++) {
+            int index = i;
+            int tint = TRACK_COLORS[i];
+            Box row = new Box(left + 4, top + i * height + 4, width - 8, height - 6);
+            double cy = row.y() + 21;
+            Box name = new Box(row.x(), row.y(), 58, 42);
+            String selectId = "tracks.select." + i;
+            double active = selected(selectId, i == trackSelected);
+            double h = hover(selectId, name, live), p = press(selectId, live);
+            double audible = selected("tracks.audible." + i, field.audible(i));
+            if (i > 0) painter.line(canvas, left + 14, row.y() - 3, mixer.right() - 14, row.y() - 3, 1, alpha(TEXT, .055));
+            painter.round(canvas, row.inset(p), 10, alpha(tint, active * .125 + h * .055 + p * .05));
+            double level = reducedMotion ? 0 : Math.sqrt(tracks.meter(i)) * audible;
+            painter.round(canvas, new Box(left + 12, cy - 11, 4, 22), 2, alpha(tint, .28));
+            painter.round(canvas, new Box(left + 12, cy + 6 - level * 17, 4, 5 + level * 17), 2, EffectsPaint.mix(OUTLINE, tint, audible));
+            painter.text(canvas, EffectsTypography.label(), field.name(i), left + 24 + h, cy, 38, EffectsPaint.mix(MUTED, TEXT, audible));
+            addHit(selectId, name, pageClip, () -> trackSelected = index, null, false, false, null, live);
+            double actionWidth = width >= 410 ? 76 : 54;
+            double buttons = row.right() - 2 * (actionWidth + 4);
+            double end = tight ? row.right() - 10 : buttons - 6;
+            Box db = new Box(end - 55, cy - 15, 55, 30);
+            String levelId = "tracks.level." + i;
+            double length = (tight ? end : db.x() - 9) - (left + 70);
+            Box slider = new Box(tight ? left + 15 : left + 70, tight ? row.bottom() - 29 : cy - 15,
+                    tight ? width - 30 : length, 30);
+            slider(canvas, levelId, slider, field.gain(i), -24, 6, false,
+                    v -> { if (field.count() == tracks.field().count()) tracks.gain(index, v); }, live);
+            String unity = "tracks.unity." + i;
+            double gain = display(unity, field.gain(i), drag != null && drag.id.equals(levelId));
+            valueLabel(canvas, unity, db, Math.round(gain) + " dB", live);
+            addHit(unity, db, pageClip, () -> tracks.gain(index, 0), null, false, false, null, live);
+            double start = tight ? left + 69 : buttons;
+            mixButton(canvas, "tracks.solo." + i, new Box(start, cy - 14, actionWidth, 28), "独听", Icon.SOLO,
+                    field.solo == i, () -> tracks.solo(index), tint, live);
+            mixButton(canvas, "tracks.mute." + i, new Box(start + actionWidth + 4, cy - 14, actionWidth, 28), "静音", Icon.MUTE,
+                    field.muted(i), () -> tracks.mute(index), tint, live);
+        }
+        return mixer.bottom();
+    }
+
+    private void mixButton(Canvas canvas, String id, Box box, String label, Icon icon, boolean on,
+                           Runnable action, int tint, boolean live) {
+        double h = hover(id, box, live), p = press(id, live), state = selected(id, on);
+        Box face = box.inset(Math.max(0, p));
+        painter.round(canvas, face, 9 + shape(id, on) * 2, EffectsPaint.mix(alpha(TEXT, .06 + h * .07), tint, state));
+        painter.buttonLabel(canvas, EffectsTypography.captionStrong(), label, box.width() > 60 ? icon : null,
+                face, EffectsPaint.mix(TEXT, 0xFF111218, state));
+        addHit(id, box, pageClip, action, null, false, false, null, live);
+    }
+
+    private void valueLabel(Canvas canvas, String id, Box box, String text, boolean live) {
+        double h = hover(id, box, live), p = press(id, live);
+        painter.round(canvas, box.inset(Math.max(0, p)), 7, alpha(TEXT, h * .085 + p * .09));
+        painter.centered(canvas, EffectsTypography.captionStrong(), text, box, EffectsPaint.mix(TEXT, PRIMARY, h));
+    }
+
     private void drawOrbit(Canvas canvas, Box box, TrackField field, boolean live) {
         if (trackSelected >= field.count()) trackSelected = 0;
         double cx = box.centerX(), cy = box.centerY();
         double radius = Math.max(1, Math.min(box.width() - 94, box.height() - 112) / 2);
-        double phase = tracks.phase();
-        painter.round(canvas, box, 26, 0xFF101529);
-        painter.outline(canvas, box.inset(.8), 26, 1.3, 0xFF2F3755);
+        int captured = trackGesture != null && trackGesture.start() == field ? trackGesture.index() : -1;
+        trackMotion.sample(field, tracks.phase(), now, reducedMotion ? 0 : motionMs(410), captured);
+        painter.round(canvas, box, 14, CONTAINER);
         double halo = radius + 28;
         for (int k = 10; k > 0; k--)
-            painter.circle(canvas, cx, cy, halo * k / 10, alpha(0xFF768BF9, .022));
+            painter.circle(canvas, cx, cy, halo * k / 10, alpha(TEXT, .007));
         for (int k = 0; k < 56; k++) {
             double angle = k * 2.399963;
             double distance = radius * Math.sqrt((k + 1) / 56.0);
             painter.circle(canvas, cx + Math.cos(angle) * distance, cy + Math.sin(angle) * distance,
-                    k % 5 == 0 ? 1.3 : .75, alpha(0xFFB8BCFF, .22));
+                    k % 5 == 0 ? 1.3 : .75, alpha(TEXT, .14));
         }
-        int light = 0xFFD2DAF9;
-        painter.circle(canvas, box.x() + 21, box.y() + 23, 3.6, tracks.enabled() ? 0xFF68D3C4 : 0xFF878CAB);
+        int light = TEXT;
+        painter.circle(canvas, box.x() + 21, box.y() + 23, 3.6, EffectsPaint.mix(MUTED, GREEN, selected("tracks.live", tracks.enabled())));
         painter.text(canvas, EffectsTypography.captionStrong(), field.preset.label, box.x() + 33, box.y() + 23, 88, light);
         painter.text(canvas, EffectsTypography.captionStrong(), field.ai() ? "AI  /  0" + field.count() : "STEREO", box.right() - 76, box.y() + 23, 66, light);
         for (int j = 4; j > 0; j--) {
             double r = radius * j / 4;
-            painter.circle(canvas, cx, cy, r, alpha(0xFF859CFF, .044));
+            painter.circle(canvas, cx, cy, r, alpha(TEXT, .014));
             painter.outline(canvas, new Box(cx - r, cy - r, 2*r, 2*r), r, 1, alpha(light, .12));
         }
         for (int k = 0; k < 48; k++) {
@@ -1656,11 +2591,15 @@ public class EffectsWorkbench extends NcmSheet {
         painter.centered(canvas, EffectsTypography.caption(), "左", new Box(box.x(), cy - 12, 24, 24), light);
         painter.centered(canvas, EffectsTypography.caption(), "右", new Box(box.right() - 24, cy - 12, 24, 24), light);
         for (int i = 0; i < field.count(); i++) {
-            if (field.audible(i)) painter.line(canvas, cx, cy, cx + field.x(i, phase) * radius,
-                    cy - field.y(i, phase) * radius, 1, alpha(TRACK_COLORS[i], .3));
+            double audible = selected("tracks.audible." + i, field.audible(i));
+            painter.line(canvas, cx, cy, cx + trackMotion.x(i) * radius,
+                    cy - trackMotion.y(i) * radius, 1, alpha(TRACK_COLORS[i], .35 * audible));
         }
-        int focusColor = TRACK_COLORS[trackSelected];
-        double fx = field.x(trackSelected, phase), fy = field.y(trackSelected, phase);
+        int focusColor = TRACK_COLORS[0];
+        for (int i = 1; i < field.count(); i++) {
+            focusColor = EffectsPaint.mix(focusColor, TRACK_COLORS[i], selected("tracks.focus." + i, trackSelected == i));
+        }
+        double fx = trackMotion.x(trackSelected), fy = trackMotion.y(trackSelected);
         double angle = Math.atan2(fx, fy);
         if (Math.hypot(fx, fy) > .05) {
             for (int k = -5; k <= 5; k++) {
@@ -1671,12 +2610,22 @@ public class EffectsWorkbench extends NcmSheet {
             }
         }
         painter.circle(canvas, cx, cy, 26, alpha(focusColor, .11));
-        painter.circle(canvas, cx, cy, 21, 0xFF13162A);
+        painter.circle(canvas, cx, cy, 21, BACKGROUND);
         painter.outline(canvas, new Box(cx - 21, cy - 21, 42, 42), 21, 1.6, alpha(focusColor, .75));
         for (int side : new int[]{-1, 1})
             painter.round(canvas, new Box(cx + 13 * side - 1.6, cy - 5, 3.2, 10), 2, light);
         int focused = trackSelected;
         Box space = new Box(cx - radius, cy - radius, radius * 2, radius * 2);
+        boolean empty = drag == null;
+        double mx = mouseX - pageOffset.value(now);
+        for (int i = 0; i < field.count(); i++) {
+            if (Math.hypot(mx - cx - trackMotion.x(i) * radius, mouseY - cy + trackMotion.y(i) * radius) < 25) empty = false;
+        }
+        double preview = hover("tracks.space", space, live && empty);
+        if (preview > .01 && empty && inside("tracks.space", space, mx, mouseY)) {
+            painter.circle(canvas, mx, mouseY, 6 + 3 * preview, alpha(focusColor, .18 * preview));
+            painter.circle(canvas, mx, mouseY, 2, alpha(focusColor, .9 * preview));
+        }
         addHit("tracks.space", space, pageClip, () -> {
             if (tracks.field() == field) tracks.move(focused,
                     (mouseX - pageOffset.value(now) - cx) / radius, (cy - mouseY) / radius);
@@ -1689,76 +2638,70 @@ public class EffectsWorkbench extends NcmSheet {
             if (n == trackSelected) continue;
             int i = n == field.count() ? trackSelected : n;
             String id = "tracks.node." + i;
-            double px = cx + field.x(i, phase) * radius, py = cy - field.y(i, phase) * radius;
+            double right = trackMotion.x(i), front = trackMotion.y(i);
+            double px = cx + right * radius, py = cy - front * radius;
             Box target = new Box(px - 25, py - 25, 50, 50);
-            boolean audible = field.audible(i);
-            int tint = audible ? TRACK_COLORS[i] : 0xFF424861;
-            double size = 23 + 2 * hover(id, target, live);
-            if (audible) {
-                double beat = reducedMotion ? 0 : tracks.meter(i);
-                painter.circle(canvas, px, py, size + 8 + beat * 11, alpha(tint, .09));
-                painter.circle(canvas, px, py, size + 4 + beat * 6, alpha(tint, .15));
-            }
-            if (i == trackSelected) painter.outline(canvas,
-                    new Box(px - size - 3, py - size - 3, 2*size + 6, 2*size + 6), size + 3, 1.7, light);
-            painter.circle(canvas, px, py + 3, size, alpha(0xFF070A12, .42));
-            painter.circle(canvas, px, py, size, tint);
-            if (audible) {
-                painter.circle(canvas, px - 2, py - 4, size - 4, alpha(0xFFFFFFFF, .12));
-                painter.outline(canvas, new Box(px - size, py - size, 2 * size, 2 * size), size, 1, alpha(0xFFFFFFFF, .45));
-            }
-            painter.centered(canvas, EffectsTypography.label(), field.name(i), target, audible ? 0xFF13172B : light);
+            drawNode(canvas, id, field, i, target, live);
             addHit(id, target, pageClip, () -> {
                 trackSelected = i;
-                trackGesture = TrackGesture.begin(field, i, phase, mouseX, mouseY, radius);
+                trackGesture = new TrackGesture(field, i, mouseX, mouseY, radius, right, front);
             }, ignored -> {}, false, true, null, live);
         }
-        double right = field.x(trackSelected, phase), front = field.y(trackSelected, phase);
+        double right = fx, front = fy;
         String bearing = Math.max(Math.abs(right), Math.abs(front)) <= .12 ? "中心" : (right < -.12 ? "左" : right > .12 ? "右" : "")
                 + (front > .12 ? "前" : front < -.12 ? "后" : "");
         int azimuth = (int) Math.round(Math.toDegrees(angle));
         String state = !field.audible(trackSelected) ? "静音" : field.solo == trackSelected ? "独听" : bearing;
         painter.text(canvas, EffectsTypography.captionStrong(), field.name(trackSelected) + "  /  " + state + "  "
                 + (Math.abs(azimuth) > 0 && !bearing.equals("中心") ? Math.abs(azimuth) + "°" : ""),
-                box.x() + 16, box.bottom() - 19, box.width() * .45, focusColor);
+                box.x() + 16, box.bottom() - 19, box.width() * .45, palette.trackLabel(focusColor));
         painter.text(canvas, EffectsTypography.caption(), "距离  " + Math.round(100 * Math.hypot(right, front)) + "%",
                 box.right() - 88, box.bottom() - 19, 80, light);
     }
 
+    private void drawNode(Canvas canvas, String id, TrackField field, int i, Box box, boolean live) {
+        double px = box.centerX(), py = box.centerY();
+        double active = selected("tracks.select." + i, trackSelected == i);
+        double audible = selected("tracks.audible." + i, field.audible(i));
+        double beat = reducedMotion ? 0 : tracks.meter(i);
+        double held = shape(id, drag != null && id.equals(drag.id));
+        double h = hover(id, box, live);
+        double reveal = trackMotion.reveal(i, now);
+        double size = (22 + 2 * h + 2 * held - 2 * press(id, live)) * (.65 + .35 * reveal);
+        int tint = EffectsPaint.mix(EffectsPaint.mix(HIGH, TEXT, .12), TRACK_COLORS[i], audible);
+        painter.circle(canvas, px, py, size + 8 + beat * 11 + held * 5, alpha(tint, (.09 + h * .04) * audible * reveal));
+        painter.circle(canvas, px, py, size + 4 + beat * 6, alpha(tint, .16 * audible * reveal));
+        double ring = size + 3 + 2 * held;
+        painter.outline(canvas, new Box(px - ring, py - ring, 2 * ring, 2 * ring), ring, 1.5, alpha(TEXT, active * reveal));
+        painter.circle(canvas, px, py + 2, size, alpha(0xFF070A12, .35 * reveal));
+        painter.circle(canvas, px, py, size, alpha(tint, reveal));
+        painter.circle(canvas, px - 2, py - 4, size - 4, alpha(0xFFFFFFFF, .1 * audible * reveal));
+        painter.outline(canvas, new Box(px - size, py - size, 2 * size, 2 * size), size, 1, alpha(TEXT, .32 * reveal));
+        painter.centered(canvas, EffectsTypography.label(), field.name(i), box, alpha(EffectsPaint.mix(TEXT, 0xFF111218, audible), reveal));
+        double badge = selected(id + ".badge", !field.audible(i) || field.solo == i);
+        if (badge > .005) {
+            double bx = px + size * .74, by = py - size * .74;
+            painter.circle(canvas, bx, by, 9 * badge, alpha(BACKGROUND, badge));
+            painter.icon(canvas, field.solo == i ? Icon.SOLO : Icon.MUTE, new Box(bx - 6, by - 6, 12, 12), alpha(TEXT, badge));
+        }
+    }
+
     private void drawAcoustics(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
-        double iconSize = layout.surface.width() < 500 ? 40 : 52;
-        double textWidth = Math.max(1, width - 92);
-        String heading = "让音乐置身于世界", description = "在石洞里听见回响，走到露天时余音散去。关闭 ViPER 也能使用。";
-        double headingHeight = painter.lines(EffectsTypography.heading(), heading, textWidth).length * painter.lineHeight(EffectsTypography.heading());
-        double descriptionHeight = painter.lines(EffectsTypography.body(), description, textWidth).length * painter.lineHeight(EffectsTypography.body());
-        Box hero = new Box(layout.viewport.x(), top, width, Math.max(104, 32 + headingHeight + descriptionHeight));
-        painter.round(canvas, hero, 26, PRIMARY_CONTAINER);
-        painter.emblem(canvas, Icon.ROOM, new Box(hero.x() + 16, hero.y() + 20, iconSize, iconSize), 1, alpha(PRIMARY, .12), PRIMARY);
-        painter.paragraph(canvas, EffectsTypography.heading(), heading, hero.x() + 76, hero.y() + 17, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.body(), description, hero.x() + 76, hero.y() + 23 + headingHeight, textWidth, MUTED);
-        top = hero.bottom() + 14;
+        top = environmentIntro(canvas, top, true);
         top = environmentRow(canvas, "acoustics.water", "水面之下", "浸入水中时让音乐变得低沉、朦胧", Icon.WATER,
                 new Box(layout.viewport.x(), top, width, 76), submersion, () -> flipAcousticsPart("submersion"), interactive) + 10;
         top = environmentRow(canvas, "acoustics.enclosure", "封闭空间", "根据墙面距离、材质和开口调整回声与余音", Icon.ROOM,
                 new Box(layout.viewport.x(), top, width, 76), enclosure, () -> flipAcousticsPart("enclosure"), interactive) + 10;
         top = environmentRow(canvas, "acoustics.rain", "降水天气", "雨雪与雷暴时降低音乐存在感，给环境声留空间", Icon.RAIN,
                 new Box(layout.viewport.x(), top, width, 76), rainfall, () -> flipAcousticsPart("rainfall"), interactive) + 18;
-        Box row = new Box(layout.viewport.x(), top, width, 88);
-        painter.round(canvas, row, 18, CONTAINER);
-        painter.text(canvas, EffectsTypography.section(), "整体强度", row.x() + 16, row.y() + 23, width - 106, TEXT);
-        button(canvas, "acoustics.strength.value", new Box(row.right() - 81, row.y() + 8, 65, 28), strength + "%", null,
-                () -> openNumber(new Numeric("场景声学强度", "%", 0, 100, true, () -> strength, v -> strength = (int) Math.round(v))), interactive && !busy, false, pageClip);
-        painter.text(canvas, EffectsTypography.body(), "0% 为最弱，100% 为完整场景响应", row.x() + 16, row.y() + 45, width - 32, MUTED);
-        slider(canvas, "acoustics.strength", new Box(row.x() + 17, row.y() + 58, width - 34, 24), strength, 0, 100, false,
-                v -> strength = (int) Math.round(v), interactive);
-        top += 105;
+        top = environmentSlider(canvas, top, true, interactive) + 14;
         top = drawSpeakers(canvas, top, width, interactive && !busy);
         boolean tracing = AcousticRayDebug.enabled();
         String hint = !acoustics || !enclosure
                 ? "开启场景声学和封闭空间后，回到世界查看声音路径。"
                 : "蓝线为随身或左箱，红线为右箱，黄点标记反射，绿线返回耳边，橙线穿过开口。仅本次启动有效。";
-        top = environmentRow(canvas, "acoustics.rays", "声音射线 · Debug", hint, Icon.ROOM,
+        top = environmentRow(canvas, "acoustics.rays", "声音射线 · Debug", hint, Icon.EFFECTS,
                 new Box(layout.viewport.x(), top, width, 76), tracing,
                 () -> AcousticRayDebug.setEnabled(!AcousticRayDebug.enabled()), interactive);
         if (tracing && acoustics && enclosure) top = drawRayReport(canvas, top + 10, width, interactive);
@@ -1775,7 +2718,29 @@ public class EffectsWorkbench extends NcmSheet {
         button(canvas, "acoustics.speakers", new Box(x, top, width, 36), label, Icon.CHEVRON,
                 () -> speakerDetails = !speakerDetails, ready && interactive, false, pageClip);
         top += 48;
-        if (!ready || !speakerDetails) return top;
+        if (!ready) return top;
+        double reveal = selected("acoustics.speakerBody", speakerDetails);
+        if (reveal < .002) return top;
+        if (reveal >= 1) return drawSpeakerControls(canvas, session, top, width, interactive && speakerDetails);
+        // 折叠时同一个区域同步裁剪与淡出，隐去的控件不能继续响应输入。
+        double visible = Math.max(0, pageClip.bottom() - top) * reveal;
+        Box clip = new Box(x, top, width, visible).intersect(pageClip);
+        if (clip.height() <= 0) return top;
+        int saved = canvas.saveLayerAlpha(EffectsPaint.rect(clip), (int) (255 * reveal));
+        boolean wasLive = paintingLive;
+        try {
+            paintingLive = false;
+            canvas.clipRect(EffectsPaint.rect(clip), true);
+            double bottom = drawSpeakerControls(canvas, session, top, width, false);
+            return top + Math.min(visible, bottom - top);
+        } finally {
+            paintingLive = wasLive;
+            canvas.restoreToCount(saved);
+        }
+    }
+
+    private double drawSpeakerControls(Canvas canvas, SpeakerSession session, double top, double width, boolean interactive) {
+        double x = layout.viewport.x();
         SpeakerLayout boxes = session.layout();
         var preset = session.preset();
         if (session.hasLayout()) {
@@ -1783,11 +2748,11 @@ public class EffectsWorkbench extends NcmSheet {
                     : boxes.first() == null ? "音响在其他维度。关闭可切回随身播放。"
                     : boxes.paired() ? "蓝色为左箱，红色为右箱。关闭后保留布局，切回随身播放。"
                     : "单箱播放整首歌。潜行瞄准另一处按音响键可添加右箱。";
-            top = environmentRow(canvas, "speaker.output", "使用世界音响", output, Icon.ROOM,
+            top = environmentRow(canvas, "speaker.output", "使用世界音响", output, Icon.SPEAKER,
                     new Box(x, top, width, 72), session.worldOutput(),
                     () -> speakerAction(session, boxes, SpeakerSession.Action.OUTPUT), interactive && acoustics) + 10;
             top = environmentRow(canvas, "speaker.hide", "隐藏音响标记", "只隐藏本世界的箱体与箭头。预览和调试射线仍可见。",
-                    Icon.ROOM, new Box(x, top, width, 72), session.hidden(),
+                    Icon.MUTE, new Box(x, top, width, 72), session.hidden(),
                     () -> speakerAction(session, boxes, SpeakerSession.Action.HIDE), interactive) + 12;
         }
         top = rayText(canvas, top, width, preset == null
@@ -1817,7 +2782,7 @@ public class EffectsWorkbench extends NcmSheet {
                 + (acoustics && session.worldOutput() ? "" : "\n开启场景声学和世界音响后可试听。"));
         if (boxes.seat() != null) {
             top = environmentRow(canvas, "speaker.compare", "听音位校准", "关闭即可对比原始物理声场，保留听音位。",
-                    Icon.ROOM, new Box(x, top, width, 72), boxes.seat().enabled(),
+                    Icon.SOLO, new Box(x, top, width, 72), boxes.seat().enabled(),
                     () -> speakerAction(session, boxes, SpeakerSession.Action.COMPARE), interactive) + 10;
             top = rayText(canvas, top, width, seatDescription);
         }
@@ -1991,7 +2956,7 @@ public class EffectsWorkbench extends NcmSheet {
             top += 42;
         }
         top = environmentRow(canvas, "acoustics.rays.freeze", "冻结当前采样", "固定射线和统计，音乐继续跟随你的位置。",
-                Icon.ROOM, new Box(x, top, width, 72), AcousticRayDebug.frozen(), AcousticRayDebug::toggleFreeze, interactive);
+                Icon.CLOCK, new Box(x, top, width, 72), AcousticRayDebug.frozen(), AcousticRayDebug::toggleFreeze, interactive);
         top = rayText(canvas, top + 12, width, rayTiming);
         top = rayText(canvas, top, width, firstRayStats);
         if (secondRayStats != null) top = rayText(canvas, top, width, secondRayStats);
@@ -2014,31 +2979,87 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawLoudness(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
         String summary = "只调整曲目间的平均响度，不改变单曲内部的强弱变化。";
-        double textWidth = Math.max(1, width - 84);
-        double summaryHeight = painter.lines(EffectsTypography.body(), summary, textWidth).length
-                * painter.lineHeight(EffectsTypography.body());
-        Box card = new Box(layout.viewport.x(), top, width, Math.max(68, 32 + summaryHeight));
-        painter.round(canvas, card, 18, SURFACE);
-        painter.emblem(canvas, Icon.LOUDNESS, new Box(card.x() + 16, card.y() + (card.height() - 32) * .5, 32, 32),
-                1, alpha(PRIMARY, .12), PRIMARY);
-        painter.paragraph(canvas, EffectsTypography.body(), summary, card.x() + 60,
-                card.y() + (card.height() - summaryHeight) * .5, textWidth, TEXT);
-        contentBounds(canvas, card.bottom() + 12 - contentTop(view), interactive);
+        double textWidth = width - 72;
+        double textHeight = painter.lines(EffectsTypography.body(), summary, textWidth).length * painter.lineHeight(EffectsTypography.body());
+        double plotHeight = Math.max(90, Math.min(214, layout.viewport.height() * .37));
+        Box card = new Box(layout.viewport.x(), top, width, plotHeight + textHeight + 98);
+        painter.round(canvas, card, 14, CONTAINER);
+        painter.text(canvas, EffectsTypography.caption(), "曲目响度示意", card.x() + 18, card.y() + 23, width - 36, MUTED);
+        double amount = display("loudness.art", loudnessEnabled ? 1 : 0, false);
+        Box plot = new Box(card.x() + 8, top + 45, width - 16, plotHeight);
+        EffectsIllustrations.loudness(canvas, painter, plot, palette, amount);
+        painter.line(canvas, card.x() + 18, plot.bottom() + 16, card.right() - 18, plot.bottom() + 16, 1, alpha(TEXT, .08));
+        painter.icon(canvas, Icon.INFO, new Box(card.x() + 19, plot.bottom() + 25 + textHeight * .5, 18, 18), MUTED);
+        painter.paragraph(canvas, EffectsTypography.body(), summary, card.x() + 48, plot.bottom() + 34, textWidth, TEXT);
+        contentBounds(canvas, card.height(), interactive);
+    }
+
+    private double environmentIntro(Canvas canvas, double top, boolean acoustic) {
+        double x = layout.viewport.x(), width = layout.viewport.width();
+        double artWidth = width > 575 ? Math.min(222, width * .31) : 0;
+        double textWidth = width - artWidth - 44;
+        String title = acoustic ? "空间响应" : "跟随世界选曲";
+        String note = acoustic ? "在山洞里听见回响，走到露天时余音散去。关闭调音也能使用。"
+                : "根据生物群系、天气、周围敌情和所处深度选择音乐。";
+        String warning = acoustic ? "" : "会在当前音乐平台搜索，可能替换播放列表。";
+        double lines = painter.lines(EffectsTypography.caption(), note, textWidth).length
+                + painter.lines(EffectsTypography.caption(), warning, textWidth).length;
+        double height = Math.max(artWidth == 0 ? 76 : 105, 59 + lines * painter.lineHeight(EffectsTypography.caption()));
+        Box card = new Box(x, top, width, height);
+        painter.round(canvas, card, 14, CONTAINER);
+        double y = card.centerY() - (lines * painter.lineHeight(EffectsTypography.caption()) + 28) * .5;
+        painter.text(canvas, EffectsTypography.section(), title, x + 18, y + 10, textWidth, TEXT);
+        y += 29;
+        y += painter.paragraph(canvas, EffectsTypography.caption(), note, x + 18, y, textWidth, MUTED);
+        if (!warning.isEmpty()) painter.paragraph(canvas, EffectsTypography.caption(), warning, x + 18, y + 2, textWidth, AMBER);
+        if (artWidth > 0) {
+            Box art = new Box(card.right() - artWidth - 20, card.centerY() - 42, artWidth, 84);
+            if (acoustic) {
+                boolean adjusting = drag != null && drag.id.equals("acoustics.strength");
+                double level = display("acoustics.art", acoustics ? .24 + strength * .0076 : 0, adjusting);
+                EffectsIllustrations.echoes(canvas, painter, art, palette, level);
+            } else EffectsIllustrations.landscape(canvas, painter, art, palette, display("ambient.art", ambient ? 1 : 0, false));
+        }
+        return card.bottom() + 12;
+    }
+
+    private double environmentSlider(Canvas canvas, double top, boolean acoustic, boolean live) {
+        Box panel = new Box(layout.viewport.x(), top, layout.viewport.width(), 92);
+        String id = acoustic ? "acoustics.strength" : "ambient.stable";
+        String title = acoustic ? "整体强度" : "环境稳定期";
+        String hint = acoustic ? "0% 为最弱，100% 为完整场景响应" : "持续一段时间后再选曲，避免频繁打断播放";
+        Numeric number = acoustic ? new Numeric("场景声学强度", "%", 0, 100, true, () -> strength, v -> strength = (int) Math.round(v))
+                : new Numeric("环境稳定多久才切歌", "秒", 5, 120, true, () -> stableMs / 1000.0, v -> stableMs = (int) Math.round(v) * 1000);
+        double value = number.value.getAsDouble();
+        long shown = Math.round(display(id + ".number", value, drag != null && id.equals(drag.id)));
+        painter.round(canvas, panel, 13, CONTAINER);
+        painter.icon(canvas, acoustic ? Icon.SURROUND : Icon.CLOCK, new Box(panel.x() + 16, top + 12, 18, 18), MUTED);
+        painter.text(canvas, EffectsTypography.label(), title, panel.x() + 42, top + 21, panel.width() - 160, TEXT);
+        button(canvas, id + ".value", new Box(panel.right() - 96, top + 8, 80, 28), shown + (acoustic ? "%" : " 秒"), null,
+                () -> openNumber(number), live && !busy, false, pageClip);
+        painter.text(canvas, EffectsTypography.caption(), hint, panel.x() + 16, top + 45, panel.width() - 32, MUTED);
+        slider(canvas, id, new Box(panel.x() + 20, top + 57, panel.width() - 40, 26),
+                value, number.min, number.max, false, number.write, live);
+        return panel.bottom();
     }
 
     private double environmentRow(Canvas canvas, String id, String title, String description, Icon icon, Box row,
                                   boolean on, Runnable action, boolean interactive) {
-        double textWidth = Math.max(1, row.width() - 132);
-        double titleHeight = painter.lines(EffectsTypography.section(), title, textWidth).length * painter.lineHeight(EffectsTypography.section());
-        double descriptionHeight = painter.lines(EffectsTypography.body(), description, textWidth).length * painter.lineHeight(EffectsTypography.body());
-        double height = Math.max(row.height(), 30 + titleHeight + descriptionHeight);
+        double textWidth = Math.max(1, row.width() - 129);
+        double titleHeight = painter.lines(EffectsTypography.label(), title, textWidth).length * painter.lineHeight(EffectsTypography.label());
+        double descriptionHeight = painter.lines(EffectsTypography.caption(), description, textWidth).length * painter.lineHeight(EffectsTypography.caption());
+        double height = Math.max(64, 25 + titleHeight + descriptionHeight);
         Box actual = new Box(row.x(), row.y(), row.width(), height);
-        painter.round(canvas, actual, 20, CONTAINER);
-        painter.emblem(canvas, icon, new Box(actual.x() + 14, actual.y() + 19, 32, 32), selected(id + ".emblem", on),
-                on ? PRIMARY_CONTAINER : SURFACE, on ? PRIMARY : MUTED);
-        painter.paragraph(canvas, EffectsTypography.section(), title, actual.x() + 58, actual.y() + 13, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.body(), description, actual.x() + 58, actual.y() + 18 + titleHeight, textWidth, MUTED);
-        toggle(canvas, id, new Box(actual.right() - 65, actual.y() + 20, 46, 30), on, action, interactive && !busy, pageClip);
+        Box control = new Box(actual.right() - 61, actual.centerY() - 15, 46, 30);
+        double enabled = selected(id + ".emblem", on);
+        double h = hover(id + ".row", control, interactive && !busy);
+        painter.round(canvas, actual, 13, EffectsPaint.mix(CONTAINER, HIGH, h * .55));
+        painter.emblem(canvas, icon, new Box(actual.x() + 14, actual.centerY() - 17, 34, 34), enabled,
+                EffectsPaint.mix(controlColor(), PRIMARY_CONTAINER, enabled), EffectsPaint.mix(MUTED, TEXT, enabled));
+        double y = actual.centerY() - (titleHeight + 4 + descriptionHeight) * .5;
+        painter.paragraph(canvas, EffectsTypography.label(), title, actual.x() + 60, y, textWidth, TEXT);
+        painter.paragraph(canvas, EffectsTypography.caption(), description, actual.x() + 60, y + 4 + titleHeight, textWidth, MUTED);
+        toggle(canvas, id, control, on, action, interactive && !busy, pageClip);
         return actual.bottom();
     }
 
@@ -2053,28 +3074,8 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void drawAmbient(Canvas canvas, View view, boolean interactive) {
         double top = contentTop(view), width = layout.viewport.width();
-        double textWidth = Math.max(1, width - 92);
-        String heading = "为环境挑选下一种心情", description = "群系、天气、敌情与深浅决定选曲方向";
-        String warning = "使用当前音乐平台搜索，可能替换播放列表";
-        double headingHeight = painter.lines(EffectsTypography.heading(), heading, textWidth).length * painter.lineHeight(EffectsTypography.heading());
-        double descriptionHeight = painter.lines(EffectsTypography.body(), description, textWidth).length * painter.lineHeight(EffectsTypography.body());
-        double warningHeight = painter.lines(EffectsTypography.caption(), warning, textWidth).length * painter.lineHeight(EffectsTypography.caption());
-        Box hero = new Box(layout.viewport.x(), top, width, Math.max(122, 40 + headingHeight + descriptionHeight + warningHeight));
-        painter.round(canvas, hero, 26, PRIMARY_CONTAINER);
-        painter.emblem(canvas, Icon.AMBIENT, new Box(hero.x() + 16, hero.y() + 23, 48, 48), 1, alpha(PRIMARY, .12), PRIMARY);
-        painter.paragraph(canvas, EffectsTypography.heading(), heading, hero.x() + 76, hero.y() + 17, textWidth, TEXT);
-        painter.paragraph(canvas, EffectsTypography.body(), description, hero.x() + 76, hero.y() + 24 + headingHeight, textWidth, MUTED);
-        painter.paragraph(canvas, EffectsTypography.caption(), warning, hero.x() + 76, hero.y() + 29 + headingHeight + descriptionHeight, textWidth, AMBER);
-        top = hero.bottom() + 14;
-        Box stable = new Box(layout.viewport.x(), top, width, 91);
-        painter.round(canvas, stable, 18, CONTAINER);
-        painter.text(canvas, EffectsTypography.section(), "环境稳定期", stable.x() + 16, stable.y() + 23, width - 127, TEXT);
-        button(canvas, "ambient.stable.value", new Box(stable.right() - 105, stable.y() + 8, 88, 28), (stableMs / 1000) + " 秒", null,
-                () -> openNumber(new Numeric("环境稳定多久才切歌", "秒", 5, 120, true, () -> stableMs / 1000.0, v -> stableMs = (int) Math.round(v * 1000))), interactive && !busy, false, pageClip);
-        painter.text(canvas, EffectsTypography.body(), "越短越灵敏，越长越少打断当前歌曲", stable.x() + 16, stable.y() + 46, width - 32, MUTED);
-        slider(canvas, "ambient.stable", new Box(stable.x() + 17, stable.y() + 60, width - 34, 24), stableMs / 1000.0, 5, 120, false,
-                v -> stableMs = (int) Math.round(v) * 1000, interactive);
-        top += 108;
+        top = environmentIntro(canvas, top, false);
+        top = environmentSlider(canvas, top, false, interactive) + 15;
         painter.text(canvas, EffectsTypography.label(), "快速选择", layout.viewport.x(), top + 12, width, TEXT);
         top += 29;
         int[] times = {5, 15, 30, 60};
@@ -2084,9 +3085,9 @@ public class EffectsWorkbench extends NcmSheet {
                     () -> { stableMs = seconds * 1000; saveEnvironment(Page.AMBIENT); }, interactive && !busy, pageClip);
         }
         top += 49;
-        top = readonly(canvas, "不会抢占房间控制", "一起听、派对、直播与外部播放镜像中让路，不自动替房间点歌。",
+        top = readonly(canvas, "房间播放优先", "一起听、派对、直播与外部播放镜像使用期间，暂停自动选曲。",
                 new Box(layout.viewport.x(), top, width, 62)) + 12;
-        top = readonly(canvas, "与场景声学不同", "此页调整的是选曲行为；声学页只处理声音，两者开关互不依赖。",
+        top = readonly(canvas, "独立开关", "环境选曲负责选歌，场景声学负责声音的空间感，两项可以单独开启。",
                 new Box(layout.viewport.x(), top, width, 62));
         contentBounds(canvas, top + 12 - contentTop(view), interactive);
     }
@@ -2130,7 +3131,7 @@ public class EffectsWorkbench extends NcmSheet {
     private static Loaded load(boolean loudness) {
         String selected = ViperRuntime.activePresetName();
         if (selected != null && ViperRuntime.exportPresetJson(selected) == null) {
-            throw new IllegalStateException("当前选用预设无法读取：" + selected + "；不会用空白方案覆盖它");
+            throw new IllegalStateException("当前选用方案无法读取：" + selected + "；不会用空白方案覆盖它");
         }
         ViperPresetEditor draft = selected == null ? ViperPresetEditor.newScratch() : ViperPresetEditor.overActive();
         draft.useCheckedRuntimeHooks();
@@ -2222,7 +3223,7 @@ public class EffectsWorkbench extends NcmSheet {
                     presets = List.copyOf(names);
                     active = selected;
                     if (result == EffectsEdits.Result.CURRENT) {
-                        message(enabled ? "已保存 ·「" + targetName() + "」" : "已保存 · 开启 ViPER 总链后生效", enabled ? NoticeTone.SUCCESS : NoticeTone.INFO);
+                        message(enabled ? "已保存 ·「" + targetName() + "」" : "已保存 · 开启调音后生效", enabled ? NoticeTone.SUCCESS : NoticeTone.INFO);
                     }
                 });
             } catch (Exception failure) {
@@ -2252,17 +3253,17 @@ public class EffectsWorkbench extends NcmSheet {
         final boolean next = !enabled;
         final String preset = active;
         stateJob(() -> { ViperRuntime.applyState(next, preset); return ViperRuntime.isEnabled(); },
-                value -> enabled = value, next ? "ViPER 总链已开启" : "ViPER 总链已关闭 · 参数保留");
+                value -> enabled = value, next ? "调音已开启" : "调音已关闭 · 参数保留");
     }
 
     private void selectPreset(String name) {
         closeMenu();
         final boolean on = enabled;
         stateJob(() -> {
-            if (name != null && ViperRuntime.exportPresetJson(name) == null) throw new IllegalArgumentException("预设不可读取：" + name);
+            if (name != null && ViperRuntime.exportPresetJson(name) == null) throw new IllegalArgumentException("方案不可读取：" + name);
             ViperRuntime.applyState(on, name);
             return load();
-        }, value -> applyLoaded(value, true), name == null ? "已解除当前选择" : "已选用「" + name + "」" + (on ? " · 已应用" : " · 开启总链后生效"));
+        }, value -> applyLoaded(value, true), name == null ? "已解除当前选择" : "已选用「" + name + "」" + (on ? " · 已应用" : " · 开启调音后生效"));
     }
 
     private void flipEnvironment(Page page) {
@@ -2357,11 +3358,11 @@ public class EffectsWorkbench extends NcmSheet {
         if (importing || busy || loading) return;
         finishDrag(true);
         importing = true;
-        message("选择 ViPER 预设文件 · .json / .xml", NoticeTone.INFO);
+        message("选择 ViPER 方案文件 · .json / .xml", NoticeTone.INFO);
         Thread picker = new Thread(() -> {
             final String path;
             try {
-                path = selectFile("选择 ViPER 预设文件");
+                path = selectFile("选择 ViPER 方案文件");
             } catch (ReflectiveOperationException | LinkageError unavailable) {
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!hostAlive) return;
@@ -2430,7 +3431,7 @@ public class EffectsWorkbench extends NcmSheet {
         hits.clear();
     }
 
-    private Box menuBox() { return menuBox(menu, menuAnchor); }
+    private Box menuBox() { return menuBox(menu, menuAnchor).offset(0, menuOffset.value(now)); }
 
     private Box menuBox(List<MenuItem> items, Box anchor) {
         double width = Math.min(400, Math.max(1, layout.surface.width() - 32));
@@ -2450,22 +3451,22 @@ public class EffectsWorkbench extends NcmSheet {
                            double opacity, double offset, boolean interactive) {
         if (opacity <= .003) return;
         Box box = menuBox(items, anchor).offset(0, offset);
-        painter.round(canvas, box.offset(0, 4), 20, alpha(0xFF000000, opacity * .18));
+        painter.round(canvas, box.offset(0, 4), 14, alpha(0xFF000000, opacity * .18));
         int saved = canvas.saveLayerAlpha(EffectsPaint.rect(box), (int) Math.round(opacity * 255));
         boolean wasLive = paintingLive;
         paintingLive = interactive;
         canvas.clipRRect(io.github.humbleui.types.RRect.makeXYWH((float) box.x(), (float) box.y(),
-                (float) box.width(), (float) box.height(), 20), true);
+                (float) box.width(), (float) box.height(), 14), true);
         try {
-            painter.round(canvas, box, 20, HIGH);
-            painter.outline(canvas, box.inset(.5), 19.5, 1, alpha(OUTLINE, .45));
+            painter.round(canvas, box, 14, CONTAINER);
+            painter.outline(canvas, box.inset(.5), 13.5, 1, alpha(OUTLINE, .24));
             for (int i = 0; i < items.size(); i++) {
                 MenuItem item = items.get(i);
                 Box row = new Box(box.x() + 6, box.y() + 6 + i * 41 - scroll, box.width() - 12, 38);
                 double h = hover("menu." + i, row, interactive), p = press("menu." + i, interactive);
-                if (h + p > .01) painter.round(canvas, row.inset(Math.max(0, p)), 14,
+                if (h + p > .01) painter.round(canvas, row.inset(Math.max(0, p)), 9,
                         alpha(item.danger ? ERROR : PRIMARY, h * .08 + Math.max(0, p) * .08));
-                if (item.icon != null) painter.icon(canvas, item.icon, new Box(row.x() + 10, row.centerY() - 9, 18, 18), item.danger ? ERROR : PRIMARY);
+                if (item.icon != null) painter.icon(canvas, item.icon, new Box(row.x() + 10 + 2 * h, row.centerY() - 9, 18, 18), item.danger ? ERROR : PRIMARY);
                 painter.text(canvas, EffectsTypography.body(), item.label, row.x() + 38, row.centerY(), row.width() - 50, item.danger ? ERROR : TEXT);
                 addHit("menu." + i, row, box, () -> { closeMenu(); item.action.run(); }, null, false, false, null, interactive && opacity > .9);
             }
@@ -2562,14 +3563,14 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void drawDialogContent(Canvas canvas, Dialog state, boolean interactive) {
         double opacity = state.opacity.value(now), offset = state.offset.value(now);
-        painter.round(canvas, layout.surface, 28, alpha(0xFF000000, opacity * .38));
+        painter.round(canvas, layout.surface, 18, alpha(0xFF000000, opacity * .38));
         Box box = dialogBox(state.title, state.body, state.error, state.form).offset(0, offset);
         int layer = canvas.saveLayerAlpha(EffectsPaint.rect(box), (int) Math.round(opacity * 255));
         boolean wasLive = paintingLive;
         paintingLive = interactive;
         try {
-            painter.round(canvas, box, 28, HIGH);
-            painter.outline(canvas, box.inset(.5), 27.5, 1, alpha(OUTLINE, .45));
+            painter.round(canvas, box, 17, CONTAINER);
+            painter.outline(canvas, box.inset(.5), 16.5, 1, alpha(OUTLINE, .24));
             double titleHeight = painter.lines(EffectsTypography.heading(), state.title, box.width() - 48).length * painter.lineHeight(EffectsTypography.heading());
             painter.paragraph(canvas, EffectsTypography.heading(), state.title, box.x() + 24, box.y() + 20, box.width() - 48, TEXT);
             double bodyHeight = dialogBodyHeight(box.width(), state.body), formHeight = state.form ? 50 : 0;
@@ -2592,7 +3593,7 @@ public class EffectsWorkbench extends NcmSheet {
                     Box field = new Box(box.x() + 24, formTop, box.width() - 48, 38);
                     if (interactive) {
                         inputBox = field;
-                        painter.input(canvas, input, EffectsTypography.body(), field, now);
+                        drawInput(canvas, "dialog.input", input, field, bodyClip);
                         addHit("dialog.input", field, bodyClip, () -> focus(input, inputBox), null, false, false, null, opacity > .9);
                     } else {
                         painter.round(canvas, field, 12, palette.input());
@@ -2675,7 +3676,11 @@ public class EffectsWorkbench extends NcmSheet {
         if (!ownsInput || closing || !hostAlive || layout == null) return true;
         mouseX = viewport.toDesign(relativeX);
         mouseY = viewport.toDesign(relativeY);
-        if (System.nanoTime() < suppressClickUntil) return true;
+        if (TouchSettings.ENABLED && button == 0 && releasedTouch != null && System.nanoTime() < suppressClickUntil
+                && releasedTouch.contains(mouseX, mouseY)) {
+            releasedTouch = null;
+            return true;
+        }
         if (button == 1 && dialogTitle == null && menu == null) {
             for (int i = hits.size() - 1; i >= 0; i--) {
                 Hit hit = hits.get(i);
@@ -2705,7 +3710,18 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void dispatchClick(double x, double y) {
         Hit found = findHit(x, y);
+        if (drag != null && !Mouse.isButtonDown(0)) {
+            // 触屏抬手可能比下一次轮询更早，按捕获对象结算，不能让移动后的音球穿透到空白区域。
+            if (TouchSettings.ENABLED && !dragChanged && drag.graph && trackGesture == null) applyDrag(x, y);
+            finishDrag(true);
+            return;
+        }
         if (found == null) return;
+        if (found.id.endsWith(".reset") || found.id.endsWith(".refresh") || found.id.startsWith("eq.flatten")) {
+            rotating = found.id;
+            refreshTurn.snap(0);
+            refreshTurn.retarget(1, now, motionMs(390));
+        }
         if (found.drag == null) {
             EffectsMotion.Spring state = press.computeIfAbsent(found.id, ignored -> new EffectsMotion.Spring(0, EffectsMotion.Scheme.FAST_SPATIAL));
             state.retarget(1, now, spatialTime());
@@ -2731,7 +3747,8 @@ public class EffectsWorkbench extends NcmSheet {
         if (drag != null || busy || loading || dialogTitle != null || menu != null) return;
         search.setFocused(false);
         drag = hit;
-        dragBaseline = editor == null ? null : editor.copy();
+        boolean editing = hit.id.startsWith("field.") || hit.id.startsWith("eq.") || hit.id.startsWith("deq.");
+        dragBaseline = editing && editor != null ? editor.copy() : null;
         dragStrength = strength;
         dragStable = stableMs;
         dragChanged = false;
@@ -2743,13 +3760,18 @@ public class EffectsWorkbench extends NcmSheet {
     private void applyDrag(double x, double y) {
         if (drag == null) return;
         if (drag.id.startsWith("tracks.node.")) {
+            if (trackGesture.start().count() != tracks.field().count()) {
+                finishDrag(false);
+                return;
+            }
             if (!trackGesture.moving(tracks.field(), x, y, dragChanged)) return;
             tracks.move(trackGesture.index(), trackGesture.right(x), trackGesture.front(y));
+            trackMotion.drag(tracks.field(), trackGesture.index());
             dragChanged = true;
             return;
         }
-        double value = drag.graph ? EffectsLayout.gainAtY(y, drag.box)
-                : Math.max(0, Math.min(1, drag.vertical ? 1 - (y - drag.box.y()) / Math.max(1, drag.box.height()) : (x - drag.box.x()) / Math.max(1, drag.box.width())));
+        double value = drag.graph ? EffectsLayout.gainAtY(y, drag.box) : drag.vertical ? y
+                : Math.max(0, Math.min(1, (x - drag.box.x()) / Math.max(1, drag.box.width())));
         try {
             drag.drag.accept(value);
             dragChanged = true;
@@ -2761,33 +3783,53 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void advancePointer() {
         boolean down = Mouse.isButtonDown(0);
-        if (!ownsInput || closing || !hostAlive || layout == null) { finishDrag(true); wasDown = down; return; }
-        if (menu != null || dialogTitle != null || retiringMenu != null || retiringDialog != null) { finishDrag(true); wasDown = down; return; }
+        if (!ownsInput || closing || !hostAlive || layout == null) { endPointerInteraction(); wasDown = down; return; }
+        if (menu != null || dialogTitle != null || retiringMenu != null || retiringDialog != null) {
+            if (drag != null || touchingScroll) endPointerInteraction();
+            wasDown = down;
+            return;
+        }
         TouchGestures gestures = TouchGestures.get();
         if (down && !wasDown && presentation > .9) {
+            releasedTouch = null;
             Hit hit = findHit(mouseX, mouseY);
             if (hit != null && hit.drag != null) beginDrag(hit);
         }
         if (drag != null) {
             boolean verticalScroll = TouchSettings.ENABLED && gestures.isVerticalDrag();
-            if (verticalScroll && drag.graph && !touchGraphOwned && gestures.longPressElapsed()) touchGraphOwned = true;
             if (TouchSettings.ENABLED && drag.graph && gestures.longPressElapsed()) touchGraphOwned = true;
             // 横向滑条让位纵向滚动；图形/竖推子触屏长按后才拥有纵向编辑权。
-            if (verticalScroll && (!drag.graph || !touchGraphOwned)) finishDrag(false);
-            else if (!down) finishDrag(true);
+            if (verticalScroll && (drag.graph ? !touchGraphOwned : !drag.vertical)) finishDrag(false);
+            else if (!down) {
+                if (trackGesture != null && (!TouchSettings.ENABLED || touchGraphOwned)) applyDrag(mouseX, mouseY);
+                finishDrag(true);
+            }
             else if (!TouchSettings.ENABLED || !drag.graph || touchGraphOwned) applyDrag(mouseX, mouseY);
         }
         if (TouchSettings.ENABLED && gestures.isVerticalDrag() && drag == null
                 && pageClip.contains(viewport.toDesign(gestures.startX() - getX()), viewport.toDesign(gestures.startY() - getY()))) {
             if (gestures.claimedBy() == null) gestures.claim(this);
-            if (gestures.claimedBy() == this) { scroll.drag(-viewport.toDesign(gestures.dy()), now); touchingScroll = true; }
+            if (gestures.claimedBy() == this) {
+                if (!touchingScroll) touchScroll = scrollAt(viewport.toDesign(gestures.startX() - getX()),
+                        viewport.toDesign(gestures.startY() - getY()));
+                touchScroll.drag(-viewport.toDesign(gestures.dy()), now);
+                touchingScroll = true;
+            }
         } else if (touchingScroll && !down) {
             double velocity = gestures.velocityY();
             double distance = Math.min(500, velocity * velocity / (2 * Math.max(.001, TouchSettings.FLING_DECEL)));
-            scroll.move(-Math.signum(velocity) * viewport.toDesign(distance), now, motionMs(450));
+            if (!reducedMotion) touchScroll.move(-Math.signum(velocity) * viewport.toDesign(distance), now, motionMs(450));
             touchingScroll = false;
         }
         wasDown = down;
+    }
+
+    private void endPointerInteraction() {
+        // 失焦、切页和关闭并非点按。拖过的声场已经发布，未移动的抓取不能误切静音。
+        finishDrag(trackGesture == null);
+        pressedTarget = releasedTouch = null;
+        touchingScroll = false;
+        touchScroll = null;
     }
 
     private void finishDrag(boolean commit) {
@@ -2809,7 +3851,10 @@ public class EffectsWorkbench extends NcmSheet {
         }
         dragBaseline = null;
         dragChanged = false;
-        suppressClickUntil = System.nanoTime() + 100_000_000L;
+        if (TouchSettings.ENABLED) {
+            releasedTouch = ended;
+            suppressClickUntil = System.nanoTime() + 100_000_000L;
+        }
     }
 
     /** 空控件树只收到一次 wheel；不调用父类的递归派发，也不重新读取原生滚轮。 */
@@ -2819,16 +3864,16 @@ public class EffectsWorkbench extends NcmSheet {
                 || retiringDialog != null && dialogTitle == null || retiringMenu != null && menu == null) return;
         double x = viewport.toDesign(absoluteX - getX()), y = viewport.toDesign(absoluteY - getY());
         if (dialogTitle != null) {
-            if (dialogViewport.contains(x, y)) dialogScroll.move(-amount / 120.0 * 40, System.nanoTime(), motionMs(210));
+            if (dialogViewport.contains(x, y)) dialogScroll.move(-amount / 120.0 * 40, now, motionMs(210));
             return;
         }
         if (menu != null) {
-            if (menuBox().contains(x, y)) menuScroll.move(-amount / 120.0 * 40, System.nanoTime(), motionMs(210));
+            if (menuBox().contains(x, y)) menuScroll.move(-amount / 120.0 * 40, now, motionMs(210));
             return;
         }
         if (drag != null || !layout.surface.contains(x, y)) return;
         search.setFocused(false);
-        scroll.move(-amount / 120.0 * 54, System.nanoTime(), motionMs(230));
+        scrollAt(x, y).move(-amount / 120.0 * 54, now, reducedMotion ? 0 : motionMs(230));
     }
 
     @Override
@@ -2839,7 +3884,7 @@ public class EffectsWorkbench extends NcmSheet {
             if (dialogTitle != null) { closeDialog(); return true; }
             if (menu != null) { closeMenu(); return true; }
             if (search.isFocused()) { search.setFocused(false); return true; }
-            if (selectedGroup >= 0) { navigate(Page.EFFECTS, -1); return true; }
+            if (selectedGroup >= 0 && !layout.splitEffects()) { navigate(Page.EFFECTS, -1); return true; }
             return false;
         }
         if (dialogTitle != null) {
@@ -2862,7 +3907,9 @@ public class EffectsWorkbench extends NcmSheet {
             navigate(Page.values()[(current.ordinal() + (shift ? pageCount - 1 : 1)) % pageCount], -1);
             return true;
         }
-        if (current == Page.EQ && editor != null && !busy) {
+        boolean bandEditor = current == Page.EQ || (current == Page.EFFECTS && layout != null && layout.splitEffects()
+                && editor != null && visibleGroup >= 0 && "equalizer".equals(editor.groupKey(visibleGroup)));
+        if (bandEditor && editor != null && !busy) {
             try {
                 ViperEqualizerModel model = new ViperEqualizerModel(editor);
                 selectedBand = Math.max(0, Math.min(model.bandCount() - 1, selectedBand));
@@ -2883,7 +3930,7 @@ public class EffectsWorkbench extends NcmSheet {
     @Override
     public void dispose() {
         if (closing) return;
-        finishDrag(true);
+        endPointerInteraction();
         search.setFocused(false);
         input.setFocused(false);
         closeMenu();
@@ -2894,8 +3941,9 @@ public class EffectsWorkbench extends NcmSheet {
     /** 宿主已经结束时不再等待退场时钟；释放页面 Paint，但不释放借用的 Canvas/字体。 */
     public void onHostClosed() {
         if (!hostAlive) return;
-        finishDrag(true);
+        endPointerInteraction();
         hostAlive = false;
+        heading.clear();
         operation++;
         search.setFocused(false);
         input.setFocused(false);
@@ -2903,11 +3951,13 @@ public class EffectsWorkbench extends NcmSheet {
         closeDialog();
         hits.clear();
         hover.clear();
+        values.clear();
         selection.clear();
         shape.clear();
         press.clear();
         pressedTarget = null;
         departing.clear();
+        clearEffectTransitions();
         retiringMenu = null;
         retiringDialog = null;
         edits.reset();

@@ -43,7 +43,7 @@ class EffectsLayoutMotionTest {
         EffectsLayout.Viewport viewport = new EffectsLayout.Viewport(928, 508, 2);
         EffectsLayout layout = EffectsLayout.calculate(viewport.width(), viewport.height(), 0);
         EffectsLayout.Box shown = viewport.toLayout(layout.surface);
-        assertEquals(viewport.hostWidth() * .74, shown.width(), 1e-9);
+        assertEquals(viewport.hostHeight() * .78 * 1.5, shown.width(), 1e-9);
         assertEquals(viewport.hostHeight() * .78, shown.height(), 1e-9);
         assertTrue(shown.width() >= viewport.hostWidth() * .60 && shown.width() <= viewport.hostWidth() * .80);
         assertTrue(shown.height() >= viewport.hostHeight() * .60 && shown.height() <= viewport.hostHeight() * .80);
@@ -56,6 +56,44 @@ class EffectsLayoutMotionTest {
     }
 
     @Test
+    void wideScreensUseHeightForProportionWithoutSqueezingSmallerPlayers() {
+        for (int width : new int[]{1856, 2560, 3440}) {
+            EffectsLayout design = EffectsLayout.calculate(width, 946, 0);
+            assertEquals(1106.82, design.surface.width(), .001);
+            assertEquals(737.88, design.surface.height(), .001);
+            assertEquals(width * .5, design.surface.centerX(), .001);
+            assertEquals(473, design.surface.centerY(), .001);
+            assertTrue(design.rail && design.splitEffects());
+            assertTrue(design.browser().detail().width() > 500);
+        }
+        EffectsLayout shortScreen = EffectsLayout.calculate(1856, 600, 0);
+        assertEquals(960, shortScreen.surface.width(), .001);
+        assertTrue(shortScreen.rail && shortScreen.splitEffects());
+        assertEquals(1024 * .74, EffectsLayout.calculate(1024, 946, 0).surface.width(), .001);
+    }
+
+    @Test
+    void headingLeadsCaptionAndLongNamesHaveABoundedStagger() {
+        var title = EffectsHeading.Row.TITLE;
+        var caption = EffectsHeading.Row.SUBTITLE;
+        assertEquals(0, title.progress(0, 0, 4));
+        assertTrue(title.progress(75, 0, 4) > title.progress(75, 1, 4));
+        assertEquals(0, caption.progress(75, 0, 8));
+        assertEquals(0, title.progress(120, 3, 4));
+        assertTrue(caption.progress(175, 0, 8) > caption.progress(175, 5, 8));
+        assertEquals(1, title.progress(354, 3, 4));
+        for (int count : new int[]{1, 4, 16, 100, 1000}) {
+            assertEquals(1, caption.progress(440, count - 1, count), 1e-9);
+            double previous = 1;
+            for (int i = 0; i < count; i++) {
+                double current = caption.progress(210, i, count);
+                assertTrue(current >= 0 && current <= previous);
+                previous = current;
+            }
+        }
+    }
+
+    @Test
     void guiScaleDoesNotChangeTheAdaptiveDialogsPhysicalGeometry() {
         double pixelWidth = 1920, pixelHeight = 1080;
         EffectsLayout.Viewport viewport = new EffectsLayout.Viewport(pixelWidth * .5 - 32, pixelHeight * .5 - 32, 2);
@@ -64,7 +102,7 @@ class EffectsLayoutMotionTest {
             double correction = (pixelWidth / guiScale) / (pixelWidth * .5);
             double screenWidth = layout.surface.width() * viewport.renderScale() * correction * guiScale;
             double screenHeight = layout.surface.height() * viewport.renderScale() * correction * guiScale;
-            assertEquals(viewport.width() * .74, screenWidth, 1e-9);
+            assertEquals(viewport.height() * .78 * 1.5, screenWidth, 1e-9);
             assertEquals(viewport.height() * .78, screenHeight, 1e-9);
             double pointer = layout.surface.centerX() * viewport.renderScale() * correction;
             double hostPointer = pointer / correction;
@@ -78,7 +116,7 @@ class EffectsLayoutMotionTest {
             for (double height : new double[]{240, 360, 720, 1080}) {
                 EffectsLayout.Viewport viewport = new EffectsLayout.Viewport(width * .5, height * .5, 2);
                 EffectsLayout layout = EffectsLayout.calculate(viewport.width(), viewport.height(), 0);
-                assertEquals(viewport.width() * .74, layout.surface.width(), 1e-9);
+                assertEquals(Math.min(width * .74, Math.max(960, height * .78 * 1.5)), layout.surface.width(), 1e-9);
                 assertEquals(viewport.height() * .78, layout.surface.height(), 1e-9);
                 EffectsLayout.Box shown = viewport.toLayout(layout.surface);
                 assertTrue(shown.right() <= viewport.hostWidth());
@@ -89,6 +127,43 @@ class EffectsLayoutMotionTest {
         assertEquals(36, viewport.toDesign(18), 0, "触屏布局轴位移必须随图形同样换算");
         assertThrows(IllegalArgumentException.class, () -> new EffectsLayout.Viewport(100, 100, 0));
         assertThrows(IllegalArgumentException.class, () -> new EffectsLayout.Viewport(100, Double.NaN, 2));
+    }
+
+    @Test
+    void effectGridKeepsACompleteLastRowReachableAndReturnsToTheSamePage() {
+        var layout = EffectsLayout.calculate(1856, 946, 0).toolbarRows(false);
+        var browser = layout.browser();
+        assertTrue(layout.splitEffects());
+        assertEquals(5, browser.pages(25));
+        assertTrue(browser.list().bottom() < browser.detail().y());
+        assertTrue(browser.overList(browser.search().centerX(), browser.search().centerY()));
+        assertFalse(browser.overList(browser.detail().centerX(), browser.detail().centerY()));
+        double offset = 0;
+        for (int page = 0; page < browser.pages(25); page++) {
+            assertEquals(page, browser.page(offset, 25));
+            if (page < 4) offset = browser.pageTarget(offset, 1, 25);
+        }
+        assertEquals(7 * EffectsLayout.Browser.PITCH, offset);
+        assertTrue(browser.cell(24, 25, offset).bottom() <= browser.list().bottom());
+        for (int page = 3; page >= 0; page--) {
+            offset = browser.pageTarget(offset, -1, 25);
+            assertEquals(page, browser.page(offset, 25));
+        }
+        assertEquals(0, offset);
+        assertFalse(browser.scrollable(6));
+        assertEquals(browser.detail().right(), browser.cell(5, 6, 0).right(), .001);
+        for (int width : new int[]{928, 1250, 1400, 1856, 2560}) {
+            for (int height : new int[]{460, 600, 720, 946, 1440}) {
+                var panel = EffectsLayout.calculate(width, height, 0).toolbarRows(false);
+                assertEquals(panel.splitEffects(), panel.toolbarRows(true).splitEffects());
+                if (!panel.splitEffects()) continue;
+                var b = panel.browser();
+                assertTrue(b.cell(0, 25, 0).width() >= 190);
+                assertTrue(b.detail().height() >= 180);
+                assertTrue(b.detail().bottom() <= panel.status.y());
+                assertTrue(b.cell(b.columns() * b.rows() - 1, 25, 0).bottom() <= b.list().bottom());
+            }
+        }
     }
 
     @Test

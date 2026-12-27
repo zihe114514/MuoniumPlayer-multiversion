@@ -16,11 +16,11 @@ public record EffectsPalette(int background, int surface, int container, int inp
                                             int inputBackground, int navigationBackground) {
         int base = opaque(background);
         int ink = opaque(text);
-        int panel = mix(base, opaque(navigationBackground), .35);
-        int card = mix(base, opaque(element), .38);
-        int input = mix(card, opaque(inputBackground), .32);
-        int elevated = mix(card, opaque(hover), .22);
-        int selected = mix(card, opaque(accent), .16);
+        int panel = mix(base, opaque(navigationBackground), .94);
+        int card = mix(base, opaque(element), .98);
+        int input = mix(card, opaque(inputBackground), .7);
+        int elevated = mix(card, opaque(hover), .85);
+        int selected = mix(card, ink, .125);
         int baselineInk = readable(ink, 4.5, base);
         panel = pairedSurface(panel, base, baselineInk);
         card = pairedSurface(card, base, baselineInk);
@@ -43,8 +43,12 @@ public record EffectsPalette(int background, int surface, int container, int inp
 
     /** 无宿主的离屏夹具使用；实际界面每帧从播放器主题取得颜色。 */
     public static EffectsPalette fallback() {
-        return fromColors(0xFF141318, 0xFF27242D, 0xFF302C38, 0xFF49434F,
-                0xFFECE6F0, 0xFFBEB6C7, 0xFFD0BCFF);
+        return fromColors(0xFF101014, 0xFF18181C, 0xFF27272A, 0xFF2E2E33,
+                0xFFE4E4E7, 0xFFA1A1AA, 0xFFFFDBCB, 0xFFFFE9DF, 0xFF27272A, 0xFF18181C);
+    }
+
+    int trackLabel(int tint) {
+        return readable(tint, 4.5, container, surface);
     }
 
     private static int mix(int from, int to, double amount) {
