@@ -25,8 +25,14 @@ public final class RenderMode {
         fps = rate <= 0 ? BOOT_FPS : Math.min(rate, 240);
     }
     public static void select(boolean dx) {
+        // Only an actual switch requests a new session. Keep the observed state
+        // when the settings sheet reapplies the current choice after a failure.
+        if (requested == dx) return;
         requested = dx;
-        if (dx && !active) status = "等待初始化";
+        if (dx && !active) {
+            status = "等待初始化";
+            detail = "下一次界面绘制时检查 DX12 可用性。";
+        }
     }
     public static boolean eligible() { return requested && WINDOWS && !"Vulkan".equals(host); }
     public static String device() { return host + " · " + adapter; }

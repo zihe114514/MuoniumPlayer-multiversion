@@ -55,6 +55,30 @@ class RenderModeTest {
     }
 
     @Test
+    void selectingTheSameBackendPreservesTheActualPresentAndFallbackState() {
+        RenderMode.select(true);
+        org.junit.jupiter.api.Assumptions.assumeTrue(RenderMode.eligible(), "Requires a Windows x64 host");
+        RenderMode.startingComposition();
+        RenderMode.select(true);
+        assertTrue(RenderMode.current().contains("正在初始化 DirectComposition"));
+        RenderMode.composition(960, 540, false);
+        assertTrue(RenderMode.current().contains("960 × 540"));
+        assertTrue(RenderMode.details().contains("独立 Present"));
+        RenderMode.liveComposition(960, 540);
+        assertTrue(RenderMode.details().contains("采样频率跟随游戏"));
+
+        RenderMode.fallback(new IllegalStateException("DX12 native ABI mismatch: 2"));
+        RenderMode.select(true);
+        assertTrue(RenderMode.current().contains("未启用"));
+        assertTrue(RenderMode.details().contains("不匹配"));
+        RenderMode.select(false);
+        RenderMode.stopped();
+        RenderMode.select(true);
+        assertTrue(RenderMode.current().contains("等待初始化"));
+        assertFalse(RenderMode.details().contains("不匹配"));
+    }
+
+    @Test
     void invalidPreferencesKeepRendererAndSubmissionPeriodSafe() {
         RenderMode.load("unknown", 500);
         assertFalse(RenderMode.requested());
