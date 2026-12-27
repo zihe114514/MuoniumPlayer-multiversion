@@ -332,6 +332,23 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         invalidateTransitionContent();
     }
 
+    // Modern Screen hook. The legacy HostGuiScreen adapter has no native file-drop event.
+    public void onFilesDrop(java.util.List<java.nio.file.Path> files) {
+        if (files == null || files.isEmpty()) return;
+        var dropped = java.util.List.copyOf(files);
+        MultiThreadingUtil.runOnMainThread(() -> {
+            if (!(currentPanel instanceof com.muoniumplayer.core.screens.ncm.panels.LibraryPanel library)
+                    || !isContentPanelActive(library) || isModalOverlayActive() || musicLyricsPanel != null
+                    || playQueuePanel != null && playQueuePanel.isOpen() || !library.acceptsDrop()) return;
+            long generation = getContentHostGeneration();
+            openConfirmation("添加到资料库？", "已拖入 " + dropped.size()
+                    + " 项。文件夹将包含子目录，歌单只读取本地文件引用。", "导入", () -> {
+                if (generation == getContentHostGeneration() && isContentPanelActive(library))
+                    LibraryPicker.importPaths(dropped);
+            });
+        });
+    }
+
     public boolean isContentPanelActive(NCMPanel panel) {
         return this.hostOpen && !this.closing && this.currentPanel == panel;
     }

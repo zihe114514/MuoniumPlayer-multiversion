@@ -55,7 +55,8 @@ public final class LibraryPanel extends NCMPanel {
     private PlayList playlist;
     private LibraryIndex.Snapshot seen;
     private Set<String> starred;
-    private long revision, due;
+    private long revision, due, playlistRevision;
+    private final SPlayerButton export = SPlayerButton.icon(SPlayerIcons.LIST_MUSIC, SECONDARY);
     private boolean running, dirty, active;
     private String error;
     private double offset;
@@ -98,7 +99,8 @@ public final class LibraryPanel extends NCMPanel {
             if (playlist != null && !playlist.musics.isEmpty()) TrackMenu.play(playlist.musics.get(0), playlist, 0);
         });
         createRule.onPrimaryClick(() -> edit(null));
-        addChild(createRule, editor, menu);
+        export.setTooltip("导出筛选结果中的全部本地曲目").onPrimaryClick(this::exportView);
+        addChild(createRule, export, editor, menu);
         request(offset, 0);
     }
 
@@ -110,6 +112,17 @@ public final class LibraryPanel extends NCMPanel {
         return row;
     }
 
+    public boolean acceptsDrop() {
+        return editor.isHidden() && !menu.isOpen();
+    }
+
+    private void exportView() {
+        var snapshot = seen;
+        var context = new SmartPlaylist.Context(starred, library.rules().plays(), System.currentTimeMillis());
+        var query = new LibraryQuery(tab, group, search.text().strip().toLowerCase(Locale.ROOT), order, filter, 0);
+        LibraryPicker.export(group == null ? tab.label : group.title(), () -> query.exportSongs(snapshot, context));
+    }
+
     private List<Item> batchItems() {
         var songs = playlist.musics;
         List<Item> items = new ArrayList<>();
@@ -118,6 +131,7 @@ public final class LibraryPanel extends NCMPanel {
         if (!batch.isEmpty()) {
             var selected = batch.selectedIn(songs);
             items.add(Item.item(SPlayerIcons.LIST_MUSIC, "下一首播放", () -> batch.playNext(songs)));
+            items.add(Item.item(SPlayerIcons.LIST_MUSIC, "导出选中歌曲", () -> LibraryPicker.export("选中歌曲", () -> selected)));
             var keys = selected.stream().map(song -> song.getSourceId()).toList();
             items.add(Item.item(SPlayerIcons.HEART, tab == Tab.STARS ? "取消收藏" : "收藏选中歌曲", () -> {
                 library.favorite(keys, tab != Tab.STARS);
@@ -142,6 +156,7 @@ public final class LibraryPanel extends NCMPanel {
                 Item.item(SPlayerIcons.MUSIC, "添加音乐文件", () -> LibraryPicker.choose(true, false)),
                 Item.separated(SPlayerIcons.PLUS, "新建歌单", () -> NCMScreen.getInstance().openPlaylistCreate()),
                 Item.item(SPlayerIcons.SLIDERS, "新建智能歌单", () -> edit(null)),
+                Item.item(SPlayerIcons.LIST_MUSIC, "导入歌单文件", LibraryPicker::playlists),
                 Item.item(SPlayerIcons.LINK, "从链接导入", () -> NCMScreen.getInstance().openPlaylistImport()));
     }
 
@@ -195,6 +210,8 @@ public final class LibraryPanel extends NCMPanel {
                     Item.item(SPlayerIcons.CHECK, "确认删除", () -> library.rules().save(rule, true))));
         } else if (target.playlist() != null) {
             PlayList list = target.playlist();
+            if (list.isLocalPlaylist()) actions.add(Item.item(SPlayerIcons.LIST_MUSIC, "导出本地曲目",
+                    () -> LibraryPicker.export(list.getName(), list::getMusics)));
             actions.add(Item.submenu(SPlayerIcons.TRASH, list.isLocalPlaylist() ? "删除歌单" : "移除链接",
                     Item.item(SPlayerIcons.CHECK, "确认移除", () -> remove(list))));
         } else if (target.managed()) {
@@ -322,10 +339,11 @@ public final class LibraryPanel extends NCMPanel {
 
     @Override public void onRender(double mouseX, double mouseY) {
         boolean showing = NCMScreen.getInstance().isContentPanelActive(this);
-        if (showing && (!active || seen != library.snapshot() || starred != library.favorites()
+        if (showing && (!active || playlistRevision != library.playlistRevision() || seen != library.snapshot() || starred != library.favorites()
                 || choices != LibraryAttachments.revision() || duplicates != library.duplicates() || custom != library.rules().custom()
                 || tab == Tab.SMART && plays != library.rules().plays())) {
             if (group != null && group.members() != null && duplicates != library.duplicates()) change(Tab.TOOLS, null);
+            playlistRevision = library.playlistRevision();
             duplicates = library.duplicates();
             custom = library.rules().custom();
             plays = library.rules().plays();
@@ -361,6 +379,7 @@ public final class LibraryPanel extends NCMPanel {
         createRule.setHidden(tab != Tab.SMART || group != null || !editor.isHidden())
                 .setBounds(right - px(134), px(94), px(134), h);
         if (!editor.isHidden()) {
+            export.setHidden(true);
             tracks.setHidden(true);
             rows.setHidden(true);
             for (var button : overview) button.setHidden(true);
@@ -392,8 +411,10 @@ public final class LibraryPanel extends NCMPanel {
             next.disabled(() -> (page + 1) * PAGE >= result.total());
             prev.disabled(() -> page == 0);
         }
+        boolean canExport = songs && tab != Tab.HOME && !waiting && result.total() > 0;
+        export.setHidden(!canExport).setBounds(right - h * (pages ? 6 : 4), y, h, h);
         double left = edge + (group == null ? 0 : h);
-        double space = right - left - (pages ? 5 : songs ? 3 : 0) * h;
+        double space = right - left - (pages ? 5 : songs ? 3 : 0) * h - (canExport ? h : 0);
         String heading = group != null ? group.title() : tab == Tab.HOME ? "最近添加" : tab.label;
         String summary = waiting ? "正在整理…" : result.total() + (songs ? " 首" : " 项");
         if (!waiting && tab == Tab.HOME && result.total() > 30) summary = "最新 30 首";
@@ -409,7 +430,7 @@ public final class LibraryPanel extends NCMPanel {
         if (library.busy()) status += " · 点击刷新按钮可暂停或取消";
         if (batch.isActive()) status = "已选 " + batch.size() + " 首 · 再次点击多选按钮操作";
         if (library.paused()) status = "已暂停 · " + status;
-        if (status.isEmpty()) status = "右键歌曲可收藏 · 点击右上角添加文件夹或歌单";
+        if (status.isEmpty()) status = "拖入歌曲、目录或歌单 · 右键歌曲可在线补全信息";
         text(textXs(false), status, getX() + edge, getY() + getHeight() - px(14), w, a(onSurfaceVariant(), .85, getAlpha()));
         double start = y + px(38), height = Math.max(1, getHeight() - start - px(30));
         tracks.setHidden(waiting || !songs).setBounds(edge, start, w, height);
@@ -419,7 +440,7 @@ public final class LibraryPanel extends NCMPanel {
                     : tab == Tab.SMART || tab == Tab.TOOLS ? "没有符合条件的歌曲"
                     : tab == Tab.STARS ? "右键歌曲，选择「收藏到资料库」"
                     : tab == Tab.LISTS ? "点击「添加」新建歌单或导入链接"
-                    : "还没有歌曲 · 点击「添加」选择音乐文件夹";
+                    : "拖入音乐、文件夹或 M3U / M3U8 / PLS 歌单";
             textCentered(textBase(false), empty, getX() + edge, getY() + start + height * .45,
                     w, a(onSurfaceVariant(), 1, getAlpha()));
         }

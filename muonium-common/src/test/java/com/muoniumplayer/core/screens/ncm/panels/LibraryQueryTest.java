@@ -31,6 +31,21 @@ class LibraryQueryTest {
         assertEquals(b.key(), stars.songs().get(0).getSourceId());
     }
 
+    @Test void exportUsesEveryPageWithTheActiveFilterAndOrder() {
+        List<Track> data = new ArrayList<>();
+        for (int i = 0; i < 2500; ++i) data.add(track(i));
+        var snapshot = new Snapshot(List.of(), data);
+        var query = new LibraryQuery(Tab.SONGS, null, "album", Order.NEW, Filter.AVAILABLE, 1);
+        var context = new com.muoniumplayer.core.ncm.music.library.SmartPlaylist.Context(Set.of(), Map.of(), 0L);
+        var shown = query.select(snapshot, Set.of());
+        var exported = query.exportSongs(snapshot, context);
+        assertEquals(1000, shown.songs().size());
+        assertEquals(2000, exported.size());
+        assertEquals("Title 2499", exported.get(0).getName());
+        assertEquals(shown.songs().get(0).getSourceId(), exported.get(1000).getSourceId());
+        assertEquals("Title 1", exported.get(1999).getName());
+    }
+
     @Test void largeSnapshotsOnlyMaterializeCurrentPage() {
         List<Track> tracks = new ArrayList<>();
         for (int n : new int[]{1000, 10000, 100000}) {

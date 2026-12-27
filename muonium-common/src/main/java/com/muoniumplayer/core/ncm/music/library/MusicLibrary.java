@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music.library;
 
 import com.google.gson.Gson;
+import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.settings.UserStorage;
@@ -11,6 +12,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.function.Supplier;
 
 /** One writer for directory changes. Views only consume committed snapshots. */
 public final class MusicLibrary {
@@ -42,6 +44,9 @@ public final class MusicLibrary {
 
     private final Gson gson = new Gson();
     private LibraryIndex index;
+    private final LibraryMetadata metadata = new LibraryMetadata();
+    private Snapshot raw = new Snapshot(List.of(), List.of());
+    private volatile long playlistRevision;
     private File stars;
     private volatile Snapshot snapshot = new Snapshot(List.of(), List.of());
     private volatile Set<String> favorites = Set.of();
@@ -72,7 +77,9 @@ public final class MusicLibrary {
             Path path = stars.toPath().resolveSibling("library_v1.idx");
             if (java.nio.file.Files.isSymbolicLink(path)) throw new IOException("索引路径不能是符号链接");
             index = new LibraryIndex(path);
-            snapshot = index.read();
+            metadata.load();
+            raw = index.read();
+            snapshot = metadata.apply(raw);
             LibraryLocations.publish(snapshot);
             if (stars.isFile()) {
                 JsonObject object = JsonConfigStorage.readObject(stars, gson);
@@ -170,7 +177,9 @@ public final class MusicLibrary {
                     this::checkpoint, ignored -> {});
             if (found.tracks().size() != 1) throw new IOException("请选择可读取的音频文件");
             Track target = found.tracks().get(0);
-            Snapshot result = relink(snapshot, old, target);
+            Track original = raw.tracks().stream().filter(t -> t.key().equals(old.key())).findFirst()
+                    .orElseThrow(() -> new IOException("歌曲已移出资料库"));
+            Snapshot result = relink(raw, original, target);
             checkpoint();
             publish(result);
             status = "已重新关联 · " + target.title();
@@ -197,22 +206,77 @@ public final class MusicLibrary {
     }
 
     private void scan(List<Source> additions, Source removed, boolean rebuild) throws IOException {
+        Snapshot result = prepareScan(additions, removed, rebuild);
+        if (rebuild || !result.equals(raw)) publish(result);
+    }
+
+    private Snapshot prepareScan(List<Source> additions, Source removed, boolean rebuild) {
         Map<Path, Source> roots = new LinkedHashMap<>();
         for (Source root : snapshot.sources()) roots.put(root.path(), root);
         if (removed != null) roots.remove(removed.path());
         for (Source source : additions) roots.put(source.path(), source);
-        Snapshot result = LibraryIndex.scan(snapshot, List.copyOf(roots.values()), this::checkpoint,
+        Snapshot result = LibraryIndex.scan(raw, List.copyOf(roots.values()), this::checkpoint,
                 p -> status = "扫描 " + p.found() + " 首 · 更新 " + p.changed() + " · 异常 " + p.errors()
                         + (p.errors() == 0 ? "" : " · " + p.lastError()), rebuild);
         checkpoint();
-        if (rebuild || !result.equals(snapshot)) publish(result);
+        return result;
     }
 
     private void publish(Snapshot result) throws IOException {
         index.write(result);
+        raw = result;
+        show(metadata.apply(raw));
+    }
+
+    private void show(Snapshot result) {
         LibraryLocations.publish(result);
         duplicates = LibraryFiles.Duplicates.EMPTY;
         snapshot = result;
+    }
+
+    public long playlistRevision() { return playlistRevision; }
+    public boolean hasMetadata(String key) { return metadata.contains(key); }
+
+    public boolean metadata(Track original, LibraryMetadata.Details details) {
+        return start(() -> {
+            if (!original.equals(LibraryLocations.track(original.key()))) throw new IOException("歌曲已变化，请重新选择");
+            checkpoint();
+            metadata.update(original.key(), details);
+            show(metadata.apply(raw));
+            status = details == null ? "已恢复文件标签" : "已补全资料库信息";
+        });
+    }
+
+    public boolean importPaths(List<Path> input) {
+        var paths = List.copyOf(input);
+        return start(() -> {
+            status = "正在读取导入内容";
+            var plan = LibraryImport.plan(snapshot, paths, this::checkpoint);
+            int before = snapshot.tracks().size();
+            Snapshot scanned = prepareScan(plan.additions(), null, false);
+            var lists = plan.resolve(metadata.apply(scanned), this::checkpoint);
+            checkpoint();
+            if (!scanned.equals(raw)) publish(scanned);
+            if (!lists.isEmpty()) {
+                LocalPlaylistStore.submit(() -> {
+                    for (var list : lists) LocalPlaylistStore.create(list.name(), list.songs());
+                    return true;
+                }).join();
+                playlistRevision++;
+            }
+            int requested = plan.lists().stream().mapToInt(list -> list.files().size()).sum();
+            int imported = lists.stream().mapToInt(list -> list.songs().size()).sum();
+            status = "新增 " + Math.max(0, snapshot.tracks().size() - before) + " 首 · 创建 " + lists.size()
+                    + " 张歌单 · 跳过 " + (plan.skipped() + requested - imported) + " 项";
+        });
+    }
+
+    public boolean export(Path output, Supplier<List<Music>> songs) {
+        return start(() -> {
+            status = "正在导出本地歌单";
+            var result = PlaylistFiles.write(output, songs.get(), this::checkpoint);
+            status = "已导出 " + result.written() + " 首 · 跳过 " + result.skipped() + " 首 · " + output.getFileName();
+        });
     }
 
     private interface Job { void run() throws IOException; }

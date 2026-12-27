@@ -78,6 +78,17 @@ public final class TrackMenu {
             if (indexed != null) {
                 if (!indexed.available()) items.add(DropdownMenu.Item.item(SPlayerIcons.FOLDER, "重新定位文件",
                         () -> LibraryPicker.relocate(indexed)));
+                if (library.hasMetadata(key)) {
+                    items.add(DropdownMenu.Item.item(SPlayerIcons.REFRESH, "恢复原始标签", () ->
+                            NCMScreen.getInstance().openConfirmation("恢复原始标签？", "将清除这首歌在资料库里保存的在线补全信息。",
+                                    "恢复", () -> {
+                                        if (!library.metadata(indexed, null))
+                                            DownloadDynamicIsland.showModelOperationResult("资料库", "请稍后重试", false);
+                                    })));
+                } else if (indexed.available()) {
+                    items.add(DropdownMenu.Item.item(SPlayerIcons.SEARCH, "在线补全信息",
+                            () -> NCMScreen.getInstance().setCurrentPanel(new LibraryMatchPanel(indexed))));
+                }
                 if (indexed.available()) items.add(DropdownMenu.Item.submenu(SPlayerIcons.FOLDER, "本地歌词与封面",
                         DropdownMenu.Item.item(SPlayerIcons.MUSIC, "指定歌词文件", () -> LibraryPicker.attach(key, false)),
                         DropdownMenu.Item.item(SPlayerIcons.DISC, "指定封面图片", () -> LibraryPicker.attach(key, true)),

@@ -111,9 +111,50 @@ record LibraryQuery(Tab tab, Group group, String text, Order order, Filter filte
     }
 
     Result select(Snapshot snapshot, Set<String> stars, SmartPlaylist.Context context) {
+        if (!songs()) return groups(snapshot);
+        List<Track> selected = sortedTracks(snapshot, stars, context);
+        int missing = (int) selected.stream().filter(t -> !t.available()).count();
+        int total = selected.size();
+        int current = tab == Tab.HOME ? 0 : Math.min(page, Math.max(0, (total - 1) / PAGE));
+        int start = current * PAGE;
+        List<Music> music = new ArrayList<>();
+        for (Track track : selected.subList(start, Math.min(total, start + (tab == Tab.HOME ? 30 : PAGE)))) {
+            music.add(track.music());
+        }
+        return new Result(List.of(), music, total, current, missing);
+    }
+
+    List<Music> exportSongs(Snapshot snapshot, SmartPlaylist.Context context) {
+        if (!songs()) throw new IllegalStateException("请选择要导出的歌曲列表");
+        List<Track> tracks = sortedTracks(snapshot, context.stars(), context);
+        return new AbstractList<>() {
+            @Override public Music get(int index) { return tracks.get(index).music(); }
+            @Override public int size() { return tracks.size(); }
+        };
+    }
+
+    private List<Track> sortedTracks(Snapshot snapshot, Set<String> stars, SmartPlaylist.Context context) {
         SmartPlaylist rule = group == null ? null : group.rule;
-        Map<Group, Row> groups = new LinkedHashMap<>();
         List<Track> selected = new ArrayList<>();
+        for (Track track : snapshot.tracks()) {
+            if (tab == Tab.STARS && !stars.contains(track.key())) continue;
+            if (!filter.accepts(track, stars) || !belongs(track)) continue;
+            if (rule != null && !rule.matches(track, context)) continue;
+            if (group != null && group.members != null && !group.members.contains(track.key())) continue;
+            if (group != null && group.category != null && !group.category.accepts(track, stars)) continue;
+            if (!(matches(track.title()) || matches(track.artist()) || matches(track.album())
+                    || matches(track.path().toString()))) continue;
+            selected.add(track);
+        }
+        selected.sort(rule == null ? order.comparator : rule.comparator(context));
+        if (rule != null && rule.limit() > 0 && selected.size() > rule.limit()) {
+            selected = selected.subList(0, rule.limit());
+        }
+        return selected;
+    }
+
+    private Result groups(Snapshot snapshot) {
+        Map<Group, Row> groups = new LinkedHashMap<>();
         List<Group> managed = new ArrayList<>();
         Set<Path> managedFolders = new HashSet<>();
         Map<Path, Group> singles = new HashMap<>();
@@ -129,19 +170,8 @@ record LibraryQuery(Tab tab, Group group, String text, Order order, Filter filte
                 }
             }
         }
-        int missing = 0;
         for (Track track : snapshot.tracks()) {
-            if (songs()) {
-                if (tab == Tab.STARS && !stars.contains(track.key())) continue;
-                if (!filter.accepts(track, stars) || !belongs(track)) continue;
-                if (rule != null && !rule.matches(track, context)) continue;
-                if (group != null && group.members != null && !group.members.contains(track.key())) continue;
-                if (group != null && group.category != null && !group.category.accepts(track, stars)) continue;
-                if (!(matches(track.title()) || matches(track.artist()) || matches(track.album())
-                        || matches(track.path().toString()))) continue;
-                if (!track.available()) missing++;
-                selected.add(track);
-            } else if (tab == Tab.ALBUMS) {
+            if (tab == Tab.ALBUMS) {
                 if (matches(track.album()) || matches(track.artist())) count(groups, album(track), track);
             } else if (tab == Tab.ARTISTS) {
                 for (String artist : artists(track))
@@ -157,25 +187,10 @@ record LibraryQuery(Tab tab, Group group, String text, Order order, Filter filte
                 }
             }
         }
-        if (!songs()) {
-            List<Row> rows = new ArrayList<>(groups.values());
-            rows.sort(Comparator.comparing((Row r) -> r.group.source != null && !r.group.managed())
-                    .thenComparing(r -> r.group.title, String.CASE_INSENSITIVE_ORDER));
-            return new Result(rows, List.of(), rows.size(), 0, 0);
-        }
-        selected.sort(rule == null ? order.comparator : rule.comparator(context));
-        if (rule != null && rule.limit() > 0 && selected.size() > rule.limit()) {
-            selected = selected.subList(0, rule.limit());
-            missing = (int) selected.stream().filter(t -> !t.available()).count();
-        }
-        int total = selected.size();
-        int current = tab == Tab.HOME ? 0 : Math.min(page, Math.max(0, (total - 1) / PAGE));
-        int start = current * PAGE;
-        List<Music> music = new ArrayList<>();
-        for (Track track : selected.subList(start, Math.min(total, start + (tab == Tab.HOME ? 30 : PAGE)))) {
-            music.add(track.music());
-        }
-        return new Result(List.of(), music, total, current, missing);
+        List<Row> rows = new ArrayList<>(groups.values());
+        rows.sort(Comparator.comparing((Row row) -> row.group.source != null && !row.group.managed())
+                .thenComparing(row -> row.group.title, String.CASE_INSENSITIVE_ORDER));
+        return new Result(rows, List.of(), rows.size(), 0, 0);
     }
 
     private boolean matches(String value) {
