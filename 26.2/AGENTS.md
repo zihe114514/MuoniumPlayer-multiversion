@@ -6,6 +6,8 @@ Vulkan 使用本树 `LyricDevice` 的 Blaze3D 入口，着色器按 DynamicTrans
 
 NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleClientStopping`，在 `NeoForge.EVENT_BUS` 上发出 `ClientStoppingEvent`。客户端回调要在 FML 关闭模块之前执行幂等的 `CloudMusic.shutdownPlayback()`。
 
+26.2.0.72 的 `Minecraft.close()V` 在 `GpuSurface.close` 和 `RenderSystem.shutdownRenderer` 后调用 `handleClientStopped`。在同一总线的 `ClientStoppedEvent` 等待 `ListeningStats.flush()` 完成。此时不再调用图形 API，不能把最后一次历史记录拖到游戏模块卸载之后。
+
 `WorldLyricsHudDraw` 从 `gameRenderer.mainRenderTarget()` 借用 Blaze3D 颜色附件。在 `GameRendererRenderLevelMixin` 的关卡绘制后回调消费投影、视图和本帧数值批次。不能将 Vulkan 的纹理当作 OpenGL 名称，光影采集沿用原路径。
 
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。

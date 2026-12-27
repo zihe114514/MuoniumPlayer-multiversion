@@ -62,6 +62,8 @@
 
 ### Windows 独立界面层（2026-12-28）
 
+NeoForge 26.3.0.16-beta 的 `Minecraft.exitWorldAndClose()V` 经 `ClientLifecycleHooks.handleClientStopping` 投递 `ClientStoppingEvent`，由播放器停止播放。随后 `Minecraft.close()V` 关闭 GPU 表面与渲染器，经 `handleClientStopped` 在 `NeoForge.EVENT_BUS` 投递 `ClientStoppedEvent`。仅在后一事件等待 `ListeningStats.flush()` 完成，避开 FML 关闭模块后的类加载。
+
 Fabric 和 NeoForge 经共享 MuoniumPlayerExtension.init 登记 Display::getHwnd。SDL3 游戏窗口上的 Direct3D 12 和 Vulkan 界面由 DxPresentation 管理独立代。保留 GlSurfaceMixin 的 GgtuFrame.handled() 守卫以及 IRC 依赖的 compositeFrame(int)、composeLayers(int)。VulkanGpuSurface 的 blitFromTexture 在 SkijaVulkanLayer.renderUi 中尝试交接，afterPresent 统计真实帧。窗口线程交接，合成线程独立 Present，不读 SDL 或游戏对象。世界歌词留在游戏。普通截屏与其他指定目标 FBO、依赖游戏纹理或岛屿顶层回调的场景须检查回退。
 
 实时玻璃依赖 GL 互操作。核对日志中的 GPU layer handoff、尺寸变化和后端热切换，确认采样按游戏帧更新，独立队列仍可提交运镜。无法取得同适配器输入时保留普通独立输出能力。验证独立动画需关闭 composition.probe，分开记录 gameSwaps、dxgiPresents 与 uiBetweenUpdates。
