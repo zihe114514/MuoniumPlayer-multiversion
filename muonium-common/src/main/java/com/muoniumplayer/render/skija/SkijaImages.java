@@ -67,11 +67,17 @@ public final class SkijaImages {
     // Keys are application handles, never VkImage handles or truncated native pointers.
     // Restoring a session may upload covers before the first window blit loads Skija.
     // Snapshot mutable pixels now and create the native image on first use by the UI.
-    private record PendingRaster(int width, int height, byte[] bgra) {
+    private record PendingRaster(int width, int height, byte[] bgra, int[] transferred) {
+        static byte[] pack(int[] argb, int length) {
+            byte[] bytes = new byte[Math.multiplyExact(length, 4)];
+            java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, length);
+            return bytes;
+        }
+
         Image makeImage() {
             var info = new io.github.humbleui.skija.ImageInfo(width, height, ColorType.BGRA_8888,
                     ColorAlphaType.UNPREMUL, ColorSpace.getSRGB());
-            return Image.makeRaster(info, bgra, 4L * width);
+            return Image.makeRaster(info, bgra != null ? bgra : pack(transferred, transferred.length), 4L * width);
         }
     }
     private static final Map<Integer, PendingRaster> PENDING = new HashMap<>();
@@ -87,11 +93,51 @@ public final class SkijaImages {
     private static boolean mirrorUploads;
     private static boolean portableRecording;
     private static final long MIRROR_LIMIT = 64L << 20;
-    private static final Map<Integer, Integer> mirrorSizes = new HashMap<>();
+    private static final long SWITCH_LIMIT = 12L << 20;
+    private static final int SWITCH_ENTRIES = 1024;
+    private static final Map<Integer, Integer> mirrorSizes = new java.util.LinkedHashMap<>(64, .75f, true);
     private static long mirroredBytes;
+    private static boolean switchCache;
+
+    static boolean switchCache(boolean enabled) {
+        boolean previous = switchCache;
+        switchCache = enabled;
+        return previous;
+    }
+
+    /**
+     * Host mode only. Take the array the uploader is about to discard. Mutable
+     * sources pass null to invalidate an earlier upload. No GL readback or copy.
+     */
+    public static void transferForSwitch(int id, int width, int height, int[] owned) {
+        if (!switchCache || mirrorUploads || rasterTextures || id <= 0) return;
+        removeMirror(id);
+        if (owned == null || width <= 0 || height <= 0 || (long)width * height != owned.length
+                || 4L * owned.length > SWITCH_LIMIT) return;
+        int bytes = 4 * owned.length;
+        trimMirrors(SWITCH_LIMIT - bytes, SWITCH_ENTRIES - 1);
+        mirrorSizes.put(id, bytes);
+        mirroredBytes += bytes;
+        PENDING.put(id, new PendingRaster(width, height, null, owned));
+    }
+
+    private static void trimMirrors(long budget, int count) {
+        while (mirroredBytes > budget || mirrorSizes.size() > count) {
+            removeMirror(mirrorSizes.keySet().iterator().next());
+        }
+    }
+
+    static void suspendMirrors() {
+        if (!switchCache || rasterTextures) {
+            mirrorUploads(false);
+            return;
+        }
+        mirrorUploads = false;
+        trimMirrors(SWITCH_LIMIT, SWITCH_ENTRIES);
+    }
 
     public static void mirrorUploads(boolean enabled) {
-        if (mirrorUploads && !enabled && !rasterTextures) {
+        if ((mirrorUploads || !mirrorSizes.isEmpty()) && !enabled && !rasterTextures) {
             PENDING.clear();
             for (Image image : RASTER.values()) image.close();
             RASTER.clear();
@@ -128,6 +174,7 @@ public final class SkijaImages {
 
     public static void uploadArgb(int id, int width, int height, int[] argb) {
         int length = Math.multiplyExact(width, height);
+        rememberSize(id, width, height);
         if (mirrorUploads && !rasterTextures) {
             // If a cover does not fit, use its GL view. Never leave a mirror of an older frame.
             removeMirror(id);
@@ -135,10 +182,7 @@ public final class SkijaImages {
             mirrorSizes.put(id, 4 * length);
             mirroredBytes += 4L * length;
         }
-        byte[] bgra = new byte[Math.multiplyExact(length, 4)];
-        java.nio.ByteBuffer.wrap(bgra).order(java.nio.ByteOrder.LITTLE_ENDIAN).asIntBuffer().put(argb, 0, length);
-        rememberSize(id, width, height);
-        PENDING.put(id, new PendingRaster(width, height, bgra));
+        PENDING.put(id, new PendingRaster(width, height, PendingRaster.pack(argb, length), null));
         Image previous = RASTER.remove(id);
         if (previous != null) previous.close();
     }
@@ -188,6 +232,7 @@ public final class SkijaImages {
     }
 
     public static void deleteRaster(int id) {
+        removeMirror(id);
         Surface stream = STREAMS.remove(id);
         if (stream != null) stream.close();
         PENDING.remove(id);
@@ -212,6 +257,7 @@ public final class SkijaImages {
         if (glId <= 0 || width <= 0 || height <= 0) {
             return null;
         }
+        if (switchCache && !rasterTextures) mirrorSizes.get(glId); // touch in access order
         if (portableRecording && (PENDING.containsKey(glId) || RASTER.containsKey(glId))) {
             return raster(glId);
         }
@@ -317,7 +363,7 @@ public final class SkijaImages {
 
     /** 纹理被删除或重新分配时调用，丢掉所有指向这个 id 的视图。 */
     public static void invalidate(int glId) {
-        if (mirrorUploads && !rasterTextures) removeMirror(glId);
+        if ((mirrorUploads || switchCache) && !rasterTextures) removeMirror(glId);
         if (CACHE.isEmpty()) {
             return;
         }

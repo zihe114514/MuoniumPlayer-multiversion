@@ -106,6 +106,5 @@ final class DxPresentation implements AutoCloseable {
         handle = 0;
         cine = null;
         submitted = announced = failed = false;
-        SkijaImages.mirrorUploads(false);
     }
 }

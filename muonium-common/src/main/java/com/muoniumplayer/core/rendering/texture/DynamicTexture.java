@@ -181,8 +181,9 @@ public class DynamicTexture extends AbstractTexture {
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, 0);
         }
 
-        if (this.clearable)
-            this.dynamicTextureData = null;
+        // Transfer only the array we relinquish. A streaming texture keeps its own mutable pixels.
+        SkijaImages.transferForSwitch(glTextureId, width, height, clearable ? dynamicTextureData : null);
+        if (this.clearable) this.dynamicTextureData = null;
     }
 
     public void clear() {

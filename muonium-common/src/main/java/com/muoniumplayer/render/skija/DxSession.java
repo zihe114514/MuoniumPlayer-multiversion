@@ -20,8 +20,10 @@ public final class DxSession {
 
     /** Only hosts with a verified HWND supplier opt into the independent presentation path. */
     public static void registerWindow(java.util.function.LongSupplier handle) {
-        if (!DxOverlay.PROBE && Boolean.parseBoolean(System.getProperty("muonium.dx12.composition", "true"))) {
+        if (RenderMode.windowsX64() && !DxOverlay.PROBE
+                && Boolean.parseBoolean(System.getProperty("muonium.dx12.composition", "true"))) {
             output = new DxPresentation(handle);
+            SkijaImages.switchCache(true);
         }
     }
 
@@ -47,8 +49,17 @@ public final class DxSession {
                 || bounds.getRight() <= bounds.getLeft() || bounds.getBottom() <= bounds.getTop()) return null;
         return live.main().makeImageSnapshot(bounds);
     }
+    /**
+     * Whether DX12 takes part in GL resource hand-off. World rendering and the IRC
+     * pre-composite use this guard. An independent visual owns no game textures.
+     */
     public static boolean active() {
-        return dx != null || (output != null && output.active()) || RenderMode.eligible() || DxOverlay.PROBE;
+        return output == null && (dx != null || RenderMode.eligible() || DxOverlay.PROBE);
+    }
+
+    /** Includes a disabled session until the last recorded layer has been handed back. */
+    static boolean needsFrame() {
+        return output == null ? active() : output.active() || RenderMode.eligible();
     }
     public static void requestWorld() { if (output == null && RenderMode.eligible()) world = true; }
 
@@ -95,7 +106,7 @@ public final class DxSession {
         if (capture != null) capture.endPresent();
         if (output != null) {
             if (RenderMode.eligible()) output.end();
-            else close();
+            else close(true);
             return;
         }
         if (dx == null) return;
@@ -164,7 +175,15 @@ public final class DxSession {
     }
 
     public static void close() {
-        if (output != null) output.close();
+        close(false);
+    }
+
+    private static void close(boolean switching) {
+        if (output != null) {
+            output.close();
+            if (switching) SkijaImages.suspendMirrors();
+            else SkijaImages.mirrorUploads(false);
+        }
         closeLive();
         if (capture != null) capture.close();
         capture = null;
@@ -199,7 +218,7 @@ public final class DxSession {
     static void clearHud() { if (capture != null) capture.clearHud(); }
 
     static Canvas begin(Canvas target, int w, int h, boolean hud, boolean clear) {
-        if (presenting || DxOverlay.PROBE || !active()) return target;
+        if (presenting || DxOverlay.PROBE || !needsFrame()) return target;
         used = true;
         if (output != null) {
             if (!output.recording(w, h) || !RenderMode.eligible()) {

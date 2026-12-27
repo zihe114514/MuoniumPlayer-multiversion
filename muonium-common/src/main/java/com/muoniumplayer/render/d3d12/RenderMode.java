@@ -16,6 +16,7 @@ public final class RenderMode {
     private static volatile boolean active;
 
     public static boolean requested() { return requested; }
+    public static boolean windowsX64() { return WINDOWS; }
     public static int fps() { return fps; }
     public static void limit(int rate) { fps = Math.max(1, Math.min(240, rate)); }
     public static String key() { return requested ? "dx12" : "host"; }

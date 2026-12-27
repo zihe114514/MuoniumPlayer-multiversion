@@ -851,7 +851,7 @@ public final class SkijaHost {
 
     /** Explicit destination for the whole composite, including both glass captures. */
     public static void compositeFrame(int targetFbo) {
-        if (!DxSession.active() || DEBUG_DRAW_DIRECT || vulkan) {
+        if (!DxSession.needsFrame() || DEBUG_DRAW_DIRECT || vulkan) {
             composeLayers(targetFbo);
             return;
         }

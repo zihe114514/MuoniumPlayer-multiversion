@@ -103,6 +103,7 @@ final class CompositionCanvas extends Canvas {
     private final ArrayList<Clip> clips = new ArrayList<>();
     private final ArrayList<Step> steps = new ArrayList<>();
     private int blockedAt = Integer.MAX_VALUE;
+    private int depth = 1;
     private float rootScale;
     private CompositionPlayback.Clock lyricClock;
 
@@ -116,7 +117,7 @@ final class CompositionCanvas extends Canvas {
     boolean supported() { return blockedAt == Integer.MAX_VALUE && steps.size() < 48; }
 
     @Override public Canvas scale(float sx, float sy) {
-        if (rootScale == 0 && sx == sy && sx > 0 && getSaveCount() == 2) rootScale = sx;
+        if (rootScale == 0 && sx == sy && sx > 0 && depth == 2) rootScale = sx;
         return super.scale(sx, sy);
     }
 
@@ -161,8 +162,17 @@ final class CompositionCanvas extends Canvas {
         return lyricClock;
     }
 
+    // Canvas.save and saveLayer return the previous depth, so restore and clip do
+    // not need to query native state a second time for every widget.
+    @Override public int save() {
+        int count = super.save();
+        depth = count + 1;
+        return count;
+    }
+
     private int layer(int count) {
-        blockedAt = Math.min(blockedAt, count + 1);
+        depth = count + 1;
+        blockedAt = Math.min(blockedAt, depth);
         return count;
     }
     @Override public int saveLayer(float l, float t, float r, float b, Paint paint) {
@@ -173,36 +183,35 @@ final class CompositionCanvas extends Canvas {
     @Override public int saveLayer(SaveLayerRec rec) { return layer(super.saveLayer(rec)); }
 
     @Override public Canvas clipPath(Path path, ClipMode mode, boolean aa) {
-        blockedAt = Math.min(blockedAt, getSaveCount());
+        blockedAt = Math.min(blockedAt, depth);
         return super.clipPath(path, mode, aa);
     }
     @Override public Canvas clipRegion(Region region, ClipMode mode) {
-        blockedAt = Math.min(blockedAt, getSaveCount());
+        blockedAt = Math.min(blockedAt, depth);
         return super.clipRegion(region, mode);
     }
     @Override public Canvas clipRect(Rect rect, ClipMode mode, boolean aa) {
-        clips.add(new Clip(getSaveCount(), getLocalToDevice(), rect, mode, aa));
+        if (supported()) clips.add(new Clip(depth, getLocalToDevice(), rect, mode, aa));
         return super.clipRect(rect, mode, aa);
     }
     @Override public Canvas clipRRect(RRect rect, ClipMode mode, boolean aa) {
-        clips.add(new Clip(getSaveCount(), getLocalToDevice(), rect, mode, aa));
+        if (supported()) clips.add(new Clip(depth, getLocalToDevice(), rect, mode, aa));
         return super.clipRRect(rect, mode, aa);
     }
 
-    private void pop() {
-        if (clips.isEmpty() && blockedAt == Integer.MAX_VALUE) return;
-        int depth = getSaveCount();
+    private void pop(int target) {
+        depth = Math.max(1, Math.min(depth, target));
         if (depth < blockedAt) blockedAt = Integer.MAX_VALUE;
         while (!clips.isEmpty() && clips.get(clips.size() - 1).depth > depth) clips.remove(clips.size() - 1);
     }
     @Override public Canvas restore() {
         super.restore();
-        pop();
+        pop(depth - 1);
         return this;
     }
     @Override public Canvas restoreToCount(int count) {
         super.restoreToCount(count);
-        pop();
+        pop(count);
         return this;
     }
 
@@ -217,7 +226,7 @@ final class CompositionCanvas extends Canvas {
     }
 
     private void split(Motion motion) {
-        int depth = getSaveCount();
+        assert depth == getSaveCount();
         Matrix44[] matrices = new Matrix44[depth];
         for (int i = depth - 1; i >= 0; --i) {
             matrices[i] = getLocalToDevice();
