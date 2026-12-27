@@ -178,7 +178,7 @@ public final class MuoniumPlayerClient {
         return this.api != null;
     }
 
-    public void onClientTick(Minecraft mc) {
+    public void onClientTick(Minecraft mc, boolean chatScreen) {
         if (this.api == null || mc == null) {
             return;
         }
@@ -186,8 +186,8 @@ public final class MuoniumPlayerClient {
             com.muoniumplayer.core.update.GameRestart.tick(mc::shutdown, true);
             return;
         }
-        if (!(mc.currentScreen instanceof HostGuiScreen)) {
-            Lwjgl3ifyTextInput.release();
+        if (!chatScreen && !(mc.currentScreen instanceof HostGuiScreen)) {
+            Lwjgl3ifyTextInput.releaseAll();
         }
 
         com.muoniumplayer.compat.mc.CineProbe.tick(mc);
@@ -198,7 +198,7 @@ public final class MuoniumPlayerClient {
                     KeyBinding.resetKeyBindingArrayAndHash();
                     mc.gameSettings.saveOptions();
                 });
-        MusicKeyPolling.poll(mc);
+        MusicKeyPolling.poll(mc, chatScreen);
         MusicKeybindDispatch.drain();
         // 消费原版 KeyBinding 计数，避免其它逻辑读到残留点击
         for (KeyBinding key : playbackKeyBindings()) {

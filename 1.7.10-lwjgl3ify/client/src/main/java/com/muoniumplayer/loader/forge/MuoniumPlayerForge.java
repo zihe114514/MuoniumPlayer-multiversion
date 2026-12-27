@@ -97,7 +97,8 @@ public final class MuoniumPlayerForge {
         if (event.phase != TickEvent.Phase.END) {
             return;
         }
-        MuoniumPlayerClient.getInstance().onClientTick(Minecraft.getMinecraft());
+        Minecraft mc = Minecraft.getMinecraft();
+        MuoniumPlayerClient.getInstance().onClientTick(mc, mc != null && ownsChatScreen(mc.currentScreen));
         if (chat != null) {
             try {
                 chat.tick();
@@ -148,6 +149,16 @@ public final class MuoniumPlayerForge {
         if (event.phase == TickEvent.Phase.END) MuoniumPlayerClient.getInstance().onCineOverlay();
     }
 
+    private boolean ownsChatScreen(net.minecraft.client.gui.GuiScreen screen) {
+        if (chat == null || screen == null) return false;
+        try {
+            return chat.ownsScreen(screen);
+        } catch (LinkageError | RuntimeException failure) {
+            disableChat(failure);
+            return false;
+        }
+    }
+
     private void disableChat(Throwable failure) {
         chat = null;
         System.getLogger("MuoniumPlayer").log(System.Logger.Level.WARNING, "IRC disabled for this session", failure);
@@ -168,7 +179,7 @@ public final class MuoniumPlayerForge {
             chatLeftDown = false;
             DownloadDynamicIsland.handleMusicCardMouseButton(0, 0);
         }
-        if (chat != null && chat.ownsScreen(event.gui)) return;
+        if (ownsChatScreen(event.gui)) return;
         MuoniumPlayerClient.getInstance().onScreenRendered(event.gui);
         MuoniumPlayerClient.getInstance().onRenderLayerNotice(true);
     }

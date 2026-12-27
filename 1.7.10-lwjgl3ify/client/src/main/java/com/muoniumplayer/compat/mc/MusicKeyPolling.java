@@ -48,7 +48,7 @@ public final class MusicKeyPolling {
         return code < 0 ? ("mouse." + (code + 100)) : ("key." + code);
     }
 
-    public static void poll(Minecraft mc) {
+    public static void poll(Minecraft mc, boolean chatScreen) {
         if (mc == null) {
             return;
         }
@@ -57,7 +57,8 @@ public final class MusicKeyPolling {
         if (dispatchScreen == null) {
             dispatchScreen = rawScreen;
         }
-        boolean suppressed = isSuppressed1710Screen(rawScreen) || hasFocusedTextField(rawScreen);
+        // 聊天时仍采样按键边沿，防止关屏后按住的键触发一次播放操作。
+        boolean suppressed = chatScreen || isSuppressed1710Screen(rawScreen) || hasFocusedTextField(rawScreen);
         boolean inWorld = mc.theWorld != null && mc.thePlayer != null;
 
         Set<String> seenThisTick = new HashSet<>();
