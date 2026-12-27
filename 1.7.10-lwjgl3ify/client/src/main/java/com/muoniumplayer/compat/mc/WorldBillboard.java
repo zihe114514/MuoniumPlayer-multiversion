@@ -589,9 +589,8 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static int createBlankRgbaTexture(int w, int h, boolean mip) {
         int id = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-        LyricGlyphAtlasBridge.resetUnpack();
         ByteBuffer empty = org.lwjgl.BufferUtils.createByteBuffer(w * h * 4);
-        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0,
+        com.muoniumplayer.compat.gl.GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0,
                 GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, empty);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
@@ -605,7 +604,6 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private static int createRgbaTextureFromArgb(int w, int h, int[] argbPixels, boolean mip) {
         int id = GL11.glGenTextures();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, id);
-        LyricGlyphAtlasBridge.resetUnpack();
         ByteBuffer buf = LyricGlyphAtlasBridge.ensureScratch(w * h * 4);
         buf.clear();
         for (int i = 0; i < w * h; i++) {
@@ -616,7 +614,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             buf.put((byte) ((argb >>> 24) & 0xFF));
         }
         buf.flip();
-        GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0,
+        com.muoniumplayer.compat.gl.GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, GL11.GL_RGBA8, w, h, 0,
                 GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
         GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
@@ -639,8 +637,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
         }
         buf.flip();
         GL11.glBindTexture(GL11.GL_TEXTURE_2D, texId);
-        LyricGlyphAtlasBridge.resetUnpack();
-        GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, w, h,
+        com.muoniumplayer.compat.gl.GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D, 0, x, y, w, h,
                 GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, buf);
         if (mipTop > 0) {
             try {

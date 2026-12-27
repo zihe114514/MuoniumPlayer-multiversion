@@ -574,6 +574,7 @@ public final class SkijaHost {
      * <p>只清跨距与跳过量，并把 {@code GL_UNPACK_ALIGNMENT} 恢复成 GL 默认值 4。
      */
     private static void resetPixelUnpackLayout() {
+        GlPixelTransfer.prepareClientMemory();
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
@@ -641,6 +642,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -1205,6 +1208,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
@@ -1526,6 +1531,7 @@ public final class SkijaHost {
         private int unpackSkipPixels;
         private int unpackSkipRows;
         private int unpackAlignment;
+        private final GlPixelTransfer pixels = new GlPixelTransfer();
 
         void capture() {
             valid = false;
@@ -1635,6 +1641,7 @@ public final class SkijaHost {
             unpackAlignment = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT);
 
+            pixels.capture();
             valid = true;
         }
 
@@ -1642,6 +1649,7 @@ public final class SkijaHost {
             if (!valid) {
                 return;
             }
+            pixels.restore();
             valid = false;
             // Offscreen GL work uses raw bindings; leave RenderPearl's FBO cache intact.
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);

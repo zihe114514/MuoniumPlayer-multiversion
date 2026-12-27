@@ -166,7 +166,6 @@ public class DynamicTexture extends AbstractTexture {
         int maxPixels = maxBufferSize / bytesPerPixel;
         int chunkHeight = Math.max(1, Math.min(maxPixels / width, height));
 
-        GL11.glPixelStorei(GL11.GL_UNPACK_ALIGNMENT, 4);
         try {
             int[] pixels = this.dynamicTextureData;
             for (int row = 0; row < height; row += chunkHeight) {

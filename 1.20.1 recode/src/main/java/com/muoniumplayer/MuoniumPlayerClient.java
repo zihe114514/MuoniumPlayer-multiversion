@@ -178,7 +178,7 @@ public final class MuoniumPlayerClient {
         // 键名用 saveString()：它与轮询侧 InputConstants.getKey(String)#getName() 来自同一个注册表。
         // 触发不再靠 tick 轮询 consumeClick()——原版只在没有界面打开时才喂点击计数，
         // 主菜单、暂停菜单、设置页里的按键拿不到；由本树 compat/mc/MusicKeyPolling 每 tick
-        // 读硬件键态、取按下沿交给共享分派表（Forge 侧 mixin 不加载，见 tick 里的说明）。
+        // 读硬件键态、取按下沿交给共享分派表。
         MusicKeybindDispatch.reset();
         MusicKeybindDispatch.register(MusicKeybindDispatch.Action.OPEN_PLAYER,
                 keyOpenMusic::saveString, keyOpenMusic::isDefault, MusicKeybindDispatch.Scope.ANY);
@@ -265,8 +265,7 @@ public final class MuoniumPlayerClient {
         }
 
         // ---- 播放快捷键 ----
-        // 本树不用 mixin：Forge 47 不读 mods.toml 的 [[mixins]]，发布 jar 也没有 MixinConfigs
-        // 清单属性，本树全部 mixin 在 Forge 生产环境不加载（用户实测主菜单按键无反应）。
+        // 两端只用轮询处理播放快捷键。
         // 改为每 tick 读硬件键态，两个加载器都成立；语义与旧实现一致（按下沿触发一次）。
         // 命中后入队，下一 tick 的 drain 执行换屏类动作（同一次按键的 charTyped 不会落进新输入框）。
         shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
