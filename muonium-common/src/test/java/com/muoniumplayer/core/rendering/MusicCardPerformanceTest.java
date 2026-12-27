@@ -39,6 +39,24 @@ class MusicCardPerformanceTest {
     }
 
     @Test
+    void onlyFixedTransportEndpointsReuseGeometry() {
+        assertSame(MusicCardLayers.Outline.PREVIOUS,
+                MusicCardLayers.Outline.transport(MusicCardEffects.Icon.PREVIOUS, .35));
+        assertSame(MusicCardLayers.Outline.NEXT, MusicCardLayers.Outline.transport(MusicCardEffects.Icon.NEXT, .65));
+        assertSame(MusicCardLayers.Outline.PLAY, MusicCardLayers.Outline.transport(MusicCardEffects.Icon.PLAY_PAUSE, 0));
+        assertSame(MusicCardLayers.Outline.PAUSE, MusicCardLayers.Outline.transport(MusicCardEffects.Icon.PLAY_PAUSE, 1));
+        assertNull(MusicCardLayers.Outline.transport(MusicCardEffects.Icon.PLAY_PAUSE, .5));
+    }
+
+    @Test
+    void stationaryLongHeaderStopsReplayingWhenEitherMarqueeStarts() {
+        assertTrue(MusicCapsuleCard.headerAtRest(540, 420, 900, 2000));
+        assertFalse(MusicCapsuleCard.headerAtRest(540, 420, 901, 2000));
+        assertFalse(MusicCapsuleCard.headerAtRest(540, 420, 0, 2001));
+        assertTrue(MusicCapsuleCard.headerAtRest(30, 40, 10_000, 10_000));
+    }
+
+    @Test
     void clockLabelReusesSecondsAndInvalidatesOnSeekAndTrackReset() {
         var time = new MusicCardTimeLabel();
         assertSame(time.at(59_000), time.at(59_999));

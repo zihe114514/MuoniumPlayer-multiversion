@@ -24,7 +24,7 @@ final class MusicCardTransitionSurface {
         long start = MusicCardLayers.clock(), contentStart = 0;
         boolean filtered = false;
         MusicCardLayers.begin(opacity == 1f && frame.contentReveal() == 1.0 && (motion == null || !motion.active()));
-        try (Path shape = MusicCardShape.outline(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius())) {
+        try (Path shape = MusicCardLayers.outline(frame)) {
             drawMotionTrails(canvas, shape, frame, opacity, motion);
             if (!MusicCardLayers.enabled() || !MusicCardLayers.SHADOW.draw(
                     new Shadow(frame.x(), frame.y(), frame.width(), frame.height(), frame.radius()),
