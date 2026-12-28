@@ -153,6 +153,27 @@ class AnnouncementMotionTest {
         }
     }
 
+    @Test
+    void retargetDoesNotTeleportEitherVisibleLegAcrossTheViewport() {
+        var motion = new AnnouncementMotion();
+        motion.tick(START, 1);
+        motion.select(2);
+        motion.tick(START + 95_000_000L, 1);
+        double leaving = motion.offset();
+        assertTrue(leaving < 0);
+        motion.select(1);
+        assertEquals(leaving, motion.offset(), 0);
+        for (int i = 1; i <= 3; i++) motion.tick(START + 95_000_000L + i * 100_000_000L, 1);
+        assertEquals(1, motion.visible());
+        motion.tick(START + 480_000_000L, 1);
+        double entering = motion.offset();
+        assertTrue(entering > 0);
+        motion.select(2);
+        assertEquals(entering, motion.offset(), 0);
+        motion.select(1);
+        assertEquals(entering, motion.offset(), 0);
+    }
+
     private static double sample(int hz, long duration, double rate, boolean incoming) {
         AnnouncementMotion motion = new AnnouncementMotion();
         motion.tick(START, 1);

@@ -6,13 +6,14 @@ import com.muoniumplayer.core.rendering.ui.motion.FrameDelta;
 public final class AnnouncementMotion {
     private int visible;
     private int target;
-    private int direction = 1;
+    private int side;
     private double presence = 1;
     private final FrameDelta elapsed = new FrameDelta();
 
     public void select(int section) {
         if (section < 0 || section > 2 || section == target) return;
-        direction = section > target ? 1 : -1;
+        // 半途改点保留正在显示的内容所在侧。只有完全到位或不可见时才能换侧。
+        if (presence == 1) side = Integer.compare(visible, section);
         target = section;
     }
 
@@ -23,6 +24,7 @@ public final class AnnouncementMotion {
         if (visible != target) {
             presence = Math.max(0, presence - millis * rate / 330);
             if (presence == 0) {
+                side = Integer.compare(target, visible);
                 visible = target;
                 return true;
             }
@@ -38,6 +40,6 @@ public final class AnnouncementMotion {
         double value = presence * presence * (3 - 2 * presence);
         return presence < 1 ? Math.min(Math.nextDown(1.0), value) : 1;
     }
-    public double offset() { return (1 - alpha()) * 26 * direction * (visible == target ? 1 : -1); }
+    public double offset() { return (1 - alpha()) * 18 * side; }
     public boolean acceptsInput() { return visible == target && presence == 1; }
 }
