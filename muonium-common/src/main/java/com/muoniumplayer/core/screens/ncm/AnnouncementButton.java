@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
@@ -22,15 +23,20 @@ final class AnnouncementButton extends Panel {
     private final SPlayerSettingsMotion.Press press = new SPlayerSettingsMotion.Press();
     private final Tween hover = new Tween(0, 135, SettingsMotion.EASE_OUT);
     private final Tween selected = new Tween(0, 155, SettingsMotion.CSS_EASE);
-    private final SPlayerSettingsFonts fonts;
+    private final Supplier<CFontRenderer> fontSource;
     boolean active;
     double angle;
     long now;
 
     AnnouncementButton(Panel host, SPlayerSettingsFonts fonts, Style style, String icon,
                        Supplier<String> label, Runnable run) {
+        this(host, () -> fonts.get(14, style == Style.DONE || style == Style.LINK), style, icon, label, run);
+    }
+
+    AnnouncementButton(Panel host, Supplier<CFontRenderer> fontSource, Style style, String icon,
+                       Supplier<String> label, Runnable run) {
         this.style = style;
-        this.fonts = fonts;
+        this.fontSource = fontSource;
         this.icon = icon;
         this.label = label;
         host.addChild(this);
@@ -57,7 +63,7 @@ final class AnnouncementButton extends Panel {
 
     @Override public void onRender(double mx, double my) {
         var p = NcmExpressivePalette.live();
-        var font = fonts.get(14, style == Style.DONE || style == Style.LINK);
+        var font = fontSource.get();
         if (font == null) return;
         double hot = hover.update(testHovered(mx, my) ? 1 : 0, now);
         double down = press.value(now);
