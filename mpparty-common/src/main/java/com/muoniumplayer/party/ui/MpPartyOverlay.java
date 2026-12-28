@@ -816,7 +816,6 @@ public final class MpPartyOverlay extends NCMPanel {
             card.setFillAlpha(0);
         });
         buildCover(card);
-        new ListeningWave(card);
 
         var title = label(card, () -> {
             MpTrack song = MpPartyClient.currentTrack();
@@ -849,7 +848,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private void trackLine(RoundedRectWidget card, LabelWidget text, double center, IntSupplier tint) {
         text.setBeforeRenderCallback(() -> {
             text.setColor(tint.getAsInt());
-            text.setMaxWidth(Math.max(1, card.getWidth() - (card.getWidth() >= 400 ? 198 : 114)));
+            text.setMaxWidth(Math.max(1, card.getWidth() - (compactRoom ? 81 : 114)));
             text.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             text.setPosition(compactRoom ? 75 : 108, inkTop(text, compactRoom ? center * .72 - 3 : center));
         });

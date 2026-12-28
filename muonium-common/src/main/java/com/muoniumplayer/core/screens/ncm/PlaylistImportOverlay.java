@@ -13,6 +13,8 @@ import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 import com.muoniumplayer.party.ui.PartyIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsMotion;
 
 /**
  * 全渠道歌单导入面板（资料库的「添加」菜单打开）。
@@ -71,7 +73,7 @@ public final class PlaylistImportOverlay extends NcmSheet {
     public void onInit() {
         beginPage();
 
-        final Panel dialog = NcmExpressive.shell(this, 660, () -> 624,
+        final Panel dialog = NcmExpressive.shell(this, 620, () -> 564,
                 () -> presentation, this::dispose);
         NcmExpressive.header(dialog, PartyIcons.LINK, () -> "我的音乐资料库",
                 () -> "导入歌单", this::dispose);
@@ -127,36 +129,37 @@ public final class PlaylistImportOverlay extends NcmSheet {
     private RoundedRectWidget folderAction;
 
     private void buildSegments(Panel dialog) {
-        final Panel tabs = new Panel();
+        EffectsMotion.Spring slider = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+        Panel tabs = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                long now = SPlayerStyle.frameNanos();
+                slider.retarget(folderMode ? 1 : 0, now, .82);
+                var p = NcmExpressivePalette.live();
+                double w = (getWidth() - 8) / 2;
+                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), 15,
+                        SPlayerStyle.a(p.container(), 1, getAlpha()));
+                SPlayerStyle.fill(getX() + 4 + w * slider.value(now), getY() + 4, w, getHeight() - 8,
+                        12, SPlayerStyle.a(p.primary(), .15, getAlpha()));
+            }
+        };
         dialog.addChild(tabs);
+        AnnouncementButton link = new AnnouncementButton(tabs, NcmExpressive::labelFont,
+                AnnouncementButton.Style.TAB, SPlayerIcons.LINK, () -> "歌单链接", () -> selectMode(false));
+        AnnouncementButton folder = new AnnouncementButton(tabs, NcmExpressive::labelFont,
+                AnnouncementButton.Style.TAB, SPlayerIcons.FOLDER, () -> "本地文件夹", () -> selectMode(true));
         tabs.setBeforeRenderCallback(() -> {
-            tabs.setBounds(Math.max(1, dialog.getWidth() - INSET * 2), TABS_H);
-            tabs.setPosition(INSET, NcmExpressive.headerHeight(dialog) + 14);
-            tabs.setClickable(!running);
+            tabs.setBounds(INSET, NcmExpressive.headerHeight(dialog) + 14,
+                    Math.max(1, dialog.getWidth() - INSET * 2), TABS_H);
+            double w = (tabs.getWidth() - 8) / 2;
+            long now = SPlayerStyle.frameNanos();
+            link.active = !folderMode;
+            folder.active = folderMode;
+            link.setClickable(!running);
+            folder.setClickable(!running);
+            link.place(now, 4, 4, w, TABS_H - 8);
+            folder.place(now, 4 + w, 4, w, TABS_H - 8);
+            tabs.setAlpha(running ? .55f : 1);
         });
-        NcmExpressive.surface(tabs, 0, 0, tabs::getWidth, () -> TABS_H, TABS_H * .5,
-                () -> NcmExpressivePalette.live().container());
-        final RoundedRectWidget linkTab = NcmExpressive.hitSurface(tabs, () -> 4, () -> 4,
-                () -> Math.max(1, (tabs.getWidth() - 8) * .5), () -> TABS_H - 8, 21,
-                () -> folderMode ? NcmExpressivePalette.live().container()
-                        : NcmExpressivePalette.live().primaryContainer(), () -> selectMode(false));
-        final RoundedRectWidget folderTab = NcmExpressive.hitSurface(tabs,
-                () -> 4 + (tabs.getWidth() - 8) * .5, () -> 4,
-                () -> Math.max(1, (tabs.getWidth() - 8) * .5), () -> TABS_H - 8, 21,
-                () -> folderMode ? NcmExpressivePalette.live().primaryContainer()
-                        : NcmExpressivePalette.live().container(), () -> selectMode(true));
-        NcmExpressive.centered(linkTab, () -> "歌单链接", NcmExpressive.labelFont(),
-                () -> linkTab.getWidth() * .5, () -> linkTab.getHeight() * .5,
-                () -> linkTab.getWidth() - 20, () -> segmentInk(false));
-        NcmExpressive.centered(folderTab, () -> "本地文件夹", NcmExpressive.labelFont(),
-                () -> folderTab.getWidth() * .5, () -> folderTab.getHeight() * .5,
-                () -> folderTab.getWidth() - 20, () -> segmentInk(true));
-    }
-
-    private int segmentInk(boolean folder) {
-        NcmExpressivePalette palette = NcmExpressivePalette.live();
-        return NcmExpressivePalette.readableColor(folderMode == folder ? palette.text() : palette.muted(),
-                folderMode == folder ? palette.primaryContainer() : palette.container());
     }
 
     private void buildLinkBody(Panel host) {

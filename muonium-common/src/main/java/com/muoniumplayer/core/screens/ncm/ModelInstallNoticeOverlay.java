@@ -35,7 +35,7 @@ public final class ModelInstallNoticeOverlay extends NCMPanel {
     private static final double SIDE_INSET = 24.0;
     private static final double CARD_MAX_WIDTH = 650.0;
     private static final double CARD_MAX_HEIGHT = 740.0;
-    private static final double HEADER_HEIGHT = 104.0;
+    private static final double HEADER_HEIGHT = 82.0;
     private static final double ROW_HEIGHT = 84.0;
     private static final double ROW_GAP = 10.0;
     private static final int MAX_INFO_LINES = 5;
@@ -134,23 +134,9 @@ public final class ModelInstallNoticeOverlay extends NCMPanel {
         background.setGlassSheet(GlassLook.Surface.PLAYER);
         background.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1));
 
-        NcmExpressive.medallion(dialog, PartyIcons.ALBUM, () -> 46,
-                () -> 33, () -> 44,
-                () -> NcmExpressivePalette.live().primaryContainer(),
-                () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(dialog, () -> "Folia / 本地节拍分析", FontManager.pf25,
-                () -> 80, () -> 33,
-                () -> Math.max(1, dialog.getWidth() - 154),
-                () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.label(dialog, this::titleText, FontManager.pf40bold,
-                () -> SIDE_INSET, () -> 78,
-                () -> innerWidth(dialog), () -> NcmExpressivePalette.live().text());
-        NcmExpressive.hitSurface(dialog, () -> dialog.getWidth() - 66,
-                () -> 12, () -> 42, () -> 42, 21,
-                () -> NcmExpressivePalette.live().container(), this::cancel);
-        NcmExpressive.icon(dialog, PartyIcons.CLOSE, NcmSheet.ICON_M,
-                () -> dialog.getWidth() - 45, () -> 33,
-                () -> NcmExpressivePalette.live().muted());
+        new PlayerPromptHeader(dialog, () -> HEADER_HEIGHT,
+                com.muoniumplayer.core.rendering.SPlayerIcons.AUDIO_WAVEFORM, this::titleText,
+                () -> "Folia · 本地节拍分析", () -> NcmExpressivePalette.live().primary(), this::cancel);
 
         // 放不下时只滚内容，操作区固定在卡片底部。单一内容节点在布局前定高，避免首帧错排。
         ScrollPanel scroller = new ScrollPanel();

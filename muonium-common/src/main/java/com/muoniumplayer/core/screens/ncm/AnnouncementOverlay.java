@@ -175,8 +175,7 @@ public final class AnnouncementOverlay extends NCMPanel {
         double edge = x + host.getWidth() - 52;
         float alpha = host.getAlpha();
         double rise = clock.layer(.02, .60);
-        double hot = headerHover.update(host.isHovered(mx, my, x, cy - 22, 46, 44)
-                || (!compact && host.isHovered(mx, my, edge - 116, cy - 20, 116, 40)) ? 1 : 0, now);
+        double hot = headerHover.update(host.isHovered(mx, my, x, cy - 22, 46, 44) ? 1 : 0, now);
         double beat = pulse.value(now);
         double r = (compact ? 17 : 22) + hot * 1.5 + beat;
         double cx = x + (compact ? 17 : 22);
@@ -191,21 +190,13 @@ public final class AnnouncementOverlay extends NCMPanel {
             SkijaGfx.popMatrix();
         }
         double left = x + (compact ? 45 : 58);
-        double limit = edge - left - (compact ? 0 : 135);
+        double limit = edge - left;
         if (fonts.get(14, false) != null) {
             double dy = 7 * (1 - rise) + motion.offset() * .22;
             text(fonts.get(compact ? 18 : 22, true), TITLES[motion.visible()], left,
                     cy + dy - (compact ? 0 : 10), limit, a(p.text(), motion.alpha(), alpha));
             if (!compact) text(fonts.get(13, false), sectionSummary(), left, cy + 14 + dy, limit,
                     a(p.muted(), motion.alpha(), alpha));
-        }
-        if (compact) return;
-        for (int i = 0; i < 27; i++) {
-            double band = Math.sin(Math.PI * (i + 1) / 28);
-            double wave = Math.sin(i * .91 + (1 - rise) * 6 + hot * 2 + beat * 1.7 + spin * .025);
-            double height = 3 + band * (2 + wave * wave * (12 + beat * 13 + hot * 12)) * rise;
-            fill(edge - 114 + i * 4.2, cy - height / 2, 2.2, height, 1.1,
-                    a(p.primary(), .23 + band * (.30 + .22 * beat), alpha));
         }
     }
 

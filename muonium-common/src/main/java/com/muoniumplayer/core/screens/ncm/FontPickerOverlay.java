@@ -151,17 +151,9 @@ public final class FontPickerOverlay extends NcmSheet {
 
     private void buildHeader() {
         Panel header = stage(this::headerGate);
-        NcmExpressive.label(header, () -> "个性化 / TYPOGRAPHY", () -> FontManager.pf20,
-                () -> geometry.inset, () -> geometry.shortWindow ? 21 : 25,
-                () -> geometry.contentWidth - 64, () -> palette().muted());
-        NcmExpressive.label(header, () -> "让文字，也合你心意", () -> geometry.shortWindow ? FontManager.pf34bold : FontManager.pf40bold,
-                () -> geometry.inset, () -> geometry.shortWindow ? 49 : 61,
-                () -> geometry.contentWidth - 60, () -> palette().text());
-        RoundedRectWidget close = NcmExpressive.hitSurface(header,
-                () -> dialog.getWidth() - geometry.inset - 42, () -> 20,
-                () -> 42, () -> 42, 21, () -> palette().container(), this::dispose);
-        close.setTooltip("关闭字体选择（Esc）");
-        NcmExpressive.icon(close, PartyIcons.CLOSE, ICON_M, () -> 21, () -> 21, () -> palette().muted());
+        new PlayerPromptHeader(header, () -> geometry.header,
+                com.muoniumplayer.core.rendering.SPlayerIcons.TYPE,
+                () -> "字体选择", () -> "个性化 · 播放器与歌词", () -> palette().primary(), this::dispose);
     }
 
     private void buildSearch() {

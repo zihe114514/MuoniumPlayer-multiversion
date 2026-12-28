@@ -36,7 +36,6 @@ public final class DownloadManagerOverlay extends NCMPanel {
     private final Ribbon categories = new Ribbon(true);
     private final Ribbon states = new Ribbon(false);
     private final SPlayerSettingsMotion.Press pulse = new SPlayerSettingsMotion.Press();
-    private final NcmPromptMotion readiness = new NcmPromptMotion(0);
     private final AtomicBoolean loading = new AtomicBoolean();
     private List<Item> snapshot = List.of();
     private volatile List<Item> incoming;
@@ -294,24 +293,14 @@ public final class DownloadManagerOverlay extends NCMPanel {
         double x = header.getX(), y = header.getY(), cy = y + header.getHeight() / 2;
         float alpha = header.getAlpha();
         double beat = pulse.value(now);
-        double progress = readiness.update(supported == 0 ? 0 : (double) installed / supported, 130, now);
         double r = (pad < 20 ? 18 : 22) + beat * 1.5;
         fill(x, cy - r, 2 * r, 2 * r, 13, a(p.primary(), .15, alpha));
         SPlayerIcons.draw(SPlayerIcons.DOWNLOAD, x + r, cy - 4 * beat, r * 1.04, a(p.primary(), 1, alpha));
         double start = pad < 20 ? 46 : 58;
         if (FontManager.pf40bold == null) return;
         text(FontManager.pf40bold, "下载管理", x + start, cy - 10, header.getWidth() - start, a(p.text(), 1, alpha));
-        text(FontManager.pf25, summary, x + start, cy + 13, header.getWidth() - start - (wide ? 152 : 0),
+        text(FontManager.pf25, summary, x + start, cy + 13, header.getWidth() - start,
                 a(p.muted(), 1, alpha));
-        if (!wide) return;
-        for (int i = 0; i < 29; i++) {
-            double band = Math.sin((i + 1) * Math.PI / 30);
-            double wave = Math.sin(i * .94 + (active > 0 ? now / 310_000_000.0 : 0) + beat * 2);
-            double h = 3 + band * (4 + wave * wave * (16 + 11 * beat)) * clock.layer(.04, .72);
-            double level = Math.max(0, Math.min(1, progress * 29 - i));
-            fill(x + header.getWidth() - 145 + i * 4.8, cy - h / 2, 2.7, h, 1.35,
-                    a(p.primary(), .18 + level * .64, alpha));
-        }
     }
 
     private void drawFooter() {

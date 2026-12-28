@@ -12,6 +12,11 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.TextureManager;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaShapes;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -58,14 +63,16 @@ public class AddToPlaylistOverlay extends NCMPanel {
     }
 
 
-    private static final double ROW_HEIGHT = 72.0;
-    private static final double ROW_GAP = 8.0;
+    private static final double ROW_HEIGHT = 68.0;
+    private static final double ROW_GAP = 6.0;
 
     public final Music music;
     /** 接力板起点由 NCMScreen 从被点击的列表控件传入。 */
     private SheetHeroRelay.Origin heroOrigin;
     private LabelWidget heroTarget;
     private Panel dialog;
+    private long listStarted;
+    private boolean listVisible;
     private boolean closing = false;
     /** 每个实例只触发一次懒加载；未接受的回调由加载状态观察补上，只重铺列表、不重开弹层。 */
     private boolean kuGouCallbackPending = false;
@@ -197,7 +204,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 hostGenerationCaptured = true;
             } else if (hostGeneration != NCMScreen.getInstance().getContentHostGeneration()) requestClose();
             long frameNanos = SPlayerStyle.isFrameActive() ? SPlayerStyle.frameNanos() : now;
-            preferredHeight = heightMotion.update(feedbackState == FeedbackState.IDLE ? 640 : 550, 65, frameNanos);
+            preferredHeight = heightMotion.update(feedbackState == FeedbackState.IDLE ? listHeight() : (feedbackState == FeedbackState.ERROR ? 462 : 398), 65, frameNanos);
             feedbackPresentation = feedbackMotion.update(feedbackState == FeedbackState.IDLE ? 0 : 1, 55, frameNanos);
             if (!submitting && closeAfterMillis > 0L && now >= closeAfterMillis) requestClose();
             if (playlistList != null) playlistList.setHidden(feedbackState != FeedbackState.IDLE);
@@ -223,32 +230,56 @@ public class AddToPlaylistOverlay extends NCMPanel {
                 observePlaylistState(loading, loaded, loading ? "正在加载 Spotify 歌单" : "本地 · Spotify");
             }
         });
-        dialog = NcmExpressive.shell(this, 620, () -> preferredHeight,
+        dialog = NcmExpressive.shell(this, 600, () -> preferredHeight,
                 () -> presentation, this::requestClose);
-        NcmExpressive.header(dialog, PartyIcons.QUEUE_MUSIC, () -> "收藏音乐", () -> "添加到歌单", this::requestClose);
+        NcmExpressive.header(dialog, PartyIcons.QUEUE_MUSIC, () -> accountSourceLabel, () -> "添加到歌单", this::requestClose);
         if (music != null) CloudMusic.loadMusicCover(music);
         playlistList = new ScrollPanel();
         dialog.addChild(playlistList);
+        playlistList.setIndicatorInsideViewport();
         playlistList.setSpacing(ROW_GAP).setScrollStrength(36).setAlignment(ScrollPanel.Alignment.VERTICAL);
         playlistList.setBeforeRenderCallback(() -> {
-            double top = NcmExpressive.headerHeight(dialog) + 14;
-            playlistList.setBounds(Math.max(1, dialog.getWidth() - 48),
-                    Math.max(1, dialog.getHeight() - top - 88));
+            if (!listVisible) {
+                listStarted = SPlayerStyle.frameNanos();
+                listVisible = true;
+            }
+            double top = NcmExpressive.headerHeight(dialog);
+            playlistList.setBounds(Math.max(1, dialog.getWidth() - 40),
+                    Math.max(1, dialog.getHeight() - top - 72));
             playlistList.setPosition(24, top);
             for (AbstractWidget<?> row : playlistList.getChildren()) {
-                row.setBounds(playlistList.getWidth(), row.getHeight());
+                row.setBounds(playlistList.getWidth() - 8, row.getHeight());
             }
         });
         buildFeedbackPanel();
-        NcmExpressive.label(dialog, () -> submitting ? "正在请求平台，请稍候" : feedbackState == FeedbackState.ERROR
-                        ? "未完成的操作不会显示为成功" : "本地歌单支持跨音源收藏", NcmExpressive.captionFont(),
-                () -> 24, () -> dialog.getHeight() - 49, () -> Math.max(1, dialog.getWidth() - 212),
+        Panel footer = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                var p = NcmExpressivePalette.live();
+                double x = getX(), y = getY(), width = getWidth();
+                float alpha = getAlpha();
+                SPlayerStyle.fill(x, y, width, 1, 0, SPlayerStyle.a(p.text(), .08, alpha));
+                if (feedbackState == FeedbackState.IDLE && !playlistList.getChildren().isEmpty()) {
+                    var last = playlistList.getChildren().get(playlistList.getChildren().size() - 1);
+                    int clear = p.surface() & 0xFFFFFF;
+                    if (last.getY() + last.getHeight() > y + 1) {
+                        SkijaShapes.roundedRectGradient(x, y - 20, width, 20, 0, clear,
+                                SPlayerStyle.a(clear, .96, alpha), false);
+                    }
+                }
+            }
+        };
+        dialog.addChild(footer);
+        footer.setClickable(false).setBeforeRenderCallback(() -> {
+            footer.setBounds(24, dialog.getHeight() - 72, dialog.getWidth() - 48, 72);
+            footer.setAlpha((float) clock.layer(.15, .86));
+        });
+        NcmExpressive.label(footer, () -> submitting ? "正在等待保存结果" : feedbackState == FeedbackState.ERROR
+                        ? "请检查提示后重试" : terminalSuccess() ? "即将自动关闭" : "本地歌单支持跨音源收藏",
+                NcmExpressive::captionFont, () -> 0, () -> 36, () -> Math.max(1, footer.getWidth() - 124),
                 () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.action(dialog, null, () -> submitting ? "稍后查看" : feedbackState == FeedbackState.SUCCESS
-                        || feedbackState == FeedbackState.ALREADY_EXISTS ? "完成" : "取消", NcmExpressive.ActionStyle.NEUTRAL,
-                () -> Math.max(24, dialog.getWidth() - 158), () -> dialog.getHeight() - 74,
-                () -> Math.min(134, Math.max(1, dialog.getWidth() - 48)), () -> NcmExpressive.BUTTON_HEIGHT,
-                this::requestClose);
+        NcmExpressive.action(footer, null, () -> submitting ? "稍后查看" : terminalSuccess() ? "完成" : "取消",
+                NcmExpressive.ActionStyle.NEUTRAL, () -> footer.getWidth() - 112, () -> 16,
+                () -> 112, () -> 40, this::requestClose);
         rebuildPlaylistList();
         if (music != null && music.isKuGou() && !KuGouMusicService.areUserPlaylistsLoaded() && !kuGouCallbackPending) {
             kuGouCallbackPending = true;
@@ -288,19 +319,24 @@ public class AddToPlaylistOverlay extends NCMPanel {
         rebuildPlaylistList();
     }
 
+    private double listHeight() {
+        int count = displayedPlaylists.size();
+        return 82 + 120 + (count == 0 ? 136 : Math.min(5, count) * (ROW_HEIGHT + ROW_GAP)) + 80;
+    }
+
     private void buildFeedbackPanel() {
         feedbackPanel = new Panel();
         dialog.addChild(feedbackPanel);
         feedbackPanel.setBeforeRenderCallback(() -> {
-            double top = NcmExpressive.headerHeight(dialog) + 12;
+            double top = NcmExpressive.headerHeight(dialog);
             feedbackPanel.setBounds(Math.max(1, dialog.getWidth() - 48),
-                    Math.max(1, dialog.getHeight() - top - 86));
+                    Math.max(1, dialog.getHeight() - top - 78));
             feedbackPanel.setPosition(24, top + (1 - feedbackPresentation) * 8);
             feedbackPanel.setAlpha((float) feedbackPresentation);
             wrapFeedback(Math.max(1, feedbackPanel.getWidth() - 40));
         });
         NcmExpressive.surface(feedbackPanel, 0, 0, feedbackPanel::getWidth, feedbackPanel::getHeight,
-                22, () -> NcmExpressivePalette.mix(NcmExpressivePalette.live().container(), getStatusColor(), .08));
+                16, () -> NcmExpressivePalette.mix(NcmExpressivePalette.live().container(), getStatusColor(), .08));
         ScrollPanel feedbackViewport = new ScrollPanel();
         feedbackPanel.addChild(feedbackViewport);
         feedbackViewport.setScrollStrength(28).setBeforeRenderCallback(() -> {
@@ -309,10 +345,20 @@ public class AddToPlaylistOverlay extends NCMPanel {
             feedbackViewport.setPosition(0, 0);
         });
         Panel feedbackContent = new Panel();
-        feedbackContent.setBounds(1, 260);
+        feedbackContent.setBounds(1, 190);
         feedbackViewport.addChild(feedbackContent);
         feedbackContent.setBeforeRenderCallback(() -> feedbackContent.setBounds(feedbackPanel.getWidth(),
-                Math.max(260, 160 + feedbackLines.length * 21 + 28)));
+                Math.max(190, 160 + feedbackLines.length * 21 + 12)));
+        Panel halo = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                double t = NcmPromptMotion.reveal(feedbackStartedNanos, System.nanoTime(), 540);
+                double radius = 34 + 28 * t;
+                SPlayerStyle.stroke(getX() - radius, getY() - radius, 2 * radius, 2 * radius, radius, 2,
+                        SPlayerStyle.a(getStatusColor(), (1 - t) * .42, getAlpha()));
+            }
+        };
+        feedbackContent.addChild(halo);
+        halo.setClickable(false).setBeforeRenderCallback(() -> halo.setPosition(feedbackContent.getWidth() / 2, 62));
         NcmExpressive.loading(feedbackContent, () -> feedbackContent.getWidth() * .5, () -> 62,
                 () -> submitting ? 56 : 0, () -> NcmExpressivePalette.live().primary());
         NcmExpressive.surface(feedbackContent, () -> feedbackContent.getWidth() * .5 - 36, () -> 26,
@@ -354,7 +400,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         if (submitting) return "正在加入歌单";
         if (feedbackState == FeedbackState.SUCCESS) return "已加入歌单";
         if (feedbackState == FeedbackState.ALREADY_EXISTS) return "歌单中已存在";
-        return "这次没有加入成功";
+        return "未能加入歌单";
     }
 
     private void wrapFeedback(double width) {
@@ -379,7 +425,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
             Panel empty = new Panel();
             empty.setBounds(1, 120);
             playlistList.addChild(empty);
-            empty.setBeforeRenderCallback(() -> empty.setBounds(Math.max(1, playlistList.getWidth()), 120));
+            empty.setBeforeRenderCallback(() -> empty.setBounds(Math.max(1, playlistList.getWidth() - 8), 120));
             NcmExpressive.loading(empty, () -> empty.getWidth() * .5, () -> 34,
                     () -> isAccountPlaylistLoading() ? 36 : 0,
                     () -> NcmExpressivePalette.live().primary());
@@ -405,9 +451,12 @@ public class AddToPlaylistOverlay extends NCMPanel {
         Panel preview = new Panel();
         preview.setBounds(1, 82);
         playlistList.addChild(preview);
-        preview.setBeforeRenderCallback(() -> preview.setBounds(Math.max(1, playlistList.getWidth()), 82));
+        preview.setBeforeRenderCallback(() -> preview.setBounds(Math.max(1, playlistList.getWidth() - 8), 82));
         NcmExpressive.surface(preview, 0, 0, preview::getWidth, preview::getHeight,
-                NcmExpressive.CARD_RADIUS, () -> NcmExpressivePalette.live().container());
+                NcmExpressive.CARD_RADIUS, () -> {
+                    var p = NcmExpressivePalette.live();
+                    return NcmExpressivePalette.mix(p.container(), p.primary(), .085);
+                });
         heroTarget = NcmExpressive.label(preview, () -> music == null ? "" : music.getName(), NcmExpressive.labelFont(),
                 () -> 88, () -> 28, () -> preview.getWidth() - 112, () -> NcmExpressivePalette.live().containerInk());
         NcmExpressive.label(preview, () -> music == null ? "" : music.getArtistsName(), NcmExpressive.captionFont(),
@@ -423,10 +472,10 @@ public class AddToPlaylistOverlay extends NCMPanel {
         Panel heading = new Panel();
         heading.setBounds(1, 42);
         playlistList.addChild(heading);
-        heading.setBeforeRenderCallback(() -> heading.setBounds(Math.max(1, playlistList.getWidth()), 42));
-        NcmExpressive.label(heading, () -> "点击目标歌单即可加入", NcmExpressive.labelFont(),
+        heading.setBeforeRenderCallback(() -> heading.setBounds(Math.max(1, playlistList.getWidth() - 8), 42));
+        NcmExpressive.label(heading, () -> "选择歌单", NcmExpressive.labelFont(),
                 () -> 0, () -> 21, () -> Math.max(1, heading.getWidth() * .56), () -> NcmExpressivePalette.live().text());
-        NcmExpressive.rightAligned(heading, () -> accountSourceLabel, NcmExpressive.captionFont(),
+        NcmExpressive.rightAligned(heading, () -> displayedPlaylists.size() + " 个歌单", NcmExpressive.captionFont(),
                 heading::getWidth, () -> 21, () -> Math.max(1, heading.getWidth() * .40),
                 () -> NcmExpressivePalette.live().primary());
     }
@@ -744,35 +793,62 @@ public class AddToPlaylistOverlay extends NCMPanel {
     }
 
     private class PlaylistRow extends Panel {
+        private final Tween highlight = new Tween(0, 160, SettingsMotion.CSS_EASE);
+        private final int slot;
+        private double hot;
+
         PlaylistRow(PlayList playlist) {
+            slot = Math.min(5, Math.max(0, playlistList.getChildren().size() - 2));
             setBounds(1, ROW_HEIGHT);
+            useClickBounds();
             setShouldOverrideMouseCursor(true);
             requestPlaylistCover(playlist);
-            NcmExpressive.surface(this, 0, 0, this::getWidth, this::getHeight, NcmExpressive.CARD_RADIUS,
-                    () -> isHovering() ? NcmExpressivePalette.live().primaryContainer() : NcmExpressivePalette.live().container());
-            NcmExpressive.surface(this, 12, 10, () -> 52, () -> 52, 12,
+            boolean local = LocalPlaylistStore.isLocal(playlist);
+            NcmExpressive.surface(this, 11, 10, () -> 48, () -> 48, 11,
                     () -> NcmExpressivePalette.live().primaryContainer());
-            NcmExpressive.icon(this, LocalPlaylistStore.isLocal(playlist) ? PartyIcons.ALBUM : PartyIcons.QUEUE_MUSIC,
-                    NcmSheet.ICON_M, () -> 38, () -> 36, () -> NcmExpressivePalette.live().primary());
-            RoundedImageWidget cover = new RoundedImageWidget(playlist.getCoverLocation(), 12, 10, 52, 52);
+            NcmExpressive.icon(this, local ? PartyIcons.ALBUM : PartyIcons.QUEUE_MUSIC,
+                    NcmSheet.ICON_M, () -> 35, () -> 34, () -> NcmExpressivePalette.live().primary());
+            RoundedImageWidget cover = new RoundedImageWidget(playlist.getCoverLocation(), 11, 10, 48, 48);
             addChild(cover);
-            cover.setClickable(false).setRadius(12).setLinearFilter(true).fadeIn();
-            NcmExpressive.label(this, () -> getPlaylistName(playlist), NcmExpressive.labelFont(),
-                    () -> 76, () -> 27, () -> Math.max(1, getWidth() - 140), () -> NcmExpressivePalette.live().text());
-            String source = LocalPlaylistStore.isLocal(playlist) ? "本地歌单" : playlist.getPlatform().getDisplayName() + "歌单";
+            cover.setClickable(false).setRadius(11).setLinearFilter(true).fadeIn();
+            NcmExpressive.label(this, () -> getPlaylistName(playlist), NcmExpressive::bodyFont,
+                    () -> 73 + hot * 3, () -> 23, () -> Math.max(1, getWidth() - 135),
+                    () -> NcmExpressivePalette.live().text()).setTooltip(() -> getPlaylistName(playlist));
+            String source = local ? "本地歌单" : playlist.getPlatform().getDisplayName() + "歌单";
             int count = LocalPlaylistStore.isLocal(playlist) && playlist.musics != null ? playlist.musics.size() : playlist.getCount();
-            NcmExpressive.label(this, () -> source + " · " + Math.max(0, count) + " 首", NcmExpressive.captionFont(),
-                    () -> 76, () -> 50, () -> Math.max(1, getWidth() - 140), () -> NcmExpressivePalette.live().muted());
-            NcmExpressive.hitSurface(this, () -> getWidth() - 54, () -> 17, () -> 38, () -> 38, 19,
-                    () -> NcmExpressivePalette.live().primaryContainer(), () -> submitToPlaylist(playlist));
-            NcmExpressive.icon(this, PartyIcons.ADD, NcmSheet.ICON_M,
-                    () -> getWidth() - 35, () -> 36, () -> NcmExpressivePalette.live().primary());
-            setBeforeRenderCallback(() -> setBounds(Math.max(1, getParentWidth()), ROW_HEIGHT));
+            NcmExpressive.label(this, () -> source + " · " + Math.max(0, count) + " 首", NcmExpressive::captionFont,
+                    () -> 73 + hot * 3, () -> 46, () -> Math.max(1, getWidth() - 135),
+                    () -> NcmExpressivePalette.live().muted());
+            setBeforeRenderCallback(() -> setBounds(Math.max(1, getParentWidth() - 8), ROW_HEIGHT));
             setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 submitToPlaylist(playlist);
                 return true;
             });
+        }
+
+        @Override public void onRender(double mx, double my) {
+            long now = SPlayerStyle.frameNanos();
+            hot = highlight.update(testHovered(mx, my) ? 1 : 0, now);
+            double rise = NcmPromptMotion.reveal(listStarted + slot * 24_000_000L, now, 185);
+            setAlpha((float) rise);
+            var p = NcmExpressivePalette.live();
+            float alpha = getAlpha();
+            double x = getX(), y = getY(), w = getWidth();
+            SPlayerStyle.fill(x, y, w, getHeight(), 14,
+                    SPlayerStyle.a(NcmExpressivePalette.mix(p.container(), p.primary(), hot * .095), .94, alpha));
+            SPlayerStyle.stroke(x, y, w, getHeight(), 14, 1,
+                    SPlayerStyle.a(p.primary(), .04 + .24 * hot, alpha));
+            double cx = x + w - 31, cy = y + 34, radius = 15 + hot * 2;
+            SPlayerStyle.circle(cx, cy, radius, SPlayerStyle.a(p.primary(), .11 + .11 * hot, alpha));
+            SkijaGfx.pushMatrix();
+            try {
+                SkijaGfx.translate(cx, cy);
+                SkijaGfx.rotateZ((float) (-45 * (1 - rise) + 90 * hot));
+                SPlayerIcons.draw(SPlayerIcons.PLUS, 0, 0, 17 + hot * 2, SPlayerStyle.a(p.primary(), 1, alpha));
+            } finally {
+                SkijaGfx.popMatrix();
+            }
         }
     }
 

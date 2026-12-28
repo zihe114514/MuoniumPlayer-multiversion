@@ -114,7 +114,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
     public void onInit() {
         beginPage();
 
-        final Panel dialog = NcmExpressive.shell(this, 660, () -> renaming == null ? 686 : 472,
+        final Panel dialog = NcmExpressive.shell(this, 620, () -> renaming == null ? 640 : 424,
                 () -> presentation, this::dismiss);
         NcmExpressive.header(dialog, renaming == null ? PartyIcons.ALBUM : PartyIcons.TEXT_FORMAT,
                 () -> describing ? "网易云歌单" : isQQCloudMode() ? "QQ 音乐歌单" : isBodianCloudMode() ? "波点音乐歌单" : "资料库歌单",

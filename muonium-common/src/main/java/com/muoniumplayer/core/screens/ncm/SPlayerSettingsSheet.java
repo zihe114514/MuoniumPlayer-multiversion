@@ -785,8 +785,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         double spring = EffectsMotion.spatial(t, EffectsMotion.Scheme.FAST_SPATIAL);
         double x = body.getX(), cy = content.getY() + u(35);
         float alpha = content.getAlpha();
-        boolean over = inside(mouseX, mouseY, x, cy - u(22), u(42), u(44))
-                || inside(mouseX, mouseY, x + body.getWidth() - u(170), cy - u(20), u(123), u(40));
+        boolean over = inside(mouseX, mouseY, x, cy - u(22), u(42), u(44));
         double hover = headerHover.update(!blocked() && over ? 1 : 0, now);
         double r = u(21 + 1.5 * hover);
         double cx = x + u(21);
@@ -801,19 +800,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         } finally {
             SkijaGfx.popMatrix();
         }
-        workbench.heading(x + u(55), cy, body.getWidth() - u(240), unit, alpha,
+        workbench.heading(x + u(55), cy, body.getWidth() - u(110), unit, alpha,
                 SPlayerSettingsCategories.caption(page.title), page.subtitle, now);
-        // 短波形只回应切页、标题悬停与改值，静止时不轮播。
-        double pulse = changePulse.value(now);
-        for (int i = 0; i < 27; i++) {
-            double phase = i * .91;
-            double band = Math.sin(Math.PI * (i + 1) / 28);
-            double wave = Math.pow(Math.sin(phase + (1 - t) * 6 + hover * 2 + pulse * 1.7), 2);
-            double rise = SettingsMotion.enter(pageEnteredAt, now, i / 4, 210, SettingsMotion.EASE_OUT);
-            double h = u(2.6 + band * (2 + wave * (11 + pulse * 14 + hover * 12)) * rise);
-            SPlayerStyle.fill(x + body.getWidth() - u(164 - i * 4.2), cy - h * .5, u(2.2), h, u(1.1),
-                    SPlayerStyle.a(palette.primary(), .24 + band * (.28 + .28 * pulse), alpha));
-        }
         SPlayerStyle.fill(x, content.getY() + u(109), body.getWidth(), u(1), 0,
                 SPlayerStyle.a(palette.onSurface(), .075, alpha));
     }
