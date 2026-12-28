@@ -158,7 +158,7 @@ final class LibraryMatchPanel extends NCMPanel {
         double gap = px(20), width = getWidth() - gap * 2, h = px(36);
         double x = getX() + gap, y = getY();
         back.setBounds(gap, px(12), h, h);
-        text(text3xl(), "在线补全 · " + track.title(), x + h, y + px(30), width - h, a(onSurface(), 1, getAlpha()));
+        text(pageTitle(), "在线补全 · " + track.title(), x + h, y + px(30), width - h, a(onSurface(), 1, getAlpha()));
         text(textSm(false), describe(track.artist(), track.album(), track.duration()), x, y + px(64),
                 width, a(onSurfaceVariant(), .9, getAlpha()));
         field.setBounds(gap, px(86), width - px(106), h);

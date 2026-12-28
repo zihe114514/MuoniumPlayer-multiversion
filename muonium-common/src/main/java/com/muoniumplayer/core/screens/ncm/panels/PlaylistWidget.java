@@ -459,16 +459,20 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
      * 失败回调来清 coverLoaded。</p>
      */
     private boolean loadCover() {
+        return requestCover(playList, getCoverLocation());
+    }
 
+    /** 首页、侧栏和收藏共用同一个歌单贴图键，避免重复解码和上传。 */
+    static boolean requestCover(PlayList playList, Location coverLoc) {
         TextureManager textureManager = TextureManager.getInstance();
-        Location coverLoc = this.getCoverLocation();
         if (textureManager.getTexture(coverLoc) != null)
             return true;
 
         String coverUrl = playList.getCoverUrl();
         if (coverUrl == null || coverUrl.trim().isEmpty()) return false;
         String secureUrl = coverUrl.replace("http://", "https://");
-        String requestUrl = playList.getPlatform() == MusicPlatform.QQ || playList.getPlatform() == MusicPlatform.QISHUI || playList.isSearchMode()
+        String requestUrl = secureUrl.contains("?") || playList.getPlatform() == MusicPlatform.QQ
+                || playList.getPlatform() == MusicPlatform.QISHUI || playList.isSearchMode()
                 ? secureUrl
                 : secureUrl + "?param=256y256";
         // 入队（下载闸门在 Textures.PENDING_DOWNLOADS 里去重）。已经在下/已下载的

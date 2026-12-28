@@ -30,7 +30,7 @@ import java.util.List;
  * 本页不再重复放置平台开关。
  */
 public final class MusicSearchResultsPanel extends NCMPanel {
-    private static final double MARGIN = SPlayerStyle.px(18);
+    private static final double MARGIN = SPlayerStyle.PAGE_INSET;
     private static final double GRID_GAP = SPlayerStyle.px(16);
     private static final double MIN_CARD_WIDTH = SPlayerStyle.px(140);
     private static final UnifiedMusicSearchService.Category[] CATEGORIES =
@@ -501,12 +501,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             entrance.advance();
             float heading = entrance.reveal(0, 2);
             float meta = entrance.reveal(1, 2);
-            CFontRenderer title = SPlayerStyle.textXl();
+            CFontRenderer title = SPlayerStyle.pageTitle();
             // 右上角原本是平台开关（NCM/QM/KG）的位置；它已交给统一音源系统，标题可以用满整行。
             double available = Math.max(1, getWidth() - MARGIN * 2);
-            String suffix = "的搜索结果  ·  " + MusicSearchResultsPanel.this.platformLabel()
+            String suffix = "搜索结果  ·  " + MusicSearchResultsPanel.this.platformLabel()
                     + (status == null || status.isEmpty() ? "" : "  ·  " + status);
-            CFontRenderer detail = SPlayerStyle.textSm(false);
+            CFontRenderer detail = SPlayerStyle.pageMeta();
             double gap = SPlayerStyle.px(10);
             double reserve = Math.min(available * .45, detail.getStringWidthD(suffix) + gap);
             if (shown == null || lastBudget != available - reserve || revision != title.metricsRevision()) {
@@ -515,10 +515,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 shown = SPlayerStyle.fitTitle(title, keyword, lastBudget);
             }
             double used = title.getStringWidthD(shown) + gap;
-            SPlayerStyle.text(title, shown, getX() + MARGIN, getY() + SPlayerStyle.px(20) + PlayerEntrance.lift(heading),
+            SPlayerStyle.text(title, shown, getX() + MARGIN, getY() + SPlayerStyle.TITLE_CENTER + PlayerEntrance.lift(heading),
                     available, SPlayerStyle.a(SPlayerStyle.onSurface(), heading, getAlpha()));
-            SPlayerStyle.text(detail, suffix, getX() + MARGIN + used, getY() + SPlayerStyle.px(22) + PlayerEntrance.lift(meta),
-                    Math.max(1, available - used), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .78 * meta, getAlpha()));
+            SPlayerStyle.text(detail, suffix, getX() + MARGIN + used, getY() + SPlayerStyle.TITLE_CENTER + SPlayerStyle.px(3) + PlayerEntrance.lift(meta),
+                    Math.max(1, available - used), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .88 * meta, getAlpha()));
         }
     }
 
@@ -536,7 +536,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.setShouldOverrideMouseCursor(true);
             this.setBeforeRenderCallback(() -> {
                 // STabs type="bar"：inline-flex gap-3，每项 h-8 px-3 text-sm，宽度由文字决定。
-                CFontRenderer font = SPlayerStyle.textSm(true);
+                CFontRenderer font = SPlayerStyle.textBase(true);
                 double width = SPlayerStyle.px(24) + font.getStringWidthD(tab.label);
                 double gap = SPlayerStyle.px(12);
                 this.setBounds(width, SPlayerStyle.px(32));
@@ -572,7 +572,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                         SPlayerStyle.a(SPlayerStyle.primary(), .075 * hover + .12 * feedback.press(), getAlpha()));
             }
             int ink = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), activated);
-            CFontRenderer font = SPlayerStyle.textSm(activated > .5);
+            CFontRenderer font = SPlayerStyle.textBase(activated > .5);
             SPlayerStyle.text(font, tab.label, this.getX() + SPlayerStyle.px(12), this.getY() + this.getHeight() * .5,
                     this.getWidth() - SPlayerStyle.px(24),
                     SPlayerStyle.a(ink, 1.0, this.getAlpha()));
@@ -650,6 +650,9 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         private long titleRevision;
         private double titleBudget;
         private final String detail;
+        private String shownDetail;
+        private long detailRevision;
+        private CFontRenderer titleFace, detailFace;
 
         CatalogCard(UnifiedMusicSearchService.Item item) {
             this.item = item;
@@ -746,19 +749,31 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             double maxWidth = Math.max(1.0, Math.floor(this.width - SPlayerStyle.px(20)));
             double lineHeight = SPlayerStyle.px(20);
             double textTop = this.getY() + coverSize + TEXT_GAP;
-            if (titleLines == null || titleBudget != maxWidth || titleRevision != titleFont.metricsRevision()) {
+            if (titleLines == null || titleBudget != maxWidth || titleRevision != titleFont.metricsRevision()
+                    || detailRevision != detailFont.metricsRevision() || titleFace != titleFont || detailFace != detailFont) {
                 titleBudget = maxWidth;
+                titleFace = titleFont;
+                detailFace = detailFont;
                 titleRevision = titleFont.metricsRevision();
+                detailRevision = detailFont.metricsRevision();
                 titleLines = wrapTitle(this.item.title, titleFont, maxWidth);
+                shownDetail = compactDetail(detailFont, maxWidth);
             }
             String[] lines = titleLines;
             for (int index = 0; index < lines.length; index++) {
                 SPlayerStyle.text(titleFont, lines[index], textX, textTop + lineHeight * (index + .5), maxWidth,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
             }
-            SPlayerStyle.text(detailFont, detail, textX,
+            SPlayerStyle.text(detailFont, shownDetail, textX,
                     textTop + lineHeight * lines.length + SPlayerStyle.px(10), maxWidth,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, this.getAlpha()));
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .86, this.getAlpha()));
+        }
+
+        private String compactDetail(CFontRenderer font, double width) {
+            if (font.getStringWidthD(detail) <= width) return detail;
+            if (item.category == UnifiedMusicSearchService.Category.ARTIST || item.itemCount <= 0)
+                return SPlayerStyle.fitTitle(font, detail, width);
+            return SPlayerStyle.cardByline(font, item.subtitle, item.itemCount + " 首", width);
         }
 
         @Override

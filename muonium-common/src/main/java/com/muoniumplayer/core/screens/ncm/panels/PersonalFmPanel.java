@@ -274,7 +274,7 @@ public final class PersonalFmPanel extends NCMPanel {
 
     private void addHeader() {
         LabelWidget title = new LabelWidget(treeQishui ? "发现流 FM" : treeQQ ? "QQ 私人 FM" : "私人 FM",
-                SPlayerStyle.text2xl());
+                SPlayerStyle.pageTitle());
         addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title.setPosition(MARGIN, HEADER_TOP)

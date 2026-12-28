@@ -12,6 +12,9 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.TextureManager;
+import com.muoniumplayer.core.rendering.texture.AbstractTexture;
+import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.rendering.PlayerQueueIcons;
 import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
@@ -116,6 +119,90 @@ class MusicSearchResultsPanelRenderProbeTest {
     }
 
     @Test
+    void inlineSearchOnlySubmitsFocusedInputAndEscapePreservesDraft() {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        List<String> submitted = new ArrayList<>();
+        var input = new SPlayerSearchField().onSubmit(submitted::add);
+        input.setText("  故事  ");
+        input.onKeyTypedReceived('\0', com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_RETURN);
+        assertTrue(submitted.isEmpty());
+        input.requestFocus();
+        assertTrue(input.onKeyTypedReceived('\0', com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_ESCAPE));
+        assertEquals("  故事  ", input.text());
+        assertTrue(!input.isFocused() && submitted.isEmpty());
+        input.requestFocus();
+        assertTrue(input.onKeyTypedReceived('\0', com.muoniumplayer.compat.lwjgl2.Keyboard.KEY_RETURN));
+        assertEquals(List.of("故事"), submitted);
+        assertTrue(!input.isFocused());
+    }
+
+    @Test
+    void favoritesReuseOnlySettledCardsAndKeepLiveCoversAndInput() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        boolean raster = SkijaImages.usesRasterTextures(), portable = SkijaImages.recordingPortable();
+        int handle = SkijaImages.newRasterHandle();
+        var texture = new AbstractTexture() {
+            @Override public int getGlTextureId() {
+                SkijaGfx.setBoundTexture(handle);
+                return handle;
+            }
+            @Override public void linearFilter() { SkijaGfx.setLinearFiltering(true); }
+        };
+        List<PlayList> samples = new ArrayList<>();
+        var manager = TextureManager.getInstance();
+        try (Surface surface = Surface.makeRasterN32Premul(784, 391)) {
+            SkijaImages.useRasterTextures(true);
+            SkijaImages.recordPortable(true);
+            SkijaImages.uploadArgb(handle, 1, 1, new int[]{0xFF326699});
+            for (int i = 0; i < 46; i++) {
+                var songList = new PlayList(-640000000L - i, "收藏测量 " + i, "", 42, 0, null, "", 0);
+                samples.add(songList);
+                manager.loadTexture(songList.getCoverLocation(), texture);
+            }
+            FavoritesPanel page = new FavoritesPanel(samples, List.of(), List.of());
+            page.setBounds(0, 0, 784, 391);
+            page.onInit();
+            ScrollPanel grid = (ScrollPanel) get(page, "grid");
+            Canvas canvas = surface.getCanvas();
+            assertTrue(SkijaGfx.renderTo(canvas, () -> page.renderWidget(-1, -1, 0)));
+            page.finishTransientAnimations();
+            assertEquals(8, grid.getChildren().get(0).getChildren().size());
+            var first = grid.getChildren().get(0).getChildren().get(0);
+            var next = grid.getChildren().get(0).getChildren().get(1);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                for (int i = 0; i < 18; i++) page.renderWidget(-1, -1, 0);
+            }));
+            assertEquals(true, get(first, "cached"));
+            assertTrue(SkijaGfx.renderTo(canvas, () -> page.renderWidget(first.getX() + 10, first.getY() + 10, 0)));
+            assertEquals(false, get(first, "cached"));
+            assertEquals(true, get(next, "cached"));
+            SkijaImages.uploadArgb(handle, 1, 1, new int[]{0xFFAA5500});
+            assertTrue(SkijaGfx.renderTo(canvas, () -> page.renderWidget(-1, -1, 0)));
+            try (Bitmap bitmap = new Bitmap()) {
+                assertTrue(bitmap.allocN32Pixels(784, 391));
+                assertTrue(surface.readPixels(bitmap, 0, 0));
+                assertEquals(0xFFAA5500, bitmap.getColor((int) next.getX() + 34, (int) next.getY() + 36));
+            }
+            grid.scrollToOffsetImmediately(200);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> page.renderWidget(-1, -1, 0)));
+            assertTrue(grid.actualScrollOffset > 0);
+            page.setBounds(0, 0, 390, 391);
+            assertTrue(SkijaGfx.renderTo(canvas, () -> page.renderWidget(-1, -1, 0)));
+            assertEquals(3, grid.getChildren().get(0).getChildren().size());
+        } finally {
+            FavoriteCardCache.clear();
+            for (var item : samples) manager.mapTextureObjects.remove(item.getCoverLocation(), texture);
+            SkijaImages.deleteRaster(handle);
+            SkijaImages.recordPortable(portable);
+            SkijaImages.useRasterTextures(raster);
+        }
+    }
+
+    @Test
     void tabsSlideAndIndexColumnIsCentered() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded(), "Skija native load failed: " + SkijaNatives.failure());
         seedApi();
@@ -186,7 +273,8 @@ class MusicSearchResultsPanelRenderProbeTest {
                 Object titleLine = get(header, "titleLine");
                 String actual = (String) get(titleLine, "preview");
                 assertTrue(actual.endsWith("…") && !actual.contains("\n"));
-                assertTrue(font.getStringWidthD(actual) <= (Double) get(titleLine, "budget"));
+                assertEquals(SPlayerStyle.pageTitle(), get(titleLine, "measuredFont"));
+                assertTrue(SPlayerStyle.pageTitle().getStringWidthD(actual) <= (Double) get(titleLine, "budget"));
                 write(surface, output.resolve("detail-" + width + ".png"));
             }
 
@@ -199,7 +287,7 @@ class MusicSearchResultsPanelRenderProbeTest {
             items.clear();
             for (int i = 1; i <= 20; i++) {
                 PlayList sample = new PlayList(i, i % 2 == 0 ? longTitle : "午后散步 " + i,
-                        "", 32, 0L, null, "城市电台", 0L);
+                        "", 32, 0L, null, i == 1 ? "城市电台的超长作者名称".repeat(6) : "城市电台", 0L);
                 items.add((UnifiedMusicSearchService.Item) factory.invoke(null, MusicPlatform.NETEASE,
                         UnifiedMusicSearchService.Category.PLAYLIST, sample));
             }
@@ -221,6 +309,9 @@ class MusicSearchResultsPanelRenderProbeTest {
                 int columns = Math.max(1, (int) Math.floor((results.getWidth() + SPlayerStyle.px(16))
                         / SPlayerStyle.px(156)));
                 AbstractWidget<?> first = results.getChildren().get(0);
+                String byline = (String) get(first, "shownDetail");
+                assertTrue(byline.endsWith("32 首") && !byline.contains("..."));
+                assertTrue(SPlayerStyle.textXs(false).getStringWidthD(byline) <= first.getWidth() - SPlayerStyle.px(20));
                 AbstractWidget<?> last = results.getChildren().get(columns - 1);
                 assertEquals(first.getY(), last.getY(), .01);
                 assertTrue(results.getChildren().get(columns).getY() > first.getY());

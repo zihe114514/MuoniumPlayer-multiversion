@@ -162,6 +162,13 @@ public final class SPlayerStyle {
         return FontManager.pf34bold;
     }
 
+    /** 常驻页面标题、分组标题与说明的字阶。每次取当前字体以响应字体重载。 */
+    public static CFontRenderer pageTitle() { return text2xl(); }
+    public static CFontRenderer sectionHeading() { return textLg(); }
+    public static CFontRenderer pageMeta() { return textSm(false); }
+    public static final double PAGE_INSET = px(20);
+    public static final double TITLE_CENTER = px(26);
+
     // ------------------------------------------------------------------
     // 画法
     // ------------------------------------------------------------------
@@ -331,6 +338,15 @@ public final class SPlayerStyle {
     }
 
     private static final java.util.regex.Pattern GRAPHEME = java.util.regex.Pattern.compile("\\X");
+
+    /** 卡片作者可能很长，先给首数留位，再按完整字簇缩短作者。 */
+    public static String cardByline(CFontRenderer font, String author, String count, double width) {
+        String suffix = " · " + count;
+        String name = fitTitle(font, author, width - font.getStringWidthD(suffix));
+        if (name.isBlank() || name.equals("…")) return fitTitle(font, count, width);
+        String line = name + suffix;
+        return font.getStringWidthD(line) <= width ? line : fitTitle(font, count, width);
+    }
 
     /** 仅用于单行标题。按完整字簇截断，避免拆开 emoji 或在字体自带的三个点后再加省略号。 */
     public static String fitTitle(CFontRenderer font, String text, double width) {

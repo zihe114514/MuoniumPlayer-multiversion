@@ -1458,6 +1458,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** Finish visual state before a dropped page can be reused from navigation history. */
     private void finishDroppedPanel(NCMPanel panel) {
         if (panel == null) return;
+        if (panel instanceof FavoritesPanel) com.muoniumplayer.core.screens.ncm.panels.FavoriteCardCache.clear();
         panel.finishTransientAnimations();
         panel.setTransformations(null);
         panel.setAlpha(0f);

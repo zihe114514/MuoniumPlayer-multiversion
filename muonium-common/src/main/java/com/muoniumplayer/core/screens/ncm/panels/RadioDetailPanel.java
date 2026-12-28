@@ -121,7 +121,7 @@ public final class RadioDetailPanel extends NCMPanel {
             cover.setBounds(MARGIN, HERO_TOP, HERO_COVER, HERO_COVER).setRadius(6);
         });
 
-        LabelWidget name = new LabelWidget(radio::displayName, SPlayerStyle.text2xl());
+        LabelWidget name = new LabelWidget(radio::displayName, SPlayerStyle.pageTitle());
         addChild(name);
         name.setClickable(false);
         name.setBeforeRenderCallback(() -> name

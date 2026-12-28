@@ -21,7 +21,8 @@ import static com.muoniumplayer.core.screens.ncm.panels.StatisticsGeometry.*;
 public final class StatisticsPanel extends NCMPanel {
     private static final int DAYS = 90;
     private static final int RANK_LIMIT = 10;
-    private static final double PAGE_MARGIN = px(20);
+    private static final double PAGE_MARGIN = PAGE_INSET;
+    private final PlayerEntrance heading = new PlayerEntrance();
     private static final double GAP = px(14);
     private static final double OVERVIEW_HEIGHT = px(80);
     private static final double CHART_HEIGHT = px(218);
@@ -36,6 +37,7 @@ public final class StatisticsPanel extends NCMPanel {
     @Override
     public void onInit() {
         setNavigationKey("nav:stats");
+        heading.restart();
         getChildren().clear();
         addChild(scroll);
         scroll.getChildren().clear();
@@ -45,7 +47,7 @@ public final class StatisticsPanel extends NCMPanel {
         scroll.addChild(sections);
         scroll.setBeforeRenderCallback(() -> {
             double width = Math.max(1, getWidth() - PAGE_MARGIN * 2);
-            scroll.setBounds(PAGE_MARGIN, px(12), width, Math.max(1, getHeight() - px(26)));
+            scroll.setBounds(PAGE_MARGIN, px(56), width, Math.max(1, getHeight() - px(70)));
             // Measure even offscreen sections before ScrollPanel clamps and positions this frame.
             for (Section section : sections) section.resize(width);
         });
@@ -54,6 +56,14 @@ public final class StatisticsPanel extends NCMPanel {
             motion.sample(frameNanos(), snapshot != null);
             if (System.currentTimeMillis() - lastRefresh >= 5_000L) requestSnapshot();
         });
+    }
+
+    @Override public void onRender(double mx, double my) {
+        super.onRender(mx, my);
+        heading.advance();
+        float shown = heading.reveal(0, 1);
+        text(pageTitle(), "听歌统计", getX() + PAGE_MARGIN, getY() + TITLE_CENTER + PlayerEntrance.lift(shown),
+                Math.max(1, getWidth() - PAGE_MARGIN * 2), a(onSurface(), shown, getAlpha()));
     }
 
     private void requestSnapshot() {
@@ -255,7 +265,7 @@ public final class StatisticsPanel extends NCMPanel {
             float alpha = getAlpha();
             card(x, y, width, getHeight(), RADIUS_XL, 0, alpha);
             SPlayerIcons.draw(icon, x + px(25), y + px(24), px(18), a(primary(), 1, alpha));
-            text(textBase(true), title, x + px(42), y + px(24), width - px(122), a(onSurface(), 1, alpha));
+            text(sectionHeading(), title, x + px(42), y + px(24), width - px(122), a(onSurface(), 1, alpha));
             int count = Math.min(items().size(), RANK_LIMIT);
             if (count > 0) {
                 textCentered(textXs(true), "TOP " + count, x + width - px(72), y + px(24), px(62),

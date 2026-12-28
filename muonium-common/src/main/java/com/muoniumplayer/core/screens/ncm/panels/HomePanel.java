@@ -273,9 +273,9 @@ public class HomePanel extends NCMPanel {
 
     // ─────────────────────────── W2 主页网格几何 ───────────────────────────
     /** 页面左右内边距（SPlayer 主页 {@code px-6}）：页头与网格共用。 */
-    static final double PAGE_MARGIN = SPlayerStyle.px(24);
+    static final double PAGE_MARGIN = SPlayerStyle.PAGE_INSET;
     /** 占位页（加载中/失败）里转子的起始 y：在页头标题之下。 */
-    private static final double CONTENT_TOP = SPlayerStyle.px(24) + SPlayerStyle.px(36) + SPlayerStyle.px(24);
+    private static final double CONTENT_TOP = SPlayerStyle.px(8) + SPlayerStyle.px(36) + SPlayerStyle.px(24);
     /** 内容底部留白（{@code pb-10}）。 */
     private static final double CONTENT_BOTTOM_PADDING = SPlayerStyle.px(16);
     /** 卡片栅格间距（SPlayer CoverList {@code gap 16}；ScrollPanel 的横竖间距共用这一个值）。 */
@@ -647,15 +647,15 @@ public class HomePanel extends NCMPanel {
         final String welcomeText = this.fixedPlaylists == null ? HomeSections.greeting(platform)
                 : welcomeTextFor(platform);
 
-        // 加载中的占位页也是 SPlayer 页头：text-3xl 粗体标题，位置与正式页头一致，数据到达时不跳。
+        // 加载中的标题与正式页头使用同一位置和字阶。
         Panel lblWelcome = new Panel() {
             @Override
             public void onRender(double mouseX, double mouseY) {
                 this.setBounds(PAGE_MARGIN, 0, Math.max(1.0, HomePanel.this.getWidth() - PAGE_MARGIN * 2.0),
                         CONTENT_TOP);
                 float heading = greetingMotion.reveal(0, 5);
-                SPlayerStyle.text(SPlayerStyle.text3xl(), welcomeText, this.getX(),
-                        this.getY() + SPlayerStyle.px(42) + PlayerEntrance.lift(heading), this.getWidth(),
+                SPlayerStyle.text(SPlayerStyle.pageTitle(), welcomeText, this.getX(),
+                        this.getY() + SPlayerStyle.TITLE_CENTER + PlayerEntrance.lift(heading), this.getWidth(),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), heading, this.getAlpha()));
             }
         };

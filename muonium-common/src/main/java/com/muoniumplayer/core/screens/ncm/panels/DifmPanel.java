@@ -81,24 +81,24 @@ public final class DifmPanel extends NCMPanel {
         cardWidgets.clear();
         pendingCards = null;
 
-        LabelWidget title = new LabelWidget("DIFM 电台", SPlayerStyle.text2xl());
+        LabelWidget title = new LabelWidget("DIFM 电台", SPlayerStyle.pageTitle());
         addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, MARGIN));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER)));
 
         LabelWidget subtitle = new LabelWidget(
-                () -> status.isEmpty() ? "左键开播 · 右键收藏频道" : status, FontManager.pf12);
+                () -> status.isEmpty() ? "左键开播 · 右键收藏频道" : status, SPlayerStyle.pageMeta());
         addChild(subtitle);
         subtitle.setClickable(false);
         subtitle.setBeforeRenderCallback(() -> subtitle
                 .setColor(this.secondaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, 39));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57))));
 
         RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         addChild(btnBack);

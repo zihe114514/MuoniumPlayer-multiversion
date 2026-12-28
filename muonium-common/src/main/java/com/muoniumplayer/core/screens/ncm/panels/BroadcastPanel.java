@@ -83,24 +83,24 @@ public final class BroadcastPanel extends NCMPanel {
         this.cardWidgets.clear();
         this.pendingCards = null;
 
-        LabelWidget title = new LabelWidget("广播电台", SPlayerStyle.text2xl());
+        LabelWidget title = new LabelWidget("广播电台", SPlayerStyle.pageTitle());
         this.addChild(title);
         title.setClickable(false);
         title.setBeforeRenderCallback(() -> title
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, MARGIN));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER)));
 
         LabelWidget subtitle = new LabelWidget(
-                () -> status.isEmpty() ? "左键收听直播 · 右键收藏电台" : status, FontManager.pf12);
+                () -> status.isEmpty() ? "左键收听直播 · 右键收藏电台" : status, SPlayerStyle.pageMeta());
         this.addChild(subtitle);
         subtitle.setClickable(false);
         subtitle.setBeforeRenderCallback(() -> subtitle
                 .setColor(this.secondaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, 39));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57))));
 
         RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         this.addChild(btnBack);

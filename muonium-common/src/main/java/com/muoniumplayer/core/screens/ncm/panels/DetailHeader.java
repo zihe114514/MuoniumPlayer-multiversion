@@ -21,7 +21,7 @@ import java.util.function.Supplier;
  *
  * <h2>往下滚就收起</h2>
  * <p>页头自始至终在滚动区<b>外面</b>（不是吸顶）：列表滚过 10px，整块切到紧凑的一档 ——
- * 封面 {@code size-40 → size-20}、标题 {@code text-3xl → text-xl}、间距收窄、补充信息整段收起；
+ * 封面 {@code size-40 → size-20}、标题 {@code text-2xl → text-xl}、间距收窄、补充信息整段收起；
  * 滚回最顶上再展开。中间那段是滞回区，不会在临界点上来回抖。</p>
  *
  * <p>SPlayer 只切一个布尔量，剩下的交给一句 {@code transition-[...] duration-300}；这里没有浏览器，
@@ -37,7 +37,7 @@ import java.util.function.Supplier;
  *
  * <h2>没有封面的页头</h2>
  * <p>播放历史（{@code History.vue}）、喜欢的音乐（{@code Liked.vue}）、收藏（{@code Favorites.vue}）
- * 那一种是它的简化形态：不折叠，标题行固定大字号（{@code text-3xl}，与加载页同一尺寸，
+ * 那一种是它的简化形态：不折叠，标题行固定大字号（{@code text-2xl}，与加载页同一尺寸，
  * 所以数据到达换成真页面时标题不会跳），与操作栏之间是 {@code mb-4}。它没有封面来分
  * 「展开 / 折叠」，布局上直接借用折叠那一档的间距 —— 但<b>标题字号不跟着缩</b>：
  * 折叠比例只管有封面的页头，见 {@link #onRender}。</p>
@@ -56,7 +56,7 @@ public final class DetailHeader extends Panel {
         return (float) (t * t * (3 - 2 * t));
     }
     /** {@code px-5}：页头左右留白，也是标题的起点。 */
-    public static final double SIDE = SPlayerStyle.px(20);
+    public static final double SIDE = SPlayerStyle.PAGE_INSET;
     /** {@code mt-2}、{@code pb-2}。 */
     private static final double TOP = SPlayerStyle.px(8);
     private static final double BOTTOM = SPlayerStyle.px(8);
@@ -70,11 +70,11 @@ public final class DetailHeader extends Panel {
     private static final double STACK_GAP_COLLAPSED = SPlayerStyle.px(2);
     /** 没有封面时标题行与操作栏之间的 {@code mb-4}。 */
     private static final double PLAIN_STACK_GAP = SPlayerStyle.px(16);
-    /** 标题行高 {@code text-3xl}（36px）→ {@code text-xl}（28px）。 */
+    /** 标题行高 {@code text-2xl}（36px）→ {@code text-xl}（28px）。 */
     private static final double LINE_EXPANDED = SPlayerStyle.px(36);
     private static final double LINE_COLLAPSED = SPlayerStyle.px(28);
-    /** 同两档在 {@link SPlayerStyle} 里对应的字体梯子：{@code pf34bold} → {@code pf24bold}。 */
-    private static final double TITLE_FONT_EXPANDED = 34.0;
+    /** 同两档在 {@link SPlayerStyle} 里对应的字体梯子：{@code pf28bold} → {@code pf24bold}。 */
+    private static final double TITLE_FONT_EXPANDED = 28.0;
     private static final double TITLE_FONT_COLLAPSED = 24.0;
     /** 操作栏：{@code SButton} medium 的 {@code h-9}，按钮之间 {@code gap-3}。 */
     private static final double ACTION_HEIGHT = SPlayerStyle.px(36);
@@ -354,7 +354,7 @@ public final class DetailHeader extends Panel {
         if (this.titleNoteShown) {
             noteWidth = TITLE_NOTE_GAP;
             if (this.titleNoteIcon != null) noteWidth += TITLE_NOTE_ICON + SPlayerStyle.px(4);
-            noteWidth += SPlayerStyle.textSm(false).getStringWidthD(note);
+            noteWidth += SPlayerStyle.pageMeta().getStringWidthD(note);
         }
         this.titleWidth = Math.max(1.0, this.infoWidth - iconsWidth - noteWidth);
         this.titleCenterY = stackTop + line * .5;
@@ -373,15 +373,12 @@ public final class DetailHeader extends Panel {
                     size * .28, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
         }
 
-        // 标题：两档字体之间按比例缩放（CSS 的 transition-[font-size]）。没有封面时固定大字号 ——
-        // 这里的 t 只是拿来借折叠那一档的布局，SPlayer 的 Liked / History / Favorites 标题写的就是
-        // text-3xl；跟着 t 缩会让标题画成 70%，而加载页（DeferredPanel）画的是全尺寸，数据一到就
-        // 瞬间变小一截。
+        // 详情页随封面连续折叠。纯标题和加载占位保持同一字号，数据到达时不跳变。
         double scale = this.cover != null
                 ? lerp(1.0, TITLE_FONT_COLLAPSED / TITLE_FONT_EXPANDED, this.t) : 1.0;
         double left = this.getX() + this.infoLeft;
         String rawTitle = this.title.get();
-        CFontRenderer titleFont = SPlayerStyle.text3xl();
+        CFontRenderer titleFont = SPlayerStyle.pageTitle();
         double textWidth = titleLine.draw(titleFont, rawTitle, left, this.getY() + this.titleCenterY,
                 this.titleWidth - SPlayerStyle.px(2), LINE_EXPANDED * scale, scale,
                 SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha), mouseX, mouseY);
@@ -403,12 +400,12 @@ public final class DetailHeader extends Panel {
             }
         }
 
-        // 标题旁的小字（播放历史的「♪ 共 N 首」）：text-sm、on-surface-variant/50，
+        // 标题旁的小字（播放历史的「♪ 共 N 首」）使用说明字阶，
         // 与标题 items-baseline —— 以「国」字墨迹的底边当基线，两档字号各算各的。
         if (this.titleNoteShown) {
-            CFontRenderer noteFont = SPlayerStyle.textSm(false);
-            int noteColor = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha);
-            GlyphInkMetrics titleInk = GlyphInkMetrics.of(SPlayerStyle.text3xl(), '国');
+            CFontRenderer noteFont = SPlayerStyle.pageMeta();
+            int noteColor = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .86, alpha);
+            GlyphInkMetrics titleInk = GlyphInkMetrics.of(SPlayerStyle.pageTitle(), '国');
             GlyphInkMetrics noteInk = GlyphInkMetrics.of(noteFont, '国');
             double centerY = this.getY() + this.titleCenterY;
             double titleBottom = centerY + (titleInk == null ? 0.0 : titleInk.height * .5 * scale);

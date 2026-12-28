@@ -102,6 +102,7 @@ public enum PlayerBarCache {
     }
 
     static void clearAll() {
+        com.muoniumplayer.core.screens.ncm.panels.FavoriteCardCache.clear();
         invalidate();
         device = null;
         regular = bold = null;

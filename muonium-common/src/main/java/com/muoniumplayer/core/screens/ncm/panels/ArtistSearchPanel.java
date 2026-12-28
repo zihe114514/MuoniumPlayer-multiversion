@@ -22,7 +22,7 @@ import java.util.List;
 
 /** Search and disambiguate artist names before opening a provider-backed artist profile. */
 public final class ArtistSearchPanel extends NCMPanel {
-    private static final double MARGIN = SPlayerStyle.px(18);
+    private static final double MARGIN = SPlayerStyle.PAGE_INSET;
     private MusicPlatform platform;
     private final String keyword;
     private final ScrollPanel results = new ScrollPanel();
@@ -145,7 +145,7 @@ public final class ArtistSearchPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.text(this.bold ? SPlayerStyle.textXl() : SPlayerStyle.textSm(false), this.text.get(),
+            SPlayerStyle.text(this.bold ? SPlayerStyle.pageTitle() : SPlayerStyle.pageMeta(), this.text.get(),
                     this.getX(), this.getY() + this.getHeight() * .5, this.getWidth(),
                     SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
         }

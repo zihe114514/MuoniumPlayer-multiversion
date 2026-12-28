@@ -95,6 +95,17 @@ public final class SPlayerSearchField extends Panel {
         return this;
     }
 
+    SPlayerSearchField onSubmit(Consumer<String> submit) {
+        field.setOnKeyTypedCallback((character, key) -> {
+            if (!enabled || !isFocused() || (key != Keyboard.KEY_RETURN && key != Keyboard.KEY_NUMPADENTER))
+                return false;
+            field.setFocused(false);
+            submit.accept(text().strip());
+            return true;
+        });
+        return this;
+    }
+
     public boolean isFocused() {
         return this.field.isFocused();
     }
@@ -180,13 +191,13 @@ public final class SPlayerSearchField extends Panel {
 
         double centerY = y + h * .5;
         SPlayerIcons.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON * (1 + .09 * f),
-                SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, f), .54 + .46 * f, alpha));
+                SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, f), .78 + .22 * f, alpha));
         // 占位符：没有内容且未聚焦时才出现；垂直公式与 TextField.getRenderOffsetY 相同。
         if (!focused && this.field.getText().isEmpty() && this.field.isEnabled()) {
             CFontRenderer font = SPlayerStyle.textSm(false);
-            font.drawString(hint, x + PADDING_X + ICON + GAP,
-                    y + h * .5 - font.getFontHeight() * .5,
-                    SPlayerStyle.a(onSurfaceVariant, .40, alpha));
+            double available = w - PADDING_X * 2 - ICON - GAP;
+            if (available > 0) font.drawString(SPlayerStyle.truncate(font, hint, available), x + PADDING_X + ICON + GAP,
+                    centerY - font.getFontHeight() * .5, SPlayerStyle.a(onSurfaceVariant, .85, alpha));
         }
         if (this.clearShown > .01f) {
             double cx = x + clearLeft + CLEAR_ICON * .5;

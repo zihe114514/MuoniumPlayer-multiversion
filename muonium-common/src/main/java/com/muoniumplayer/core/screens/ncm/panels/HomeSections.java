@@ -120,7 +120,7 @@ final class HomeSections {
 
         @Override
         double measure(double width) {
-            double height = SPlayerStyle.px(24) + SPlayerStyle.px(36);
+            double height = SPlayerStyle.px(8) + SPlayerStyle.px(36);
             if (this.subtitle != null) height += SPlayerStyle.px(8) + SPlayerStyle.px(20);
             return height + SECTION_GAP;
         }
@@ -131,10 +131,10 @@ final class HomeSections {
             float detail = entrance.reveal(1, 5);
             float alpha = this.getAlpha();
             double x = this.getX();
-            double top = this.getY() + SPlayerStyle.px(24);
+            double top = this.getY() + SPlayerStyle.px(8);
             double statsWidth = 0;
             if (this.stats && getWidth() >= SPlayerStyle.px(510)) statsWidth = this.renderStats(x + this.getWidth(), top, alpha);
-            CFontRenderer titleFont = SPlayerStyle.text3xl();
+            CFontRenderer titleFont = SPlayerStyle.pageTitle();
             SPlayerStyle.text(titleFont, this.title.get(), x, top + SPlayerStyle.px(18) + PlayerEntrance.lift(heading),
                     this.getWidth() - statsWidth - SPlayerStyle.px(24), SPlayerStyle.a(SPlayerStyle.onSurface(), heading, alpha));
             if (this.subtitle != null) {
@@ -800,7 +800,7 @@ final class HomeSections {
 
     /** 板块标题：{@code text-lg font-semibold} 标题 + {@code mt-0.5 text-xs text-on-surface-variant/50} 副标题。 */
     static void sectionTitle(double x, double y, String title, String subtitle, float alpha) {
-        SPlayerStyle.text(SPlayerStyle.textLg(), title, x, y + SPlayerStyle.px(14), 0,
+        SPlayerStyle.text(SPlayerStyle.sectionHeading(), title, x, y + SPlayerStyle.px(14), 0,
                 SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
         if (subtitle != null && !subtitle.isEmpty()) {
             SPlayerStyle.text(SPlayerStyle.textXs(false), subtitle, x, y + SPlayerStyle.px(28) + SPlayerStyle.px(2)

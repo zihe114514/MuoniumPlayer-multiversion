@@ -85,7 +85,7 @@ final class StatisticsCharts {
         boolean over = mx >= x && mx <= x + w && my >= y && my <= y + h;
         hover[index] = approach(hover[index], over ? 1 : 0);
         card(x, y, w, h, RADIUS_XL, hover[index], alpha);
-        text(textBase(true), TITLES[index], x + PAD, y + px(24), w - 2 * PAD, a(onSurface(), 1, alpha));
+        text(sectionHeading(), TITLES[index], x + PAD, y + px(24), w - 2 * PAD, a(onSurface(), 1, alpha));
         if (data == null) {
             empty(x, y, w, h, "正在读取本机记录");
             return;

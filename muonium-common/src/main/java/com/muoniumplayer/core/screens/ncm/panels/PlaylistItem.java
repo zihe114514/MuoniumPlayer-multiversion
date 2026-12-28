@@ -6,7 +6,6 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.HeartModeManager;
-import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
@@ -15,7 +14,6 @@ import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
@@ -316,11 +314,7 @@ final class PlaylistItem extends Panel {
         PlayList list = this.playlist;
         Location location = list.getCoverLocation();
         this.coverRequested = true;
-        if (TextureManager.getInstance().getTexture(location) != null) return;
-        String secureUrl = list.getCoverUrl().replace("http://", "https://");
-        String requestUrl = list.getPlatform() == MusicPlatform.QQ || list.getPlatform() == MusicPlatform.QISHUI
-                || list.isSearchMode() ? secureUrl : secureUrl + "?param=256y256";
-        Textures.downloadTextureAndLoadAsync(requestUrl, location);
+        PlaylistWidget.requestCover(list, location);
     }
 
     @Override

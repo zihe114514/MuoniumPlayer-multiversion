@@ -8,11 +8,15 @@ abstract class ScaledDialogPanel extends NCMPanel {
     private double scale = 1;
     private boolean visible;
 
+    protected int backdropColor(float opacity) {
+        return SPlayerStyle.a(0, .40, opacity);
+    }
+
     protected final void drawFrame(double mouseX, double mouseY, int wheel,
                                    double left, double top, double width, double height,
                                    double zoom, float opacity, float scrim) {
         if (scrim > .003f) {
-            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), 0, SPlayerStyle.a(0, .40, scrim));
+            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), 0, backdropColor(scrim));
         }
         visible = opacity > .003f;
         if (!visible) return;

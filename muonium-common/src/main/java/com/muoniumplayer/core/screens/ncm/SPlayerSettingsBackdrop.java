@@ -48,6 +48,11 @@ final class SPlayerSettingsBackdrop {
                 SkijaShapes.rect(x + w, a, right, b, mask);
             }
         }
+        shadow(x, y, w, h, radius, unit, progress, opacity);
+    }
+
+    static void shadow(double x, double y, double w, double h, double radius,
+                       double unit, double progress, float opacity) {
         if (progress <= .001) return;
         // 同心圆角轮廓的覆盖率向外衰减，避免整块底板上重复计算大半径模糊。
         double step = unit * 3.5;

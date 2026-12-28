@@ -270,6 +270,33 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     @Test
+    void searchHeadingKeepsAStableFieldAndCloseNeverSubmits() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        var overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        overlay.setBounds(7, 5, 500, 350);
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        try (Surface surface = Surface.makeRasterN32Premul(1550, 1080)) {
+            for (int i = 0; i < 22; i++) paintFrame(surface.getCanvas(), overlay, i, -1, -1);
+            var input = (TextFieldWidget) get(overlay, "searchField");
+            double y = input.getY();
+            double cx = (double) get(overlay, "closeX"), cy = (double) get(overlay, "closeY");
+            assertTrue(cy < y && cx < overlay.getX() + overlay.getWidth());
+            input.setText("晚风");
+            set(overlay, "prefetchedQuery", "晚风");
+            for (int i = 22; i < 42; i++) paintFrame(surface.getCanvas(), overlay, i, cx, cy);
+            assertEquals(y, input.getY(), .01);
+            overlay.onMouseClickReceived(cx, cy, 0);
+            assertTrue(overlay.isDismissing());
+            assertEquals(null, overlay.consumePendingPanel());
+        }
+    }
+
+    @Test
     void narrowSearchStacksPairsAndClearsTheQueryWithoutClosing() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         seedApi();

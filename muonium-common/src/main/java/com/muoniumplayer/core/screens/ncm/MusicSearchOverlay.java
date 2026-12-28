@@ -31,15 +31,16 @@ import java.util.Map;
 /**
  * SPlayer 风格的搜索弹窗：输入框、搜索历史、热搜榜、搜索建议，以及输入框内的按键提示。
  *
- * <p>外壳、输入框、历史标签与底栏按 SPlayer Next 的 {@code NavSearch.vue} 还原；热搜双列按
- * SPlayer 搜索弹窗的截图还原。历史与热搜是两块各自独立的栏目：各有标题、各自排版，
- * 历史不再和热搜挤在同一张两列表格里。</p>
+ * <p>弹窗沿用播放器的标题字阶和设置面板的阴影。输入框固定，历史和热搜按正文宽度排版。</p>
  */
 public final class MusicSearchOverlay extends ScaledDialogPanel {
     /** 双列热搜要给标题和热度数字留出各自的空间。 */
     private static final double DIALOG_WIDTH = SPlayerStyle.px(680);
-    /** SPlayer 的 {@code rounded-xl}。 */
-    private static final double DIALOG_RADIUS = SPlayerStyle.px(12);
+    /** 与音效控制台的主面板一致。 */
+    private static final double DIALOG_RADIUS = SPlayerStyle.px(18);
+    private final ActionFeedback dismiss = new ActionFeedback();
+    private double fieldTop, closeX, closeY;
+    private boolean showHeading;
     /** SPlayer 的 {@code top="12vh"}。 */
     private static final double DIALOG_TOP_RATIO = .12;
     /** SPlayer 正文的 {@code max-h-[65vh]}。 */
@@ -90,7 +91,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     /** 搜索建议行高：{@code py-1.5} 的一行 {@code text-sm}。 */
     private static final double TERM_ROW_HEIGHT = SPlayerStyle.px(40);
     private static final int HOT_LIMIT = 20;
-    private static final String PLACEHOLDER = "搜索歌曲、歌手或专辑";
+    private static final String PLACEHOLDER = "搜索歌曲、歌手、专辑或歌单";
     /** 弹窗从 {@code scale(0.96)} 展开：SPlayer 的 {@code dialog-in-top}。 */
     private static final double DIALOG_START_SCALE = .96;
     /** 正文高度过渡：SPlayer 的 {@code transition-[height] duration-300 ease-out}。 */
@@ -481,9 +482,12 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         double height = this.getHeight();
 
         // 外壳与正文共用测宽，正文最多占视口高度的 65%。
-        double header = SPlayerStyle.px(16) + FIELD_HEIGHT + SPlayerStyle.px(12);
         this.dialogWidth = Math.min(DIALOG_WIDTH, Math.max(1.0, width - DIALOG_MARGIN * 2));
-        double maxBody = Math.max(1.0, height * BODY_MAX_RATIO);
+        showHeading = height >= SPlayerStyle.px(400) && dialogWidth >= SPlayerStyle.px(270);
+        fieldTop = SPlayerStyle.px(showHeading ? 58 : 16);
+        double header = fieldTop + FIELD_HEIGHT + SPlayerStyle.px(18);
+        double maxBody = Math.max(1, Math.min(height * BODY_MAX_RATIO,
+                height - 2 * DIALOG_MARGIN - header - BODY_BOTTOM));
         double bodyTarget = Math.min(maxBody, this.measureContentHeight());
         // 退场时正文高度保持不动，只让弹窗缩回去，内容不会在关闭的一瞬重新排版。
         if (this.bodyHeight == null) {
@@ -496,10 +500,55 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         double preferredTop = Math.max(DIALOG_MARGIN, height * DIALOG_TOP_RATIO);
         // 预留正文展开的空间。输入、联想和热搜切换时光标纵坐标保持不变。
         this.dialogY = Math.min(preferredTop,
-                Math.max(DIALOG_MARGIN, height - DIALOG_MARGIN - header - maxBody - BODY_BOTTOM));
+                Math.max(DIALOG_MARGIN, (height - header - maxBody - BODY_BOTTOM) * .5));
         dialogY -= Math.min(dialogY * .5, SPlayerStyle.px(12)) * (1 - dialog);
         drawFrame(mouseX, mouseY, dWheel, dialogX, dialogY, dialogWidth, dialogHeight,
                 dialogScale, dialogAlpha, scrimAlpha);
+    }
+
+    @Override protected int backdropColor(float opacity) {
+        int surface = SPlayerStyle.surface();
+        double light = Math.max(0, Math.min(1, (NcmExpressivePalette.contrast(surface, 0xFF000000) - 2) / 6));
+        int shade = SPlayerStyle.mix(0xFF080911, SPlayerStyle.primary(), .055);
+        return SPlayerStyle.a(shade, .59 - .13 * light, opacity);
+    }
+
+    private boolean overClose(double x, double y) {
+        return showHeading && Math.abs(x - closeX) <= SPlayerStyle.px(17)
+                && Math.abs(y - closeY) <= SPlayerStyle.px(17);
+    }
+
+    private void paintHeading(double left, double top, double mx, double my, NcmExpressivePalette palette) {
+        double x = left + INSET, cy = top + SPlayerStyle.px(29);
+        closeX = left + dialogWidth - INSET - SPlayerStyle.px(12);
+        closeY = cy;
+        boolean over = !closing && overClose(mx, my);
+        dismiss.update(over);
+        if (over) CursorUtils.setOverride(CursorUtils.HAND);
+        double slide = SPlayerStyle.px(6) * (1 - dialog.value());
+        SPlayerStyle.text(SPlayerStyle.pageTitle(), "音乐搜索", x, cy + slide,
+                dialogWidth - 2 * INSET - SPlayerStyle.px(80), SPlayerStyle.a(palette.text(), 1, dialogAlpha));
+        double end = closeX - SPlayerStyle.px(26);
+        if (dialogWidth >= SPlayerStyle.px(350)) {
+            SPlayerStyle.text(SPlayerStyle.textXs(false), "Esc", end - SPlayerStyle.px(24), cy,
+                    SPlayerStyle.px(26), SPlayerStyle.a(palette.muted(), .86, dialogAlpha));
+            end -= SPlayerStyle.px(43);
+        }
+        // 波形随打开和输入脉冲舒展，静止时不循环。
+        double age = queryChangedAt == 0 ? -1 : (SPlayerSettingsMotion.now() - queryChangedAt) / 360_000_000.0;
+        for (int i = 0; i < 13; i++) {
+            double pulse = age - i * .035;
+            double wave = pulse > 0 && pulse < .52 ? Math.sin(pulse * Math.PI / .52) : 0;
+            double h = SPlayerStyle.px(3 + (4 + 9 * Math.sin(i * Math.PI / 12)) * Math.abs(Math.sin(i * 2.17))
+                    * dialog.value() + wave * 7);
+            SPlayerStyle.fill(end - SPlayerStyle.px((12 - i) * 3.8), cy - h * .5,
+                    SPlayerStyle.px(2), h, SPlayerStyle.px(1),
+                    SPlayerStyle.a(palette.primary(), .49 + .46 * wave, dialogAlpha));
+        }
+        SPlayerStyle.circle(closeX, cy, SPlayerStyle.px(14) * dismiss.scale(),
+                SPlayerStyle.a(palette.text(), .055 + .07 * dismiss.hover(), dialogAlpha));
+        SPlayerIcons.draw(SPlayerIcons.CLOSE, closeX, cy, SPlayerStyle.px(15) * dismiss.scale(),
+                SPlayerStyle.a(palette.text(), .72 + .28 * dismiss.hover(), dialogAlpha));
     }
 
     @Override
@@ -510,17 +559,20 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         double left = x + this.dialogX;
         double top = y + this.dialogY;
         if (dialogAlpha <= .003f) return;
+        SPlayerSettingsBackdrop.shadow(left, top, dialogWidth, dialogHeight, DIALOG_RADIUS,
+                SPlayerStyle.UNIT, dialog.value(), dialogAlpha);
         SPlayerStyle.fill(left, top, this.dialogWidth, this.dialogHeight, DIALOG_RADIUS,
-                SPlayerStyle.a(palette.container(), 1.0, dialogAlpha));
+                SPlayerStyle.a(SPlayerStyle.mix(palette.surface(), 0xFFFFFF, .045), 1.0, dialogAlpha));
         SPlayerStyle.stroke(left, top, this.dialogWidth, this.dialogHeight, DIALOG_RADIUS,
                 SPlayerStyle.px(1), SPlayerStyle.a(palette.outline(), .30, dialogAlpha));
 
         // 输入框、按钮和提示共同使用弹窗变换前的坐标。
         double fieldX = this.dialogX + INSET;
-        double fieldY = this.dialogY + SPlayerStyle.px(16);
+        if (showHeading) paintHeading(left, top, mouseX, mouseY, palette);
+        double fieldY = this.dialogY + fieldTop;
         double fieldWidth = Math.max(1.0, this.dialogWidth - INSET * 2);
         SPlayerStyle.fill(x + fieldX, y + fieldY, fieldWidth, FIELD_HEIGHT, SPlayerStyle.RADIUS_LG,
-                SPlayerStyle.a(palette.input(), 1.0, dialogAlpha));
+                SPlayerStyle.a(SPlayerStyle.mix(palette.input(), palette.primary(), .035 * fieldFocus), 1.0, dialogAlpha));
         fieldFocus = SPlayerStyle.approach(fieldFocus, !closing && searchField.isFocused() ? 1f : 0f);
         emptyFeedback.update(false);
         fieldTap.update(false);
@@ -559,7 +611,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         }
 
         // 正文：px-4 pb-4 的滚动区，右侧再让出一个滚动条槽，指示条不压内容。
-        double bodyTop = fieldY + FIELD_HEIGHT + SPlayerStyle.px(12);
+        double bodyTop = fieldY + FIELD_HEIGHT + SPlayerStyle.px(18);
         double contentWidth = this.bodyWidth();
         double viewport = Math.max(1.0, this.dialogHeight - (bodyTop - this.dialogY) - BODY_BOTTOM);
         if (entries.getHeight() != viewport) alignSelection = true;
@@ -607,13 +659,25 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         }
         if (!filled && width >= SPlayerStyle.px(460)) {
             CFontRenderer font = SPlayerStyle.textXs(false);
-            String hint = "↑ ↓ / Tab  选择    Enter  搜索";
-            double span = font.getStringWidthD(hint);
-            SPlayerStyle.text(font, hint, right - span - INSET, cy, span + 1,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .66, dialogAlpha * (1 - clearReveal)));
-            return span + INSET * 2;
+            double end = right - SPlayerStyle.px(12);
+            float alpha = dialogAlpha * (1 - clearReveal);
+            end = shortcut(font, end, cy, "Enter", "搜索", alpha);
+            end = shortcut(font, end - SPlayerStyle.px(12), cy, "↑ ↓ / Tab", "选择", alpha);
+            return right - end + SPlayerStyle.px(12);
         }
         return clearSize;
+    }
+
+    private static double shortcut(CFontRenderer font, double end, double cy, String key, String verb, float alpha) {
+        double w = font.getStringWidthD(key) + SPlayerStyle.px(12);
+        double label = end - font.getStringWidthD(verb);
+        double left = label - SPlayerStyle.px(6) - w;
+        int ink = SPlayerStyle.onSurface();
+        SPlayerStyle.fill(left, cy - SPlayerStyle.px(10), w, SPlayerStyle.px(20), SPlayerStyle.px(5),
+                SPlayerStyle.a(ink, .075, alpha));
+        SPlayerStyle.textCentered(font, key, left, cy, w, SPlayerStyle.a(ink, .85, alpha));
+        SPlayerStyle.text(font, verb, label, cy, 0, SPlayerStyle.a(ink, .68, alpha));
+        return left;
     }
 
     private boolean overClear(double x, double y) {
@@ -622,6 +686,11 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
 
     @Override
     protected void clickDialog(double x, double y, int button) {
+        if (button == 0 && overClose(x, y)) {
+            dismiss.click();
+            requestClose();
+            return;
+        }
         if (button == 0 && !searchField.getText().isEmpty() && overClear(x, y)) {
             clearFeedback.click();
             searchField.setText("");
@@ -759,14 +828,14 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             SPlayerIcons.draw(this.icon, cursor + SPlayerStyle.px(8), centerY, SPlayerStyle.px(16),
                     SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
             cursor += SPlayerStyle.px(22);
-            CFontRenderer font = SPlayerStyle.textSm(true);
+            CFontRenderer font = SPlayerStyle.sectionHeading();
             SPlayerStyle.text(font, this.text, cursor, centerY, 0,
-                    SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
+                    SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
             cursor += font.getStringWidthD(this.text) + SPlayerStyle.px(6);
             if (!this.trailing.isEmpty()) {
-                SPlayerStyle.text(SPlayerStyle.textSm(false), "· " + this.trailing, cursor, centerY,
+                SPlayerStyle.text(SPlayerStyle.textXs(false), this.trailing, cursor, centerY,
                         Math.max(1.0, this.getX() + this.getWidth() - SPlayerStyle.px(56) - cursor),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .7, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .9, alpha));
             }
         }
     }
@@ -893,10 +962,11 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             float alpha = this.getAlpha();
             boolean remove = testHovered(mouseX, mouseY) && mouseX >= getX() + getWidth() - SPlayerStyle.px(24);
             removeHover = SPlayerStyle.approach(removeHover, remove ? 1 : 0);
-            double fill = .10 + .09 * hover + .10 * press();
+            double fill = .065 + .13 * hover + .10 * press();
             int ink = SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), hover);
-            SPlayerStyle.fill(this.getX(), this.getY() + lift, this.getWidth(), this.getHeight(),
-                    this.getHeight() * .5, SPlayerStyle.a(ink, fill, alpha));
+            double inset = SPlayerStyle.px(1.4) * press();
+            SPlayerStyle.fill(getX() + inset, getY() + lift + inset, getWidth() - 2 * inset, getHeight() - 2 * inset,
+                    getHeight() * .5, SPlayerStyle.a(ink, fill, alpha));
             SPlayerStyle.text(SPlayerStyle.textSm(false), this.term, this.getX() + SPlayerStyle.px(10),
                     this.getY() + lift + this.getHeight() * .5, Math.max(1.0, this.getWidth() - SPlayerStyle.px(34)),
                     SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
@@ -949,6 +1019,11 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             CFontRenderer rankFont = SPlayerStyle.textSm(true);
             String label = this.rankText;
             double rankCenter = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH * .5;
+            if (rank <= 3) {
+                double side = SPlayerStyle.px(20 + hover * 1.6 - press() * 2);
+                SPlayerStyle.fill(rankCenter - side * .5, centerY - side * .5, side, side, SPlayerStyle.px(6),
+                        SPlayerStyle.a(SPlayerStyle.primary(), .16 - rank * .021 + .05 * hover, alpha));
+            }
             SPlayerStyle.text(rankFont, label, rankCenter - rankFont.getStringWidthD(label) * .5, centerY, 0,
                     SPlayerStyle.a(this.rank <= 3 ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(),
                             this.rank <= 3 ? 1 : .72, alpha));
@@ -960,11 +1035,13 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
                 SPlayerStyle.text(heatFont, heat, this.getX() + this.getWidth() - HOT_CELL_PAD - heatWidth,
                         centerY, heatWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, alpha));
             }
-            double titleX = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH + HOT_RANK_GAP;
+            double titleX = this.getX() + HOT_CELL_PAD + HOT_RANK_WIDTH + HOT_RANK_GAP
+                    + SPlayerStyle.px(3 * hover - 1.5 * press());
             double titleWidth = this.getX() + this.getWidth() - HOT_CELL_PAD - heatWidth
                     - (heatWidth > 0.0 ? HOT_RANK_GAP : 0.0) - titleX;
             SPlayerStyle.text(SPlayerStyle.textSm(false), this.word.word, titleX, centerY,
-                    Math.max(1.0, titleWidth), SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+                    Math.max(1.0, titleWidth), SPlayerStyle.a(
+                            SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), .8 * hover), 1.0, alpha));
         }
 
         /** 万以上保留一位小数（93542 → 9.4万），与搜索结果页的播放次数同一口径。 */
