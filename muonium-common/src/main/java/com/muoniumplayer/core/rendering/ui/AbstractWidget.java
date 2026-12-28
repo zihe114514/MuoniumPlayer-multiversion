@@ -66,6 +66,18 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
     // 后添加的子控件渲染在更上层，因此必须优先接收输入。
     @Getter
     private boolean clickable = true;
+    private boolean clickByBounds;
+    private boolean paintedForClick;
+
+    /** 只有绘制范围就是点击范围的入口才启用。两帧之间快速移入时直接检验事件坐标。 */
+    public final void useClickBounds() {
+        clickByBounds = true;
+    }
+
+    private boolean clickHit(double x, double y) {
+        if (!clickByBounds) return isHovering();
+        return paintedForClick && getWidth() > 0 && getHeight() > 0 && getAlpha() > .01f && testHovered(x, y);
+    }
 
     /**
      * 鼠标是否在组件内
@@ -94,6 +106,12 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
      * 进度条、时间标签这些）画在更上层，跟在控件自己的渲染里画会被它们盖住。</p>
      */
     private Supplier<String> tooltip;
+    private TooltipLayer tooltipLayer;
+
+    /** 视口在自己的坐标系内最后绘制提示，避开内部列表的裁剪和后续兄弟节点的遮挡。 */
+    public final void enableTooltipLayer(BooleanSupplier enabled) {
+        tooltipLayer = new TooltipLayer(enabled);
+    }
 
     /**
      * 这一轮悬停开始的时间戳；0 表示当前没悬停。移开立即清零，回来重新计时。
@@ -200,6 +218,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
 
         boolean childHovering = false;
 
+        if (tooltipLayer != null) tooltipLayer.beginFrame();
         this.beforeRenderChildren(mouseX, mouseY);
         // 融合组的窗口开在 beforeRenderChildren 之后、收尾在 afterRenderChildren 之前：
         // ScrollPanel 那一类容器正是在这两个钩子里 begin/end 裁剪的，边缘必须落在视口<em>里面</em>
@@ -255,7 +274,11 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         // 同类私有字段本就可见，也少一层调用。
         for (AbstractWidget<?> child : renderChildren) {
             if (child.hidden) continue;
-            child.drawTooltip(this);
+            child.drawTooltip(this, mouseX, mouseY);
+        }
+        if (tooltipLayer != null) {
+            float reveal = tooltipLayer.finishFrame(SPlayerStyle.frameNanos(), TOOLTIP_DELAY_MS, TOOLTIP_FADE_MS);
+            if (reveal > 0) tooltipLayer.anchor().paintTooltip(this, reveal, true);
         }
 
         if (debug) {
@@ -268,6 +291,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         // 更新组件悬停状态
         // 如果所有的子组件都没有被选中, 且这个组件被选中, 才设置这个组件的 hovering 为 true.
         this.hovering = !childHovering && this.testHovered(mouseX, mouseY);
+        if (clickByBounds) paintedForClick = true;
 
         if (this.hovering && this.isShouldOverrideMouseCursor()) {
             CursorUtils.setOverride(this.getHoveringCursorType());
@@ -297,16 +321,18 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         return (SELF) this;
     }
 
-    /**
-     * 画悬浮说明（悬停并停够 {@link #TOOLTIP_DELAY_MS} 之后）。只由父组件的
-     * {@link #renderWidget} 在所有子控件渲染完之后调用，参数是父组件自己——
-     * 说明要夹在父组件的范围里，探出去的部分会被后渲染的面板盖住，看着像断了一截。
-     */
-    private void drawTooltip(AbstractWidget<?> clampTo) {
+    /** 只有已悬停的控件才查找最近的提示层。普通控件仍由直接父级绘制。 */
+    private void drawTooltip(AbstractWidget<?> clampTo, double mouseX, double mouseY) {
         if (this.tooltip == null) return;
         if (!this.hovering) {
             this.tooltipHoverSince = 0L;
             return;
+        }
+        for (AbstractWidget<?> host = clampTo; host != null; host = host.parent) {
+            if (host.tooltipLayer != null) {
+                host.tooltipLayer.offer(host, this, mouseX, mouseY);
+                return;
+            }
         }
         if (this.tooltipHoverSince == 0L) {
             this.tooltipHoverSince = System.currentTimeMillis();
@@ -315,6 +341,15 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         long held = System.currentTimeMillis() - this.tooltipHoverSince;
         if (held < TOOLTIP_DELAY_MS) return;
         float reveal = Math.min(1f, (held - TOOLTIP_DELAY_MS) / (float) TOOLTIP_FADE_MS);
+        paintTooltip(clampTo, reveal, false);
+    }
+
+    /** 工具栏可以把子控件的提示抬到进度条或浮动滑杆之上，仍按播放器外框限位。 */
+    protected double tooltipAnchorTop(AbstractWidget<?> child) {
+        return child.getY();
+    }
+
+    private void paintTooltip(AbstractWidget<?> clampTo, float reveal, boolean layered) {
         float alpha = this.getAlpha() * reveal;
         if (alpha <= .01f) return;
 
@@ -325,19 +360,31 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
             // 瞬时的 provider 失败绝不能带崩整棵渲染树，与 LabelWidget 的兜底同一条规则。
             return;
         }
-        CFontRenderer font = FontManager.pf11;
+        CFontRenderer font = layered ? FontManager.pf14 : FontManager.pf11;
         if (text == null || text.trim().isEmpty() || font == null) return;
 
-        NCMScreen player = NCMScreen.getInstance();
-        boolean inPlayer = player.isHostOpen();
-        double inset = inPlayer ? Math.max(4, player.getPlayerCornerRadius() * .5) : 3;
-        double left = inPlayer ? player.getPanelX() : 0;
-        double top = inPlayer ? player.getPanelY() : 0;
-        double right = left + (inPlayer ? player.getPanelWidth() : RenderSystem.getWidth()) - inset;
-        double bottom = top + (inPlayer ? player.getPanelHeight() : RenderSystem.getHeight()) - inset;
-        left += inset;
-        top += inset;
-        double padX = 7, padY = 3.5;
+        double anchorTop = clampTo.tooltipAnchorTop(this);
+        boolean raised = anchorTop < getY();
+        double left, top, right, bottom;
+        if (layered && !raised) {
+            // 沿用当前弹窗实际位置和尺寸，包含缩放、入场位移及滚动后的绝对锚点。
+            left = clampTo.getX() + 6;
+            top = clampTo.getY() + 6;
+            right = clampTo.getX() + clampTo.getWidth() - 6;
+            bottom = clampTo.getY() + clampTo.getHeight() - 6;
+        } else {
+            NCMScreen player = NCMScreen.getInstance();
+            boolean inPlayer = player.isHostOpen();
+            double inset = inPlayer ? Math.max(4, player.getPlayerCornerRadius() * .5) : 3;
+            left = inPlayer ? player.getPanelX() : 0;
+            top = inPlayer ? player.getPanelY() : 0;
+            right = left + (inPlayer ? player.getPanelWidth() : RenderSystem.getWidth()) - inset;
+            bottom = top + (inPlayer ? player.getPanelHeight() : RenderSystem.getHeight()) - inset;
+            left += inset;
+            top += inset;
+        }
+        double padX = 7, padY = layered ? 5 : 3.5;
+        if (right - left <= padX * 2) return;
         double width = font.getStringWidthD(text) + padX * 2;
         if (width > right - left) {
             text = SPlayerStyle.fitTitle(font, text, right - left - padX * 2);
@@ -353,7 +400,12 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
             left = parentLeft;
             right = parentRight;
         }
-        TooltipPlacement position = TooltipPlacement.place(getX() + getWidth() * .5, getY(),
+        if (raised) {
+            // 从边缘向上淡入。若滑杆顶端已经没有空间，不把文字翻回操作区。
+            anchorTop -= 2 * (1 - (1 - reveal) * (1 - reveal));
+            if (anchorTop - 4 - height < top) return;
+        }
+        TooltipPlacement position = TooltipPlacement.place(getX() + getWidth() * .5, anchorTop,
                 getY() + getHeight(), width, height, left, top, right, bottom);
         double x = position.x(), y = position.y();
         // 底板不透明：底下就是歌单行、进度条这些内容，半透明会把两层墨迹叠在一起读不清。
@@ -361,8 +413,9 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
                 reAlpha(NCMScreen.getColor(NCMScreen.ColorType.BORDER), alpha));
         roundedRect(x, y, width, height, 5,
                 reAlpha(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND), alpha));
-        font.drawCenteredString(text, x + width * .5, y + padY,
-                reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), alpha));
+        int ink = reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), alpha);
+        if (layered) SPlayerStyle.textCentered(font, text, x, y + height * .5, width, ink);
+        else font.drawCenteredString(text, x + width * .5, y + padY, ink);
     }
 
     public SELF setOnTick(Runnable onTick) {
@@ -398,6 +451,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
 
     /** Clear hover/tooltip state when a container stops visiting this subtree. */
     public final void clearViewportHover() {
+        paintedForClick = false;
         this.hovering = false;
         this.tooltipHoverSince = 0L;
         for (AbstractWidget<?> child : this.getChildren()) {
@@ -411,6 +465,16 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
 
     /** Reset transient state before a pooled widget is bound to a different item. */
     public void resetForReuse() {
+        paintedForClick = false;
+        // 滚动复用可能在同一帧把同一个按钮换给下一首歌，不能沿用原曲的悬停时间。
+        if (tooltip != null) {
+            for (AbstractWidget<?> host = parent; host != null; host = host.parent) {
+                if (host.tooltipLayer != null) {
+                    host.tooltipLayer.forget(this);
+                    break;
+                }
+            }
+        }
         hovering = false;
         tooltipHoverSince = 0L;
         for (AbstractWidget<?> child : getChildren()) child.resetForReuse();
@@ -563,7 +627,8 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
                 }
             }
 
-            if (child.isHovering() && child.isClickable() && child.onMouseClicked(mouseX - child.getX(), mouseY - child.getY(), mouseButton)) {
+            if (child.isClickable() && child.clickHit(mouseX, mouseY)
+                    && child.onMouseClicked(mouseX - child.getX(), mouseY - child.getY(), mouseButton)) {
                 return true;
             }
         }
@@ -621,7 +686,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         // 先检测子组件
         // 如果子组件都没有响应点击事件, 则测试这个组件
         if (!this.iterateChildrenMouseClick(this.getRenderChildren(), mouseX, mouseY, mouseButton)) {
-            if (!this.isHidden() && this.isHovering()) {
+            if (!this.isHidden() && this.clickHit(mouseX, mouseY)) {
                 // 不需要在乎返回值.
                 this.onMouseClicked(mouseX - this.getX(), mouseY - this.getY(), mouseButton);
             }
@@ -769,7 +834,10 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
     }
 
     public SELF setHidden(boolean hidden) {
-        if (hidden) this.tooltipHoverSince = 0L;
+        if (hidden) {
+            this.tooltipHoverSince = 0L;
+            paintedForClick = false;
+        }
         this.hidden = hidden;
         return (SELF) this;
     }

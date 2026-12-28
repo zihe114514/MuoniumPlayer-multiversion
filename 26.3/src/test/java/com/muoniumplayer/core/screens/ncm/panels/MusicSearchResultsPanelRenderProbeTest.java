@@ -12,6 +12,8 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.PlayerQueueIcons;
+import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
@@ -159,6 +161,7 @@ class MusicSearchResultsPanelRenderProbeTest {
 
             byte[] pixels = readPixels(surface);
             assertIndexColumnIsCentered(pixels, panel);
+            assertRowActionsInside(results.getChildren().get(0));
             assertTabGeometry(panel);
             var font = SPlayerStyle.text3xl();
             String longTitle = "夜间公路 · 城市与海岸\n" + "听见风的声音".repeat(20);
@@ -211,7 +214,32 @@ class MusicSearchResultsPanelRenderProbeTest {
             assertTrue(results.getChildren().get(1).getX() >= results.getChildren().get(0).getX()
                     + results.getChildren().get(0).getWidth());
             write(surface, output.resolve("playlists.png"));
+            // 复现 1280 窗口下小数间距曾把第五列挤到下一行的情况。
+            for (double width : new double[]{486.4, 486.5, 487, 638.75, 928}) {
+                panel.setBounds(0, 0, width, HEIGHT);
+                assertTrue(SkijaGfx.renderTo(canvas, () -> panel.renderWidget(-1e6, -1e6, 0)));
+                int columns = Math.max(1, (int) Math.floor((results.getWidth() + SPlayerStyle.px(16))
+                        / SPlayerStyle.px(156)));
+                AbstractWidget<?> first = results.getChildren().get(0);
+                AbstractWidget<?> last = results.getChildren().get(columns - 1);
+                assertEquals(first.getY(), last.getY(), .01);
+                assertTrue(results.getChildren().get(columns).getY() > first.getY());
+            }
         }
+    }
+
+    private static void assertRowActionsInside(AbstractWidget<?> row) {
+        IconWidget add = null, next = null;
+        for (AbstractWidget<?> child : row.getChildren()) {
+            if (child instanceof IconWidget icon && !icon.isHidden()) {
+                if (PlayerQueueIcons.PLAY_NEXT.equals(icon.getIcon())) next = icon;
+                if (PlayerQueueIcons.ADD_TO_PLAYLIST.equals(icon.getIcon())) add = icon;
+            }
+        }
+        assertTrue(add != null && next != null);
+        assertTrue(next.getX() > row.getX() + MusicWidget.TRACK_ROW_COVER_LEFT_INSET + 24);
+        assertTrue(next.getX() + next.getWidth() < add.getX());
+        assertTrue(add.getX() + add.getWidth() < row.getX() + row.getWidth() - MusicWidget.durationSlotWidth(false));
     }
 
     /** 一位数与两位数的序号，墨迹中心要落在同一个 x 上。 */

@@ -1,6 +1,12 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
+import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
+import com.muoniumplayer.core.screens.ncm.panels.DropdownMenu;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.api.features.ExtensionScreen;
@@ -261,6 +267,272 @@ class MusicSearchOverlayRenderProbeTest {
                 sleep();
             }
         }));
+    }
+
+    @Test
+    void narrowSearchStacksPairsAndClearsTheQueryWithoutClosing() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+        overlay.setBounds(0, 0, SPlayerStyle.px(390), SPlayerStyle.px(690));
+        overlay.setAlpha(1);
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+        try (Surface surface = Surface.makeRasterN32Premul(702, 1242)) {
+            Canvas canvas = surface.getCanvas();
+            for (int i = 0; i < 24; i++) paintFrame(canvas, overlay, i, -1, -1);
+            var tags = sections(overlay).get(1).getChildren();
+            for (int index = 1; index < tags.size(); index++) {
+                AbstractWidget<?> previous = tags.get(index - 1), tag = tags.get(index);
+                if (previous.getY() == tag.getY()) {
+                    assertEquals(SPlayerStyle.px(6), tag.getX() - previous.getX() - previous.getWidth(), .01);
+                }
+            }
+            AbstractWidget<?> pair = sections(overlay).get(3);
+            AbstractWidget<?> first = pair.getChildren().get(0), second = pair.getChildren().get(1);
+            assertEquals(first.getX(), second.getX(), .01);
+            assertEquals(first.getY() + first.getHeight(), second.getY(), .01);
+            assertFalse(overlap(first, second));
+            write(surface, output.resolve("search-compact.png"));
+            TextFieldWidget input = (TextFieldWidget) get(overlay, "searchField");
+            input.setText("late night");
+            for (int i = 24; i < 35; i++) paintFrame(canvas, overlay, i, -1, -1);
+            double size = (double) get(overlay, "clearSize");
+            double x = (double) get(overlay, "clearX") + size * .5;
+            double y = (double) get(overlay, "clearY") + size * .5;
+            assertTrue(input.getX() + input.getWidth() <= x - size * .5 + .01);
+            overlay.onMouseClickReceived(x, y, 0);
+            assertEquals("", input.getText());
+            assertTrue(input.isFocused());
+            assertFalse(overlay.isDismissing());
+            assertEquals("搜索历史", text(sections(overlay).get(0)));
+        }
+    }
+
+    @Test
+    void firstReverseJumpRevealsTheEntireLastHotCellEvenBeforeItHasPainted() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        try (Surface surface = Surface.makeRasterN32Premul(1200, 900)) {
+            for (int width : new int[]{390, 680, 960}) {
+                MusicSearchOverlay overlay = new MusicSearchOverlay();
+                overlay.onInit();
+                set(overlay, "history", Arrays.asList(HISTORY));
+                set(overlay, "hotWords", hotWords());
+                Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+                rebuild.setAccessible(true);
+                rebuild.invoke(overlay);
+                overlay.setBounds(0, 0, SPlayerStyle.px(width), SPlayerStyle.px(480));
+                overlay.setAlpha(1);
+                for (int i = 0; i < 14; i++) paintFrame(surface.getCanvas(), overlay, i, -1, -1);
+                ScrollPanel scroll = (ScrollPanel) get(overlay, "entries");
+                var rows = sections(overlay);
+                AbstractWidget<?> last = rows.get(rows.size() - 1).getChildren().get(1);
+                assertTrue(last.getY() > scroll.getY() + scroll.getHeight());
+                assertEquals(SPlayerStyle.px(44), last.getHeight(), .01);
+                assertTrue(overlay.onKeyTypedReceived('\0', Keyboard.KEY_UP));
+                assertEquals(HISTORY.length + HOT.length - 1, get(overlay, "activeIndex"));
+                scroll.scrollToOffsetImmediately(scroll.targetScrollOffset);
+                paintFrame(surface.getCanvas(), overlay, 14, -1, -1);
+                assertTrue(last.getY() >= scroll.getY());
+                assertTrue(last.getY() + last.getHeight() <= scroll.getY() + scroll.getHeight() + .01);
+            }
+        }
+    }
+
+    @Test
+    void deletingHistoryRetargetsPaintedPositionsAndShrinksTheEmptyGroup() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+        Method change = MusicSearchOverlay.class.getDeclaredMethod("changeHistory", List.class);
+        change.setAccessible(true);
+        overlay.setBounds(0, 0, 510, 340);
+        overlay.setAlpha(1);
+        long[] now = {1_000_000_000L};
+        SPlayerSettingsMotion.clock(() -> now[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(1530, 1020)) {
+            Canvas canvas = surface.getCanvas();
+            paintFrame(canvas, overlay, 0, -1, -1);
+            now[0] += 400_000_000L;
+            paintFrame(canvas, overlay, 20, -1, -1);
+            double oldX = sections(overlay).get(1).getChildren().get(1).getX();
+            double left = sections(overlay).get(1).getChildren().get(0).getX();
+            change.invoke(overlay, Arrays.asList(HISTORY).subList(1, HISTORY.length));
+            paintFrame(canvas, overlay, 20, -1, -1);
+            var tags = sections(overlay).get(1).getChildren();
+            assertEquals(HISTORY.length - 1, tags.size());
+            assertEquals(oldX, tags.get(0).getX(), .01);
+            now[0] += 80_000_000L;
+            paintFrame(canvas, overlay, 24, -1, -1);
+            assertTrue(tags.get(0).getX() > left && tags.get(0).getX() < oldX);
+            double interrupted = tags.get(1).getX();
+            change.invoke(overlay, Arrays.asList(HISTORY).subList(2, HISTORY.length));
+            paintFrame(canvas, overlay, 24, -1, -1);
+            assertEquals(interrupted, sections(overlay).get(1).getChildren().get(0).getX(), .01);
+            now[0] += 250_000_000L;
+            paintFrame(canvas, overlay, 37, -1, -1);
+            assertEquals(left, sections(overlay).get(1).getChildren().get(0).getX(), .01);
+            double originalY = sections(overlay).get(2).getY() + SPlayerStyle.px(16);
+            change.invoke(overlay, List.of());
+            now[0] += 80_000_000L;
+            paintFrame(canvas, overlay, 41, -1, -1);
+            double middleY = sections(overlay).get(1).getY();
+            assertTrue(middleY < originalY);
+            assertTrue(sections(overlay).get(0).getChildren().isEmpty());
+            now[0] += 200_000_000L;
+            paintFrame(canvas, overlay, 51, -1, -1);
+            assertEquals("热搜榜", text(sections(overlay).get(0)));
+            assertTrue(sections(overlay).get(0).getY() < middleY);
+        } finally {
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void retiringSubmenuStopsHandlingInputAndReopeningRestoresIt() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Panel host = new Panel();
+        host.setBounds(0, 0, 410, 230);
+        DropdownMenu menu = new DropdownMenu();
+        host.addChild(menu);
+        int[] calls = {0};
+        DropdownMenu.Items items = () -> List.of(
+                DropdownMenu.Item.item(SPlayerIcons.PLAY, "播放", () -> calls[0] += 10),
+                DropdownMenu.Item.submenu(SPlayerIcons.ELLIPSIS, "更多操作",
+                        DropdownMenu.Item.item(SPlayerIcons.COPY, "复制歌曲名称", () -> calls[0]++)));
+        try (Surface surface = Surface.makeRasterN32Premul(1230, 690)) {
+            Canvas canvas = surface.getCanvas();
+            SPlayerStyle.beginFrame(1_000_000_000L);
+            try {
+                menu.showAtScreen(items, null, 36, 36);
+            } finally {
+                SPlayerStyle.endFrame();
+            }
+            for (int i = 1; i <= 20; i++) paintFrame(canvas, host, i, 62, 68);
+            assertEquals(1, get(menu, "submenuIndex"));
+            double childX = (double) get(menu, "submenuX") + 12;
+            double childY = (double) get(menu, "submenuY") + 12;
+            paintFrame(canvas, host, 21, childX, childY);
+            paintFrame(canvas, host, 22, 40, 43);
+            assertEquals(-1, get(menu, "submenuIndex"));
+            assertEquals(1, get(menu, "retiringSubmenu"));
+            Method hit = DropdownMenu.class.getDeclaredMethod("submenuAt", double.class, double.class);
+            hit.setAccessible(true);
+            assertEquals(-1, hit.invoke(menu, childX, childY));
+            for (int i = 23; i <= 33; i++) paintFrame(canvas, host, i, 62, 68);
+            assertEquals(0, hit.invoke(menu, childX, childY));
+            assertTrue(menu.onMouseClicked(childX, childY, 0));
+            assertEquals(1, calls[0]);
+            assertFalse(menu.isOpen());
+            assertFalse(menu.onMouseClicked(childX, childY, 0));
+            assertEquals(1, calls[0]);
+        }
+    }
+
+    @Test
+    void quickClickTargetsTheNewButtonAndNeverReusesHiddenOrPooledBounds() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Panel root = new Panel();
+        root.setBounds(0, 0, 200, 80);
+        int[] clicks = new int[2];
+        SPlayerButton left = SPlayerButton.icon(SPlayerIcons.SEARCH, SPlayerButton.Variant.GHOST);
+        SPlayerButton right = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.GHOST);
+        left.setBounds(0, 0, 30, 30);
+        right.setBounds(50, 0, 30, 30);
+        left.onPrimaryClick(() -> clicks[0]++);
+        right.onPrimaryClick(() -> clicks[1]++);
+        root.addChild(left, right);
+        try (Surface surface = Surface.makeRasterN32Premul(600, 240)) {
+            root.onMouseClickReceived(60, 10, 0);
+            assertEquals(0, clicks[1]);
+            paintFrame(surface.getCanvas(), root, 0, 60, 10);
+            root.onMouseClickReceived(12, 10, 0);
+            assertEquals(1, clicks[0]);
+            assertEquals(0, clicks[1]);
+            left.setHidden(true);
+            left.setHidden(false);
+            right.resetForReuse();
+            root.onMouseClickReceived(12, 10, 0);
+            root.onMouseClickReceived(60, 10, 0);
+            assertEquals(1, clicks[0]);
+            assertEquals(0, clicks[1]);
+        }
+    }
+
+    @Test
+    void headerOpensInOrderAndSupportsMenuKeyboardNavigation() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar.HeaderLayer header = new NavigateBar().getHeaderLayer();
+        header.beginOpening(1);
+        header.setBounds(0, 0, 570, SPlayerStyle.HEADER_HEIGHT);
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+        try (Surface surface = Surface.makeRasterN32Premul(1710, 750)) {
+            Canvas canvas = surface.getCanvas();
+            for (int frame = 0; frame < 24; frame++) {
+                paintFrame(canvas, header, frame, -1, -1);
+                if (frame == 4) {
+                    assertTrue(header.getChildren().get(0).getWidgetAlpha() > header.getChildren().get(6).getWidgetAlpha());
+                    write(surface, output.resolve("header-enter.png"));
+                }
+            }
+            AbstractWidget<?> settings = header.getChildren().get(6);
+            assertEquals(1, settings.getWidgetAlpha(), .001);
+            // 指针上帧还在顶栏之外，不依赖上一帧的 hovering。
+            header.onMouseClickReceived(settings.getX() + 5, settings.getY() + 5, 0);
+            assertTrue(header.isMenuOpen());
+            assertTrue(header.onKeyTypedReceived('\0', Keyboard.KEY_DOWN));
+            for (int frame = 24; frame < 42; frame++) paintFrame(canvas, header, frame, -1, -1);
+            write(surface, output.resolve("header-menu.png"));
+            assertTrue(header.onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE));
+            assertFalse(header.isMenuOpen());
+            header.beginOpening(1);
+            paintFrame(canvas, header, 42, -1, -1);
+            assertEquals(1, settings.getWidgetAlpha(), .001);
+            header.beginOpening(2);
+            paintFrame(canvas, header, 43, -1, -1);
+            assertTrue(settings.getWidgetAlpha() < .5);
+        }
+    }
+
+    private static void paintFrame(Canvas canvas, AbstractWidget<?> widget, int index, double x, double y) {
+        SPlayerStyle.beginFrame(1_000_000_000L + index * 20_000_000L);
+        try {
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                canvas.clear(0xFF17171A);
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.scale(3, 3);
+                    widget.renderWidget(x, y, 0);
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+            }));
+        } finally {
+            SPlayerStyle.endFrame();
+        }
     }
 
     @Test

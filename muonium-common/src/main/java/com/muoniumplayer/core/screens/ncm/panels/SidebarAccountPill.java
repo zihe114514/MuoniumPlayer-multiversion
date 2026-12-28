@@ -11,6 +11,7 @@ import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
@@ -23,7 +24,8 @@ final class SidebarAccountPill extends Panel {
     private boolean online, expired;
     private String name = "", badge, letter;
     private double nameWidth, badgeWidth;
-    private float hover, reveal;
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
+    private float reveal;
     private final RoundedImageWidget avatar;
     private ITextureObject avatarTexture;
 
@@ -45,6 +47,7 @@ final class SidebarAccountPill extends Panel {
         addChild(avatar);
         setOnClickCallback((x, y, button) -> {
             if (button != 0 && button != 1) return false;
+            feedback.click();
             NCMScreen screen = NCMScreen.getInstance();
             screen.openAccountManager(SheetHeroRelay.from(getX(), getY(), getWidth(), getHeight(),
                     getHeight() * .5, platform::getBrandColor));
@@ -82,7 +85,7 @@ final class SidebarAccountPill extends Panel {
     }
 
     boolean hoverActive() {
-        return hover > 0;
+        return feedback.hover() > 0 || feedback.press() > 0;
     }
 
     double preferredWidthFor(double height) {
@@ -91,15 +94,14 @@ final class SidebarAccountPill extends Panel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        hover = SPlayerStyle.approach(hover, testHovered(mouseX, mouseY) ? 1 : 0);
+        feedback.update(testHovered(mouseX, mouseY));
         reveal = SPlayerStyle.approach(reveal, 1);
         float alpha = getAlpha() * (.6f + .4f * reveal);
         double h = getHeight(), x = getX(), cy = getY() + h * .5;
         double size = Math.max(0, h - SPlayerStyle.px(8));
         int ink = SPlayerStyle.onSurface();
         int brand = platform.getBrandColor();
-        SPlayerStyle.fill(x, getY(), getWidth(), h, h * .5,
-                SPlayerStyle.a(SPlayerStyle.mix(ink, brand, .45), .065 + .065 * hover, alpha));
+        HeaderPill.draw(x, getY(), getWidth(), h, brand, alpha, feedback);
         SPlayerStyle.circle(x + h * .5, cy, size * .5, SPlayerStyle.a(brand, .16, alpha));
         if (online) {
             SPlayerStyle.textCentered(SPlayerStyle.textSm(true), letter, x, cy, h, SPlayerStyle.a(ink, 1, alpha));

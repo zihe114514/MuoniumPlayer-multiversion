@@ -92,6 +92,10 @@ public final class LikeButton {
                 mouseButton == 0 && likeable && toggleLiked(music, solid);
         // 同一份处理挂在两枚图标上：未喜欢点静态那枚，已喜欢点动画那枚，行为完全一致
         // （取消收藏仍要走二次确认）。
+        outline.useClickBounds();
+        solid.useClickBounds();
+        outline.setTooltip(() -> solid.isHidden() ? "喜欢" : "");
+        solid.setTooltip("取消喜欢");
         outline.setOnClickCallback(click);
         solid.setOnClickCallback(click);
 

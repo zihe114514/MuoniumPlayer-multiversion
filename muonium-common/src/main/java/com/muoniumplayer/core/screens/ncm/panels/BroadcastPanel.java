@@ -15,7 +15,6 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -103,7 +102,7 @@ public final class BroadcastPanel extends NCMPanel {
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                 .setPosition(MARGIN, 39));
 
-        RoundedButtonWidget btnBack = new RoundedButtonWidget(FontelloIcons.BACK, FontManager.fontello18);
+        RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         this.addChild(btnBack);
         btnBack.setShouldOverrideMouseCursor(true);
         btnBack.setGlassPlate(GlassLook.Surface.PLAYER)
@@ -114,7 +113,7 @@ public final class BroadcastPanel extends NCMPanel {
             btnBack.setRadius(btnBack.getHeight() * .5);
             // SPlayer tertiary 圆钮：bg-on-surface/5，悬停 /10。
             btnBack.setColor(SPlayerStyle.onSurface());
-            btnBack.setFillAlpha(btnBack.isHovering() ? .10f : .05f);
+            btnBack.setFillAlpha(btnBack.feedbackAlpha(.05f));
             btnBack.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
         });
         btnBack.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -169,7 +168,7 @@ public final class BroadcastPanel extends NCMPanel {
         this.chipsHost.getChildren().clear();
         final boolean withCategories = !this.showCollected && !this.categories.isEmpty();
         if (withCategories) {
-            RoundedButtonWidget allChip = new RoundedButtonWidget("全部", FontManager.pf12);
+            RadioChips.Button allChip = new RadioChips.Button("全部");
             this.chipsHost.addChild(allChip);
             allChip.setShouldOverrideMouseCursor(true);
             allChip.setOnClickCallback((x, y, button) -> {
@@ -182,10 +181,10 @@ public final class BroadcastPanel extends NCMPanel {
             });
             allChip.setBeforeRenderCallback(() -> {
                 RadioChips.layout(allChip, "全部", this.chipsCursor, RadioChips.CHIP_HEIGHT + 4.0 + MARGIN);
-                RadioChips.paint(allChip, selectedCategoryId.isEmpty(), this.accentColor, this.hoverColor);
+                RadioChips.paint(allChip, selectedCategoryId.isEmpty(), this.accentColor);
             });
             for (final String[] category : this.categories) {
-                RoundedButtonWidget chip = new RoundedButtonWidget(category[1], FontManager.pf12);
+                RadioChips.Button chip = new RadioChips.Button(category[1]);
                 this.chipsHost.addChild(chip);
                 chip.setShouldOverrideMouseCursor(true);
                 chip.setOnClickCallback((x, y, button) -> {
@@ -199,11 +198,11 @@ public final class BroadcastPanel extends NCMPanel {
                 chip.setBeforeRenderCallback(() -> {
                     RadioChips.layout(chip, category[1], this.chipsCursor, RadioChips.CHIP_HEIGHT + 4.0 + MARGIN);
                     RadioChips.paint(chip, category[0].equals(selectedCategoryId),
-                            this.accentColor, this.hoverColor);
+                            this.accentColor);
                 });
             }
         }
-        RoundedButtonWidget collectedChip = new RoundedButtonWidget("我的收藏", FontManager.pf12);
+        RadioChips.Button collectedChip = new RadioChips.Button("我的收藏");
         this.chipsHost.addChild(collectedChip);
         collectedChip.setShouldOverrideMouseCursor(true);
         collectedChip.setOnClickCallback((x, y, button) -> {
@@ -217,7 +216,7 @@ public final class BroadcastPanel extends NCMPanel {
         });
         collectedChip.setBeforeRenderCallback(() -> {
             RadioChips.layout(collectedChip, "我的收藏", this.chipsCursor, RadioChips.CHIP_HEIGHT + 4.0 + MARGIN);
-            RadioChips.paint(collectedChip, showCollected, this.accentColor, this.hoverColor);
+            RadioChips.paint(collectedChip, showCollected, this.accentColor);
         });
     }
 

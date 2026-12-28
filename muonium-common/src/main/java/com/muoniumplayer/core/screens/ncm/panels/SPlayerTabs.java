@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.rendering.ui.container.Panel;
-import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 
@@ -121,8 +121,17 @@ public final class SPlayerTabs extends Panel {
         double next = active.getRelativeX() + active.getWidth() * .5;
         advanceBar(next, SPlayerStyle.frameNanos());
         double barTop = this.getY() + this.getHeight() - BAR_BOTTOM - BAR_HEIGHT;
-        SPlayerStyle.fill(getX() + this.barCenter - BAR_WIDTH * .5, barTop, BAR_WIDTH, BAR_HEIGHT, BAR_HEIGHT * .5,
+        double width = movingWidth(BAR_WIDTH, barCenter, barFrom, barTarget);
+        SPlayerStyle.fill(getX() + this.barCenter - width * .5, barTop, width, BAR_HEIGHT, BAR_HEIGHT * .5,
                 SPlayerStyle.a(SPlayerStyle.primary(), 1.0, this.getAlpha()));
+    }
+
+    /** 两端保持原宽，中途略微拉长。跨越多项时设置上限，防止同时指向两个标签。 */
+    static double movingWidth(double width, double center, double from, double target) {
+        double span = target - from;
+        if (Math.abs(span) < .001) return width;
+        double t = Math.max(0, Math.min(1, (center - from) / span));
+        return width + Math.min(width * .7, Math.abs(span) * .23) * (4 * t * (1 - t));
     }
 
     double advanceBar(double next, long now) {
@@ -148,10 +157,11 @@ public final class SPlayerTabs extends Panel {
         private final int index;
         /** 激活程度（颜色在 200ms 里过渡）。 */
         private float activeShown = -1;
-        private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
+        private final ActionFeedback feedback = new ActionFeedback();
 
         TabButton(int index) {
             this.index = index;
+            useClickBounds();
             this.setClickable(true);
             this.setShouldOverrideMouseCursor(true);
             this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -179,7 +189,11 @@ public final class SPlayerTabs extends Panel {
         public void onRender(double mouseX, double mouseY) {
             boolean active = SPlayerTabs.this.selected == this.index;
             boolean over = testHovered(mouseX, mouseY);
-            feedback.update(over, over && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0));
+            feedback.update(over, over && com.muoniumplayer.compat.lwjgl2.Mouse.isButtonDown(0), SPlayerStyle.frameNanos());
+            if (feedback.hover() > 0 || feedback.moving()) {
+                SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_LG,
+                        SPlayerStyle.a(SPlayerStyle.primary(), .065 * feedback.hover() + .10 * feedback.press(), getAlpha()));
+            }
             float target = active ? 1f : 0f;
             activeShown = activeShown < 0 ? target : SPlayerStyle.approach(activeShown, target);
             int normal = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.onSurface(), feedback.hover());
@@ -187,7 +201,7 @@ public final class SPlayerTabs extends Panel {
             var font = SPlayerStyle.textBase(active);
             String label = labels.get(index);
             double width = Math.max(1, font.getStringWidthD(label));
-            double scale = Math.min(1, getWidth() / width) * (1 - .06 * feedback.press());
+            double scale = Math.min(1 + .022 * feedback.rebound(), getWidth() / width) * (1 - .06 * feedback.press());
             SPlayerStyle.textScaled(font, label, getX() + (getWidth() - width * scale) * .5,
                     getY() + getHeight() * .5, getWidth() + .01,
                     SPlayerStyle.a(color, 1 - .2 * feedback.press(), getAlpha()), scale);

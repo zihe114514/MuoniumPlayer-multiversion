@@ -28,6 +28,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.utils.Location;
 
 import java.util.ArrayList;
@@ -77,7 +78,13 @@ public class PlayQueuePanel extends NCMPanel {
     /** 这一帧弹层是否处于一起听房间模式（显示房间歌单而非本地待播段）。 */
     private boolean roomMode;
     private CloudMusic.QueuedRemoval lastRemoval;
+    private static final long UNDO_NANOS = 5_000_000_000L;
     private long undoUntil;
+
+    double undoRemaining() {
+        return canUndo() ? Math.max(0, Math.min(1, (undoUntil - SPlayerStyle.frameNanos()) / (double) UNDO_NANOS)) : 0;
+    }
+
     private String removedLabel;
 
     boolean canUndo() {
@@ -254,6 +261,11 @@ public class PlayQueuePanel extends NCMPanel {
         return this.embeddedListHeight;
     }
 
+    /** 只改变本帧裁剪与命中，完整内容和下一帧测量仍由队列快照决定。 */
+    void presentHeight(double height) {
+        embeddedListHeight = Math.max(0, Math.min(embeddedListHeight, height));
+    }
+
     /**
      * 嵌入模式下的清空权限：队列非空，且房间里要有控制权（与上面「清空」按钮同一个判据）。
      * 给弹层表头那颗清空按钮决定禁用与否。
@@ -279,7 +291,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         // 重开时保持阅读位置，已有行跟随整个弹层显现。
         for (QueueRow row : this.rows.mounted) {
-            row.hover = 0f;
+            row.resetFeedback();
             row.appearedAt = SPlayerStyle.frameNanos() / 1_000_000L - ROW_FADE_MILLIS;
         }
     }
@@ -315,6 +327,7 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 把每一行搬到这一帧该在的位置：拖动、入场、淡出与裁剪外扩都在这一段里。 */
     private void layoutRows(double mouseX, double mouseY, double frameMs) {
+        if (draggingRow != null && NCMScreen.getInstance().isModalOverlayActive()) cancelDrag();
         this.list.advanceScroll(mouseX, mouseY, frameMs);
         updateWindow(false);
         this.updateDrag(mouseX, mouseY, frameMs);
@@ -322,7 +335,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         double seconds = Math.max(0, frameMs) / 1000.0;
         double liftStep = 1 - Math.exp(-seconds * 24);
-        double fadeFactor = Math.exp(-seconds * 36);
+        double fadeFactor = Math.exp(-seconds * 25);
         long now = SPlayerStyle.frameNanos() / 1_000_000L;
 
         double lifted = 0.0;
@@ -398,7 +411,8 @@ public class PlayQueuePanel extends NCMPanel {
 
         double y = row.animation.getCurrentPosition() - this.list.scrollActual;
         double rowHeight = ROW_HEIGHT;
-        row.setBounds(Math.max(0, this.list.getWidth() - SPlayerStyle.px(14)), rowHeight).setPosition(0.0, y);
+        double exitX = row.removing ? -SPlayerStyle.px(14) * (1 - row.fade) : 0;
+        row.setBounds(Math.max(0, this.list.getWidth() - SPlayerStyle.px(14)), rowHeight).setPosition(exitX, y);
 
         boolean offscreen = y + rowHeight < -.5 || y > this.list.getHeight() + .5;
         boolean fullyInside = y >= -.5 && y + rowHeight <= this.list.getHeight() + .5;
@@ -409,7 +423,7 @@ public class PlayQueuePanel extends NCMPanel {
         if (offscreen || this.list.scrollActual > 0 || this.list.scrollTarget > 0 || dragging) {
             row.appearedAt = Math.min(row.appearedAt, now - ROW_FADE_MILLIS);
         }
-        if (offscreen) row.hover = 0f;
+        if (offscreen && !dragging) row.resetFeedback();
         double entrance = row.removing ? 1.0 : Math.max(0.0, Math.min(1.0,
                 (now - row.appearedAt) / (double) ROW_FADE_MILLIS));
         row.setClickable((fullyInside || dragging) && !row.removing && entrance > .15);
@@ -604,6 +618,7 @@ public class PlayQueuePanel extends NCMPanel {
     private void endDrag(boolean commit) {
         QueueRow row = this.draggingRow;
         this.draggingRow = null;
+        if (commit && row != null && !row.removing) row.tap.click();
         if (this.roomMode) {
             if (commit && row != null) this.room.commitMove(row.music);
             else this.room.rollbackMove();
@@ -657,7 +672,7 @@ public class PlayQueuePanel extends NCMPanel {
             lastRemoval = CloudMusic.removeQueuedNextForUndo(index, row.music);
             removed = lastRemoval != null;
             if (removed) {
-                undoUntil = SPlayerStyle.frameNanos() + 5_000_000_000L;
+                undoUntil = SPlayerStyle.frameNanos() + UNDO_NANOS;
                 removedLabel = "已移除「" + row.music.getName() + "」";
             }
         }
@@ -841,7 +856,15 @@ public class PlayQueuePanel extends NCMPanel {
         private double dragY;
         private double fade = 1.0;
         private float hover;
+        private float removeHover;
+        private final ActionFeedback tap = new ActionFeedback();
         private boolean removing;
+
+        private void resetFeedback() {
+            tap.reset();
+            hover = removeHover = 0;
+        }
+
         /** 这一帧这行允不允许拖动 / 移除：本地模式恒开，房间模式按权限逐帧写入（见 applyRowLayout）。 */
         private boolean canDrag = true;
         private boolean canRemove = true;
@@ -860,8 +883,9 @@ public class PlayQueuePanel extends NCMPanel {
             boolean dragging = this == draggingRow;
             boolean hovered = open && draggingRow == null && isClickable()
                     && testHovered(mouseX, mouseY) && !list.bar.active();
-            hover = SPlayerStyle.approach(hover, hovered ? 1f : 0f);
-            this.setFillAlpha(dragging ? 1.0f : .08f * hover);
+            tap.update(hovered);
+            hover = tap.hover();
+            this.setFillAlpha(dragging ? 1.0f : .08f * hover + .09f * tap.press());
             super.onRender(mouseX, mouseY);
             if (cover.getWidgetAlpha() < 1f) {
                 double size = SPlayerStyle.px(40);
@@ -889,7 +913,7 @@ public class PlayQueuePanel extends NCMPanel {
             cover.fadeIn();
             name.setLabel(next.getName());
             artist.setLabel(next.getArtistsName());
-            hover = 0;
+            resetFeedback();
             lift = 0;
             fade = 1;
             removing = false;
@@ -902,6 +926,7 @@ public class PlayQueuePanel extends NCMPanel {
 
             RoundedRectWidget remove = new RoundedRectWidget();
             DragHandleWidget handle = new DragHandleWidget();
+            useClickBounds();
             this.setBeforeRenderCallback(() -> {
                 if (!this.coverRequested) this.coverRequested = loadCover(this.music);
                 // 隐藏的子控件不再执行自身回调。房间权限恢复时由行重新开启。
@@ -927,6 +952,7 @@ public class PlayQueuePanel extends NCMPanel {
                 // 触屏时代「点击即抓取」会让滚动列表的第一步变成抓起一张卡片：
                 // 抓取改由长按触发（maybeBeginDragByLongPress），点击只负责消费掉自己。
                 // 手势层关闭时回到旧行为（按下即抓、按住拖动），那是纯鼠标时代的语义。
+                if (canDrag) tap.click();
                 if (!TouchSettings.ENABLED) {
                     PlayQueuePanel.this.beginDrag(this, relativeY);
                 }
@@ -967,19 +993,23 @@ public class PlayQueuePanel extends NCMPanel {
             // 房间模式下没有权限（别人的点歌、且自己不是房主/管理员）时整颗收掉：
             // 一颗按了只会被服务端拒绝的按钮，比没有按钮更让人误会。
             this.addChild(remove);
+            remove.useClickBounds();
             remove.setShouldOverrideMouseCursor(true);
             remove.setTooltip("从列表移除");
             remove.setBeforeRenderCallback(() -> {
+                removeHover = SPlayerStyle.approach(removeHover,
+                        remove.isHovering() && draggingRow == null && canRemove ? 1 : 0);
                 remove.setClickable(this.isClickable() && draggingRow == null && hover > .15f);
                 double removeSize = SPlayerStyle.px(28);
                 remove.setBounds(removeSize, removeSize)
                         .setPosition(Math.max(0.0, this.getWidth() - removeSize - this.removeRight()),
                                 (ROW_HEIGHT - removeSize) * .5)
                         .setRadius(SPlayerStyle.RADIUS_MD)
-                        .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.onSurface(),
-                                remove.isHovering() ? .12 : .06));
+                        .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.primary(),
+                                .04 + .18 * removeHover));
                 // SPlayer：size=tiny 的 ghost 圆钮，只有行悬停时才显形（opacity-0 group-hover:opacity-100）。
                 remove.setAlpha(hover);
+                remove.setPosition(remove.getRelativeX() + SPlayerStyle.px(4) * (1 - hover), remove.getRelativeY());
             });
             remove.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
                 if (mouseButton == 0 && !this.removing && this.canRemove) {
@@ -993,12 +1023,13 @@ public class PlayQueuePanel extends NCMPanel {
             remove.addChild(removeText);
             removeText.setClickable(false);
             removeText.setBeforeRenderCallback(() -> removeText
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
+                    .setColor(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), removeHover))
                     .center());
 
             this.addChild(handle);
             handle.setClickable(false);
             handle.setBeforeRenderCallback(() -> {
+                handle.emphasis = Math.max(lift, .68 * hover + .3 * tap.press());
                 // 拖不动的时候把手收掉：六个圆点的意思是「抓住我」，对一个抓不起来的行
                 // 摆这个手势是在邀请用户做一件做不到的事。
                 handle
@@ -1036,14 +1067,17 @@ public class PlayQueuePanel extends NCMPanel {
 
     /** 右侧的拖动把手：两列圆点，纯几何绘制，不依赖任何图标字体。 */
     private static final class DragHandleWidget extends AbstractWidget<DragHandleWidget> {
+        double emphasis;
 
         @Override
         public void onRender(double mouseX, double mouseY) {
             int color = this.getHexColor();
             for (int bar = 0; bar < 3; bar++) {
-                double y = this.getY() + bar * 3.0;
+                double y = getY() + 3.8 + (bar - 1) * (3.0 + emphasis * .55);
+                double radius = .8 + .18 * emphasis;
                 for (int column = 0; column < 2; column++) {
-                    this.roundedRect(this.getX() + 1 + column * 3.6, y, 1.6, 1.6, .8, color);
+                    double x = getX() + getWidth() * .5 + (column - .5) * (3.6 + emphasis * .7);
+                    SPlayerStyle.circle(x, y, radius, color);
                 }
             }
         }

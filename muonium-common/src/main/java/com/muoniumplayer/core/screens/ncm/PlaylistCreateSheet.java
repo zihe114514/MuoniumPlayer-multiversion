@@ -300,9 +300,11 @@ public final class PlaylistCreateSheet extends NcmSheet {
     void openLocalFolderImport(Runnable onAccepted) {
         NCMScreen screen = NCMScreen.getInstance();
         NCMPanel origin = screen.getCurrentPanel();
-        if (!LibraryPicker.choose(false, true)) return;
-        onAccepted.run();
-        if (screen.isContentPanelActive(origin)) screen.setCurrentPanel(new LibraryPanel());
+        LibraryPicker.choose(false, true).thenAccept(accepted -> {
+            if (!accepted || !screen.isContentPanelActive(origin)) return;
+            onAccepted.run();
+            screen.setCurrentPanel(new LibraryPanel());
+        });
     }
 
     private boolean savingLocal;

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.DailyRecommendService;
 import com.muoniumplayer.core.ncm.music.ListeningStats;
@@ -96,17 +97,21 @@ final class HomeSections {
      */
     static final class Greeting extends Section {
         @Override boolean neutral() {
-            return !stats || SPlayerStyle.frameNanos() < refreshStatsAt;
+            return entrance.complete() && (!stats || getWidth() < SPlayerStyle.px(510)
+                    || SPlayerStyle.frameNanos() < refreshStatsAt);
         }
 
+        private final PlayerEntrance entrance;
         private final Supplier<String> title;
         private final Supplier<String> subtitle;
         private final boolean stats;
         private final String[][] items = {{"", "h", "本周时长"}, {"", "首", "新增收藏"}, {"", "天", "连续收听"}};
         private long refreshStatsAt;
 
-        Greeting(ScrollPanel container, Supplier<String> title, Supplier<String> subtitle, boolean stats) {
+        Greeting(ScrollPanel container, PlayerEntrance entrance, Supplier<String> title,
+                 Supplier<String> subtitle, boolean stats) {
             super(container);
+            this.entrance = entrance;
             this.title = title;
             this.subtitle = subtitle;
             this.stats = stats;
@@ -122,19 +127,21 @@ final class HomeSections {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
+            float heading = entrance.reveal(0, 5);
+            float detail = entrance.reveal(1, 5);
             float alpha = this.getAlpha();
             double x = this.getX();
             double top = this.getY() + SPlayerStyle.px(24);
             double statsWidth = 0;
-            if (this.stats) statsWidth = this.renderStats(x + this.getWidth(), top, alpha);
+            if (this.stats && getWidth() >= SPlayerStyle.px(510)) statsWidth = this.renderStats(x + this.getWidth(), top, alpha);
             CFontRenderer titleFont = SPlayerStyle.text3xl();
-            SPlayerStyle.text(titleFont, this.title.get(), x, top + SPlayerStyle.px(18),
-                    this.getWidth() - statsWidth - SPlayerStyle.px(24), SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+            SPlayerStyle.text(titleFont, this.title.get(), x, top + SPlayerStyle.px(18) + PlayerEntrance.lift(heading),
+                    this.getWidth() - statsWidth - SPlayerStyle.px(24), SPlayerStyle.a(SPlayerStyle.onSurface(), heading, alpha));
             if (this.subtitle != null) {
                 SPlayerStyle.text(SPlayerStyle.textSm(false), this.subtitle.get(), x,
-                        top + SPlayerStyle.px(36) + SPlayerStyle.px(8) + SPlayerStyle.px(10),
+                        top + SPlayerStyle.px(54) + PlayerEntrance.lift(detail),
                         this.getWidth() - statsWidth - SPlayerStyle.px(24),
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .84 * detail, alpha));
             }
         }
 
@@ -159,13 +166,15 @@ final class HomeSections {
                 double labelWidth = labelFont.getStringWidthD(item[2]);
                 double blockWidth = Math.max(valueWidth + SPlayerStyle.px(2) + unitWidth, labelWidth);
                 double blockRight = cursor;
-                double valueCenter = top + SPlayerStyle.px(16);
+                float level = entrance.reveal(index + 2, 5);
+                double row = top + PlayerEntrance.lift(level);
+                double valueCenter = row + SPlayerStyle.px(16);
                 SPlayerStyle.text(unitFont, item[1], blockRight - unitWidth, valueCenter + SPlayerStyle.px(3), 0,
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha * level));
                 SPlayerStyle.text(valueFont, item[0], blockRight - unitWidth - SPlayerStyle.px(2) - valueWidth,
-                        valueCenter, 0, SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
-                SPlayerStyle.text(labelFont, item[2], blockRight - labelWidth, top + SPlayerStyle.px(42), 0,
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+                        valueCenter, 0, SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha * level));
+                SPlayerStyle.text(labelFont, item[2], blockRight - labelWidth, row + SPlayerStyle.px(42), 0,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .74, alpha * level));
                 cursor -= blockWidth + gap;
             }
             return right - cursor - gap;
@@ -368,8 +377,45 @@ final class HomeSections {
         }
     }
 
+    /** 两排首页卡片共用布局口径。间距、标题区和末行未占用的格子不响应点击。 */
+    static int cardAt(double x, double y, double width, double height, int columns, int count) {
+        if (x < 0 || y < 0 || x >= width || columns <= 0 || count <= 0) return -1;
+        double gap = SPlayerStyle.px(12);
+        double stride = (width + gap) / columns;
+        int column = (int) (x / stride);
+        int row = (int) (y / (height + gap));
+        int slot = row * columns + column;
+        if (column >= columns || slot < 0 || slot >= count || x - column * stride >= stride - gap
+                || y - row * (height + gap) >= height) return -1;
+        return slot;
+    }
+
+    /** 卡片尺寸始终用排版值；短按只改变底板和图标。 */
+    private static final class CardPress {
+        private final WidgetFeedback.Pulse pulse = new WidgetFeedback.Pulse();
+        private int slot = -1;
+
+        void fire(int index) {
+            slot = index;
+            pulse.click();
+        }
+
+        void update() {
+            pulse.update(false);
+            if (pulse.press() == 0) slot = -1;
+        }
+
+        float level(int index) {
+            return index == slot ? pulse.press() : 0;
+        }
+
+        boolean resting() {
+            return slot < 0;
+        }
+    }
+
     /**
-     * 快捷入口（{@code grid-cols-4 gap-3}）：每张 {@code SCard radius=xl hoverable}，
+     * 快捷入口（按可用宽度排成四列、两列或单列）：每张 {@code SCard radius=xl hoverable}，
      * 左边 {@code size-9 rounded-lg bg-primary/10 text-primary} 的图标块，右边标题 + 一句说明。
      *
      * <p>入口按音源能力取舍：每日推荐只在有每日推荐接口的音源出现，私人 FM / 最近播放同理；
@@ -377,15 +423,19 @@ final class HomeSections {
      */
     static final class QuickActions extends Section {
         @Override boolean neutral() {
-            return !isHovering() && hovered == -1 && resting(hover);
+            return entrance.complete() && press.resting() && !isHovering() && hovered == -1 && resting(hover);
         }
 
         private final List<QuickAction> actions = new ArrayList<>();
         private final float[] hover;
+        private final CardPress press = new CardPress();
         private int hovered = -1;
 
-        QuickActions(ScrollPanel container, MusicPlatform platform) {
+        private final PlayerEntrance entrance;
+
+        QuickActions(ScrollPanel container, MusicPlatform platform, PlayerEntrance entrance) {
             super(container);
+            this.entrance = entrance;
             this.setShouldOverrideMouseCursor(true);
             this.actions.add(new QuickAction(SPlayerIcons.DICES, "试试手气", "随机播放一首", () -> playLucky(platform)));
             if (DailyRecommendService.supports(platform)) {
@@ -393,7 +443,7 @@ final class HomeSections {
                         () -> openDaily(platform)));
             }
             Supplier<PlayList> recent = recentLoader(platform);
-            this.actions.add(new QuickAction(SPlayerIcons.HISTORY, "最近播放", "本机记录，重启后仍保留",
+            this.actions.add(new QuickAction(SPlayerIcons.HISTORY, "最近播放", "本机收听记录",
                     () -> openRecent(platform, recent)));
             if (platform == MusicPlatform.NETEASE || platform == MusicPlatform.QQ
                     || platform == MusicPlatform.KUGOU || platform == MusicPlatform.QISHUI) {
@@ -401,9 +451,12 @@ final class HomeSections {
                         () -> NCMScreen.getInstance().setCurrentPanel(new PersonalFmPanel())));
             }
             this.hover = new float[this.actions.size()];
+            useClickBounds();
             this.setOnClickCallback((x, y, button) -> {
-                if (button != 0 || this.hovered < 0) return false;
-                this.actions.get(this.hovered).run.run();
+                int slot = cardAt(x, y, getWidth(), cardHeight(), columns(getWidth()), actions.size());
+                if (button != 0 || slot < 0) return false;
+                press.fire(slot);
+                this.actions.get(slot).run.run();
                 return true;
             });
         }
@@ -414,40 +467,51 @@ final class HomeSections {
 
         @Override
         double measure(double width) {
-            return this.cardHeight() + SECTION_GAP;
+            int columns = columns(width);
+            int rows = (actions.size() + columns - 1) / columns;
+            return rows * cardHeight() + (rows - 1) * SPlayerStyle.px(12) + SECTION_GAP;
+        }
+
+        private int columns(double width) {
+            return width >= SPlayerStyle.px(656) ? 4 : width >= SPlayerStyle.px(320) ? 2 : 1;
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            float alpha = this.getAlpha();
             int count = this.actions.size();
             double gap = SPlayerStyle.px(12);
-            // SPlayer 固定四列；入口不足四个时仍按四列宽排，不把卡片拉得过长。
-            double columns = Math.max(4, count);
+            int columns = columns(getWidth());
             double cardWidth = (this.getWidth() - gap * (columns - 1)) / columns;
             double height = this.cardHeight();
-            this.hovered = -1;
+            press.update();
+            hovered = cardAt(mouseX - getX(), mouseY - getY(), getWidth(), height, columns, count);
             for (int index = 0; index < count; index++) {
                 QuickAction action = this.actions.get(index);
-                double x = this.getX() + index * (cardWidth + gap);
-                double y = this.getY();
-                boolean over = mouseX >= x && mouseX <= x + cardWidth
-                        && mouseY >= y && mouseY <= y + height;
-                if (over) this.hovered = index;
+                float reveal = entrance.reveal(index, count);
+                float alpha = getAlpha() * (.25f + .75f * reveal);
+                double x = this.getX() + (index % columns) * (cardWidth + gap);
+                double y = this.getY() + (index / columns) * (height + gap);
+                boolean over = hovered == index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);
-                SPlayerStyle.card(x, y, cardWidth, height, SPlayerStyle.RADIUS_XL, this.hover[index], alpha);
-                double box = SPlayerStyle.px(36);
-                double boxX = x + SPlayerStyle.px(16);
+                float down = press.level(index);
+                double inset = SPlayerStyle.px(1.6) * down;
+                SPlayerStyle.card(x + inset, y + inset, cardWidth - inset * 2, height - inset * 2,
+                        SPlayerStyle.RADIUS_XL, this.hover[index], alpha);
+                // 底板和命中区固定；图标与两行文字依次上浮。
+                y += PlayerEntrance.lift(reveal) * .7;
+                double box = SPlayerStyle.px(32 + 4 * reveal + 2 * hover[index] - 4 * down);
+                double boxX = x + SPlayerStyle.px(34) - box * .5;
                 double boxY = y + (height - box) * .5;
-                SPlayerStyle.fill(boxX, boxY, box, box, SPlayerStyle.RADIUS_LG, SPlayerStyle.a(SPlayerStyle.primary(), .10, alpha));
-                SPlayerIcons.draw(action.icon, boxX + box * .5, boxY + box * .5, SPlayerStyle.px(20),
+                SPlayerStyle.fill(boxX, boxY, box, box, SPlayerStyle.RADIUS_LG,
+                        SPlayerStyle.a(SPlayerStyle.primary(), .10 + .08 * hover[index] + .12 * down, alpha));
+                SPlayerIcons.draw(action.icon, boxX + box * .5, boxY + box * .5, box * (20.0 / 36),
                         SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha));
-                double textX = boxX + box + SPlayerStyle.px(12);
+                double textX = x + SPlayerStyle.px(64);
                 double textWidth = x + cardWidth - SPlayerStyle.px(12) - textX;
                 SPlayerStyle.text(SPlayerStyle.textSm(true), action.title, textX, y + height * .5 - SPlayerStyle.px(9),
                         textWidth, SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
                 SPlayerStyle.text(SPlayerStyle.textXs(false), action.desc, textX, y + height * .5 + SPlayerStyle.px(10),
-                        textWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+                        textWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, alpha));
             }
         }
 
@@ -525,14 +589,20 @@ final class HomeSections {
      */
     static final class RepeatListening extends Section {
         @Override boolean neutral() {
-            return !isHovering() && hovered == -1 && resting(hover) && System.currentTimeMillis() - refreshedAt <= 5_000L;
+            return press.resting() && !isHovering() && hovered == -1 && resting(hover) && System.currentTimeMillis() - refreshedAt <= 5_000L;
         }
 
         private static final int LIMIT = 6;
+
+        private int columns(double width) {
+            return width >= SPlayerStyle.px(636) ? 3 : width >= SPlayerStyle.px(420) ? 2 : 1;
+        }
+
         private final DashedBorder emptyBorder = new DashedBorder();
         private final RoundedImageWidget[] covers = new RoundedImageWidget[LIMIT];
         private final float[] hover = new float[LIMIT];
         private List<ListeningStats.TrackRecord> records = new ArrayList<>();
+        private final CardPress press = new CardPress();
         private int hovered = -1;
         private long refreshedAt;
 
@@ -551,11 +621,14 @@ final class HomeSections {
                 this.covers[index] = cover;
                 this.addChild(cover);
             }
+            useClickBounds();
             this.setOnClickCallback((x, y, button) -> {
-                if (button != 0 || this.hovered < 0 || this.hovered >= this.records.size()) return false;
+                int slot = cardAt(x, y - headerHeight(), getWidth(), cardHeight(), columns(getWidth()), records.size());
+                if (button != 0 || slot < 0) return false;
                 List<Music> tracks = new ArrayList<>();
                 for (ListeningStats.TrackRecord record : this.records) tracks.add(record.getMusic());
-                CloudMusic.play(tracks, this.hovered);
+                press.fire(slot);
+                CloudMusic.play(tracks, slot);
                 return true;
             });
             this.refresh();
@@ -579,8 +652,9 @@ final class HomeSections {
         double measure(double width) {
             if (System.currentTimeMillis() - this.refreshedAt > 5_000L) this.refresh();
             int count = this.records.size();
+            int rows = (count + columns(width) - 1) / columns(width);
             double body = count == 0 ? SPlayerStyle.px(120)
-                    : Math.ceil(count / 3.0) * this.cardHeight() + (Math.ceil(count / 3.0) - 1) * SPlayerStyle.px(12);
+                    : rows * this.cardHeight() + (rows - 1) * SPlayerStyle.px(12);
             return this.headerHeight() + body + SECTION_GAP;
         }
 
@@ -593,6 +667,7 @@ final class HomeSections {
             sectionTitle(x, y, "反复聆听",
                     current.isEmpty() ? "听得越多，这里越懂你" : "你最常听的 " + current.size() + " 首歌", alpha);
             double top = y + this.headerHeight();
+            press.update();
             this.hovered = -1;
             if (current.isEmpty()) {
                 for (RoundedImageWidget cover : this.covers) cover.setHidden(true);
@@ -600,17 +675,19 @@ final class HomeSections {
                 this.emptyBorder.draw(x, top, this.getWidth(), height, SPlayerStyle.RADIUS_XL,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .12, alpha));
                 SPlayerIcons.draw(SPlayerIcons.HEADPHONES, x + this.getWidth() * .5, top + height * .5 - SPlayerStyle.px(12),
-                        SPlayerStyle.px(28), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
+                        SPlayerStyle.px(28), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
                 CFontRenderer font = SPlayerStyle.textSm(false);
                 String hint = "开始听歌后，这里会出现你最常听的歌";
                 SPlayerStyle.text(font, hint, x + (this.getWidth() - font.getStringWidthD(hint)) * .5,
                         top + height * .5 + SPlayerStyle.px(16), 0,
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .40, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
                 return;
             }
             double gap = SPlayerStyle.px(12);
-            double cardWidth = (this.getWidth() - gap * 2) / 3.0;
+            int columns = columns(getWidth());
+            double cardWidth = (this.getWidth() - gap * (columns - 1)) / columns;
             double cardHeight = this.cardHeight();
+            hovered = cardAt(mouseX - x, mouseY - top, getWidth(), cardHeight, columns, current.size());
             for (int index = 0; index < LIMIT; index++) {
                 RoundedImageWidget cover = this.covers[index];
                 if (index >= current.size()) {
@@ -619,22 +696,24 @@ final class HomeSections {
                 }
                 cover.setHidden(false);
                 Music music = current.get(index).getMusic();
-                int column = index % 3;
-                int row = index / 3;
+                int column = index % columns;
+                int row = index / columns;
                 double cx = x + column * (cardWidth + gap);
                 double cy = top + row * (cardHeight + gap);
-                boolean over = mouseX >= cx && mouseX <= cx + cardWidth
-                        && mouseY >= cy && mouseY <= cy + cardHeight;
-                if (over) this.hovered = index;
+                boolean over = hovered == index;
                 this.hover[index] = SPlayerStyle.approach(this.hover[index], over ? 1f : 0f);
                 SPlayerStyle.card(cx, cy, cardWidth, cardHeight, SPlayerStyle.RADIUS_XL, this.hover[index], alpha);
+                if (press.level(index) > 0) {
+                    SPlayerStyle.fill(cx, cy, cardWidth, cardHeight, SPlayerStyle.RADIUS_XL,
+                            SPlayerStyle.a(SPlayerStyle.primary(), .16 * press.level(index), alpha));
+                }
 
                 double cursor = cx + SPlayerStyle.px(12);
                 double centerY = cy + cardHeight * .5;
                 CFontRenderer noFont = SPlayerStyle.textSm(true);
                 String no = String.format(Locale.ROOT, "%02d", index + 1);
                 SPlayerStyle.text(noFont, no, cursor + (SPlayerStyle.px(20) - noFont.getStringWidthD(no)) * .5, centerY, 0,
-                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .30, alpha));
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .56, alpha));
                 cursor += SPlayerStyle.px(20) + SPlayerStyle.px(12);
 
                 double coverSize = SPlayerStyle.px(48);
@@ -661,7 +740,7 @@ final class HomeSections {
                 SPlayerStyle.text(SPlayerStyle.textSm(false), music.getName(), cursor, centerY - SPlayerStyle.px(9),
                         textWidth, SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
                 SPlayerStyle.text(SPlayerStyle.textXs(false), music.getArtistsName(), cursor, centerY + SPlayerStyle.px(10),
-                        textWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+                        textWidth, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, alpha));
                 // 悬停播放遮罩画在封面之上：交给 afterRenderChildren，这里只记下位置。
                 this.overlayX[index] = coverX;
                 this.overlayY[index] = centerY - coverSize * .5;
@@ -680,7 +759,8 @@ final class HomeSections {
                 SPlayerStyle.fill(this.overlayX[index], this.overlayY[index], coverSize, coverSize, SPlayerStyle.RADIUS_LG,
                         SPlayerStyle.a(0x000000, .45 * this.hover[index], alpha));
                 SPlayerIcons.draw(SPlayerIcons.PLAY, this.overlayX[index] + coverSize * .5, this.overlayY[index] + coverSize * .5,
-                        SPlayerStyle.px(20), SPlayerStyle.a(0xFFFFFF, this.hover[index], alpha), true);
+                        SPlayerStyle.px(16 + 4 * hover[index] - 3 * press.level(index)),
+                        SPlayerStyle.a(0xFFFFFF, this.hover[index], alpha), true);
             }
         }
     }
@@ -724,7 +804,7 @@ final class HomeSections {
                 SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
         if (subtitle != null && !subtitle.isEmpty()) {
             SPlayerStyle.text(SPlayerStyle.textXs(false), subtitle, x, y + SPlayerStyle.px(28) + SPlayerStyle.px(2)
-                    + SPlayerStyle.px(8), 0, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .50, alpha));
+                    + SPlayerStyle.px(8), 0, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, alpha));
         }
     }
 

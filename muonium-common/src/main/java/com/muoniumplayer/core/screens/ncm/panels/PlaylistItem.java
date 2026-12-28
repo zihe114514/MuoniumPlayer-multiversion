@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
@@ -72,6 +73,7 @@ final class PlaylistItem extends Panel {
     /** 「点＋新建」「登录后加载」这类提示行：没有图标，文字压暗一档。 */
     private final boolean hint;
     private float hover;
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
     private boolean coverRequested;
 
     PlaylistItem(String icon, Supplier<String> label, Runnable onClick) {
@@ -99,6 +101,7 @@ final class PlaylistItem extends Panel {
                          Supplier<String> label, Runnable onClick,
                          String lucideIcon) {
         this.label = label;
+        useClickBounds();
         this.onClick = onClick;
         this.hint = "·".equals(icon);
         this.splayerIcon = splayerIconFor(icon, lucideIcon);
@@ -158,6 +161,7 @@ final class PlaylistItem extends Panel {
             return true;
         }
         if (mouseButton == 0) {
+            feedback.click();
             this.selected = true;
 
             this.onClick.run();
@@ -168,6 +172,7 @@ final class PlaylistItem extends Panel {
             // 点击可能重建侧栏，失效当前实例的选中缓存。
             NCMScreen.getInstance().getPlaylistsPanel().invalidateSelectionCache();
         } else if (mouseButton == 1 && this.onSecondaryClick != null) {
+            feedback.click();
             this.onSecondaryClick.run();
         }
 
@@ -251,7 +256,7 @@ final class PlaylistItem extends Panel {
     }
 
     boolean hoverActive() {
-        return hover != 0f || heartHover != 0f;
+        return hover != 0f || heartHover != 0f || feedback.press() != 0;
     }
 
     boolean idleRow() {
@@ -320,7 +325,8 @@ final class PlaylistItem extends Panel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+        feedback.update(testHovered(mouseX, mouseY));
+        this.hover = feedback.hover();
         float activeT = this.advanceActiveProgress();
         float alpha = this.getAlpha();
         double x = this.getX();
@@ -342,6 +348,11 @@ final class PlaylistItem extends Panel {
             SPlayerStyle.fill(x, top + inset, bar, Math.max(0, height - inset * 2),
                     bar * .5, SPlayerStyle.a(primary, 1.0, alpha));
         }
+        if (feedback.press() > 0) {
+            double inset = SPlayerStyle.px(2) * feedback.press();
+            SPlayerStyle.fill(x + inset, y + inset, width - inset * 2, height - inset * 2, SPlayerStyle.RADIUS_LG,
+                    SPlayerStyle.a(SPlayerStyle.primary(), .13 * feedback.press(), alpha));
+        }
         int ink = this.inkColor(activeT);
         double left = x + SPlayerStyle.px(12);
         double textX;
@@ -359,7 +370,8 @@ final class PlaylistItem extends Panel {
         } else {
             double iconBox = SPlayerStyle.px(20);
             if (this.splayerIcon != null) {
-                SPlayerIcons.draw(this.splayerIcon, left + iconBox * .5, centerY, iconBox, ink);
+                SPlayerIcons.draw(this.splayerIcon, left + iconBox * .5, centerY,
+                        iconBox * (1 + .065 * hover - .12 * feedback.press()), ink);
             }
             textX = left + iconBox + SPlayerStyle.px(12);
         }

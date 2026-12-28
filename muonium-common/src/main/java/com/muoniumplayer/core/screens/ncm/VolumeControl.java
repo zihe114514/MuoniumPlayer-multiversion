@@ -64,6 +64,7 @@ public final class VolumeControl implements SharedRenderingConstants {
     private boolean verticalThumbSampled;
     /** 拇指出场进度 0..1：悬停或拖动时长出来，离开后收回去。 */
     private float verticalThumbReveal;
+    private float verticalDragLevel;
 
     // ------------------------------------------------------------------
     // 位置 <-> 增益（纯函数）
@@ -227,7 +228,7 @@ public final class VolumeControl implements SharedRenderingConstants {
         resetVerticalDrag();
         verticalLeftDown = true;
         verticalRightPressed = true;
-        verticalThumbReveal = 0f;
+        verticalThumbReveal = verticalDragLevel = 0f;
     }
 
     /**
@@ -281,6 +282,7 @@ public final class VolumeControl implements SharedRenderingConstants {
         verticalRightPressed = handleDuckerRightClick(hovering, verticalRightPressed);
 
         boolean engaged = hovering || verticalDragging;
+        verticalDragLevel = SPlayerStyle.approach(verticalDragLevel, verticalDragging ? 1 : 0);
         verticalThumbReveal = SPlayerStyle.approach(verticalThumbReveal, engaged ? 1f : 0f);
         // 填充始终画「已经生效的音量」（含松手沿补写的最终值）；拖动中拇指是平滑值，松手后即到位。
         double position = displayPosition();
@@ -302,6 +304,11 @@ public final class VolumeControl implements SharedRenderingConstants {
             // 贴近两端时把拇指夹在轨道范围内（SSlider 的 clamp），不让它探出浮层。
             thumbY = Math.max(trackTop + shownThumb * .5 - SPlayerStyle.px(2),
                     Math.min(trackTop + trackHeight - shownThumb * .5 + SPlayerStyle.px(2), thumbY));
+            if (verticalDragLevel > 0) {
+                SPlayerStyle.circle(trackCenterX, thumbY, shownThumb * (.60 + .45 * verticalDragLevel),
+                        SPlayerStyle.a(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                                .20 * verticalDragLevel * verticalThumbReveal, alpha));
+            }
             SPlayerStyle.circle(trackCenterX, thumbY, shownThumb * .5,
                     SPlayerStyle.a(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), verticalThumbReveal, alpha));
         }

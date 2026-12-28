@@ -175,7 +175,8 @@ public class HomePanel extends NCMPanel {
 
     /** A short-lived visual snapshot is safe only after construction and scroll motion settle. */
     public boolean isTransitionSnapshotReady() {
-        return this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
+        return greetingMotion.complete() && (actionsMotion == null || actionsMotion.complete())
+                && this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
                 && !this.revealQueue.isRevealing() && !this.reshape.isRunning() && this.scrollPanel != null
                 && !this.scrollPanel.isScrollActive();
     }
@@ -342,6 +343,10 @@ public class HomePanel extends NCMPanel {
 
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
+        if (hostClosed) {
+            greetingMotion.restart();
+            if (actionsMotion != null) actionsMotion.restart();
+        }
         if (hostClosed && retainedSource != null) {
             boolean changed = retainedSource.invalidated() || platform != MusicServices.getCurrentPlatform()
                     || platform == MusicPlatform.BODIAN && !platformAccountId.equals(BodianMusicService.getAccountId());
@@ -623,6 +628,7 @@ public class HomePanel extends NCMPanel {
      */
     private void layoutPlaceholder(String message, boolean spinning, boolean failed) {
         this.laidOutPlaylists = null;
+        this.actionsMotion = null;
         this.getChildren().clear();
         this.scrollPanel = null;
         this.trackMenu = null;
@@ -647,9 +653,10 @@ public class HomePanel extends NCMPanel {
             public void onRender(double mouseX, double mouseY) {
                 this.setBounds(PAGE_MARGIN, 0, Math.max(1.0, HomePanel.this.getWidth() - PAGE_MARGIN * 2.0),
                         CONTENT_TOP);
+                float heading = greetingMotion.reveal(0, 5);
                 SPlayerStyle.text(SPlayerStyle.text3xl(), welcomeText, this.getX(),
-                        this.getY() + SPlayerStyle.px(24) + SPlayerStyle.px(18), this.getWidth(),
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+                        this.getY() + SPlayerStyle.px(42) + PlayerEntrance.lift(heading), this.getWidth(),
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), heading, this.getAlpha()));
             }
         };
         lblWelcome.setClickable(false);
@@ -806,9 +813,10 @@ public class HomePanel extends NCMPanel {
         // 那时页头钉在列表上方（directFeedHeader），列表从它下面开始。
         this.recommendationsText = recommendationsText;
         final boolean defaultHome = this.fixedPlaylists == null;
-        HomeSections.Greeting greeting = new HomeSections.Greeting(scrollPanel,
+        HomeSections.Greeting greeting = new HomeSections.Greeting(scrollPanel, greetingMotion,
                 () -> defaultHome ? HomeSections.greeting(platform) : this.recommendationsText,
                 defaultHome ? () -> "音乐已就绪，挑一首开始吧" : null, defaultHome);
+        if (directTrackFeed || !defaultHome) actionsMotion = null;
         if (directTrackFeed) {
             this.directFeedHeader = greeting;
             this.addChild(greeting);
@@ -821,7 +829,8 @@ public class HomePanel extends NCMPanel {
                 DailyRecommendService.ensureLoaded(platform, () -> NCMScreen.getInstance().invalidateTransitionContent());
                 this.dailyHero = new HomeSections.DailyHero(scrollPanel, platform);
                 sections.add(this.dailyHero.primeSize());
-                sections.add(new HomeSections.QuickActions(scrollPanel, platform).primeSize());
+                if (actionsMotion == null) actionsMotion = new PlayerEntrance();
+                sections.add(new HomeSections.QuickActions(scrollPanel, platform, actionsMotion).primeSize());
                 sections.add(new HomeSections.RepeatListening(scrollPanel).primeSize());
                 sections.add(new HomeSections.GridTitle(scrollPanel, () -> this.recommendationsText,
                         () -> "为你量身定制的歌单精选").primeSize());
@@ -949,7 +958,7 @@ public class HomePanel extends NCMPanel {
         gridScroll.setBeforeRenderCallback(() -> gridScroll.setMargin(0));
 
         HomeSections.Greeting header = new HomeSections.Greeting(
-                gridScroll,
+                gridScroll, greetingMotion,
                 () -> this.asyncLoadedTitle != null ? this.asyncLoadedTitle : this.fixedRecommendationTitle,
                 () -> this.asyncCardsLoading ? "正在获取…" : "",
                 false);
@@ -1048,6 +1057,8 @@ public class HomePanel extends NCMPanel {
     private volatile String recommendationsText;
     /** 直接曲目流时钉在列表上方的页头（网格模式下页头在网格里，这里是 null）。 */
     private HomeSections.Greeting directFeedHeader;
+    private final PlayerEntrance greetingMotion = new PlayerEntrance();
+    private PlayerEntrance actionsMotion;
     /** 每日推荐大卡：没有数据时从网格里隐藏，不留一行空白。 */
     private HomeSections.DailyHero dailyHero;
 
@@ -1152,6 +1163,8 @@ public class HomePanel extends NCMPanel {
         if (!this.pumpedBeforeRender) pumpPendingUiInternal();
         this.pumpedBeforeRender = false;
         if (this.trackMenu != null) this.trackMenu.toFront(this);
+        greetingMotion.advance();
+        if (actionsMotion != null) actionsMotion.advance();
         this.revealQueue.beginFrame();
         this.revealQueue.setAnimationsSuppressed(this.scrollPanel != null && this.scrollPanel.isScrollActive());
         super.onRender(mouseX, mouseY);

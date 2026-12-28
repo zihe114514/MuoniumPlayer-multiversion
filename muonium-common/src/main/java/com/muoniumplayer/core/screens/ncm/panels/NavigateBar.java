@@ -11,6 +11,7 @@ import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
@@ -411,7 +412,7 @@ public class NavigateBar extends NCMPanel {
      * 标记是自己画的矢量（主色 30% 圆盘 + lucide music），不借用 SPlayer 的品牌标志。
      */
     private final class LogoRow extends Panel {
-        private float hover;
+        private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
         private LogoRow() {
             this.setShouldOverrideMouseCursor(true);
@@ -419,21 +420,26 @@ public class NavigateBar extends NCMPanel {
                 this.setBounds(NavigateBar.this.getWidth(), sidebarListTop());
                 this.setPosition(0, 0);
             });
-            this.onPrimaryClick(() -> goHome());
+            this.onPrimaryClick(() -> {
+                feedback.click();
+                goHome();
+            });
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+            feedback.update(testHovered(mouseX, mouseY));
             float alpha = this.getAlpha();
             CFontRenderer font = FontManager.pf24bold;
             String word = "MuoniumPlayer";
             double mark = SPlayerStyle.px(30);
             double gap = SPlayerStyle.px(8);
-            double scale = 1.0 + .05 * this.hover;
-            double groupWidth = (mark + gap + font.getStringWidthD(word)) * scale;
+            double natural = mark + gap + font.getStringWidthD(word);
             double maxWidth = this.getWidth() - SPlayerStyle.px(16) * 2;
-            boolean wordVisible = groupWidth <= maxWidth + 1;
+            boolean wordVisible = natural * .76 <= maxWidth;
+            double fit = wordVisible ? Math.min(1, maxWidth / (natural * 1.04)) : 1;
+            double scale = fit * (1 + .04 * feedback.hover() - .06 * feedback.press());
+            double groupWidth = natural * scale;
             double centerY = this.getY() + this.getHeight() * .5;
             double startX = this.getX() + (this.getWidth() - (wordVisible ? groupWidth : mark * scale)) * .5;
             int primary = SPlayerStyle.primary();

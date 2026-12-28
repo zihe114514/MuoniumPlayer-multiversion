@@ -9,6 +9,7 @@ import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.PlaylistCoverHero;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
@@ -63,6 +64,12 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     private final RoundedImageWidget coverWidget;
 
     double emphasizeAnim = 0;
+    private final ActionFeedback feedback = new ActionFeedback();
+
+    private double paintedCoverSize() {
+        double scale = .985 + .015 * entranceEased - .035 * feedback.press() + .012 * feedback.rebound();
+        return coverSize * scale + Math.min(4, coverSize * .035) * emphasizeAnim;
+    }
 
     boolean coverLoaded = false;
     private long retryAtNanos;
@@ -89,6 +96,7 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     public PlaylistWidget(PlayList playList, Runnable customAction, GridMetrics grid,
                           GridReshape reshape, ScrollPanel container) {
         this.playList = playList;
+        useClickBounds();
         this.grid = grid;
         this.reshape = reshape;
         this.container = container;
@@ -122,6 +130,7 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
 
             if (mouseButton == 0) {
+                feedback.click();
                 if (customAction != null) customAction.run();
                 else {
                     // 接力要赶在换页之前交起点：那一刻卡片还画在它自己的位置上，矩形才是准的。
@@ -148,13 +157,13 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
 
 
     boolean neutral() {
-        return entrance.isFinished() && emphasizeAnim == 0 && !coverWidget.isHovering()
+        return entrance.isFinished() && !feedback.moving() && emphasizeAnim == 0 && !coverWidget.isHovering()
                 && appliedMetrics == titleFont.metricsRevision() && appliedGridRevision == grid.revision;
     }
 
     boolean keepsCoverHover(double x, double y) {
         // The enlarged cover can overhang the clickable card. Stay inside both original hit regions.
-        return !isHidden() && emphasizeAnim == 1.0 && coverWidget.isHovering() && testHovered(x, y, -2)
+        return !isHidden() && !feedback.moving() && emphasizeAnim == 1.0 && coverWidget.isHovering() && testHovered(x, y, -2)
                 && isHovered(x, y, coverWidget.getX(), coverWidget.getY(),
                         coverWidget.getWidth(), coverWidget.getHeight());
     }
@@ -187,8 +196,7 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
                         coverLoaded = this.loadCover();
                     }
 
-                    final double size = this.coverSize * (.985 + .015 * this.entranceEased)
-                            + Math.min(4, this.coverSize * .035) * emphasizeAnim;
+                    final double size = paintedCoverSize();
                     final double inset = (this.cardWidth - size) * .5;
                     // 尺寸真的变了才重设 bounds：静止的封面不该每帧重录一次圆角裁剪。
                     if (cover.getWidth() != size || cover.getRelativeX() != inset) {
@@ -230,7 +238,8 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         // 悬停按本帧布局推进一次。底色、封面和播放键共享结果，放大的封面不扩大命中区域。
         boolean over = testHovered(mouseX, mouseY) && isHovered(mouseX, mouseY, container.getX(),
                 container.getY(), container.getWidth(), container.getHeight());
-        emphasizeAnim = SPlayerStyle.approach((float) emphasizeAnim, over ? 1f : 0f);
+        feedback.update(over);
+        emphasizeAnim = feedback.hover();
 
         // 封面底板：图还没到时先给一块 ELEMENT_BACKGROUND 圆角占位，避免那个位置是个黑洞；
         // 图到了自然被封面完全盖住。直接画在子控件之前（=封面下面），不新增控件树，
@@ -261,20 +270,21 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         final double hover = this.emphasizeAnim;
         if (hover <= .004 || PlaylistCoverHero.coversYield(this)) return;
         final float alpha = this.getAlpha();
-        double size = this.coverSize * (.985 + .015 * this.entranceEased)
-                + Math.min(4, this.coverSize * .035) * hover;
+        double size = paintedCoverSize();
         final double x = this.getX() + COVER_INSET;
         final double y = this.getY() + COVER_INSET;
         double inset = (cardWidth - size) * .5;
         SPlayerStyle.fill(x + inset, y + inset, size, size, COVER_RADIUS,
                 SPlayerStyle.a(0x000000, .20 * hover, alpha));
-        final double button = SPlayerStyle.px(36);
+        SPlayerStyle.stroke(x + inset, y + inset, size, size, COVER_RADIUS, SPlayerStyle.px(1.4),
+                SPlayerStyle.a(0xFFFFFF, .29 * hover, alpha));
+        final double button = SPlayerStyle.px(36) * (.84 + .16 * hover - .1 * feedback.press());
         final double margin = SPlayerStyle.px(8);
         final double centerX = x + this.coverSize - margin - button * .5;
         final double centerY = y + this.coverSize - margin - button * .5 + SPlayerStyle.px(6) * (1.0 - hover);
-        SPlayerStyle.circle(centerX, centerY, button * .5, SPlayerStyle.a(0xFFFFFF, .50 * hover, alpha));
-        SPlayerIcons.draw(SPlayerIcons.PLAY, centerX + SPlayerStyle.px(1), centerY, SPlayerStyle.px(18),
-                SPlayerStyle.a(0xFFFFFF, hover, alpha), true);
+        SPlayerStyle.circle(centerX, centerY, button * .5, SPlayerStyle.a(SPlayerStyle.primary(), .94 * hover, alpha));
+        SPlayerIcons.draw(SPlayerIcons.PLAY, centerX + SPlayerStyle.px(1), centerY, button * .5,
+                SPlayerStyle.a(SPlayerStyle.onPrimary(), hover, alpha), true);
     }
 
     /**
@@ -360,6 +370,8 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
 
     @Override
     public void onViewportExit() {
+        emphasizeAnim = 0;
+        feedback.reset();
         if (!this.entrance.isFinished()) {
             this.finishEntranceAnimation();
         }
@@ -368,6 +380,8 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     /** Finish the card before its parent page is dropped by an interrupted navigation. */
     @Override
     public void finishTransientAnimations() {
+        emphasizeAnim = 0;
+        feedback.reset();
         this.finishEntranceAnimation();
         this.entranceQueue = null;
         super.finishTransientAnimations();

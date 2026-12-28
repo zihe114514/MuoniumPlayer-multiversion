@@ -131,7 +131,7 @@ public final class RadioHubPanel extends NCMPanel {
         for (int tabIndex = 0; tabIndex < tabs.length; tabIndex++) {
             final Tab tab = tabs[tabIndex];
             final boolean lastTab = tabIndex == tabs.length - 1;
-            RoundedButtonWidget chip = new RoundedButtonWidget(tab.label, FontManager.pf12);
+            RadioChips.Button chip = new RadioChips.Button(tab.label);
             this.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
@@ -263,7 +263,7 @@ public final class RadioHubPanel extends NCMPanel {
 
     /** DIFM / 广播两个次级入口 chip：外观与分区 tab 同语言，点击切到各自的页面。 */
     private void attachEntryChip(double[] cursor, String label, Runnable open) {
-        RoundedButtonWidget chip = new RoundedButtonWidget(label, FontManager.pf12);
+        RadioChips.Button chip = new RadioChips.Button(label);
         addChild(chip);
         chip.setShouldOverrideMouseCursor(true);
         chip.setOnClickCallback((x, y, button) -> {
@@ -290,7 +290,7 @@ public final class RadioHubPanel extends NCMPanel {
         // rail 是 HORIZONTAL ScrollPanel：横向摆位由 alignChildren 按滚动偏移每帧计算，
         // chip 这里只定宽度与配色，绝不能 setPosition —— 钉回去横向滚动就永远不动。
         for (final String[] category : categories) {
-            RoundedButtonWidget chip = new RoundedButtonWidget(category[1], FontManager.pf12);
+            RadioChips.Button chip = new RadioChips.Button(category[1]);
             rail.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
@@ -314,8 +314,8 @@ public final class RadioHubPanel extends NCMPanel {
         RadioChips.layout(chip, label, cursor, y);
     }
 
-    private void paintChip(RoundedButtonWidget chip, boolean selected) {
-        RadioChips.paint(chip, selected, this.accentColor, this.hoverColor);
+    private void paintChip(RadioChips.Button chip, boolean selected) {
+        RadioChips.paint(chip, selected, this.accentColor);
     }
 
     // ── 数据加载 ─────────────────────────────────────────────────────────────

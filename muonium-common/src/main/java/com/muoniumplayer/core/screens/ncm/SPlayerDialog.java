@@ -1,7 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.SPlayerIcons;
-import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -173,40 +172,16 @@ abstract class SPlayerDialog extends ScaledDialogPanel {
     protected abstract double measureHeight();
 
     /** 右上角的叉：参考 SPlayer 的 {@code SButton circle ghost small}。 */
-    protected CloseButton closeIcon(Runnable action) {
-        CloseButton button = new CloseButton(action);
-        this.addChild(button);
-        return button;
-    }
-
-    protected final class CloseButton extends Panel {
-        private final Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
-        private final Runnable action;
-
-        CloseButton(Runnable action) {
-            this.action = action;
-            setClickable(true).setShouldOverrideMouseCursor(true);
-            setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                action.run();
-                return true;
-            });
-        }
-
-        @Override
-        public void onRender(double mouseX, double mouseY) {
+    protected void closeIcon(Runnable action) {
+        SPlayerButton button = SPlayerButton.icon(SPlayerIcons.CLOSE, SPlayerButton.Variant.GHOST)
+                .iconSize(SPlayerStyle.px(16)).iconMotion(0, 0, 10);
+        button.onPrimaryClick(action);
+        button.setBeforeRenderCallback(() -> {
             double size = SPlayerStyle.px(32);
-            setPosition(SPlayerDialog.this.dialogX + SPlayerDialog.this.dialogWidth - SPlayerStyle.px(12) - size,
-                    SPlayerDialog.this.dialogY + SPlayerStyle.px(12));
-            setBounds(size, size);
-            float alpha = SPlayerDialog.this.dialogAlpha;
-            double h = hover.update(isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
-            if (h > .003) {
-                SPlayerStyle.fill(getX(), getY(), size, size, size * .5,
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), .08 * h, alpha));
-            }
-            SPlayerIcons.draw(SPlayerIcons.CLOSE, getX() + size * .5, getY() + size * .5, SPlayerStyle.px(16),
-                    SPlayerStyle.a(NcmExpressivePalette.live().muted(), .85 + .15 * h, alpha));
-        }
+            button.setBounds(dialogX + dialogWidth - SPlayerStyle.px(12) - size,
+                    dialogY + SPlayerStyle.px(12), size, size);
+            button.setAlpha(dialogAlpha);
+        });
+        addChild(button);
     }
 }

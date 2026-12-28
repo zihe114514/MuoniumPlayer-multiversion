@@ -10,6 +10,8 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -124,11 +126,16 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     private double headerHeight;
     /** 列表位这一帧的高度（含上下 {@code py-1}）。 */
     private double listHeight;
+    private final Tween heightMotion = new Tween(0, 195, TransitionCurveCache.MOTION);
+    private final Tween undoMotion = new Tween(0, 155, TransitionCurveCache.MOTION);
+    private boolean firstMeasure = true;
+    private float undoReveal;
 
     @Override
     public void onInit() {
         this.getChildren().clear();
         this.setClickable(false);
+        enableTooltipLayer(this::isOpen);
 
         // 字体在 onInit 里取：构造期 FontManager 可能还没就绪（与 PlayQueuePanel 同一个做法）。
         CFontRenderer titleFont = SPlayerStyle.textSm(true);
@@ -179,7 +186,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         });
         this.addChild(this.flowSort);
         this.undo = new SPlayerButton(null, () -> "撤销", SPlayerButton.Variant.TERTIARY)
-                .font(SPlayerStyle.textXs(true)).primaryTint(true);
+                .font(SPlayerStyle.textXs(true)).primaryTint(true).disabled(() -> !content.canUndo());
         this.undo.setTooltip("恢复刚移除的歌曲");
         this.undo.setOnClickCallback((x, y, button) -> {
             if (button == 0) this.content.undoRemoval();
@@ -188,6 +195,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.addChild(this.undo);
 
         this.locate = SPlayerButton.icon(SPlayerIcons.LOCATE, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, -1.5, 0)
                 .iconSize(HEADER_ICON)
                 .disabled(() -> this.content.getItemCount() == 0);
         this.locate.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -198,6 +206,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.locate.setTooltip("回到列表顶部");
 
         this.clear = SPlayerButton.icon(SPlayerIcons.TRASH, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, -1, -7)
                 .iconSize(HEADER_ICON)
                 .disabled(() -> !this.canClear());
         this.clear.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -208,6 +217,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.clear.setTooltip("清空播放列表");
 
         this.close = SPlayerButton.icon(SPlayerIcons.CLOSE, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, 0, 14)
                 .iconSize(HEADER_ICON);
         this.close.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton != 0) return false;
@@ -259,6 +269,10 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     public void setOpen(boolean open) {
         if (this.open == open) return;
+        if (open && !isVisible()) {
+            firstMeasure = true;
+            undoMotion.jump(0);
+        }
         this.open = open;
         // 列表的开关状态与弹层同步：重开时保留滚动位置。
         this.content.setOpen(open);
@@ -323,7 +337,12 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         boolean empty = this.content.getItemCount() == 0;
         this.emptyIcon.setHidden(!visible || !empty);
         this.emptyLabel.setHidden(!visible || !empty);
-        this.listHeight = empty ? EMPTY_MIN : this.content.getEmbeddedListHeight() + LIST_PAD_Y * 2;
+        double targetHeight = empty ? EMPTY_MIN : content.getEmbeddedListHeight() + LIST_PAD_Y * 2;
+        if (firstMeasure) heightMotion.jump(targetHeight);
+        firstMeasure = false;
+        listHeight = Math.min(maxHeight - headerHeight,
+                heightMotion.update(targetHeight, SPlayerStyle.frameNanos()));
+        content.presentHeight(listHeight - LIST_PAD_Y * 2);
         double height = this.headerHeight + this.listHeight;
 
         // 底边贴在内容区下沿上方 SIDE_OFFSET 处；收起时往触发按钮的方向（下）沉 TRAVEL 并淡出。
@@ -352,7 +371,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         buttonX -= HEADER_BUTTON + HEADER_BUTTON_GAP;
         this.locate.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
         boolean showUndo = this.content.canUndo();
-        this.undo.setHidden(!showUndo);
+        undoReveal = (float) undoMotion.update(showUndo ? 1 : 0, SPlayerStyle.frameNanos());
+        this.undo.setHidden(undoReveal <= .005f && !showUndo);
+        this.undo.setAlpha(alpha * undoReveal);
         boolean showSort = this.content.canSort();
         this.flowSort.setHidden(!showSort);
         if (showSort) {
@@ -360,11 +381,12 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
             buttonX -= sortWidth + HEADER_BUTTON_GAP;
             this.flowSort.setBounds(sortWidth, HEADER_BUTTON).setPosition(buttonX, buttonY);
         }
-        if (showUndo) {
+        if (!undo.isHidden()) {
             double undoWidth = SPlayerStyle.px(48);
             this.count.setMaxWidth(Math.max(0, width - HEADER_PAD_X * 2 - undoWidth));
             this.undo.setBounds(undoWidth, this.subtitleHeight + SUBTITLE_GAP)
-                    .setPosition(x + width - HEADER_PAD_X - undoWidth, y + HEADER_PAD_TOP + this.titleHeight);
+                    .setPosition(x + width - HEADER_PAD_X - undoWidth + SPlayerStyle.px(5) * (1 - undoReveal),
+                            y + HEADER_PAD_TOP + this.titleHeight);
         }
         this.title.setMaxWidth(Math.max(0, buttonX - x - HEADER_PAD_X - HEADER_BUTTON_GAP));
 
@@ -387,6 +409,13 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     protected void afterRenderChildren(double mouseX, double mouseY) {
         // 表头下面那条 border-b border-on-surface/8：压在内容之上，横贯整个弹层宽度。
         if (!this.isVisible()) return;
+        if (!undo.isHidden() && undoReveal > 0) {
+            double inset = SPlayerStyle.px(7);
+            double lineWidth = (undo.getWidth() - inset * 2) * content.undoRemaining();
+            double y = undo.getY() + undo.getHeight() - SPlayerStyle.px(1);
+            SPlayerStyle.line(undo.getX() + inset, y, undo.getX() + inset + lineWidth, y,
+                    SPlayerStyle.px(1.4), SPlayerStyle.a(SPlayerStyle.primary(), .85, undo.getAlpha()));
+        }
         SPlayerStyle.line(this.surface.getX(), this.surface.getY() + this.headerHeight,
                 this.surface.getX() + this.surface.getWidth(), this.surface.getY() + this.headerHeight,
                 SPlayerStyle.px(1), SPlayerStyle.a(SPlayerStyle.onSurface(), .08, this.surface.getAlpha()));

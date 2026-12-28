@@ -180,6 +180,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 全渠道歌单导入面板：侧栏「导入歌单」标题行「＋」打开，自动识别平台，全程匿名。 */
     public PlaylistImportOverlay playlistImportOverlay = null;
 
+    LibraryPickerOverlay libraryPickerOverlay;
+
     /** 建一张本地歌单：只要一个名字，曲目之后从任意音源加进来。与导入面板互斥打开。 */
     public PlaylistCreateSheet playlistCreateSheet = null;
 
@@ -250,6 +252,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 外框、侧栏、控制栏和队列分帧装配；主页最后接入，不挡住首个表面帧。 */
     private int initialLayoutStage;
     private int initialSurfaceFrames;
+    private long headerOpening;
     private final PlayerOpeningReveal openingReveal = new PlayerOpeningReveal();
     private static int prewarmStage;
     private final PlayerTransitionMetrics transitionMetrics = new PlayerTransitionMetrics();
@@ -282,7 +285,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         closing = false;
         settledAtNanos = 0L;
         if (reopening) this.initialSurfaceFrames = 0;
-        if (reopening) this.openingReveal.reset(this.initialLayoutStage);
+        if (reopening) {
+            this.headerOpening++;
+            this.openingReveal.reset(this.initialLayoutStage);
+        }
         // 只复用同一次宿主生命周期内的画面；重开和 resize 不允许旧尺寸/旧输入状态穿透。
         this.transitionContent.clear();
         this.transitionMetrics.begin(true);
@@ -966,7 +972,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     && !Mouse.isButtonDown(0) && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
                     && !themeTransitionRenderer.isActive() && !splayerRouteTransition.isRunning()
                     && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive(), motionRunning);
-            drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
+            // 模态层保留真实指针。底层控件仍推进收尾动画，不再用同一次点击点亮两层。
+            boolean covered = modal != null || musicLyricsPanel != null;
+            drawSurface(covered ? -1e6 : mouseX, covered ? -1e6 : mouseY,
+                    pageReveal, controlsReveal, motionRunning, input);
         } finally {
             PlayerBarCache.end();
             PlayerMotionPaint.end(motionRunning);
@@ -1048,7 +1057,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 currentPanelBg.getWidth(), currentPanelBg.getHeight());
         int sidebar = resolved.forTarget(Target.SIDEBAR);
         if (sidebar != 0) this.basePanel.onDWheelReceived(mouseX, mouseY, sidebar);
-        drawPageTransition(mouseX, mouseY, pageReveal, motionRunning, cachedViewport, resolved);
+        boolean overlay = (playlistsPanel != null && playlistsPanel.getHeaderLayer().isMenuOpen())
+                || (playQueuePanel != null && playQueuePanel.capturesWheel(mouseX, mouseY))
+                || (controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY));
+        drawPageTransition(overlay ? -1e6 : mouseX, overlay ? -1e6 : mouseY,
+                pageReveal, motionRunning, cachedViewport, resolved);
         drawPageControls(mouseX, mouseY, pageReveal, controlsReveal, resolved);
     }
 
@@ -1125,9 +1138,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 搜索联想下拉要压住内容区，而不是被内容区盖住。
         if (this.playlistsPanel != null && alpha * pageReveal > 0f) {
             NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
+            header.beginOpening(headerOpening);
             header.setAlpha(alpha * pageReveal);
             header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
                     Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()));
+            header.setMenuRoom(getPanelHeight() - header.getHeight() - getControlsHeight());
             header.renderWidget(mouseX, mouseY, input.forTarget(Target.HEADER));
         }
 
@@ -1523,6 +1538,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         if (panel != null) {
             if (navigationKey != null) panel.setNavigationKey(navigationKey);
+            // 内容视口在顶栏与播放栏之间单独裁剪。提示等列表结束裁剪后再画，换页时重新计时。
+            panel.enableTooltipLayer(() -> isContentPanelActive(panel) && !scrollCapture.active()
+                    && !PlayerIslandTransition.isRunning() && !splayerRouteTransition.isRunning()
+                    && panel.openContentMenu() == null);
             if (shouldCallInit) {
                 this.currentPanel.onInit();
             } else {

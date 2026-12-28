@@ -12,7 +12,7 @@ import java.util.function.Supplier;
 /** 注册顺序是绘制顺序，输入优先级独立。每帧只采样一次，不在派发中向下寻找第二个接收者。 */
 final class ModalRouter {
     enum Id {
-        DOWNLOAD, SPONSOR, MODEL, CONFIRM, SPEED, OUTPUT, THEME, FONT, SETTINGS, IMPORT,
+        FILE_PICKER, DOWNLOAD, SPONSOR, MODEL, CONFIRM, SPEED, OUTPUT, THEME, FONT, SETTINGS, IMPORT,
         CREATE, CLOUD, SEARCH, LYRICS, SPOTIFY, EFFECTS, LISTEN, PARTY, ACCOUNT, ADD
     }
 

@@ -20,7 +20,6 @@ import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
@@ -149,7 +148,7 @@ public final class RadioDetailPanel extends NCMPanel {
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                 .setPosition(HERO_TEXT_X, HERO_TOP + 56));
 
-        RoundedButtonWidget btnPlayAll = new RoundedButtonWidget("播放全部", FontManager.pf16bold);
+        RadioChips.Button btnPlayAll = new RadioChips.Button("播放全部", FontManager.pf16bold);
         addChild(btnPlayAll);
         btnPlayAll.setShouldOverrideMouseCursor(true);
         btnPlayAll.setRadius(10);
@@ -163,11 +162,11 @@ public final class RadioDetailPanel extends NCMPanel {
             btnPlayAll.setPosition(HERO_TEXT_X, HERO_TOP + HERO_COVER - 20);
             // SPlayer 详情页的「播放全部」：type=primary variant=secondary（主色 16% 底 + 主色字）。
             btnPlayAll.setColor(this.accentColor);
-            btnPlayAll.setFillAlpha(btnPlayAll.isHovering() ? .22f : .16f);
+            btnPlayAll.setFillAlpha(btnPlayAll.feedbackAlpha(.16f));
             btnPlayAll.setTextColor(this.accentColor);
         });
 
-        RoundedButtonWidget btnSubscribe = new RoundedButtonWidget(
+        RadioChips.Button btnSubscribe = new RadioChips.Button(
                 () -> radio.isSubscribed() ? "已订阅" : "订阅电台", FontManager.pf16bold);
         addChild(btnSubscribe);
         btnSubscribe.setShouldOverrideMouseCursor(true);
@@ -190,7 +189,7 @@ public final class RadioDetailPanel extends NCMPanel {
                 btnSubscribe.setGlassPlate(GlassLook.Surface.PLAYER);
                 // SPlayer secondary：bg-on-surface/12，悬停 /18。
                 btnSubscribe.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                btnSubscribe.setFillAlpha(btnSubscribe.isHovering() ? .18f : .12f);
+                btnSubscribe.setFillAlpha(btnSubscribe.feedbackAlpha(.12f));
                 btnSubscribe.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             }
         });
@@ -254,7 +253,7 @@ public final class RadioDetailPanel extends NCMPanel {
     }
 
     private void attachBackButton() {
-        RoundedButtonWidget btnBack = new RoundedButtonWidget(FontelloIcons.BACK, FontManager.fontello18);
+        RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         addChild(btnBack);
         btnBack.setShouldOverrideMouseCursor(true);
         btnBack.setGlassPlate(GlassLook.Surface.PLAYER)
@@ -265,7 +264,7 @@ public final class RadioDetailPanel extends NCMPanel {
             btnBack.setRadius(btnBack.getHeight() * .5);
             // SPlayer tertiary 圆钮：bg-on-surface/5，悬停 /10。
             btnBack.setColor(SPlayerStyle.onSurface());
-            btnBack.setFillAlpha(btnBack.isHovering() ? .10f : .05f);
+            btnBack.setFillAlpha(btnBack.feedbackAlpha(.05f));
             btnBack.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
         });
         btnBack.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
