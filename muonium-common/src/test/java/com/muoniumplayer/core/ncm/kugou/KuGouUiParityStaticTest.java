@@ -72,16 +72,17 @@ class KuGouUiParityStaticTest {
                 "酷狗要有自己的分段控件，不能只加一个字段没有入口");
         // 身份选择器排在二维码上面：先定「这张码由哪个客户端签」再看码，顺序与操作顺序一致。
         int picker = sheet.indexOf("profileSegment(strip(feed, PROFILE_ROW))");
-        int qr = sheet.indexOf("qrBlock(strip(feed, QR_ROW), 0, platform)");
+        int qr = sheet.indexOf("qrBlock(strip(feed, () -> QR_ROW * codeReveal.value()), platform)");
         assertTrue(picker > 0 && qr > picker,
                 "身份选择器必须排在二维码上面：藏到下面等于把最关键的一档当次级选项");
-        // 选择器占的高度必须算进版式（现在先收成一个 segmentVisible，再由它累加进 content），
+        // 两种登录方式选择器都要在二维码之前布局并计入内容高度，
         // 否则小窗口下二维码会压在按钮上。
-        assertTrue(sheet.contains("final boolean segmentVisible = qqChannelPicker;"),
-                "QQ 的登录方式仍是二维码下方的次级分段器，可见性要单独归成一个判据");
+        int channel = sheet.indexOf("channelSegment(strip(feed, SEGMENT_ROW))");
+        assertTrue(channel > 0 && channel < qr && sheet.contains("if (qqChannelPicker) {"),
+                "QQ 的登录方式应在二维码上方独立控制显隐");
         assertTrue(sheet.contains("if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP"),
                 "酷狗身份分区占的高度没算进版式，小窗口下二维码会压在按钮上");
-        assertTrue(sheet.contains("if (segmentVisible) content += SECTION_GAP + SEGMENT_ROW"),
+        assertTrue(sheet.contains("if (qqChannelPicker) content += SECTION_GAP + SEGMENT_ROW"),
                 "QQ 分段器占的那一段高度没算进版式，小窗口下二维码会压在按钮上");
     }
 
@@ -100,7 +101,10 @@ class KuGouUiParityStaticTest {
         // 概念版换身份要立刻重取码；QQ 那侧仍然是「一条会话正在跑就不换链路」。
         assertTrue(sheet.contains("if (concept == kuGouConceptLogin) return true;"),
                 "点同一半不该重开会话");
-        assertTrue(sheet.contains("if (requestRunning) return false;"),
+        String channel = slice(sheet, "private void channelSegment(", "private static final String[] EMPTY_GLYPHS",
+                "QQ 登录方式选择器");
+        int guard = channel.indexOf("if (requestRunning) return false;");
+        assertTrue(guard >= 0 && guard < channel.indexOf("qqLoginChannel = index =="),
                 "QQ 的守卫要留着：换链路是跨会话误用的源头");
         assertTrue(sheet.contains("restartKuGouQr()"),
                 "酷狗换身份要作废当前这张码");

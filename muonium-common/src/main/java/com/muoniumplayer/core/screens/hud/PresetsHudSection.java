@@ -1,6 +1,13 @@
 package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
+import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
+import com.muoniumplayer.core.ncm.lxsource.LxSourceService;
+import com.muoniumplayer.core.ncm.youtube.YouTubeProxySettings;
+import com.muoniumplayer.core.screens.ncm.MusicSourceOverlay;
+import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.settings.StoragePreferences;
@@ -93,8 +100,26 @@ final class PresetsHudSection {
     }
 
     static Category security() {
-        return new Category("security", "账号安全", "登录保护、退出同步与自动清理", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
-            new Group("账号与会话", HudSettingsIcons.VISIBILITY,
+        Entry[] accounts = MusicSourceOverlay.OFFICIAL.stream().map(platform ->
+                action(platform.getDisplayName(), "登录、管理账号或设为当前音源",
+                        () -> NCMScreen.getInstance().openAccountManager(platform))
+                        .platform(platform).caption(() -> MusicSourceOverlay.accountAction(platform)))
+                .toArray(Entry[]::new);
+        return new Category("security", "账号与音源", "管理音乐平台账号，选择搜索和播放来源", 0xFF4BC6AE, HudSettingsIcons.VISIBILITY,
+            new Group("音乐平台", HudSettingsIcons.VISIBILITY, accounts),
+            new Group("更多音源", HudSettingsIcons.INFO,
+                action("GD 音乐台", "选择子平台作为搜索来源", () -> NCMScreen.getInstance().openGdSelector())
+                        .platform(MusicPlatform.GD).caption("选择平台"),
+                action("YouTube 网络代理", "设置 YouTube Music 的 HTTP 代理", () -> NCMScreen.getInstance().openYoutubeProxy())
+                        .caption(() -> YouTubeProxySettings.isEnabled() ? "已启用" : "设置代理")),
+            new Group("播放解析", HudSettingsIcons.INFO,
+                toggle("灰色歌曲解灰", "无可用音频时按歌名匹配", NeteaseUnblockSettings::isEnabled,
+                        () -> NeteaseUnblockSettings.setEnabled(!NeteaseUnblockSettings.isEnabled())),
+                toggle("跨平台自动换源", "解灰失败后尝试其他平台", SwitchSourceSettings::isEnabled,
+                        () -> SwitchSourceSettings.setEnabled(!SwitchSourceSettings.isEnabled())),
+                action("LX 自定义解析", "导入和管理 LX Music 音源脚本", () -> NCMScreen.getInstance().openLxSources())
+                        .caption(() -> LxSourceService.isEnabled() ? "已启用" : "管理脚本")),
+            new Group("账号安全", HudSettingsIcons.VISIBILITY,
                 info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.core.ncm.music.MusicServices::syncStatus),
                 info("账号存储", "登录凭据按存储模式加密保存", () -> com.muoniumplayer.core.settings.ConfigPaths.accountLocation()),
                 info("凭据加密", "账号和 Cookie 仅以密文保存", com.muoniumplayer.core.settings.AccountStorage::status),

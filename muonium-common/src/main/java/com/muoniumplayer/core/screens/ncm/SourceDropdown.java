@@ -154,7 +154,7 @@ public final class SourceDropdown {
         } else {
             PlatformAppIcons.drawCentered(platform, iconX, cy, size, a(0xFFFFFF, 1, alpha));
         }
-        text(textSm(active || platform == null), platform == null ? "账号与音源中心" : platform.getDisplayName(),
+        text(textSm(active || platform == null), platform == null ? "账号与音源" : platform.getDisplayName(),
                 x + px(37) + shift + px(2) * hover[i], cy, Math.max(1, w - px(64)), a(tint, 1, alpha));
         if (active || i >= GD) {
             SPlayerIcons.draw(active ? SPlayerIcons.CHECK : SPlayerIcons.CHEVRON_RIGHT,

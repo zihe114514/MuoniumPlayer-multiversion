@@ -134,7 +134,7 @@ class ClosureCompilerDownloadStaticTest {
 
         String overlay = read(ProjectPaths.sourceFile(
                 Paths.get("com", "muoniumplayer", "core", "screens", "ncm", "MusicSourceOverlay.java")));
-        int page = overlay.indexOf("private void showLxSources() {");
+        int page = overlay.indexOf("final void showLxSources() {");
         assertTrue(page >= 0 && overlay.indexOf("LxSourceService::init", page) > page);
         assertFalse(overlay.contains("ClosureCompilerDownload.ensureDownload()"));
         assertTrue(overlay.contains("ClosureCompilerDownload.headlineSuffix()"),

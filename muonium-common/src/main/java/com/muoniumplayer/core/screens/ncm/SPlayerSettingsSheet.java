@@ -14,6 +14,9 @@ import com.muoniumplayer.core.rendering.ui.theme.SettingsMetrics;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.screens.ncm.search.SettingsSearch;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.BrandVectorIcons;
+import com.muoniumplayer.core.rendering.texture.AccountAvatar;
+import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -31,6 +34,8 @@ import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -95,6 +100,20 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     private static final int[] MEDIA_COLORS = {0xFFF26067, 0xFF41C9A1, 0xFF65A6FF, 0xFFB48CFF, 0xFFF3B454};
     private static final String[] MEDIA_LABELS = {"歌曲与解码", "封面", "歌词", "分析", "临时", "剩余"};
+    private SheetHeroRelay.Origin accountOrigin;
+
+    @Override
+    public void claimHero(SheetHeroRelay.Origin origin) {
+        if (origin != null) accountOrigin = origin;
+    }
+
+    void showAccounts() {
+        if (!"账号与音源".equals(activeCategory)) {
+            if (search != null) clearSearch();
+            activeCategory = "账号与音源";
+        }
+    }
+
     void showStorage() { activeCategory = "模板与缓存"; }
 
     private String activeCategory = "";
@@ -214,35 +233,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     @Override
     public boolean shouldClose() {
-        if (!closing || !dialogClock.gone()) return false;
+        if (!super.shouldClose()) return false;
         releaseBrushes();
         return true;
-    }
-
-    /** 每次改向都从屏幕上已显示的开度开始，允许时间戳从零或负数起步。 */
-    private static final class DialogClock {
-        private boolean initialized, exiting;
-        private long started;
-        private double from, shown;
-
-        double tick(boolean closing) {
-            long now = SPlayerSettingsMotion.now();
-            if (!initialized || closing != exiting) {
-                initialized = true;
-                exiting = closing;
-                started = now;
-                from = shown;
-            }
-            double ms = closing ? SettingsMotion.DIALOG_OUT_MS : SettingsMotion.DIALOG_IN_MS;
-            double t = Math.max(0, Math.min(1, (now - started) / (ms * 1_000_000)));
-            shown = closing ? from * (1 - SettingsMotion.EASE_IN.at(t))
-                    : from + (1 - from) * SettingsMotion.EXPO.at(t);
-            return shown;
-        }
-
-        boolean gone() {
-            return shown <= 0;
-        }
     }
 
     // ──────────────────────────── 左栏 ────────────────────────────
@@ -554,7 +547,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     // ──────────────────────────── 右栏 ────────────────────────────
 
     private double dialogScale = 1.0;
-    private final DialogClock dialogClock = new DialogClock();
+    public SPlayerSettingsSheet() {
+        super(new DialogClock());
+    }
     private final SPlayerSettingsBackdrop backdrop = new SPlayerSettingsBackdrop();
     private Panel closeButton;
     /**
@@ -830,7 +825,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         colors = workbench.palette(frame);
         palette = SettingsPalette.resolve(palette, tone, colors.primary());
         super.onRender(mouseX, mouseY);
-        presentation = dialogClock.tick(closing);
         // 窗口尺寸变了，整层的缩放系数跟着变；版式都读 u()，下一帧自然重排。
         this.unit = SPlayerSettingsGeometry.unit(getWidth());
         this.lastMouseX = mouseX;
@@ -1641,6 +1635,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         /** 本帧的入场进度，给变换回调用：子控件在 onRender 之后才渲染，必须和卡片走同一次位移。 */
         private double enter = 1.0;
 
+        private RoundedImageWidget avatar;
+
         SettingRow(HudSettingsModel.Entry entry, int index) {
             this.entry = entry;
             this.index = index;
@@ -1649,7 +1645,28 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 preview = new SPlayerMotionPreview(fonts, entry.motionSample(), entry.setting.getValue());
                 addChild(preview);
             }
-            if (entry.cacheSummary()) {
+            if (entry.platform() != null) {
+                MusicPlatform platform = entry.platform();
+                if (platform != MusicPlatform.GD) {
+                    avatar = new RoundedImageWidget(() -> {
+                        if (!MusicServices.isLoggedIn(platform)) return null;
+                        var location = MusicServices.getAccountAvatarLocation(platform);
+                        return location != null && AccountAvatar.textureOrNull(
+                                MusicServices.getAccountAvatarUrl(platform), location) != null ? location : null;
+                    }, 0, 0, 0, 0);
+                    avatar.setClickable(false);
+                    avatar.setLinearFilter(true);
+                    addChild(avatar);
+                }
+                setClickable(true);
+                setShouldOverrideMouseCursor(true);
+                setOnClickCallback((x, y, button) -> {
+                    if (button != 0 || blocked() || control == null || !control.usable() || enter < .45) return false;
+                    feedback.trigger(SPlayerSettingsMotion.now());
+                    entry.activate();
+                    return true;
+                });
+            } else if (entry.cacheSummary()) {
                 meter = new StorageMeter();
                 setClickable(true);
                 setShouldOverrideMouseCursor(true);
@@ -1707,6 +1724,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             labelHeight = titleLineHeight + (descLines.isEmpty() ? 0 : u(2) + descLines.size() * descLineHeight);
             double height = SPlayerSettingsGeometry.rowHeight(labelHeight, controlHeight,
                     u(control instanceof ChoiceControl choice && choice.illustrated() ? 13 : 10.5));
+            if (entry.platform() != null) {
+                height = u(68);
+                controlWidth = Math.min(controlWidth, Math.max(u(62), width - 2 * pad - u(170)));
+                if (controlWidth < u(142) && entry.platform() != MusicPlatform.GD) {
+                    height = u(104);
+                    controlWidth = width - 2 * pad;
+                }
+            }
             if (meter != null) height = u(186);
             if (gallery) height = controlHeight + u(30);
             height *= reveal.value();
@@ -1715,6 +1740,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 if (getParent() instanceof ScrollPanel scroll) scroll.invalidateLayout();
             }
             double cy = meter == null ? (height - controlHeight) * .5 : u(33) - controlHeight * .5;
+            if (entry.platform() != null && controlWidth == width - 2 * pad) cy = u(62);
             control.setBounds(width - pad - controlWidth, cy, controlWidth, controlHeight);
             if (preview != null) preview.setBounds(control.getRelativeX() - u(87), cy, u(65), controlHeight);
         }
@@ -1783,6 +1809,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 preview.frame(unit, palette, !blocked() && !disabled && shown > .2,
                         ((SliderControl) control).dragging, entry.setting.getValue());
             }
+            if (avatar != null) avatar.setAlpha((float) shown);
             if (shown <= .003) return;
             float opacity = getAlpha() * (float) shown;
             background(opacity, hot, feedback.value(now));
@@ -1794,6 +1821,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
             double pad = u(SettingsMetrics.ROW_PAD_X);
             double left = getX() + pad;
+            if (entry.platform() != null) {
+                drawPlatform(left, hot, alpha);
+                return;
+            }
             double top = getY() + (getHeight() - labelHeight) * .5;
             double textWidth = measuredWidth;
             double titleY = top + titleLineHeight * .5;
@@ -1819,6 +1850,40 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
         }
 
+        private void drawPlatform(double x, double hot, float alpha) {
+            MusicPlatform platform = entry.platform();
+            boolean stacked = control.getRelativeY() > u(45);
+            double cy = getY() + (stacked ? u(31) : getHeight() * .5);
+            double width = Math.max(1, (stacked ? getX() + getWidth() - u(SettingsMetrics.ROW_PAD_X)
+                    : control.getX() - u(12)) - x - u(52));
+            double size = u(36 + 2 * hot) * (.84 + .16 * enter);
+            double cx = x + u(19);
+            if (avatar != null) {
+                avatar.setBounds(cx - getX() - size * .5, cy - getY() - size * .5, size, size);
+                avatar.setRadius(size * .5);
+            }
+            if (BrandVectorIcons.has(platform)) {
+                SPlayerStyle.fill(cx - size * .5, cy - size * .5, size, size, u(9),
+                        SPlayerStyle.a(palette.onSurface(), .064, alpha));
+                BrandVectorIcons.drawCentered(platform, cx, cy, size * .56,
+                        SPlayerStyle.a(SPlayerStyle.mix(colors.muted(), palette.primary(), hot), 1, alpha));
+            } else {
+                PlatformAppIcons.drawCentered(platform, cx, cy, size, SPlayerStyle.a(0xFFFFFF, 1, alpha));
+            }
+            if (platform == MusicPlatform.QISHUI) {
+                int tone = MusicSourceOverlay.qishuiBackendStatusColor();
+                SPlayerStyle.fill(x + u(29), cy + u(12), u(8), u(8), u(4), SPlayerStyle.a(tone, 1, alpha));
+            }
+            var title = font(u(15), false);
+            var note = font(u(13), false);
+            SPlayerStyle.text(title, SPlayerStyle.fitTitle(title, entry.getLabel(), width), x + u(52), cy - u(10),
+                    width, SPlayerStyle.a(palette.onSurface(), 1, alpha));
+            String status = platform == MusicPlatform.GD || platform == MusicPlatform.QISHUI
+                    || MusicServices.isLoggedIn(platform) ? MusicSourceOverlay.accountStatus(platform) : "未登录";
+            SPlayerStyle.text(note, SPlayerStyle.fitTitle(note, status, width), x + u(52), cy + u(11),
+                    width, SPlayerStyle.a(colors.muted(), 1, alpha));
+        }
+
         /** 本行的 slide-in-item 进度：整层首次打开、以及每次切换分类，都从这一页的起点算。 */
         private double enterProgress() {
             return SettingsMotion.itemEnter(SPlayerSettingsSheet.this.pageEnteredAt,
@@ -1828,6 +1893,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     private Control newControl(HudSettingsModel.Entry entry) {
         if (entry.priority() != null) return new PriorityControl(entry);
+        if (entry.platform() != null) return new PlatformControl(entry);
         return switch (entry.kind) {
             case THEME_GRID -> new ThemeControl(entry);
             case TOGGLE -> new ToggleControl(entry);
@@ -1896,8 +1962,6 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         if (!signal) return;
         savedAt = SPlayerSettingsMotion.now();
         showingSave = true;
-    }
-
     }
 
     private PriorityControl sorting;
@@ -2078,6 +2142,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                                 .63 + focus * .35, alpha));
             }
         }
+    }
+
     private final class ThemeControl extends Control {
         private final SPlayerThemeGallery gallery;
 
@@ -2569,6 +2635,72 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     /** {@code SButton} secondary small：动作与无选项的 CHOICE。 */
+    /** 两颗按钮的绘制与点击共用相同分界。平台行本身只打开表单。 */
+    private final class PlatformControl extends Control {
+        private final Tween sourceHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        private final Tween loginHover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        private final Tween selected = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
+        private final Press sourcePress = new Press();
+        private final Press loginPress = new Press();
+
+        PlatformControl(HudSettingsModel.Entry entry) {
+            super(entry);
+            selected.jump(current() ? 1 : 0);
+            setShouldOverrideMouseCursor(true);
+            setOnClickCallback((x, y, button) -> {
+                if (button != 0 || !usable() || blocked() || getWidgetAlpha() < .45) return true;
+                long now = SPlayerSettingsMotion.now();
+                if (x < sourceWidth()) {
+                    sourcePress.trigger(now);
+                    MusicSourceOverlay.selectOfficial(entry.platform());
+                } else if (x >= loginLeft()) {
+                    loginPress.trigger(now);
+                    entry.activate();
+                }
+                return true;
+            });
+        }
+
+        private boolean current() { return MusicServices.getCurrentPlatform() == entry.platform(); }
+        private double loginLeft() {
+            if (entry.platform() == MusicPlatform.GD) return 0;
+            return getWidth() - Math.min(getWidth() * .5, u("登录".equals(entry.actionText()) ? 54 : 78));
+        }
+        private double sourceWidth() { return Math.max(0, loginLeft() - u(8)); }
+
+        @Override double preferredWidth() { return u(entry.platform() == MusicPlatform.GD ? 98 : 166); }
+        @Override double preferredHeight() { return u(32); }
+
+        @Override
+        public void onRender(double mouseX, double mouseY) {
+            long now = SPlayerSettingsMotion.now();
+            boolean over = usable() && !blocked() && testHovered(mouseX, mouseY);
+            double x = mouseX - getX();
+            double active = selected.update(current() ? 1 : 0, now);
+            if (sourceWidth() > 0) {
+                double hot = sourceHover.update(over && x < sourceWidth() ? 1 : 0, now);
+                drawButton(getX(), sourceWidth(), current() ? "使用中" : "设为音源", hot,
+                        sourcePress.value(now), active, current());
+            }
+            double hot = loginHover.update(over && x >= loginLeft() ? 1 : 0, now);
+            drawButton(getX() + loginLeft(), getWidth() - loginLeft(), entry.actionText(),
+                    hot, loginPress.value(now), 1, false);
+        }
+
+        private void drawButton(double x, double width, String text, double hot, double press, double active, boolean check) {
+            double inset = u(1.5 * press);
+            double cy = getY() + getHeight() * .5;
+            int ink = SPlayerStyle.mix(palette.onSurfaceVariant(), palette.primary(), Math.max(active, hot));
+            SPlayerStyle.fill(x + inset, getY() + inset, width - 2 * inset, getHeight() - 2 * inset,
+                    u(8 + hot * 2), SPlayerStyle.a(ink, .13 * active + .08 * hot + .07 * press, getAlpha()));
+            double mark = check ? u(15) : 0;
+            if (check) SPlayerIcons.draw(SPlayerIcons.CHECK, x + width * .5 - u(21), cy, u(13 * active),
+                    SPlayerStyle.a(ink, active, getAlpha()));
+            SPlayerStyle.textCentered(font(u(13), true), text, x + mark, cy, width - mark,
+                    SPlayerStyle.a(ink, 1, getAlpha()));
+        }
+    }
+
     private final class ButtonControl extends Control {
         private final Tween down = new Tween(0, 110, SettingsMotion.EASE_OUT);
         private long pressedAt = Long.MIN_VALUE;
@@ -2651,6 +2783,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     @Override
     protected void afterRenderChildren(double mouseX, double mouseY) {
         super.afterRenderChildren(mouseX, mouseY);
+        if (accountOrigin != null && content != null && body != null) {
+            SheetHeroRelay.render(accountOrigin, body.getX(), content.getY() + u(14), u(42), u(42),
+                    u(13), presentation, presentation);
+            if (presentation >= .999 || closing) accountOrigin = null;
+        }
         long now = SPlayerSettingsMotion.now();
         if (choicePopup != null) {
             if (choicePopup.gone(now)) {

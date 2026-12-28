@@ -12,8 +12,6 @@ import com.muoniumplayer.core.ncm.qishui.QishuiCompanionDownload;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioMusicService;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
-import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeProxySettings;
 import com.muoniumplayer.core.ncm.youtube.YouTubeBrowserLogin;
@@ -22,6 +20,8 @@ import com.muoniumplayer.core.ncm.spotify.SpotifyConfigStore;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyOAuthFlow;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.BrandVectorIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
@@ -32,8 +32,9 @@ import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
-import com.muoniumplayer.core.screens.ncm.panels.HomePanel;
-import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsPalette;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -50,11 +51,7 @@ import java.util.function.Supplier;
 public abstract class MusicSourceOverlay extends NcmSheet {
     private static final double LABEL_ROW = 22;
     private static final double LABEL_ROW_2 = 26;
-    private static final double CELL_DISC = 18;
-    private static final double CELL_TEXT_LEFT = 10;
     /** GD 平台列表的行高与卡高。 */
-    private static final double PLATFORM_ROW = 56.0;
-    private static final double PLATFORM_CARD = 48.0;
     private static final int LX_COLOR = 0x9C7CF4;
     /** 自定义源页：页眉（返回键 + 标题 + 副标题）加一行状态，共 88。 */
     private static final double LX_HEADER_H = 88.0;
@@ -78,7 +75,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     /** 运行状态卡上摊开几行 console。三行刚好放得下一条堆栈的头尾。 */
     private static final int LX_LOG_LINES = 3;
 
-    private static final int PAGE_OVERVIEW = 0;
+    private static final int PAGE_ACCOUNT = 0;
     private static final int PAGE_GD = 1;
     private static final int PAGE_LX = 2;
     private static final int PAGE_YOUTUBE_PROXY = 3;
@@ -107,18 +104,11 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     private RoundedRectWidget lxUrlCard;
     private TextFieldWidget lxUrlField;
 
-    /**
-     * 当前在哪一页。
-     *
-     * <p>原来是一个 {@code choosingGdPlatform} 布尔值；加进自定义源之后就有三页了，
-     * 再叠一个布尔值会让「两个都为 false 才是总览」这种隐式约定散落在返回键和 ESC 两处。</p>
-     */
-    private int page = PAGE_OVERVIEW;
+    /** 表单类型决定标题图标和 LX 脚本更新的处理范围。 */
+    private int page = PAGE_ACCOUNT;
     /** 建这一页时的脚本列表版本号。只有导入 / 删除会让它落后（那时行数变了，必须重建）。 */
     private int lxRevision = -1;
-    private int summaryRevision = -1;
-    private int scriptCount;
-    private String statusText = "选一个平台后即可直接搜索与播放该平台的曲目";
+    private String statusText = "";
     /**
      * 状态行的语气：0 说明、1 成功、2 失败。
      *
@@ -127,68 +117,32 @@ public abstract class MusicSourceOverlay extends NcmSheet {
      */
     private int statusTone;
 
-    static final List<MusicPlatform> OFFICIAL = List.of(
+    public static final List<MusicPlatform> OFFICIAL = List.of(
             MusicPlatform.NETEASE, MusicPlatform.QQ, MusicPlatform.BODIAN,
             MusicPlatform.KUGOU, MusicPlatform.YOUTUBE, MusicPlatform.BILIBILI,
             MusicPlatform.QISHUI, MusicPlatform.SPOTIFY, MusicPlatform.APPLE);
-    private static final double RAIL = 190;
-    private static final double GRID_WIDTH = 274;
-    private static final double GRID_ROW = 78;
-    private static final double TOP = 38;
-    private static final double OVERVIEW_HEIGHT = 300;
-    private static final double ACTION_ROW = 28;
-    private static final double PAIR_WIDTH = 282;
-    private static final int PAGE_ACCOUNT = 6;
-
-    // 每个入口保留自己的平台列表。详情页替换时，列表的滚动、悬停和选中动画继续运行。
-    private final class Section {
-        MusicPlatform selected;
-        Panel rail;
-        boolean lx;
-        boolean drill;
-        boolean entering = true;
+    private Runnable previous;
+    protected MusicSourceOverlay() {
+        super(new DialogClock());
     }
 
-    private final Section accounts = new Section();
-    private final Section sources = new Section();
-    private Section section;
-    private final ExponentialFollow tabPosition = new ExponentialFollow(0);
-    private Runnable previous;
-    private boolean fromSource;
-    private MusicPlatform returnPlatform;
+    private long enteredAt;
+    private boolean firstFrame;
+
     private long generation;
     private long successAt;
 
     protected abstract void leaveAccountPage();
     protected abstract void showDetail(MusicPlatform platform);
-    protected abstract void accountAvatar(Card card, MusicPlatform platform, double size, boolean landing);
-    protected abstract boolean hasMembership(MusicPlatform platform);
-    protected abstract void savedAccounts(MusicPlatform platform);
-    protected abstract boolean needsLogin(MusicPlatform platform);
-
     @Override
     public void onInit() {
-        openCenter(false);
-    }
-
-    public final void openCenter(boolean music) {
-        MusicPlatform current = MusicServices.getCurrentPlatform();
-        accounts.selected = OFFICIAL.contains(current) ? current : MusicPlatform.NETEASE;
-        sources.selected = isGdActive() ? MusicPlatform.GD : accounts.selected;
-        section = music ? sources : accounts;
-        tabPosition.jump(music ? 1 : 0);
-        showOverview();
+        openPlatform(OFFICIAL.contains(MusicServices.getCurrentPlatform())
+                ? MusicServices.getCurrentPlatform() : MusicPlatform.NETEASE);
     }
 
     public final void openPlatform(MusicPlatform platform) {
         if (!OFFICIAL.contains(platform)) return;
-        returnPlatform = null;
-        fromSource = section == sources;
-        section = accounts;
-        section.selected = platform;
-        section.drill = true;
         leaveAccountPage();
-        page = PAGE_ACCOUNT;
         switch (platform) {
             case YOUTUBE -> showYouTubeLogin();
             case SPOTIFY -> showSpotifyLogin();
@@ -196,316 +150,203 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         }
     }
 
-    private boolean split() {
-        double detailWidth = section == accounts ? 244 : PAIR_WIDTH;
-        return getWidth() >= railWidth() + (page == PAGE_OVERVIEW ? detailWidth : 424) + 24;
-    }
-
-    private double railWidth() {
-        return section == accounts ? GRID_WIDTH : RAIL;
-    }
-
-    private int accountSurface() {
-        int foreground = primary();
-        int tone = ((foreground >> 16) & 255) + ((foreground >> 8) & 255) * 2 + (foreground & 255);
-        return tone > 510 ? 0x191A20 : 0xF7F8FC;
-    }
-
-    private void changeSection(Section next) {
-        if (next == section || closing || lxUrlDialogOpen) return;
-        returnPlatform = null;
-        fromSource = false;
-        section = next;
-        showOverview();
-    }
-
     public final void handleEscape() {
         if (closing) return;
         if (lxUrlDialogOpen) closeLxUrlDialog();
         else if (previous != null) previous.run();
-        else if (!split() && section.drill) {
-            section.drill = false;
-            back(this::showOverview).run();
-        } else dispose();
+        else dispose();
     }
 
     @Override
     protected RoundedButtonWidget backButton(Panel dialog, Runnable action) {
         previous = action;
-        return super.backButton(dialog, action);
+        RoundedButtonWidget close = action(dialog, () -> PartyIcons.CLOSE, () -> "", FontManager.pf14,
+                this::secondary, action);
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        close.setBeforeRenderCallback(() -> {
+            double hot = hover.update(close.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            close.setBounds(dialog.getWidth() - 32, 8, 20, 20);
+            close.setRadius(12.5);
+            close.setColor(primary());
+            close.setFillAlpha((float) (.08 * hot));
+        });
+        return close;
     }
 
     @Override
     protected void beginPage() {
-        if (section.rail != null) section.entering = false;
+        firstFrame = true;
         generation++;
         successAt = 0;
         previous = null;
         super.beginPage();
     }
 
+    /** 设置页一直保留在表单下方，关闭只释放表单自己的输入和异步回调。 */
     protected final void showOverview() {
-        leaveAccountPage();
-        if (section == sources && returnPlatform != null) {
-            section.selected = returnPlatform;
-            section.lx = false;
-        }
-        returnPlatform = null;
-        if (fromSource) {
-            section = sources;
-            fromSource = false;
-        }
-        page = PAGE_OVERVIEW;
-        beginPage();
-        Panel detail = sheet(section == accounts ? 268 : 302, () -> OVERVIEW_HEIGHT);
-        if (section.lx) {
-            overviewLink(detail, "LX 自定义解析", this::buildLxSummary, this::showLxSources);
-        } else if (section.selected == MusicPlatform.GD) {
-            overviewLink(detail, "GD 音乐台", this::buildGdSummary, this::showGdPlatforms);
-        } else {
-            platformSummary(detail, section.selected);
-        }
+        dispose();
     }
 
     @Override
-    protected Panel sheet(double preferredWidth, DoubleSupplier preferredHeight) {
-        Section owner = section;
-        double railSize = railWidth();
-        Panel frame = super.sheet(railSize + preferredWidth, () -> TOP + Math.max(OVERVIEW_HEIGHT,
-                preferredHeight.getAsDouble()), () -> owner == accounts ? accountSurface()
-                : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER));
-        Panel header = new Panel();
-        frame.addChild(header);
-        tabs(header);
-        if (owner.rail == null) buildRail(owner);
-        Panel rail = owner.rail;
-        Panel detail = new Panel();
-        RoundedRectWidget seam = new RoundedRectWidget();
-        frame.addChild(rail, seam, detail);
-        seam.setClickable(false).setBeforeRenderCallback(() -> {
-            seam.setHidden(!split());
-            seam.setBounds(railSize, TOP + 15, 1, Math.max(1, frame.getHeight() - TOP - 30));
-            seam.setColor(primary());
-            seam.setFillAlpha(.075f);
-        });
-        header.setBeforeRenderCallback(() -> {
-            header.setBounds(frame.getWidth(), TOP);
-            boolean wide = split();
-            boolean root = page == PAGE_OVERVIEW && !owner.drill;
-            rail.setHidden(!wide && !root);
-            detail.setHidden(!wide && root);
-            double left = wide ? railSize : 0;
-            double height = Math.max(1, frame.getHeight() - TOP);
-            rail.setBounds(0, TOP, wide ? railSize : frame.getWidth(), height);
-            detail.setBounds(left, TOP, Math.max(1, frame.getWidth() - left), height);
-        });
-        divider(frame, () -> TOP - 1);
-        return detail;
+    protected Panel sheet(double width, DoubleSupplier height) {
+        return super.sheet(width, height, () -> NCMTheme.settingsPalette().surfaceAlt());
     }
 
-    private void tabs(Panel header) {
-        RoundedRectWidget indicator = new RoundedRectWidget();
-        header.addChild(indicator);
-        indicator.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
-            double position = tabPosition.update(section == sources ? 1 : 0, 52 / SheetClock.speed(),
-                    SPlayerStyle.frameNanos());
-            double width = tabWidth(header);
-            indicator.setBounds(24 + position * width, TOP - 3, width - 20, 2);
-            indicator.setColor(accent());
-            indicator.setFillAlpha(1f);
-        });
-        tab(header, accounts, PartyIcons.PERSON, "账号管理", 0);
-        tab(header, sources, PartyIcons.NOTE, "音源选择", 1);
-        RoundedButtonWidget close = action(header, () -> PartyIcons.CLOSE, () -> "", FontManager.pf12,
-                this::secondary, this::dispose);
-        close.setBeforeRenderCallback(() -> {
-            close.setBounds(header.getWidth() - 36, 7, 24, 24);
-            close.setRadius(13);
-            close.setColor(primary());
-            close.setFillAlpha(close.isHovering() ? .12f : .05f);
-        });
+    @Override
+    protected double headerGate() {
+        return SettingsMotion.enter(enteredAt, SPlayerSettingsMotion.now(), 0, 165, SettingsMotion.EASE_OUT);
     }
 
-    private double tabWidth(Panel header) {
-        return Math.min(78, Math.max(1, (header.getWidth() - 66) / 2));
+    @Override
+    protected double cardGate(int slot) {
+        return SettingsMotion.itemEnter(enteredAt, SPlayerSettingsMotion.now(), slot + 1);
     }
 
-    private void tab(Panel header, Section target, String glyph, String title, int index) {
-        RoundedButtonWidget tab = action(header, () -> glyph, () -> title, FontManager.pf16bold,
-                () -> mix(accent(), primary(), Math.abs(tabPosition.value() - index)), () -> changeSection(target));
-        tab.setBeforeRenderCallback(() -> {
-            double width = tabWidth(header);
-            tab.setBounds(14 + width * index, 6, width, 26);
-            tab.setColor(primary());
-            tab.setFillAlpha(tab.isHovering() ? .045f : 0f);
-        });
+    @Override
+    protected double footerGate() {
+        return cardGate(4);
     }
 
-    private int primary() { return NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT); }
-    private int secondary() { return NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT); }
-    private int accent() { return NCMScreen.getColor(NCMScreen.ColorType.ACCENT); }
+    @Override
+    protected double pageSlide() { return 0; }
 
-    private void caption(ScrollPanel list, String title) {
-        line(strip(list, 20), () -> title, FontManager.pf16bold, 20, 10, 42, this::secondary);
+    protected int primary() { return NCMTheme.settingsPalette().onSurface(); }
+    protected int secondary() { return NCMTheme.settingsPalette().onSurfaceVariant(); }
+    protected int accent() { return NCMTheme.settingsPalette().primary(); }
+
+    @Override
+    protected void subHeader(Panel dialog, Runnable back, Supplier<String> title, Supplier<String> subtitle,
+                             IntSupplier tint) {
+        backButton(dialog, back);
+        MusicPlatform platform = switch (page) {
+            case PAGE_GD -> MusicPlatform.GD;
+            case PAGE_YOUTUBE_LOGIN, PAGE_YOUTUBE_PROXY -> MusicPlatform.YOUTUBE;
+            case PAGE_SPOTIFY_LOGIN -> MusicPlatform.SPOTIFY;
+            default -> null;
+        };
+        formTitle(dialog, platform, title, subtitle);
     }
 
-    private void buildRail(Section owner) {
-        owner.rail = new Panel();
-        ScrollPanel list = feed(body(owner.rail, () -> 0, () -> 8));
-        if (owner == accounts) {
-            Panel heading = strip(list, 41);
-            line(heading, () -> "我的平台", FontManager.pf20bold, 20, 23, 95, this::primary);
-            LabelWidget count = label(heading, this::accountCount, FontManager.pf14);
-            count.setBeforeRenderCallback(() -> {
-                count.setPosition(heading.getWidth() - 21 - count.getWidth(), inkTop(count, 23));
-                count.setColor(secondary());
-            });
-            for (int first = 0; first < OFFICIAL.size(); first += 3) {
-                Panel row = strip(list, GRID_ROW);
-                for (int i = first; i < Math.min(first + 3, OFFICIAL.size()); i++) {
-                    platformRow(owner, row, i, OFFICIAL.get(i));
+    protected void formTitle(Panel dialog, MusicPlatform platform, Supplier<String> title, Supplier<String> subtitle) {
+        Panel header = veil(dialog, this::headerGate);
+        if (platform != null) {
+            Panel badge = new Panel() {
+                @Override
+                public void onRender(double mouseX, double mouseY) {
+                    int brand = platform.getBrandColor();
+                    double size = 14 + 2 * headerGate();
+                    SPlayerStyle.fill(getX(), getY(), 28, 28, 8, SPlayerStyle.a(brand, .16, getAlpha()));
+                    if (!BrandVectorIcons.drawCentered(platform, getX() + 14, getY() + 14, size,
+                            SPlayerStyle.a(brand, 1, getAlpha()))) {
+                        PlatformAppIcons.drawCentered(platform, getX() + 14, getY() + 14, size + 2,
+                                SPlayerStyle.a(0xFFFFFF, 1, getAlpha()));
+                    }
                 }
+            };
+            header.addChild(badge);
+            badge.setClickable(false).setBounds(13, 10, 28, 28);
+        }
+        double x = platform == null ? 14 : 50;
+        line(header, title, FontManager.pf25bold, x, 18, x + 34, this::primary);
+        line(header, subtitle, FontManager.pf16, x, 31, x + 34, this::secondary);
+    }
+
+    protected void localNotice(Panel dialog, boolean right) {
+        Panel notice = new Panel() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                int tone = SPlayerStyle.a(secondary(), 1, getAlpha());
+                SPlayerIcons.draw(SPlayerIcons.LOCK, getX() + 4, getY() + 6, 9, tone);
+                SPlayerStyle.text(FontManager.pf16, "凭据仅保存在本机", getX() + 12, getY() + 6, 82, tone);
             }
-            return;
-        }
-        caption(list, "音源与解析");
-        int slot = 0;
-        for (MusicPlatform platform : OFFICIAL) platformRow(owner, strip(list, 24), slot++, platform);
-        divider(strip(list, 6), () -> 2.5);
-        platformRow(owner, strip(list, 24), slot++, MusicPlatform.GD);
-        platformRow(owner, strip(list, 24), slot, null);
-        strip(list, 2);
-    }
-
-    private int lastOnline = -1;
-    private String onlineCaption;
-
-    private String accountCount() {
-        int online = 0;
-        for (int i = 0; i < OFFICIAL.size(); i++) {
-            MusicPlatform platform = OFFICIAL.get(i);
-            if (MusicServices.isLoggedIn(platform) && !needsLogin(platform)) online++;
-        }
-        if (online != lastOnline) {
-            lastOnline = online;
-            onlineCaption = "已登录  " + online + " / " + OFFICIAL.size();
-        }
-        return onlineCaption;
-    }
-
-    private void centered(AbstractWidget<?> host, Supplier<String> text, CFontRenderer font,
-                          double y, IntSupplier color) {
-        LabelWidget name = label(host, text, font);
-        name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-        name.setBeforeRenderCallback(() -> {
-            name.setMaxWidth(Math.max(1, host.getWidth() - 8));
-            name.setPosition(Math.max(4, (host.getWidth() - name.getWidth()) * .5), inkTop(name, y));
-            name.setColor(color.getAsInt());
+        };
+        dialog.addChild(notice);
+        notice.setClickable(false).setBeforeRenderCallback(() -> {
+            notice.setAlpha((float) footerGate());
+            notice.setBounds(right ? dialog.getWidth() - 92 : 13, dialog.getHeight() - (right ? 22 : 29), 82, 12);
         });
     }
 
-    private void accountTile(Card card, MusicPlatform platform, ExponentialFollow picked, boolean landing) {
-        if (landing) hero(card);
-        card.setRadius(11);
-        stroke(card, 11, this::accent, () -> .85 * picked.value());
-        brandMark(card, platform, 30, brandGlyph(platform), brandFont(platform),
-                () -> card.getWidth() * .5, () -> 26, platform::getBrandColor);
-        centered(card, () -> platform == MusicPlatform.YOUTUBE ? "YouTube" : platform.getDisplayName(),
-                FontManager.pf16bold, 55, this::primary);
-        RoundedRectWidget dot = new RoundedRectWidget();
-        card.addChild(dot);
-        dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
-            dot.setHidden(!needsLogin(platform) && !MusicServices.isLoggedIn(platform));
-            dot.setBounds(card.getWidth() - 13, 8, 5, 5);
-            dot.setColor(needsLogin(platform) ? WARN_COLOR : OK_COLOR);
+    protected void submitButton(Panel dialog, Supplier<String> text, Runnable click) {
+        Tween hot = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        SPlayerSettingsMotion.Press press = new SPlayerSettingsMotion.Press();
+        RoundedButtonWidget submit = action(dialog, null, text, FontManager.pf18bold, this::onAccent, () -> {
+            press.trigger(SPlayerSettingsMotion.now());
+            click.run();
+        });
+        submit.setBeforeRenderCallback(() -> {
+            long now = SPlayerSettingsMotion.now();
+            double hover = hot.update(submit.isHovering() ? 1 : 0, now);
+            double p = press.value(now), t = footerGate();
+            submit.setClickable(!closing && t > .45);
+            submit.setBounds(dialog.getWidth() - 85 + p, dialog.getHeight() - 34 + p + 4 * (1 - t), 72 - 2 * p, 22 - 2 * p);
+            submit.setAlpha((float) t);
+            submit.setRadius(5 + hover);
+            submit.setColor(mix(accent(), primary(), .08 * hover));
         });
     }
 
-    private void platformRow(Section owner, Panel row, int slot, MusicPlatform platform) {
-        boolean music = owner == sources;
-        boolean lx = platform == null;
-        boolean gd = platform == MusicPlatform.GD;
-        boolean official = !lx && !gd;
-        BooleanSupplier selected = () -> lx ? owner.lx : !owner.lx && owner.selected == platform;
-        BooleanSupplier active = () -> lx ? LxSourceService.isEnabled()
-                : MusicServices.getCurrentPlatform() == platform;
-        ExponentialFollow amount = new ExponentialFollow(selected.getAsBoolean() ? 1 : 0);
-        Card card = new Card();
-        row.addChild(card);
-        card.outlined = false;
-        card.setRadius(7);
-        card.setShouldOverrideMouseCursor(true);
-        card.setBeforeRenderCallback(() -> {
-            card.reveal = owner.entering ? cardGate(slot) : 1;
-            double picked = amount.update(selected.getAsBoolean() ? 1 : 0, 54 / SheetClock.speed(),
-                    SPlayerStyle.frameNanos());
-            if (music) {
-                card.setBounds(10, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 20), row.getHeight() - 2);
-                card.setColor(mix(primary(), accent(), picked));
-                card.setFillAlpha((float) (.065 * card.hover + .14 * picked));
-            } else {
-                double step = Math.max(1, (row.getWidth() - 30) / 3);
-                card.setBounds(19 + slot % 3 * step, 6 * (1 - card.reveal), Math.max(1, step - 8), GRID_ROW - 8);
-                card.setColor(mix(primary(), accent(), picked));
-                card.setFillAlpha((float) (.048 + .055 * card.hover + .075 * picked));
+    protected void pasteIcon(AbstractWidget<?> host, Runnable click) {
+        Tween fade = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        RoundedRectWidget paste = new RoundedRectWidget() {
+            @Override public void onRender(double mx, double my) {
+                double hot = fade.update(testHovered(mx, my) ? 1 : 0, SPlayerSettingsMotion.now());
+                SPlayerIcons.draw(SPlayerIcons.COPY, getX() + 12, getY() + 12, 12 + hot,
+                        SPlayerStyle.a(mix(secondary(), accent(), hot), 1, getAlpha()));
             }
-            card.setAlpha((float) card.reveal);
+        };
+        host.addChild(paste);
+        paste.setShouldOverrideMouseCursor(true);
+        paste.setTooltip("从剪贴板粘贴");
+        paste.setBeforeRenderCallback(() -> paste.setBounds(host.getWidth() - 25, 0, 24, 24));
+        paste.onPrimaryClick(click);
+    }
+
+    protected SegmentControl.Spec loginMethods(double y) {
+        SegmentControl.Spec spec = new SegmentControl.Spec();
+        spec.x = 13;
+        spec.y = y;
+        spec.height = 24;
+        spec.inset = 2;
+        spec.radius = 12;
+        spec.font = FontManager.pf18bold;
+        spec.settingsStyle = true;
+        return spec;
+    }
+
+    protected int onAccent() {
+        return EffectsPalette.contrast(accent(), 0xFFFFFF) >= 4.5 ? 0xFFFFFF : 0x101010;
+    }
+
+    private Panel formRow(ScrollPanel list, double height, int index) {
+        Panel slot = strip(list, height);
+        Panel row = new Panel();
+        slot.addChild(row);
+        row.setBeforeRenderCallback(() -> {
+            double t = cardGate(index);
+            row.setAlpha((float) t);
+            row.setBounds(0, 5 * (1 - t), slot.getWidth(), height);
         });
-        card.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            if (page == PAGE_OVERVIEW && selected.getAsBoolean() && split() && official) return true;
-            fromSource = false;
-            returnPlatform = null;
-            owner.lx = lx;
-            if (!lx) owner.selected = platform;
-            owner.drill = true;
-            if (lx) showLxSources();
-            else if (gd) showGdPlatforms();
-            else showOverview();
-            return true;
-        });
-        if (music && !lx && active.getAsBoolean()) hero(card);
-        if (!music) {
-            accountTile(card, platform, amount, selected.getAsBoolean());
-            return;
-        } else if (official || gd) cellDisc(card, platform, amount);
-        else icon(card, PartyIcons.LINK, ICON_M, () -> 19, () -> card.getHeight() * .5, () -> LX_COLOR);
-        double reserve = official ? 79 : 55;
-        line(card, () -> gd ? "GD 音乐台" : lx ? "LX 自定义解析" : platform.getDisplayName(),
-                FontManager.pf16bold, 34, 11, reserve, this::primary);
-        if (gd || lx) {
-            line(card, () -> lx ? (active.getAsBoolean() ? "已启用" : "未启用") : gdLabel(),
-                    FontManager.pf16, 34, 16, reserve, this::secondary);
+        return row;
+    }
+
+    public static String accountAction(MusicPlatform platform) {
+        if (AccountManagerOverlay.needsLogin(platform)) return "重新登录";
+        return MusicServices.isLoggedIn(platform) ? "管理账号" : "登录";
+    }
+
+    static String accountStatus(MusicPlatform platform) {
+        if (platform == MusicPlatform.GD) {
+            String key = GdStudioSourceSettings.getPlatform();
+            return key.isEmpty() ? "选择子平台作为搜索来源"
+                    : (isGdActive() ? "使用中 · " : "上次选择 · ") + GdStudioMusicService.displayName(key);
         }
-        if (official) {
-            RoundedButtonWidget use = action(card, null, () -> active.getAsBoolean() ? "使用中" : "使用",
-                    FontManager.pf16, () -> active.getAsBoolean() ? accent() : mix(secondary(), primary(), card.hover),
-                    () -> useSource(platform));
-            use.setBeforeRenderCallback(() -> {
-                use.setBounds(card.getWidth() - 42, 1, 38, 20);
-                use.setColor(accent());
-                use.setFillAlpha(use.isHovering() ? .12f : 0f);
-            });
-        } else {
-            icon(card, PartyIcons.CHEVRON_RIGHT, ICON_S, () -> card.getWidth() - 14, () -> card.getHeight() * .5, this::secondary);
+        if (AccountManagerOverlay.needsLogin(platform)) return "登录已过期，请重新验证";
+        if (MusicServices.isLoggedIn(platform)) {
+            String name = MusicServices.getAccountName(platform);
+            return AccountManagerOverlay.isAccountVip(platform) ? name + " · 会员" : name;
         }
-    }
-
-    private String identity(MusicPlatform platform) {
-        if (needsLogin(platform)) return "登录已过期";
-        if (!MusicServices.isLoggedIn(platform)) return "未登录";
-        return "已登录 · " + MusicServices.getAccountName(platform);
-    }
-
-    private String gdLabel() {
-        String key = GdStudioSourceSettings.getPlatform();
-        return key.isEmpty() ? "选择子平台" : (isGdActive() ? "使用中 · " : "") + GdStudioMusicService.displayName(key);
-    }
-
-    private void useSource(MusicPlatform platform) {
-        if (closing || section != sources || !OFFICIAL.contains(platform)) return;
-        selectOfficial(platform);
-        dispose();
+        return accountLine(platform);
     }
 
     static void selectOfficial(MusicPlatform platform) {
@@ -514,14 +355,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         NCMScreen.getInstance().handleSourceChanged();
     }
 
-    public final void openGdSelector() {
-        section = sources;
-        section.selected = MusicPlatform.GD;
-        section.drill = true;
-        showGdPlatforms();
-    }
-
-    private void line(AbstractWidget<?> host, Supplier<String> value, CFontRenderer font, double x, double y,
+    protected final void line(AbstractWidget<?> host, Supplier<String> value, CFontRenderer font, double x, double y,
                       double reserve, IntSupplier color) {
         LabelWidget label = label(host, value, font);
         label.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
@@ -529,195 +363,6 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             label.setMaxWidth(Math.max(1, host.getWidth() - reserve));
             label.setPosition(x, inkTop(label, y));
             label.setColor(color.getAsInt());
-        });
-    }
-
-    private ScrollPanel summary(Panel detail, String title) {
-        RoundedButtonWidget back = super.backButton(detail, () -> {
-            section.drill = false;
-            back(this::showOverview).run();
-        });
-        Panel heading = new Panel();
-        detail.addChild(heading);
-        heading.setBeforeRenderCallback(() -> {
-            back.setHidden(split());
-            heading.setMargin(split() ? 24 : 56, split() ? 0 : 12, 14, 0);
-            heading.setAlpha((float) headerGate());
-        });
-        line(heading, () -> title, FontManager.pf20bold, 0, 16, 10, this::primary);
-        return feed(body(detail, () -> split() ? 30 : 54, () -> 10));
-    }
-
-    private void overviewLink(Panel detail, String title, Supplier<String> text, Runnable open) {
-        ScrollPanel list = summary(detail, title);
-        Panel row = strip(list, 46);
-        line(row, text, FontManager.pf16, 24, 18, 48, this::secondary);
-        option(list, 0, PartyIcons.LINK, () -> section.lx ? "管理解析脚本" : "选择子平台", open, true);
-        if (!section.lx) playbackOptions(list);
-        else settingsRow(strip(list, 98));
-    }
-
-    private void platformSummary(Panel detail, MusicPlatform platform) {
-        if (section == accounts) {
-            accountSummary(detail, platform);
-            return;
-        }
-        ScrollPanel list = summary(detail, "内容来源");
-        Card plate = plain(card(strip(list, 62), 0, () -> 2, () -> 58,
-                () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), platform.getBrandColor(), .09)));
-        accountAvatar(plate, platform, 36, false);
-        line(plate, platform::getDisplayName, FontManager.pf18bold, 56, 14, 94, this::primary);
-        line(plate, () -> identity(platform), FontManager.pf16, 56, 29, 94, this::primary);
-        line(plate, () -> hasMembership(platform) ? "会员 · " + loginMethod(platform) : loginMethod(platform),
-                FontManager.pf16, 56, 44, 94, this::secondary);
-        checkBadge(plate, () -> MusicServices.getCurrentPlatform() == platform,
-                this::accent, () -> plate.getWidth() - 24);
-        Panel note = strip(list, 23);
-        if (platform == MusicPlatform.QISHUI) {
-            RoundedRectWidget dot = new RoundedRectWidget();
-            note.addChild(dot);
-            dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
-                dot.setBounds(24, 9, 6, 6);
-                dot.setColor(qishuiBackendStatusColor());
-            });
-        }
-        line(note, () -> needsLogin(platform) ? "登录已过期，请重新验证账号"
-                : MusicServices.isLoggedIn(platform) && platform != MusicPlatform.QISHUI
-                ? "切换来源会保留当前搜索关键词"
-                : accountLine(platform), FontManager.pf16,
-                platform == MusicPlatform.QISHUI ? 36 : 24, 12, 60, this::secondary);
-        Panel actions = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
-        option(actions, 0, 1, PartyIcons.NOTE, () -> MusicServices.getCurrentPlatform() == platform
-                ? "返回播放器" : "使用 " + platform.getDisplayName(), () -> useSource(platform), true);
-        option(actions, 1, 2, PartyIcons.PERSON, () -> accountAction(platform),
-                () -> openPlatform(platform), false);
-        if (platform == MusicPlatform.YOUTUBE) {
-            option(list, 4, PartyIcons.LINK, () -> YouTubeProxySettings.isEnabled()
-                    ? "网络代理 · 已启用" : "网络代理 · 未启用", this::showYouTubeProxySettings, false);
-        }
-        Panel tools = strip(list, () -> list.getWidth() < PAIR_WIDTH ? 2 * ACTION_ROW : ACTION_ROW);
-        option(tools, 0, 4, PartyIcons.EXPLORE, () -> "GD · " + gdLabel(), () -> {
-            returnPlatform = platform;
-            section.selected = MusicPlatform.GD;
-            section.lx = false;
-            showGdPlatforms();
-        }, false);
-        lxOption(tools, 1);
-        playbackSettings(list);
-    }
-
-    private String accountAction(MusicPlatform platform) {
-        if (needsLogin(platform)) return "重新登录";
-        return MusicServices.isLoggedIn(platform) ? "管理账号" : "登录 " + platform.getDisplayName();
-    }
-
-    private void accountSummary(Panel detail, MusicPlatform platform) {
-        ScrollPanel list = summary(detail, "账号概览");
-        Panel profile = strip(list, 144);
-        for (int size : new int[]{86, 68}) {
-            RoundedRectWidget ring = new RoundedRectWidget();
-            profile.addChild(ring);
-            ring.setClickable(false).setRadius(size * .5).setBeforeRenderCallback(() -> {
-                ring.setBounds((profile.getWidth() - size) * .5, 53 - size * .5, size, size);
-                ring.setColor(platform.getBrandColor());
-                ring.setFillAlpha(size == 86 ? .065f : .12f);
-            });
-        }
-        Panel guest = veil(profile, () -> MusicServices.isLoggedIn(platform) ? 0 : 1);
-        brandMark(guest, platform, 46, brandGlyph(platform), brandFont(platform),
-                () -> profile.getWidth() * .5, () -> 53, platform::getBrandColor);
-        Panel member = veil(profile, () -> MusicServices.isLoggedIn(platform) ? 1 : 0);
-        Card avatar = new Card();
-        member.addChild(avatar);
-        avatar.outlined = false;
-        avatar.setClickable(false).setBeforeRenderCallback(() -> {
-            avatar.setBounds((profile.getWidth() - 80) * .5, 29, 80, 48);
-            avatar.setFillAlpha(0);
-        });
-        accountAvatar(avatar, platform, 48, false);
-        centered(profile, () -> MusicServices.isLoggedIn(platform) ? MusicServices.getAccountName(platform)
-                : platform.getDisplayName(), FontManager.pf25bold, 109, this::primary);
-        centered(profile, () -> needsLogin(platform) ? "登录已过期，请重新验证" :
-                MusicServices.isLoggedIn(platform) ? platform.getDisplayName() + (hasMembership(platform) ? " · 会员" : " · 已登录")
-                : loginMethod(platform), FontManager.pf16, 129, () -> needsLogin(platform) ? WARN_COLOR : secondary());
-        accountButton(list, () -> accountAction(platform), true, () -> openPlatform(platform));
-        if (platform == MusicPlatform.NETEASE || platform == MusicPlatform.BODIAN || platform == MusicPlatform.QISHUI) {
-            accountButton(list, () -> "添加或切换账号", false, () -> {
-                page = PAGE_ACCOUNT;
-                savedAccounts(platform);
-            });
-        } else if (platform == MusicPlatform.YOUTUBE) {
-            accountButton(list, () -> YouTubeProxySettings.isEnabled() ? "网络代理 · 已启用" : "网络代理 · 未启用",
-                    false, this::showYouTubeProxySettings);
-        }
-        if (platform == MusicPlatform.QISHUI) {
-            centered(strip(list, 22), () -> accountLine(platform), FontManager.pf14, 11, this::qishuiBackendStatusColor);
-        }
-    }
-
-    private void accountButton(ScrollPanel list, Supplier<String> text, boolean main, Runnable click) {
-        Panel row = strip(list, 39);
-        RoundedButtonWidget button = action(row, null, text, FontManager.pf18bold,
-                () -> main ? accountSurface() : primary(), click);
-        button.setBeforeRenderCallback(() -> {
-            double w = Math.max(1, Math.min(200, row.getWidth() - 32));
-            button.setBounds((row.getWidth() - w) * .5, 4, w, 31);
-            button.setRadius(16);
-            button.setColor(main ? mix(accent(), primary(), button.isHovering() ? .32 : .14) : primary());
-            button.setFillAlpha(main ? 1f : button.isHovering() ? .13f : .065f);
-        });
-    }
-
-    private String loginMethod(MusicPlatform platform) {
-        return switch (platform) {
-            case YOUTUBE -> "浏览器登录 / Cookie 导入";
-            case SPOTIFY -> "浏览器授权";
-            case APPLE -> "导入 cookies.txt";
-            case KUGOU -> "标准版 / 概念版 · 扫码或 Token";
-            case QQ -> "QQ / 微信扫码";
-            case NETEASE -> "扫码 / Cookie 导入";
-            case QISHUI -> "扫码工具 / Cookie 导入";
-            default -> "使用手机 App 扫码";
-        };
-    }
-
-    private void playbackOptions(ScrollPanel list) {
-        playbackSettings(list);
-        lxOption(strip(list, ACTION_ROW), -1);
-    }
-
-    private void playbackSettings(ScrollPanel list) {
-        caption(list, "播放解析 · 独立于内容来源");
-        settingsRow(strip(list, 70));
-    }
-
-    private void lxOption(Panel row, int column) {
-        option(row, column, 5, PartyIcons.LINK, () -> LxSourceService.isEnabled()
-                ? "LX 解析 · 已启用" : "LX 解析 · 未启用", () -> {
-            returnPlatform = section.selected;
-            section.lx = true;
-            showLxSources();
-        }, false);
-    }
-
-    private void option(ScrollPanel list, int slot, String glyph, Supplier<String> text, Runnable click, boolean main) {
-        option(strip(list, ACTION_ROW), -1, slot, glyph, text, click, main);
-    }
-
-    private void option(Panel row, int column, int slot, String glyph, Supplier<String> text, Runnable click, boolean main) {
-        RoundedButtonWidget button = action(row, () -> glyph, text, FontManager.pf16bold,
-                () -> main ? 0xFFFFFF : primary(), click);
-        button.setRadius(8);
-        button.setBeforeRenderCallback(() -> {
-            double reveal = cardGate(slot);
-            boolean paired = column >= 0 && row.getHeight() <= ACTION_ROW;
-            double width = paired ? (row.getWidth() - 52) / 2 : row.getWidth() - 46;
-            double x = paired && column == 1 ? 23 + width + 6 : 23;
-            double y = !paired && column == 1 ? ACTION_ROW + 2 : 2;
-            button.setBounds(x, y + 5 * (1 - reveal), Math.max(1, width), ACTION_ROW - 4);
-            button.setAlpha((float) reveal);
-            button.setColor(main ? mix(accent(), 0xFFFFFF, button.isHovering() ? .12 : 0) : primary());
-            button.setFillAlpha(main ? 1f : button.isHovering() ? .12f : .06f);
         });
     }
 
@@ -739,16 +384,10 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             lxUrlReveal = Interpolations.interpolate(lxUrlReveal, 1.0, .22f);
         }
         super.onRender(mouseX, mouseY);
-        if (pageFade >= .999) section.entering = false;
-    }
-
-    private void cellDisc(final Card card, final MusicPlatform platform,
-                          final ExponentialFollow pickedProgress) {
-        final IntSupplier accent = platform::getBrandColor;
-        brandMark(card, platform, 16,
-                brandGlyph(platform), brandFont(platform),
-                () -> CELL_TEXT_LEFT + CELL_DISC * .5, () -> card.getHeight() * .5,
-                () -> mix(accent.getAsInt(), 0xFFFFFF, pickedProgress.value()));
+        if (firstFrame) {
+            firstFrame = false;
+            enteredAt = SPlayerSettingsMotion.now();
+        }
     }
 
     /** 品牌字形的兜底字形（矢量画不出来时用）。配对关系与品牌盘一致。 */
@@ -778,14 +417,14 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         };
     }
 
-    private void showYouTubeProxySettings() {
+    final void showYouTubeProxySettings() {
         page = PAGE_YOUTUBE_PROXY;
         beginPage();
 
         statusText = YouTubeProxySettings.describe();
         statusTone = YouTubeProxySettings.isEnabled() ? 1 : 0;
 
-        final Panel dialog = sheet(476, () -> 300.0);
+        final Panel dialog = sheet(366, () -> 254.0);
         subHeader(dialog, back(this::showOverview), () -> "YouTube · 网络代理",
                 () -> "仅影响 YouTube 搜索、取流、音频下载与封面下载",
                 MusicPlatform.YOUTUBE::getBrandColor);
@@ -813,46 +452,76 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         statusText = YouTubeSessionStore.describe();
         statusTone = YouTubeSessionStore.isLoggedIn() ? 1 : 0;
 
-        final Panel dialog = sheet(476, () -> 372.0);
-        subHeader(dialog, back(this::showOverview), () -> "YouTube · 登录",
-                () -> "浏览器登录后同步账号资料与私人歌单",
-                MusicPlatform.YOUTUBE::getBrandColor);
-        tip(dialog, this::statusGlyph, this::youtubeLiveStatus, this::youtubeLiveColor, () -> 60.0);
-
-        final Panel body = body(dialog, () -> 88.0, () -> 54.0);
-        final ScrollPanel feed = feed(body);
-        youtubeBrowserLoginRow(strip(feed, 46.0));
-        sectionLabel(strip(feed, 18.0), "Google 登录态仅存于专用资料；退出登录会清除", () -> 2.0,
-                MusicPlatform.YOUTUBE::getBrandColor);
-        sectionLabel(strip(feed, 20.0), "粘贴 Cookie", () -> 4.0,
-                MusicPlatform.YOUTUBE::getBrandColor);
-        final TextFieldWidget input = youtubeCookieInputRow(strip(feed, 46.0));
-        youtubeLoginFooter(dialog, input);
-    }
-
-    private void youtubeBrowserLoginRow(final Panel row) {
-        final RoundedButtonWidget login = action(row, () -> YouTubeBrowserLogin.isBusy()
-                        ? PartyIcons.WARNING : PartyIcons.LINK,
-                () -> YouTubeBrowserLogin.isBusy() ? "取消浏览器登录" : "使用浏览器登录 YouTube Music",
-                FontManager.pf12bold, () -> 0xFFFFFF, () -> {
-                    if (YouTubeBrowserLogin.isBusy()) {
-                        YouTubeBrowserLogin.cancel();
-                        browserPending = false;
-                        youtubeLoginBusy = false;
-                        statusText = YouTubeBrowserLogin.message();
-                        statusTone = 0;
-                    } else if (!youtubeLoginBusy && YouTubeBrowserLogin.begin()) {
-                        browserPending = true;
-                        youtubeLoginBusy = true;
-                        statusTone = 3;
-                    }
-                });
-        login.setBeforeRenderCallback(() -> {
-            login.setBounds(Math.max(1, row.getWidth() - (PAD + CARD_INSET) * 2), 36);
-            login.setPosition(PAD + CARD_INSET, 4.0);
-            login.setColor(login.isHovering()
-                    ? mix(MusicPlatform.YOUTUBE.getBrandColor(), 0xFFFFFF, .16)
-                    : MusicPlatform.YOUTUBE.getBrandColor());
+        final Panel dialog = sheet(296, () -> 223);
+        subHeader(dialog, back(this::showOverview), () -> "登录 YouTube Music",
+                () -> "登录后可访问私人歌单", MusicPlatform.YOUTUBE::getBrandColor);
+        boolean[] browser = {browserPending};
+        Panel switcher = veil(dialog, () -> cardGate(0));
+        switcher.setBeforeRenderCallback(() -> {
+            switcher.setAlpha((float) cardGate(0));
+            switcher.setBounds(0, 48, dialog.getWidth(), 24);
+        });
+        Panel credentials = new Panel();
+        Panel authorization = new Panel();
+        dialog.addChild(credentials, authorization);
+        TextFieldWidget input = youtubeCookieInputRow(credentials);
+        SegmentControl.Spec methods = loginMethods(0);
+        SegmentControl.attach(switcher, () -> {
+            methods.width = Math.max(1, switcher.getWidth() - 26);
+            return methods;
+        }, () -> browser[0] ? 1 : 0, this::accent, this::accent,
+                new String[]{"", ""}, new String[]{"填写凭据", "浏览器授权"}, index -> {
+            if (youtubeLoginBusy) return false;
+            browser[0] = index == 1;
+            input.setFocused(!browser[0]);
+            return true;
+        });
+        Tween swap = new Tween(browser[0] ? 1 : 0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
+        Panel layout = new Panel();
+        switcher.addChild(layout);
+        layout.setClickable(false).setBeforeRenderCallback(() -> {
+            double progress = swap.update(browser[0] ? 1 : 0, SPlayerSettingsMotion.now());
+            double t = cardGate(1);
+            credentials.setBounds(13, 82 + 5 * progress, Math.max(1, dialog.getWidth() - 26), 79);
+            authorization.setBounds(13, 82 + 5 * (1 - progress), credentials.getWidth(), 79);
+            credentials.setHidden(progress >= .999);
+            authorization.setHidden(progress <= .001);
+            credentials.setAlpha((float) (t * SPlayerSettingsMotion.labelOpacity(1 - progress)));
+            authorization.setAlpha((float) (t * SPlayerSettingsMotion.labelOpacity(progress)));
+        });
+        line(authorization, () -> "在浏览器中登录 YouTube Music。", FontManager.pf18bold, 0, 16, 0, this::primary);
+        line(authorization, () -> "授权完成后会自动返回播放器。", FontManager.pf16, 0, 35, 0, this::secondary);
+        line(veil(dialog, () -> cardGate(3)), this::youtubeLiveStatus, FontManager.pf16, 13, 169, 26, this::youtubeLiveColor);
+        localNotice(dialog, false);
+        submitButton(dialog, () -> browser[0] ? (YouTubeBrowserLogin.isBusy() ? "取消授权" : "打开浏览器")
+                : youtubeLoginBusy ? "正在验证" : "登录", () -> {
+            if (!browser[0]) submitYouTubeCookie(input);
+            else if (YouTubeBrowserLogin.isBusy()) {
+                YouTubeBrowserLogin.cancel();
+                browserPending = false;
+                youtubeLoginBusy = false;
+                statusText = YouTubeBrowserLogin.message();
+                statusTone = 0;
+            } else if (!youtubeLoginBusy && YouTubeBrowserLogin.begin()) {
+                browserPending = true;
+                youtubeLoginBusy = true;
+                statusTone = 3;
+            }
+        });
+        RoundedButtonWidget logout = action(dialog, null, () -> "退出登录", FontManager.pf16, this::secondary, () -> {
+            if (youtubeLoginBusy || !YouTubeSessionStore.isLoggedIn()) return;
+            MusicServices.logout(MusicPlatform.YOUTUBE);
+            statusText = YouTubeSessionStore.describe();
+            statusTone = 0;
+            input.setText("");
+        });
+        logout.setBeforeRenderCallback(() -> {
+            boolean show = YouTubeSessionStore.isLoggedIn();
+            logout.setAlpha(show ? (float) footerGate() : 0);
+            logout.setClickable(show && !youtubeLoginBusy);
+            logout.setBounds(dialog.getWidth() - 150, dialog.getHeight() - 34, 56, 22);
+            logout.setColor(primary());
+            logout.setFillAlpha(logout.isHovering() ? .10f : .05f);
         });
     }
 
@@ -896,99 +565,59 @@ public abstract class MusicSourceOverlay extends NcmSheet {
      * 不然用户得在聊天框里选中上千字再粘贴。</p>
      */
     private TextFieldWidget youtubeCookieInputRow(final Panel row) {
-        final RoundedRectWidget field = new RoundedRectWidget();
+        line(row, () -> "在已登录的浏览器中复制 music.youtube.com 的 Cookie。", FontManager.pf16,
+                0, 9, 0, this::secondary);
+        line(row, () -> "Cookie", FontManager.pf16bold, 0, 35, 0, this::primary);
+        RoundedRectWidget field = new RoundedRectWidget();
         row.addChild(field);
-        field.setGlassRim(GlassLook.Surface.PLAYER);
-        field.setClickable(false);
-        field.setRadius(9);
+        field.setRadius(6).setClickable(false);
         field.setBeforeRenderCallback(() -> {
-            field.setBounds(Math.max(1, row.getWidth() - (PAD + CARD_INSET) * 2), 40);
-            field.setPosition(PAD + CARD_INSET, 4.0);
-            field.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
-            field.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
+            field.setBounds(0, 46, row.getWidth(), 24);
+            field.setColor(primary());
+            field.setFillAlpha(.075f);
         });
-
-        final TextFieldWidget input = new TextFieldWidget(FontManager.pf12);
-        row.addChild(input);
-        input.setEnabled(true).setFocused(true);
-        input.setPlaceholder("从已登录 music.youtube.com 的浏览器复制整串 Cookie");
+        TextFieldWidget input = new TextFieldWidget(FontManager.pf16);
+        field.addChild(input);
+        input.setEnabled(true).setFocused(!browserPending);
+        input.setPlaceholder("粘贴 Cookie");
         input.drawUnderline(false);
         input.setBeforeRenderCallback(() -> {
-            input.setBounds(Math.max(1, field.getWidth() - 22), 24);
-            input.setPosition(field.getRelativeX() + 11, field.getRelativeY() + 8);
-            input.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            input.setDisabledTextColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            input.setBounds(8, 3, Math.max(1, field.getWidth() - 37), 18);
+            input.setColor(primary());
+            input.setDisabledTextColor(secondary());
         });
-        stroke(field, 9.0, MusicPlatform.YOUTUBE::getBrandColor, () -> input.isFocused() ? .62 : 0.0);
+        pasteIcon(field, () -> {
+            if (row.getWidgetAlpha() < .5) return;
+            String value = KeyboardUtils.getClipboardString();
+            if (value == null || value.isBlank()) {
+                statusText = "剪贴板是空的";
+                statusTone = 2;
+            } else {
+                input.setText(value.trim());
+                statusText = "已填入 Cookie，点击登录以验证";
+                statusTone = 0;
+            }
+        });
+        Tween focus = new Tween(0, SettingsMotion.FIELD_MS, SettingsMotion.EASE_OUT);
+        stroke(field, 6, this::accent, () -> .6 * focus.update(input.isFocused() ? 1 : 0, SPlayerSettingsMotion.now()));
         return input;
     }
 
-    private void youtubeLoginFooter(final Panel dialog, final TextFieldWidget input) {
-        final RoundedButtonWidget paste = action(dialog, () -> PartyIcons.LINK,
-                () -> "填入剪贴板", FontManager.pf12bold,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), () -> {
-                    String text = KeyboardUtils.getClipboardString();
-                    if (text == null || text.trim().isEmpty()) {
-                        statusText = "剪贴板是空的";
-                        statusTone = 2;
-                        return;
-                    }
-                    input.setText(text.trim());
-                    statusText = "已填入剪贴板内容，再点「验证并登录」";
-                    statusTone = 1;
-                });
-        paste.setBeforeRenderCallback(() -> {
-            paste.setBounds(footerTripleWidth(dialog), 30);
-            paste.setPosition(PAD + CARD_INSET, dialog.getHeight() - 46);
-            paste.setColor(paste.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+    private void formAction(Panel dialog, RoundedButtonWidget button, int index, BooleanSupplier online) {
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        button.setBeforeRenderCallback(() -> {
+            boolean logged = online.getAsBoolean();
+            double width = Math.max(1, (dialog.getWidth() - 46 - (logged ? 16 : 8)) / (logged ? 3 : 2));
+            double hot = hover.update(button.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            double t = index == 2 && !logged ? 0 : footerGate();
+            button.setAlpha((float) t);
+            button.setClickable(t > .5 && !closing);
+            button.setBounds(t == 0 ? 0 : 23 + index * (width + 8),
+                    dialog.getHeight() - 44 + 4 * (1 - t), t == 0 ? 0 : width, 28);
+            button.setRadius(8 + hot * 2);
+            button.setColor(index == 1 ? mix(accent(), primary(), hot * .075) : primary());
+            button.setFillAlpha(index == 1 ? 1f : (float) (.065 + hot * .065));
         });
-
-        final RoundedButtonWidget verify = action(dialog, () -> PartyIcons.CHECK,
-                () -> youtubeLoginBusy
-                        ? (YouTubeBrowserLogin.isBusy() ? "浏览器登录中…" : "正在验证…")
-                        : "验证并登录", FontManager.pf12bold,
-                () -> 0xFFFFFF, () -> submitYouTubeCookie(input));
-        verify.setBeforeRenderCallback(() -> {
-            verify.setBounds(footerTripleWidth(dialog), 30);
-            verify.setPosition(PAD + CARD_INSET + footerTripleWidth(dialog) + 8.0, dialog.getHeight() - 46);
-            verify.setColor(verify.isHovering()
-                    ? mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF, .16)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-        });
-
-        final RoundedButtonWidget signOut = action(dialog, () -> PartyIcons.LOGOUT, () -> "退出登录",
-                FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
-                () -> {
-                    if (!YouTubeSessionStore.isLoggedIn()) {
-                        statusText = "现在本来就是未登录状态";
-                        statusTone = 0;
-                        return;
-                    }
-                    // 走账号分派那一层，别在这里直接清文件：账号名与头像的缓存要一起失效。
-                    MusicServices.logout(MusicPlatform.YOUTUBE);
-                    statusText = YouTubeSessionStore.describe();
-                    statusTone = 0;
-                    input.setText("");
-                });
-        signOut.setBeforeRenderCallback(() -> {
-            signOut.setBounds(footerTripleWidth(dialog), 30);
-            signOut.setPosition(PAD + CARD_INSET + (footerTripleWidth(dialog) + 8.0) * 2, dialog.getHeight() - 46);
-            signOut.setColor(signOut.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        });
-    }
-
-    /**
-     * 登录页页脚三键的等分宽度：三键 + 两道 8 间隙铺满内容区。
-     *
-     * <p>原来是 96/118/96 三段定宽链（行尾 349/371px），弹窗被视口夹窄后整条链画出弹窗右缘、
-     * 「退出登录」点不到。改成按当帧宽等分，极窄时靠 {@code action()} 的文字截断兜底。</p>
-     */
-    private double footerTripleWidth(final Panel dialog) {
-        return Math.max(64.0, (dialog.getWidth() - (PAD + CARD_INSET) * 2 - 16.0) / 3.0);
     }
 
     /**
@@ -1056,8 +685,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         statusText = SpotifyMusicService.describeStatus();
         statusTone = SpotifyMusicService.isLoggedIn() ? 1 : 0;
 
-        final Panel dialog = sheet(476, () -> 356.0);
-        subHeader(dialog, back(this::showOverview), () -> "Spotify · 登录",
+        final Panel dialog = sheet(388, () -> 312.0);
+        subHeader(dialog, back(this::showOverview), () -> "登录 Spotify",
                 () -> "自备 Client ID · 播放始终由跨平台换源匹配",
                 MusicPlatform.SPOTIFY::getBrandColor);
         tip(dialog, this::spotifyStatusGlyph, this::spotifyLiveStatus, this::spotifyLiveColor, () -> 60.0);
@@ -1066,8 +695,8 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         final ScrollPanel feed = feed(body);
         sectionLabel(strip(feed, 20.0), "Client ID", () -> 4.0,
                 MusicPlatform.SPOTIFY::getBrandColor);
-        final TextFieldWidget input = spotifyClientIdInputRow(strip(feed, 46.0));
-        spotifyStepsCard(strip(feed, 96.0));
+        final TextFieldWidget input = spotifyClientIdInputRow(formRow(feed, 46, 1));
+        spotifyStepsCard(formRow(feed, 96, 2));
         spotifyLoginFooter(dialog, input);
     }
 
@@ -1081,7 +710,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         field.setBeforeRenderCallback(() -> {
             field.setBounds(Math.max(1, row.getWidth() - (PAD + CARD_INSET) * 2), 40);
             field.setPosition(PAD + CARD_INSET, 4.0);
-            field.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
+            field.setColor(NCMTheme.settingsPalette().field());
             field.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
@@ -1098,7 +727,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             input.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             input.setDisabledTextColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
         });
-        stroke(field, 9.0, MusicPlatform.SPOTIFY::getBrandColor, () -> input.isFocused() ? .62 : 0.0);
+        stroke(field, 9.0, this::accent, () -> input.isFocused() ? .62 : 0.0);
         return input;
     }
 
@@ -1136,30 +765,18 @@ public abstract class MusicSourceOverlay extends NcmSheet {
 
     private void spotifyLoginFooter(final Panel dialog, final TextFieldWidget input) {
         final RoundedButtonWidget save = action(dialog, () -> PartyIcons.CHECK,
-                () -> "保存 Client ID", FontManager.pf12bold,
+                () -> "保存 Client ID", FontManager.pf16bold,
                 () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
                 () -> submitSpotifyClientId(input));
-        save.setBeforeRenderCallback(() -> {
-            save.setBounds(footerTripleWidth(dialog), 30);
-            save.setPosition(PAD + CARD_INSET, dialog.getHeight() - 46);
-            save.setColor(save.isHovering()
-                    ? mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF, .16)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-        });
+        formAction(dialog, save, 0, SpotifyMusicService::isLoggedIn);
 
         final RoundedButtonWidget authorize = action(dialog, () -> PartyIcons.LINK,
-                () -> spotifyLoginBusy ? "等待授权…" : "打开浏览器授权", FontManager.pf12bold,
-                () -> 0xFFFFFF, () -> startSpotifyAuthorize());
-        authorize.setBeforeRenderCallback(() -> {
-            authorize.setBounds(footerTripleWidth(dialog), 30);
-            authorize.setPosition(PAD + CARD_INSET + footerTripleWidth(dialog) + 8.0, dialog.getHeight() - 46);
-            authorize.setColor(authorize.isHovering()
-                    ? mix(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 0xFFFFFF, .16)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-        });
+                () -> spotifyLoginBusy ? "等待授权…" : "打开浏览器授权", FontManager.pf16bold,
+                this::onAccent, () -> startSpotifyAuthorize());
+        formAction(dialog, authorize, 1, SpotifyMusicService::isLoggedIn);
 
         final RoundedButtonWidget signOut = action(dialog, () -> PartyIcons.LOGOUT, () -> "退出登录",
-                FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
+                FontManager.pf16bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
                 () -> {
                     if (!SpotifyMusicService.isLoggedIn()) {
                         statusText = "现在本来就是未登录状态";
@@ -1172,13 +789,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                     statusText = SpotifyMusicService.describeStatus();
                     statusTone = 0;
                 });
-        signOut.setBeforeRenderCallback(() -> {
-            signOut.setBounds(footerTripleWidth(dialog), 30);
-            signOut.setPosition(PAD + CARD_INSET + (footerTripleWidth(dialog) + 8.0) * 2, dialog.getHeight() - 46);
-            signOut.setColor(signOut.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        });
+        formAction(dialog, signOut, 2, SpotifyMusicService::isLoggedIn);
     }
 
     /** 保存 Client ID。纯本地校验（形状），不联网 —— 联网的失败留给授权那一步去说。 */
@@ -1332,7 +943,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         field.setBeforeRenderCallback(() -> {
             field.setBounds(Math.max(1, row.getWidth() - (PAD + CARD_INSET) * 2), 40);
             field.setPosition(PAD + CARD_INSET, 4.0);
-            field.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
+            field.setColor(NCMTheme.settingsPalette().field());
             field.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
@@ -1348,7 +959,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             input.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             input.setDisabledTextColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
         });
-        stroke(field, 9.0, MusicPlatform.YOUTUBE::getBrandColor, () -> input.isFocused() ? .62 : 0.0);
+        stroke(field, 9.0, this::accent, () -> input.isFocused() ? .62 : 0.0);
         return input;
     }
 
@@ -1395,181 +1006,87 @@ public abstract class MusicSourceOverlay extends NcmSheet {
                 () -> dialog.getHeight() - 20);
     }
 
-    /**
-     * 页脚两格设置开关并排一行：左「灰色歌曲解灰」、右「跨平台自动换源」。
-     *
-     * <p>留在音乐来源这一层而不是挪进 HUD 配置：它们决定的就是「官方源没有流的时候怎么办」，
-     * 和这个面板讨论的是同一件事。钉在页脚是因为它们是设置而不是列表项，滚动内容不该把它带走；
-     * 原来上下各占一行（页脚整段 124 高），并排成两格之后页脚只需要 76 —— 省下的高度正是
-     * 总览页从「必然滚动」回到「一屏放下」的那一笔。左格在前也是执行顺序：先解灰保住身份，
-     * 解不开才换平台换身份。</p>
-     */
-    private void settingsRow(final Panel dialog) {
-        footerToggle(dialog, 0, () -> PartyIcons.SWEEP, "灰色歌曲解灰", "官方没流时按曲名匹配",
-                NeteaseUnblockSettings::isEnabled,
-                () -> NeteaseUnblockSettings.setEnabled(!NeteaseUnblockSettings.isEnabled()));
-        footerToggle(dialog, 1, () -> PartyIcons.SYNC, "跨平台自动换源", "解灰仍失败时换平台匹配",
-                SwitchSourceSettings::isEnabled,
-                () -> SwitchSourceSettings.setEnabled(!SwitchSourceSettings.isEnabled()));
+    /** GD 只有一层选择。当前来源与上次保存的平台分开判断。 */
+    public final void openGdSelector() {
+        gdSelector(false);
     }
 
-    /**
-     * 页脚上的一格开关：图标 + 标题一行 + 短副标题一行 + 右端开关。
-     *
-     * <p>开关的轨道由 {@link NcmSheet#toggle} 自己补间；这一格补的是整格的 hover 底色与
-     * 左侧图标的点亮 —— 鼠标扫过来时，图标先于开关半拍亮起，指向「这一整格是一件事」。</p>
-     */
-    private void footerToggle(final Panel dialog, final int index, final Supplier<String> glyph,
-                              final String titleText, final String hint,
-                              final BooleanSupplier state, final Runnable flip) {
-        final RoundedRectWidget surface = new RoundedRectWidget();
-        dialog.addChild(surface);
-        surface.setGlassRim(GlassLook.Surface.PLAYER);
-        surface.setShouldOverrideMouseCursor(true);
-        surface.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            flip.run();
-            return true;
-        });
-        surface.setRadius(11);
-        final ExponentialFollow hover = new ExponentialFollow(0);
-        surface.setBeforeRenderCallback(() -> {
-            hover.update(surface.isHovering() ? 1.0 : 0.0, 70.0, SPlayerStyle.frameNanos());
-            double width = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
-            surface.setBounds(width, 32);
-            surface.setPosition(PAD + CARD_INSET, 1 + 35 * index);
-            surface.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover.value()));
-            surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
-        });
-
-        icon(surface, glyph, ICON_M, () -> 17.0, () -> 16.0,
-                () -> mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                        state.getAsBoolean() ? .72 + .28 * hover.value() : hover.value() * .35));
-
-        final LabelWidget title = label(surface, titleText, FontManager.pf16bold);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            title.setMaxWidth(Math.max(1, surface.getWidth() - 32 - 46));
-            title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            title.setPosition(32, inkTop(title, 10.0));
-        });
-
-        final LabelWidget hintLabel = label(surface, hint, FontManager.pf16);
-        hintLabel.setBeforeRenderCallback(() -> {
-            hintLabel.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            // 46 = 开关宽 34 + 到右缘 12。
-            hintLabel.setMaxWidth(Math.max(1, surface.getWidth() - 32 - 46));
-            hintLabel.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            hintLabel.setPosition(32, inkTop(hintLabel, 22.0));
-        });
-
-        toggle(surface, state, flip,
-                () -> surface.getWidth() - 12, () -> 16.0,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-    }
-
-    // ════════════════════════════ 二级页：GD 平台选择 ════════════════════════════
-
-    private void showGdPlatforms() {
+    private void gdSelector(boolean expanded) {
         page = PAGE_GD;
-        statusText = buildGdSummary();
-        statusTone = isGdActive() ? 1 : 0;
         beginPage();
-
-        final List<GdStudioMusicService.Platform> platforms = GdStudioMusicService.getPlatforms();
-        final Panel dialog = sheet(516,
-                () -> 88 + 6 + Math.min(platforms.size() * PLATFORM_ROW, 280.0) + 44);
-        subHeader(dialog, back(this::showOverview), () -> "GD音乐台 · 在线聚合",
-                () -> "选一个平台作为独立内容源；再点当前平台即可关闭",
-                MusicPlatform.GD::getBrandColor);
-        tip(dialog, this::statusGlyph, () -> statusText, this::statusColor, () -> 60.0);
-
-        final Panel body = body(dialog, () -> 88.0, () -> 44.0);
-        final ScrollPanel feed = feed(body);
-        // 开头让出几像素：卡片悬停生长是绕着自己中心做的，贴着上边会被硬裁切掉圆角。
-        strip(feed, 6.0);
-        for (int i = 0; i < platforms.size(); i++) {
-            platformRow(strip(feed, PLATFORM_ROW), i, platforms.get(i));
+        statusTone = 0;
+        List<GdStudioMusicService.Platform> all = GdStudioMusicService.getPlatforms();
+        var platforms = expanded ? all : all.stream()
+                .filter(p -> p.status != GdStudioMusicService.PlatformStatus.UNAVAILABLE
+                        || p.key.equals(GdStudioSourceSettings.getPlatform())).toList();
+        boolean more = expanded || platforms.size() < all.size();
+        Panel dialog = sheet(320, () -> 91 + Math.min(platforms.size() * 34, 238));
+        subHeader(dialog, back(this::showOverview), () -> "GD 音乐台",
+                () -> "选择子平台，再次点击当前平台可关闭", this::accent);
+        ScrollPanel list = feed(body(dialog, () -> 57, () -> 34));
+        int slot = 0;
+        for (var platform : platforms) gdRow(strip(list, 34), slot++, platform);
+        if (more) {
+            RoundedButtonWidget toggle = action(dialog, null, () -> expanded ? "收起" : "全部平台",
+                    FontManager.pf14, this::accent, () -> gdSelector(!expanded));
+            toggle.setBeforeRenderCallback(() -> {
+                toggle.setBounds(dialog.getWidth() - 76, dialog.getHeight() - 28, 60, 22);
+                toggle.setColor(accent());
+                toggle.setFillAlpha(toggle.isHovering() ? .12f : 0f);
+                toggle.setAlpha((float) footerGate());
+            });
         }
-
-        tip(dialog, () -> PartyIcons.TIMER,
-                () -> "额度剩余 " + GdStudioMusicService.remainingRequestBudget() + "/50 · 由 music-api.gdstudio.xyz 提供",
-                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                () -> dialog.getHeight() - 30);
+        Panel footer = veil(dialog, this::footerGate);
+        footer.setBeforeRenderCallback(() -> {
+            footer.setBounds(0, dialog.getHeight() - 34, dialog.getWidth(), 34);
+            footer.setAlpha((float) footerGate());
+        });
+        line(footer, () -> statusTone == 2 ? statusText : "剩余额度 " + GdStudioMusicService.remainingRequestBudget()
+                + " / 50  ·  music-api.gdstudio.xyz", FontManager.pf14, 20, 17, 96, this::statusColor);
     }
 
-    private void platformRow(final Panel row, final int slot, final GdStudioMusicService.Platform platform) {
-        final BooleanSupplier picked = () -> platform.key.equals(GdStudioSourceSettings.getPlatform());
-        final Card[] self = new Card[1];
-        final Card card = card(row, slot, () -> 0.0, () -> PLATFORM_CARD, () -> picked.getAsBoolean()
-                ? mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                MusicPlatform.GD.getBrandColor(), .26)
-                : mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), self[0].hover));
-        self[0] = card;
+    private void gdRow(Panel row, int slot, GdStudioMusicService.Platform platform) {
+        BooleanSupplier picked = () -> isGdActive() && platform.key.equals(GdStudioSourceSettings.getPlatform());
+        Card card = card(row, slot, () -> 1, () -> 31, this::accent);
+        card.outlined = false;
+        card.setRadius(9);
         card.setShouldOverrideMouseCursor(true);
-        card.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            togglePlatform(platform);
-            return true;
+        card.setBeforeRenderCallback(() -> {
+            card.reveal = cardGate(slot);
+            card.setClickable(card.reveal > .45 && !closing);
+            card.setBounds(16, 1 + 5 * (1 - card.reveal), Math.max(1, row.getWidth() - 32), 31);
+            card.setAlpha((float) card.reveal);
+            card.setColor(picked.getAsBoolean() ? accent() : primary());
+            card.setFillAlpha((float) ((picked.getAsBoolean() ? .15 : .04) + .06 * card.hover));
         });
-        stroke(card, 12.0, MusicPlatform.GD::getBrandColor, () -> picked.getAsBoolean() ? .55 : 0.0);
-
-        // 左侧状态盘：选中 / 冷却 / 可用各有自己的图标，不必去读右边那行小字才知道能不能用。
-        final RoundedRectWidget dot = new RoundedRectWidget();
-        card.addChild(dot);
-        dot.setGlassRim(GlassLook.Surface.PLAYER);
-        dot.setClickable(false);
-        dot.setRadius(9);
-        dot.setBeforeRenderCallback(() -> {
-            dot.setBounds(26, 26);
-            dot.setPosition(12, card.getHeight() * .5 - 13);
-            dot.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    rowTone(platform, picked), .30));
+        card.onPrimaryClick(() -> togglePlatform(platform));
+        icon(card, () -> rowGlyph(platform, picked), ICON_M, () -> 16, () -> 15.5, () -> rowTone(platform, picked));
+        line(card, () -> platform.displayName, FontManager.pf16bold, 32, 15.5, 160, this::primary);
+        LabelWidget note = label(card, () -> {
+            String reason = GdStudioMusicService.statusLabel(platform.key);
+            return !reason.isEmpty() ? reason : picked.getAsBoolean() ? "使用中" : switch (platform.status) {
+                case RECOMMENDED -> "推荐";
+                case PLAYABLE -> "可播放";
+                case EXPERIMENTAL -> "实验性";
+                case UNAVAILABLE -> "暂未开放";
+            };
+        }, FontManager.pf14);
+        note.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+        note.setBeforeRenderCallback(() -> {
+            note.setMaxWidth(Math.min(116, card.getWidth() * .46));
+            note.setPosition(card.getWidth() - 12 - note.getWidth(), inkTop(note, 15.5));
+            note.setColor(rowTone(platform, picked));
         });
-        icon(dot, () -> rowGlyph(platform, picked), ICON_M, () -> 13.0, () -> 13.0,
-                () -> rowTone(platform, picked));
-
-        final LabelWidget name = label(card, platform.displayName, FontManager.pf12bold);
-        name.setBeforeRenderCallback(() -> {
-            name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            name.setMaxWidth(Math.max(1, card.getWidth() - 48 - 96));
-            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            name.setPosition(48, inkTop(name, card.getHeight() * .5 - 8));
-        });
-
-        // 静态说明写的是上游支持什么；运行时说明写的是熔断冷却 —— 刚失败过的源要能就地解释自己。
-        final LabelWidget desc = label(card, () -> {
-            String runtime = GdStudioMusicService.statusLabel(platform.key);
-            return platform.key + " · " + (runtime.isEmpty() ? platform.status.description : runtime);
-        }, FontManager.pf12);
-        desc.setBeforeRenderCallback(() -> {
-            desc.setColor(GdStudioMusicService.statusLabel(platform.key).isEmpty()
-                    ? platform.status.color : WARN_COLOR);
-            desc.setMaxWidth(Math.max(1, card.getWidth() - 48 - 96));
-            desc.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            desc.setPosition(48, inkTop(desc, card.getHeight() * .5 + 8));
-        });
-
-        pill(card, () -> picked.getAsBoolean() ? PartyIcons.CHECK : PartyIcons.PLAY,
-                () -> picked.getAsBoolean() ? "使用中" : "选用",
-                () -> picked.getAsBoolean() ? OK_COLOR
-                        : mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                        NCMScreen.getColor(NCMScreen.ColorType.ACCENT), self[0].hover),
-                () -> card.getWidth() - 12, () -> card.getHeight() * .5);
     }
 
     private void togglePlatform(final GdStudioMusicService.Platform platform) {
-        boolean enable = !platform.key.equals(GdStudioSourceSettings.getPlatform());
+        boolean enable = !isGdActive() || !platform.key.equals(GdStudioSourceSettings.getPlatform());
         if (!GdStudioSourceSettings.setPlatform(enable ? platform.key : "")) {
             statusTone = 2;
             statusText = "平台不可用，请选择其他平台";
             return;
         }
 
-        returnPlatform = null;
         if (enable) {
             MusicServices.setCurrentPlatform(MusicPlatform.GD);
             statusText = "已切换到「" + platform.displayName + "」内容源";
@@ -1582,11 +1099,12 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             statusTone = 0;
         }
         resetToHomeForCurrentSource();
+        dispose();
     }
 
     // ════════════════════════════ 三级页：自定义音源（LX Music 脚本） ════════════════════════════
 
-    private void showLxSources() {
+    final void showLxSources() {
         page = PAGE_LX;
         lxRevision = LxSourceService.getRevision();
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(LxSourceService::init);
@@ -2083,22 +1601,6 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
     // ──────────────────────────── 自定义源文案 ────────────────────────────
 
-    private String buildLxSummary() {
-        int revision = LxSourceService.getRevision();
-        if (summaryRevision != revision) {
-            scriptCount = LxSourceStore.list().size();
-            summaryRevision = revision;
-        }
-        int count = scriptCount;
-        if (count == 0 && LxSourceService.isBundledLoading()) {
-            return "正在自动下载内置音源链接…";
-        }
-        if (count == 0) return "未导入 · 支持 LX Music 的 .js 自定义源脚本";
-        if (!LxSourceService.isEnabled()) return "已导入 " + count + " 个脚本 · 当前未启用";
-        String status = LxSourceService.statusLabel();
-        return "已启用 · " + (status.isEmpty() ? "正在加载" : status);
-    }
-
     private String scriptTitle(final LxSourceStore.Entry entry) {
         String name = entry.info.getName();
         return name.isEmpty() ? "未命名脚本" : name;
@@ -2188,47 +1690,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
         }
     }
 
-    private void checkBadge(final Card card, final BooleanSupplier picked, final IntSupplier tint,
-                            final java.util.function.DoubleSupplier centerX) {
-        checkBadge(card, picked, tint, centerX, null);
-    }
-
-    /**
-     * 同上，但徽标跟一条已有的选中进度补间，并且带<b>缩放弹入</b>。
-     *
-     * <p>进度走 .22f 补间的同时徽标从 0.6 倍长到 1 倍（过了中点才开始放大，读起来是
-     * 「颜色先铺满、对勾再点头」的两段动作），消失时反着缩回去。传 {@code progress == null}
-     * 走旧的布尔路径（GD/LX 入口格的选中态不铺色，徽标突然出现也不突兀）。</p>
-     */
-    private void checkBadge(final Card card, final BooleanSupplier picked, final IntSupplier tint,
-                            final java.util.function.DoubleSupplier centerX,
-                            final java.util.function.DoubleSupplier progress) {
-        final Panel layer = veil(card, () -> progress == null
-                ? (picked.getAsBoolean() ? 1.0 : 0.0)
-                : Math.min(1.0, progress.getAsDouble() * 1.6));
-        final RoundedRectWidget badge = new RoundedRectWidget();
-        layer.addChild(badge);
-        badge.setClickable(false);
-        badge.setRadius(11);
-        badge.setBeforeRenderCallback(() -> {
-            double scale = progress == null ? 1.0
-                    : .6 + .4 * Math.max(0.0, progress.getAsDouble() * 2.0 - 1.0);
-            double size = 22.0 * scale;
-            badge.setRadius(size * .5);
-            badge.setBounds(size, size);
-            // 徽标缩放绕自己的中心做：右缘仍钉在 centerX，中心点不随缩放漂移。
-            badge.setPosition(centerX.getAsDouble() - size * .5,
-                    layer.getHeight() * .5 - size * .5);
-            badge.setColor(0xFFFFFF);
-        });
-        icon(badge, PartyIcons.CHECK, ICON_M, () -> badge.getWidth() * .5,
-                () -> badge.getHeight() * .5, tint);
-    }
-
-    // ════════════════════════════ 文案与状态 ════════════════════════════
-
-    /** 官方卡副标题：这个来源现在能不能用。比一句写死的能力描述有用得多。 */
-    private int qishuiBackendStatusColor() {
+    static int qishuiBackendStatusColor() {
         return switch (QishuiCompanionDownload.backendStatus()) {
             case RUNNING -> OK_COLOR;
             case FAILED, STOPPED, UNSUPPORTED -> BAD_COLOR;
@@ -2237,7 +1699,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
 
-    private String accountLine(final MusicPlatform platform) {
+    private static String accountLine(final MusicPlatform platform) {
         if (platform == MusicPlatform.BODIAN) {
             return MusicServices.isLoggedIn(platform)
                     ? "已登录 · " + MusicServices.getAccountName(platform)
@@ -2291,26 +1753,16 @@ public abstract class MusicSourceOverlay extends NcmSheet {
             }
             return com.muoniumplayer.core.ncm.apple.AppleMusicService.isConfigured()
                     ? "cookies 已导入 · 待验证或已过期，重新导入即可"
-                    : "未登录 · 搜索无需登录，cookies 换来本人歌单与逐词歌词";
+                    : "可直接搜索，登录后查看个人歌单和逐词歌词";
         }
         if (MusicServices.isLoggedIn(platform)) {
             return "已登录 · " + MusicServices.getAccountName(platform);
         }
-        return "未登录 · 可搜索与播放，会员曲目需登录";
+        return "可直接搜索和播放，会员曲目需登录";
     }
 
-    private boolean isGdActive() {
+    private static boolean isGdActive() {
         return MusicServices.getCurrentPlatform() == MusicPlatform.GD && GdStudioSourceSettings.isEnabled();
-    }
-
-    private String buildGdSummary() {
-        String key = GdStudioSourceSettings.getPlatform();
-        if (key.isEmpty()) return "未选用 · 选一个平台后作为独立内容源";
-        String label = GdStudioMusicService.displayName(key) + "（" + key + "）";
-        // 上游的额度是 5 分钟 50 次；把剩余额度摊开来写，节流就不会看着像一次随机失败。
-        return MusicServices.getCurrentPlatform() == MusicPlatform.GD
-                ? "当前平台：" + label + " · 额度剩余 " + GdStudioMusicService.remainingRequestBudget() + "/50"
-                : "已选平台：" + label + " · 点击切回";
     }
 
     private int statusColor() {
@@ -2323,7 +1775,7 @@ public abstract class MusicSourceOverlay extends NcmSheet {
     }
 
     private int rowTone(final GdStudioMusicService.Platform platform, final BooleanSupplier picked) {
-        if (picked.getAsBoolean()) return MusicPlatform.GD.getBrandColor();
+        if (picked.getAsBoolean()) return accent();
         return GdStudioMusicService.statusLabel(platform.key).isEmpty()
                 ? NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT) : WARN_COLOR;
     }

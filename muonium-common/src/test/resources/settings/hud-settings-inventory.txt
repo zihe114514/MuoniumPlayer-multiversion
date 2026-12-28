@@ -39,10 +39,18 @@
 1 × ACTION | <动态标签> | setting=- | 覆盖上次备份。保存当前设置、歌单和历史，不含账号和媒体
 1 × ACTION | <动态标签> | setting=- | 请先安装，两个模型都需要它
 1 × ACTION | <动态标签> | setting=- | 选择可信的父目录，复用校验通过的组件并保留旧文件
+1 × ACTION | Apple Music | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | GD 音乐台 | setting=- | 选择子平台作为搜索来源
+1 × ACTION | LX 自定义解析 | setting=- | 导入和管理 LX Music 音源脚本
+1 × ACTION | QQ音乐 | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | Spotify | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | YouTube Music | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | YouTube 网络代理 | setting=- | 设置 YouTube Music 的 HTTP 代理
 1 × ACTION | 从备份恢复 | setting=- | 先预览备份，再选择是否套用
 1 × ACTION | 从本机查找模型 | setting=- | inline | 导入已有模型，无需重新下载
 1 × ACTION | 保存当前为模板 | setting=- | 为这套外观和音效命名并保存
 1 × ACTION | 删除所有模型 | setting=- | inline | 5 秒内再次确认，退出所有实例并重启后卸载。保留自定义目录和歌曲缓存
+1 × ACTION | 哔哩哔哩 | setting=- | 登录、管理账号或设为当前音源
 1 × ACTION | 备份当前设置 | setting=- | 将外观和音效保存到「模板与缓存」
 1 × ACTION | 导入模板 | setting=- | 粘贴分享码或打开模板文件，确认后套用
 1 × ACTION | 恢复默认位置与缩放 | setting=- | 歌卡回到左上，歌词回到底部居中，缩放重设为 100%
@@ -51,7 +59,11 @@
 1 × ACTION | 撤销上次套用 | setting=- | 恢复到套用模板前的状态
 1 × ACTION | 歌词格式优先级 | setting=- | 拖动排序，越靠前的格式越优先
 1 × ACTION | 歌词音源优先级 | setting=- | 拖动排序，自动匹配时优先选用靠前的音源
+1 × ACTION | 汽水音乐 | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | 波点音乐 | setting=- | 登录、管理账号或设为当前音源
 1 × ACTION | 管理模板预设 | setting=- | 预览、套用、分享或删除模板
+1 × ACTION | 网易云 | setting=- | 登录、管理账号或设为当前音源
+1 × ACTION | 酷狗音乐 | setting=- | 登录、管理账号或设为当前音源
 1 × ACTION | 重载音频输出 | setting=- | 切换设备后没声音时，重新连接默认输出并保留进度
 1 × CHOICE | 优先比较 | setting=- | 第一项相同时，再比较另一项
 1 × CHOICE | 保存到 | setting=- | 重启后迁移。自定义与默认共享目录适用于所有实例
@@ -237,6 +249,7 @@
 1 × TOGGLE | 水面之下 | setting=- | 潜入水下时让音乐变得低沉
 1 × TOGGLE | 浮尘 | setting=- | 在镜台前后加入飘动的微粒
 1 × TOGGLE | 游戏内显示 | setting=- | 在游戏画面底部显示频谱
+1 × TOGGLE | 灰色歌曲解灰 | setting=- | 无可用音频时按歌名匹配
 1 × TOGGLE | 灵动岛 | setting=- | 在屏幕顶部显示音乐和通知
 1 × TOGGLE | 灵动岛用真玻璃 | setting=- | 让岛内背景透出游戏画面，回弹胶囊除外
 1 × TOGGLE | 现代化渲染 | setting=- | 提升文字清晰度，解锁心象、绘光和商籁
@@ -254,6 +267,7 @@
 1 × TOGGLE | 设置界面用真玻璃 | setting=- | 让 HUD 编辑器透出游戏背景
 1 × TOGGLE | 语音广播 | setting=- | 向附近玩家播放音乐。你和服务器都需安装 Simple Voice Chat
 1 × TOGGLE | 距离保持 | setting=- | 移动时歌词与你保持固定距离，自动避让暂停
+1 × TOGGLE | 跨平台自动换源 | setting=- | 解灰失败后尝试其他平台
 1 × TOGGLE | 跳过前奏 | setting=- | 从新歌主体切入，关闭后从头淡入
 1 × TOGGLE | 踩点描边 | setting=- | 让边框随鼓点闪亮，无需开启逐字强调
 1 × TOGGLE | 辅助通知 | setting=- | 关闭次要提醒，不影响下载进度等重要通知

@@ -58,7 +58,7 @@ final class SidebarAccountPill extends Panel {
             screen.openAccountManager(SheetHeroRelay.from(getX(), getY(), getWidth(), getHeight(),
                     getHeight() * .5, platform::getBrandColor));
             if (button == 0 && !online && platform != MusicPlatform.GD) {
-                screen.accountManagerOverlay.openPlatform(platform);
+                screen.openAccountManager(platform);
             }
             return true;
         });

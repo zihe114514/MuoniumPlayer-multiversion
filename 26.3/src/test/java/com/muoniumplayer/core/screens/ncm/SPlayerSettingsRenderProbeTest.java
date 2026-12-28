@@ -15,6 +15,8 @@ import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.control.ChoiceMenuLayout;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -121,6 +123,156 @@ class SPlayerSettingsRenderProbeTest {
         Field field = Unsafe.class.getDeclaredField("theUnsafe");
         field.setAccessible(true);
         return (Unsafe) field.get(null);
+    }
+
+    @Test
+    void accountSettingsAndFormsKeepSourceAndScroll() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Path output = ProjectPaths.versionRoot().resolve("build/account-settings-probe");
+        Files.createDirectories(output);
+        NCMScreen screen = NCMScreen.getInstance();
+        var previous = screen.settingsSheet;
+        var oldForm = screen.accountManagerOverlay;
+        var source = MusicServices.getCurrentPlatform();
+        long[] time = {0};
+        SPlayerSettingsMotion.clock(() -> time[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            screen.settingsSheet = null;
+            screen.accountManagerOverlay = null;
+            screen.openMusicSourceManager();
+            SPlayerSettingsSheet sheet = screen.settingsSheet;
+            assertNull(screen.accountManagerOverlay);
+            sheet.setBounds(WIDTH, HEIGHT);
+            renderAt(canvas, sheet, time, 0);
+            renderAt(canvas, sheet, time, 108);
+            write(surface, output.resolve("enter.png"));
+            renderAt(canvas, sheet, time, 450);
+            renderAt(canvas, sheet, time, 520);
+            assertEquals("账号与音源", field(sheet, "activeCategory"));
+            ScrollPanel body = (ScrollPanel) field(sheet, "body");
+            assertRowsDoNotOverlap(sheet);
+            for (MusicPlatform platform : MusicSourceOverlay.OFFICIAL) {
+                assertNotNull(settingWidget(body, platform.getDisplayName()));
+            }
+            assertNotNull(settingWidget(body, "GD 音乐台"));
+            assertNotNull(settingWidget(body, "LX 自定义解析"));
+            assertNotNull(settingWidget(body, "灰色歌曲解灰"));
+            assertNotNull(settingWidget(body, "跨平台自动换源"));
+            write(surface, output.resolve("accounts.png"));
+
+            var row = settingWidget(body, MusicPlatform.QQ.getDisplayName());
+            var control = (AbstractWidget<?>) field(row, "control");
+            double x = control.getX() + control.getWidth() * .75;
+            double y = control.getY() + control.getHeight() * .5;
+            renderAt(canvas, sheet, time, 530, x, y);
+            renderAt(canvas, sheet, time, 720, x, y);
+            sheet.onMouseClickReceived(x, y, 0);
+            assertNotNull(screen.accountManagerOverlay);
+            assertSame(sheet, screen.settingsSheet);
+            renderAccountForm(surface, screen, time, output.resolve("qq.png"));
+            body.scrollToOffsetImmediately(120);
+            renderAt(canvas, sheet, time, 2600);
+            double offset = body.actualScrollOffset;
+            assertTrue(offset > 0);
+            screen.openAccountManager(MusicPlatform.YOUTUBE);
+            renderAccountForm(surface, screen, time, output.resolve("youtube.png"));
+            screen.openAccountManager(MusicPlatform.APPLE);
+            renderAccountForm(surface, screen, time, output.resolve("apple.png"));
+            screen.openGdSelector();
+            renderAccountForm(surface, screen, time, output.resolve("gd.png"));
+            assertSame(sheet, screen.settingsSheet);
+            assertEquals(offset, body.actualScrollOffset, .01);
+            sheet.setBounds(410, 460);
+            renderAt(canvas, sheet, time, 6200);
+            renderAt(canvas, sheet, time, 6500);
+            assertRowsDoNotOverlap(sheet);
+            write(surface, output.resolve("compact.png"));
+            assertEquals(source, MusicServices.getCurrentPlatform());
+        } finally {
+            if (screen.accountManagerOverlay != null) screen.accountManagerOverlay.dispose();
+            if (screen.settingsSheet != null) screen.settingsSheet.dispose();
+            screen.settingsSheet = previous;
+            screen.accountManagerOverlay = oldForm;
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    private static boolean containsLabel(AbstractWidget<?> widget, String text) {
+        if (widget.isHidden()) return false;
+        if (widget instanceof com.muoniumplayer.core.rendering.ui.widgets.LabelWidget label
+                && text.equals(label.getLabel())) return true;
+        for (var child : widget.getChildren()) if (containsLabel(child, text)) return true;
+        return false;
+    }
+
+    private static void renderAccountForm(Surface surface, NCMScreen screen, long[] time, Path output) throws Exception {
+        var form = screen.accountManagerOverlay;
+        form.setBounds(WIDTH, HEIGHT);
+        Canvas canvas = surface.getCanvas();
+        for (int frame = 0; frame < 12; frame++) {
+            time[0] += 36_000_000;
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                canvas.clear(0xFF101014);
+                screen.settingsSheet.renderWidget(-1000, -1000, 0);
+                form.renderWidget(-1000, -1000, 0);
+            }));
+        }
+        write(surface, output);
+        if (output.endsWith("youtube.png")) {
+            var dialog = form.getChildren().get(1);
+            double x = dialog.getX() + dialog.getWidth() * .75, y = dialog.getY() + 60;
+            assertTrue(SkijaGfx.renderTo(canvas, () -> form.renderWidget(x, y, 0)));
+            form.onMouseClickReceived(x, y, 0);
+            for (int i = 0; i < 10; i++) {
+                time[0] += 40_000_000;
+                assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                    canvas.clear(0xFF101014);
+                    screen.settingsSheet.renderWidget(-1000, -1000, 0);
+                    form.renderWidget(-1000, -1000, 0);
+                }));
+            }
+            assertTrue(containsLabel(dialog, "打开浏览器"));
+            assertFalse(containsLabel(dialog, "Cookie"));
+            write(surface, output.resolveSibling("browser.png"));
+        }
+        if (output.endsWith("qq.png") && !MusicServices.isLoggedIn(MusicPlatform.QQ)) {
+            // 离线模拟取码后的布局变化，不启动授权或写入任何账号数据。
+            var dialog = form.getChildren().get(1);
+            double before = dialog.getHeight();
+            Field ready = AccountManagerOverlay.class.getDeclaredField("qrReady");
+            ready.setAccessible(true);
+            ready.setBoolean(form, true);
+            for (int i = 0; i < 24; i++) {
+                time[0] += 40_000_000;
+                assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                    canvas.clear(0xFF101014);
+                    screen.settingsSheet.renderWidget(-1000, -1000, 0);
+                    form.renderWidget(-1000, -1000, 0);
+                }));
+            }
+            // 白盘和步骤展开 146，重复的取码按钮收起 49。
+            assertEquals(before + 97, dialog.getHeight(), 1);
+            assertTrue(containsLabel(dialog, "扫描二维码"));
+            assertTrue(containsLabel(dialog, "确认登录"));
+            write(surface, output.resolveSibling("layout-only.png"));
+        }
+        form.handleEscape();
+        assertTrue(form.isDismissing());
+        assertFalse(form.shouldClose());
+        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+            form.renderWidget(-1000, -1000, 0);
+            time[0] += 75_000_000;
+            form.renderWidget(-1000, -1000, 0);
+            assertFalse(form.shouldClose());
+            time[0] += 80_000_000;
+            form.renderWidget(-1000, -1000, 0);
+            assertTrue(form.shouldClose());
+        }));
+        assertFalse(screen.settingsSheet.isDismissing());
+        screen.accountManagerOverlay = null;
     }
 
     @Test

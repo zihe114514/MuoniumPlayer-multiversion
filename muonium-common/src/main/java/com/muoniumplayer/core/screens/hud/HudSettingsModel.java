@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
@@ -113,6 +115,7 @@ public final class HudSettingsModel {
         private String choiceLimitHint;
         private Boolean defaultToggleState;
         private Supplier<String> actionLabel;
+        private MusicPlatform platform;
         private LyricPriority.Order priority;
 
         Entry priority(LyricPriority.Order order) {
@@ -127,6 +130,12 @@ public final class HudSettingsModel {
                     priority.place(HudConfig.lyricPriority, position, destination));
         }
 
+        Entry platform(MusicPlatform value) {
+            platform = value;
+            return this;
+        }
+
+        public MusicPlatform platform() { return platform; }
         private Preview preview;
         private MotionSample sample;
 
@@ -1071,7 +1080,7 @@ public final class HudSettingsModel {
             "娱乐",          // 整活特效集中页
             "场景声学",
             "模板与缓存",
-            "账号安全",
+            "账号与音源",
             "关于",
     };
 

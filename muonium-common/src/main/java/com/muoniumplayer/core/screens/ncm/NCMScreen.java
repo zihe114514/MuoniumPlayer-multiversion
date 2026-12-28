@@ -1830,24 +1830,36 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 打开账号管理并直接落到某个平台的账号页。 */
     public void openAccountManager(com.muoniumplayer.core.ncm.music.MusicPlatform landingPlatform) {
-        openAccountManager((SheetHeroRelay.Origin) null);
-        if (landingPlatform != null && this.accountManagerOverlay != null) {
-            this.accountManagerOverlay.openPlatform(landingPlatform);
-        }
+        openAccountManager();
+        if (landingPlatform != null && MusicSourceOverlay.OFFICIAL.contains(landingPlatform)) accountForm().openPlatform(landingPlatform);
     }
 
-    /**
-     * 打开账号管理。
-     *
-     * @param heroFrom 触发它的那颗侧栏控件在<b>按下那一刻</b>的矩形，接力板从那儿飞进来；
-     *                 没有起点就只走普通的进出场。必须在 {@code onInit()} 之前交到 ——
-     *                 那之后弹窗骨架已经建好了。
-     */
+    /** 两个侧栏入口都落到设置的同一页，表单关闭后保留滚动位置。 */
     public void openAccountManager(SheetHeroRelay.Origin heroFrom) {
-        if (this.accountManagerOverlay != null) this.accountManagerOverlay.dispose();
-        this.accountManagerOverlay = new AccountManagerOverlay();
-        this.accountManagerOverlay.claimHero(heroFrom);
-        this.accountManagerOverlay.onInit();
+        if (settingsSheet == null || settingsSheet.isDismissing()) openSettings();
+        settingsSheet.claimHero(heroFrom);
+        settingsSheet.showAccounts();
+    }
+
+    private AccountManagerOverlay accountForm() {
+        if (accountManagerOverlay != null) accountManagerOverlay.dispose();
+        accountManagerOverlay = new AccountManagerOverlay();
+        return accountManagerOverlay;
+    }
+
+    public void openGdSelector() {
+        openAccountManager();
+        accountForm().openGdSelector();
+    }
+
+    public void openYoutubeProxy() {
+        openAccountManager();
+        accountForm().showYouTubeProxySettings();
+    }
+
+    public void openLxSources() {
+        openAccountManager();
+        accountForm().showLxSources();
     }
 
     /** 打开 Spotify 设备控制面板；重复打开时先回收上一次的实例，避免两层叠在一起。 */
@@ -1988,10 +2000,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** @param heroFrom 见 {@link #openAccountManager(SheetHeroRelay.Origin)}：侧栏那枚来源按钮的矩形。 */
     public void openMusicSourceManager(SheetHeroRelay.Origin heroFrom) {
-        if (this.accountManagerOverlay != null) this.accountManagerOverlay.dispose();
-        this.accountManagerOverlay = new AccountManagerOverlay();
-        this.accountManagerOverlay.claimHero(heroFrom);
-        this.accountManagerOverlay.openCenter(true);
+        openAccountManager(heroFrom);
     }
 
     /** 音效工作台只在没有其他模态时拥有交互，画面遮挡和原始鼠标轮询使用同一个判断。 */

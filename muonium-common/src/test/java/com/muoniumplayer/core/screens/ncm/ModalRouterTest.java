@@ -62,8 +62,8 @@ class ModalRouterTest {
         assertEquals(List.of(ADD, SPOTIFY, EFFECTS, LISTEN, PARTY, THEME, FONT, SETTINGS, IMPORT,
                 CREATE, CLOUD, LYRICS, SEARCH, ACCOUNT, CONFIRM, SPEED, OUTPUT, MODEL, SPONSOR, DOWNLOAD, FILE_PICKER),
                 layers.paintOrder());
-        assertEquals(List.of(FILE_PICKER, DOWNLOAD, SPONSOR, MODEL, CONFIRM, SPEED, OUTPUT, THEME, FONT, SETTINGS,
-                IMPORT, CREATE, CLOUD, SEARCH, LYRICS, SPOTIFY, EFFECTS, LISTEN, PARTY, ACCOUNT, ADD),
+        assertEquals(List.of(FILE_PICKER, DOWNLOAD, SPONSOR, MODEL, CONFIRM, SPEED, OUTPUT, THEME, FONT, ACCOUNT, SETTINGS,
+                IMPORT, CREATE, CLOUD, SEARCH, LYRICS, SPOTIFY, EFFECTS, LISTEN, PARTY, ADD),
                 List.of(ModalRouter.Id.values()));
     }
 
@@ -121,6 +121,23 @@ class ModalRouterTest {
         router.endFrame();
         router.closeHost();
         assertEquals(List.of("back DOWNLOAD", "release DOWNLOAD", "release SPONSOR"), events);
+    }
+
+    @Test
+    void loginFormKeepsInputUntilItLeavesSettings() {
+        Probe settings = new Probe(SETTINGS, TEXT);
+        Probe account = new Probe(ACCOUNT, PANEL_FIRST);
+        assertSame(account, router.beginFrame());
+        router.draw(-120, (panel, unit, wheel) -> assertEquals(panel == account ? -120 : 0, wheel));
+        router.key('x', 24, false);
+        router.key('\0', 1, true);
+        account.dismissing = true;
+        router.click(30, 40, 0);
+        router.key('\0', 1, true);
+        router.endFrame();
+        assertEquals(List.of("key 24", "key 1", "back ACCOUNT"), events);
+        account.mounted = false;
+        assertSame(settings, router.owner());
     }
 
     @Test

@@ -654,8 +654,7 @@ class SidebarHeader extends Panel {
         }
 
         private void gd() {
-            manage();
-            NCMScreen.getInstance().accountManagerOverlay.openGdSelector();
+            NCMScreen.getInstance().openGdSelector();
         }
 
         @Override

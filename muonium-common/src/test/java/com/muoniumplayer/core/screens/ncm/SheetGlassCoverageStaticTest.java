@@ -88,22 +88,17 @@ class SheetGlassCoverageStaticTest {
     }
 
     @Test
-    @DisplayName("音乐来源：解灰与换源那两行走 RIM 并压薄，白色勾选徽标保持实心")
-    void sourceSheetRowsGetRim() throws Exception {
-        String src = source(PARTY, "MusicSourceOverlay.java");
-        String needle = "final RoundedRectWidget surface = new RoundedRectWidget();";
-        int rows = 0;
-        for (int at = src.indexOf(needle); at >= 0; at = src.indexOf(needle, at + 1)) {
-            rows++;
-        }
-        assertTrue(rows >= 3, "解灰/换源/状态卡这几行的底板结构变了，测试要先跟着改（现在数到 " + rows + "）");
-        assertTrue(src.contains("surface.setGlassRim(GlassLook.Surface.PLAYER);"),
-                "页脚那两行开关的底板没上边缘光，它还是两块实心深色板");
-        assertTrue(src.contains("surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));"),
-                "底板底色没压薄：贴上去的玻璃会被自己的实心色挡回去");
-        String badge = blockOf(src, "final RoundedRectWidget badge = new RoundedRectWidget();");
-        assertFalse(badge.contains("setGlass"), "白色勾选徽标上玻璃会把它融进盘面，选中记号就没了");
-        assertTrue(src.contains("import com.muoniumplayer.core.rendering.GlassLook;"), "缺 import");
+    @DisplayName("账号解析开关使用设置页的 ToggleControl，表单内部保留玻璃边缘")
+    void accountResolutionUsesSettingsControls() throws Exception {
+        String model = source("com/muoniumplayer/core/screens/hud", "PresetsHudSection.java");
+        assertTrue(model.contains("toggle(\"灰色歌曲解灰\"") && model.contains("toggle(\"跨平台自动换源\""));
+        String settings = source(PARTY, "SPlayerSettingsSheet.java");
+        assertTrue(settings.contains("case TOGGLE -> new ToggleControl(entry)"));
+        assertTrue(settings.contains("new PlatformControl(entry)"));
+        String forms = source(PARTY, "MusicSourceOverlay.java");
+        assertTrue(forms.contains("surface.setGlassRim(GlassLook.Surface.PLAYER);"));
+        assertTrue(forms.contains("surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));"));
+        assertFalse(forms.contains("setGlassPlate("));
     }
 
     @Test

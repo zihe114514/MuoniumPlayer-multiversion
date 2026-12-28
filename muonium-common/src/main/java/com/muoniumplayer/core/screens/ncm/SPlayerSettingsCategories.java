@@ -24,7 +24,7 @@ final class SPlayerSettingsCategories {
         BY_TITLE.put("音乐频谱", SPlayerIcons.AUDIO_WAVEFORM);
         BY_TITLE.put("外观设置", SPlayerIcons.PALETTE);
         BY_TITLE.put("渲染方式", SPlayerIcons.MONITOR);
-        BY_TITLE.put("账号安全", SPlayerIcons.SHIELD);
+        BY_TITLE.put("账号与音源", SPlayerIcons.USER_ROUND);
         BY_TITLE.put("娱乐", SPlayerIcons.PARTY_POPPER);
         BY_TITLE.put("场景声学", SPlayerIcons.HEADPHONES);
         BY_TITLE.put("模板与缓存", SPlayerIcons.HARD_DRIVE);

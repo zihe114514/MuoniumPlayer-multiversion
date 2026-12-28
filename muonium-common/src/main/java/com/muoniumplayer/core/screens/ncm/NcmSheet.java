@@ -5,6 +5,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
 import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
 import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets.Wash;
 import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
@@ -137,6 +138,41 @@ public abstract class NcmSheet extends NCMPanel {
      * {@code reveal}」，两条互补。各走各的秒数会让接力先收手、卡片后到场，中间那一帧什么都没有。</p>
      */
     private final SheetClock clock = SheetClock.cascade();
+    private final DialogClock dialogClock;
+
+    protected NcmSheet() { this(null); }
+
+    protected NcmSheet(DialogClock dialogClock) {
+        this.dialogClock = dialogClock;
+    }
+
+    /** 每次改向都从屏幕上已显示的开度开始，允许时间戳从零或负数起步。 */
+    static final class DialogClock {
+        private boolean initialized, exiting;
+        private long started;
+        private double from, shown;
+
+        double tick(boolean closing) {
+            long now = SPlayerSettingsMotion.now();
+            if (!initialized || closing != exiting) {
+                initialized = true;
+                exiting = closing;
+                started = now;
+                from = shown;
+            }
+            double ms = closing ? SettingsMotion.DIALOG_OUT_MS : SettingsMotion.DIALOG_IN_MS;
+            double t = Math.max(0, Math.min(1, (now - started) / (ms * 1_000_000)));
+            shown = closing ? from * (1 - SettingsMotion.EASE_IN.at(t))
+                    : from + (1 - from) * SettingsMotion.EXPO.at(t);
+            return shown;
+        }
+
+        boolean gone() {
+            return shown <= 0;
+        }
+    }
+
+
     /** 当前页内容那一条：换页重新走，进出场跟着整层一起走。 */
     private final SheetClock page = SheetClock.cascade();
     /** 内容往哪一侧滑进来：-1 回翻、+1 前进、0 第一次建页（那就只做纵向落位，不给水平位移）。 */
@@ -151,7 +187,7 @@ public abstract class NcmSheet extends NCMPanel {
      * 那样 {@code NCMScreen} 下一帧就把这一层抹掉，退场动画一帧都播不出来。</p>
      */
     public boolean shouldClose() {
-        return clock.isGone();
+        return dialogClock == null ? clock.isGone() : closing && dialogClock.gone();
     }
 
     /** 已经收到关闭请求、正在退场。吃掉输入那条规则在 {@link NCMPanel} 里。 */
@@ -206,7 +242,11 @@ public abstract class NcmSheet extends NCMPanel {
     @Override
     public void onRender(double mouseX, double mouseY) {
         super.onRender(mouseX, mouseY);
-        presentation = TransitionCurveCache.MOTION.at(clock.tick());
+        if (dialogClock == null) {
+            presentation = TransitionCurveCache.MOTION.at(clock.tick());
+        } else {
+            presentation = dialogClock.tick(closing);
+        }
         pageFade = page.tick();
         // 赶在滚动区排版之前：这一帧设进去的偏移，本帧 alignChildren 就会带上。
         scrollHeroIntoViewIfNeeded();
@@ -250,7 +290,8 @@ public abstract class NcmSheet extends NCMPanel {
             if (heightMotion == null) {
                 heightMotion = new ExponentialFollow(target);
             } else {
-                heightMotion.update(target, SHEET_HEIGHT_HALF_LIFE_MS / SheetClock.speed(), SPlayerStyle.frameNanos());
+                heightMotion.update(target, SHEET_HEIGHT_HALF_LIFE_MS / SheetClock.speed(),
+                        dialogClock == null ? SPlayerStyle.frameNanos() : SPlayerSettingsMotion.now());
             }
             DialogWidgets.center(dialog, width, heightMotion.value(), presentation, 14);
         });
