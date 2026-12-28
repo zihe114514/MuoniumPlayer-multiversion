@@ -76,30 +76,23 @@ public class ControlsBar extends NCMPanel {
     private RoundedRectWidget[] qualityOptions;
     private SPlayerButton qualityPage;
     private boolean extendedQuality;
+    private final ReversibleProgress qualityFlip = new ReversibleProgress(570, 570, 40);
     private float qualityPageReveal = 1f;
+    private double qualityRowHeight;
+    private final ActionFeedback qualityChoice = new ActionFeedback();
+    private int touchedQuality = -1;
+    private boolean rejectedQuality;
     private float qualityHeaderReveal;
     /** 喜欢键旁那颗「…」点开的歌曲菜单（SPlayer 播放栏左侧的 {@code SDropdownMenu}）。 */
     private DropdownMenu trackMenu;
     private SPlayerButton trackMore;
 
-    /**
-     * 弹出菜单的排版常量。单位是 {@code SPlayerStyle.px}：与 {@link DropdownMenu} 同一把尺，
-     * 数值直接取自 SPlayer {@code SPopselect} 的 class。
-     *
-     * <p>单列而不是两列：{@code SPopselect} 就是一列选项，选中项右侧一枚对勾。两列是本仓早先
-     * 为了压住「八行一列的横幅」才加的；菜单收敛到五档之后一列只有五行，不再需要。</p>
-     */
-    private static final double QUALITY_OPTION_HEIGHT = SPlayerStyle.px(32);
-    /** 视口 {@code p-1}。 */
-    private static final double QUALITY_MENU_PADDING = SPlayerStyle.px(4);
-    /** 选项 {@code px-2.5}。 */
-    private static final double QUALITY_ROW_INSET = SPlayerStyle.px(10);
-    /** 对勾 {@code size-3.5}。 */
-    private static final double QUALITY_CHECK_SIZE = SPlayerStyle.px(14);
-    /** 对勾 {@code absolute right-2}：它的中心到选项右缘的距离。 */
-    private static final double QUALITY_CHECK_RIGHT = SPlayerStyle.px(8) + QUALITY_CHECK_SIZE * .5;
-    /** {@code minWidth: 120}。 */
-    private static final double QUALITY_MENU_MIN_WIDTH = SPlayerStyle.px(120);
+    private static final double QUALITY_OPTION_HEIGHT = SPlayerStyle.px(40);
+    private static final double QUALITY_MENU_PADDING = SPlayerStyle.px(6);
+    private static final double QUALITY_ROW_INSET = SPlayerStyle.px(12);
+    private static final double QUALITY_CHECK_SIZE = SPlayerStyle.px(16);
+    private static final double QUALITY_CHECK_RIGHT = SPlayerStyle.px(17);
+    private static final double QUALITY_MENU_MIN_WIDTH = SPlayerStyle.px(246);
     /** 基准毫秒，运行时还要除以「界面切换动画速度」倍率（默认 3.0，也就是实际 200/120ms）。 */
     private static final double QUALITY_OPEN_MS = 600.0;
     private static final double QUALITY_CLOSE_MS = 360.0;
@@ -112,14 +105,17 @@ public class ControlsBar extends NCMPanel {
     };
 
     private Quality qualityAt(int row) {
-        return (extendedQuality ? MORE_QUALITIES : MENU_QUALITIES)[row];
+        return (qualityFlip.value() >= .5 ? MORE_QUALITIES : MENU_QUALITIES)[row];
     }
 
     private void prepareQualityMenu() {
         refreshKuGouQualityOptions();
         extendedQuality = CloudMusic.quality == Quality.JYEFFECT || CloudMusic.quality == Quality.SKY
                 || CloudMusic.quality == Quality.JYMASTER;
+        qualityFlip.jump(extendedQuality);
         qualityPageReveal = 1f;
+        qualityChoice.reset();
+        touchedQuality = -1;
     }
 
     /**
@@ -138,9 +134,9 @@ public class ControlsBar extends NCMPanel {
         }
     }
     /** 菜单顶部的标题区（SPlayer {@code QualityControl} 的 {@code #header}）。 */
-    private static final double QUALITY_HEADER_PAD_X = SPlayerStyle.px(10);
-    private static final double QUALITY_HEADER_PAD_TOP = SPlayerStyle.px(8);
-    private static final double QUALITY_HEADER_PAD_BOTTOM = SPlayerStyle.px(6);
+    private static final double QUALITY_HEADER_PAD_X = SPlayerStyle.px(14);
+    private static final double QUALITY_HEADER_PAD_TOP = SPlayerStyle.px(11);
+    private static final double QUALITY_HEADER_PAD_BOTTOM = SPlayerStyle.px(10);
     /** {@code text-sm}（行高 20px）加 {@code mb-0.5}。 */
     private static final double QUALITY_HEADER_TITLE = SPlayerStyle.px(20) + SPlayerStyle.px(2);
     /** {@code text-xs}（行高 16px）。 */
@@ -313,31 +309,25 @@ public class ControlsBar extends NCMPanel {
         return clamped * clamped * (3.0 - 2.0 * clamped);
     }
 
-    /**
-     * 音质菜单的标题区（SPlayer {@code QualityControl} 的 {@code #header}）：{@code px-2.5 pt-2 pb-1.5}，
-     * 上面 {@code text-sm font-medium text-on-surface} 的「音质切换」，下面 {@code text-xs
-     * on-surface-variant/70} 的提示，底边一条 {@code border-b on-surface/8}。画在菜单面板自身上。
-     *
-     * <p>提示这一句与 SPlayer 的「以账号具体权限为准」<b>有意不同</b>：SPlayer 选完会
-     * {@code reloadCurrentTrack()}，所以它只谈权限；本仓切档后没有重载当前曲目的入口，新档位在
-     * 下一次取流时才读，正在播的这首会按旧档播完。这里如实写生效时机。</p>
-     */
+    /** 这里显示偏好档位。切换后不重载当前歌曲，不能把偏好标为正在播放的音质。 */
     private void drawQualityHeader() {
         RoundedRectWidget panel = qualityMenuBackground;
         float alpha = panel.getAlpha() * qualityHeaderReveal;
         double left = panel.getX() + QUALITY_HEADER_PAD_X;
-        double width = Math.max(0.0, panel.getWidth() - QUALITY_HEADER_PAD_X * 2.0);
-        double titleCenterY = panel.getY() + QUALITY_HEADER_PAD_TOP + SPlayerStyle.px(20) * .5;
-        double labelWidth = Math.max(1.0, width - SPlayerStyle.px(54));
-        SPlayerStyle.text(SPlayerStyle.textSm(true), "音质切换", left, titleCenterY, labelWidth,
-                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
-        SPlayerStyle.text(SPlayerStyle.textXs(false), "下次播放生效", left,
-                titleCenterY + SPlayerStyle.px(20) * .5 + QUALITY_HEADER_HINT * .5, labelWidth,
-                SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));
-        double lineY = panel.getY() + QUALITY_HEADER_PAD_TOP + QUALITY_HEADER_TITLE + QUALITY_HEADER_HINT
-                + QUALITY_HEADER_PAD_BOTTOM;
-        SPlayerStyle.fill(panel.getX(), lineY, panel.getWidth(),
-                QUALITY_HEADER_LINE, 0, SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
+        double right = panel.getX() + panel.getWidth() - QUALITY_HEADER_PAD_X;
+        double cy = panel.getY() + (QUALITY_HEADER_HEIGHT - QUALITY_HEADER_LINE) * .5;
+        double progress = qualityMenuAnimation.value();
+        boolean wide = panel.getWidth() >= SPlayerStyle.px(226);
+        if (wide) QualityMenuStyle.mark(left, cy, progress, alpha);
+        double x = left + (wide ? SPlayerStyle.px(42) : 0);
+        double budget = Math.max(1, right - x - SPlayerStyle.px(68));
+        SPlayerStyle.text(SPlayerStyle.textBase(true), "音质切换", x, cy - SPlayerStyle.px(9),
+                budget, SPlayerStyle.a(SPlayerStyle.onSurface(), 1, alpha));
+        float hint = PlaybackBarMotion.smooth(progress, .30, 1);
+        SPlayerStyle.text(SPlayerStyle.textXs(false), "下次播放生效", x, cy + SPlayerStyle.px(11 + 3 * (1 - hint)),
+                budget, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .82 * hint, alpha));
+        double lineY = panel.getY() + QUALITY_HEADER_HEIGHT - QUALITY_HEADER_LINE;
+        SPlayerStyle.line(left, lineY, right, lineY, QUALITY_HEADER_LINE, SPlayerStyle.a(SPlayerStyle.onSurface(), .10, alpha));
     }
 
     public boolean consumeQualityMenuClick(double mouseX, double mouseY, int mouseButton) {
@@ -529,7 +519,7 @@ public class ControlsBar extends NCMPanel {
         }
         String zero = PlaybackBarFrame.formatSeconds(0);
         SPlayerStyle.textXs(false).prepareText(zero + " / " + zero);
-        SPlayerStyle.textXs(false).prepareText(face.quality.text());
+        SPlayerStyle.textXs(true).prepareText(face.quality.text());
         SPlayerStyle.textBase(true).prepareText(EMPTY_TITLE);
         SPlayerStyle.textSm(false).prepareText(EMPTY_SUBTITLE);
     }
@@ -738,7 +728,7 @@ public class ControlsBar extends NCMPanel {
             likeHidden = like.isHidden();
             if (motion.active() || countChange.moving() || !same || presentation.preparing || selectionMotion.reveal() < 1 || isQualityMenuVisible()
                     || menuOpen()) return false;
-            if (!quality.isHidden()) part.watch(quality, quality.feedback.hover() > 0 || quality.feedback.press() > 0);
+            if (!quality.isHidden()) part.watch(quality, quality.feedback.hover() > 0 || quality.feedback.press() > 0 || quality.changed.moving());
             for (AbstractWidget<?> child : getChildren()) {
                 if (!child.isHidden() && child instanceof SPlayerButton button && !button.stableIcon(part)) return false;
             }
@@ -1292,6 +1282,8 @@ public class ControlsBar extends NCMPanel {
      * 边框 {@code border-on-surface-variant/30}，悬停 /60。点开向上的单列音质菜单。
      */
     private final class QualityChip extends AbstractWidget<QualityChip> {
+        private final ActionFeedback changed = new ActionFeedback();
+        private String lastLabel;
         private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
         private QualityChip() {
@@ -1304,7 +1296,7 @@ public class ControlsBar extends NCMPanel {
         }
 
         double preferredWidth() {
-            return Math.max(SPlayerStyle.px(36), SPlayerStyle.textXs(false).getStringWidthD(this.text()) + SPlayerStyle.px(16));
+            return Math.max(SPlayerStyle.px(52), SPlayerStyle.textXs(true).getStringWidthD(this.text()) + SPlayerStyle.px(29));
         }
 
         @Override
@@ -1316,11 +1308,20 @@ public class ControlsBar extends NCMPanel {
             SPlayerStyle.stroke(getX() + inset, getY() + inset, getWidth() - 2 * inset,
                     getHeight() - 2 * inset, SPlayerStyle.RADIUS_MD, SPlayerStyle.px(1 + .4 * feedback.hover()),
                     SPlayerStyle.a(variant, .30 + .42 * feedback.hover(), alpha));
-            CFontRenderer font = SPlayerStyle.textXs(false);
-            String text = this.text();
-            double textWidth = font.getStringWidthD(text);
-            SPlayerStyle.text(font, text, getX() + (getWidth() - textWidth) * .5, getY() + getHeight() * .5,
-                    getWidth(), SPlayerStyle.a(variant, 1.0, alpha));
+            CFontRenderer font = SPlayerStyle.textXs(true);
+            String label = text();
+            if (lastLabel != null && !lastLabel.equals(label)) changed.click();
+            lastLabel = label;
+            changed.update(false);
+            double cy = getY() + getHeight() * .5;
+            double arrowX = getX() + getWidth() - SPlayerStyle.px(10);
+            double dy = SPlayerStyle.px(1.6) * (1 - 2 * smoothProgress(qualityMenuAnimation.value()));
+            double dx = SPlayerStyle.px(3.2);
+            int ink = SPlayerStyle.a(variant, 1, alpha);
+            SPlayerStyle.textCentered(font, label, getX(), cy - SPlayerStyle.px(1.5) * changed.press(),
+                    getWidth() - SPlayerStyle.px(12), ink);
+            SPlayerStyle.line(arrowX - dx, cy + dy, arrowX, cy - dy, SPlayerStyle.px(1.4), ink);
+            SPlayerStyle.line(arrowX, cy - dy, arrowX + dx, cy + dy, SPlayerStyle.px(1.4), ink);
         }
     }
 
@@ -1555,7 +1556,11 @@ public class ControlsBar extends NCMPanel {
         boolean menuVisible = isQualityMenuVisible();
         if (qualityMenuBackground != null) qualityMenuBackground.setHidden(!menuVisible);
         if (qualityPage != null) qualityPage.setHidden(!menuVisible);
-        if (menuVisible) qualityPageReveal = SPlayerStyle.approach(qualityPageReveal, 1f);
+        if (menuVisible) {
+            qualityPageReveal = QualityMenuStyle.pageAmount(
+                    qualityFlip.update(extendedQuality, SPlayerStyle.frameNanos(), SheetClock.speed()));
+            qualityChoice.update(false);
+        }
         if (qualityOptions != null) {
             for (RoundedRectWidget menuOption : qualityOptions) {
                 if (menuOption != null) menuOption.setHidden(!menuVisible);
@@ -1565,7 +1570,7 @@ public class ControlsBar extends NCMPanel {
 
     /**
      * 音质菜单：从音质标签向上长出的一块 {@code bg-surface-bright} 小板（SPlayer {@code SPopselect}），
-     * 单列五档，每项只有文字，选中项文字变主色、右侧一枚对勾；顶上一块标题区。
+     * 单列五档，名称、短码和选中标记分别对齐，窄屏回退到完整标签。
      * 探到「这一首没有这一档」时淡下去。
      */
     private void buildQualityMenu(QualityChip qualitySelector) {
@@ -1583,7 +1588,7 @@ public class ControlsBar extends NCMPanel {
                 + qualityRows * QUALITY_OPTION_HEIGHT;
 
         buildQualityBackground(qualitySelector, menuWidth, menuHeight);
-        buildQualityPage(menuWidth);
+        buildQualityPage();
         buildQualityOptions(qualitySelector, menuWidth, selectableQualities);
     }
 
@@ -1592,10 +1597,17 @@ public class ControlsBar extends NCMPanel {
         qualityMenuBackground = new RoundedRectWidget() {
             @Override
             public void onRender(double mouseX, double mouseY) {
+                if (getAlpha() <= .001f) return;
+                Canvas canvas = SkijaGfx.canvas();
+                if (canvas != null) {
+                    canvas.drawRRect(RRect.makeXYWH((float) getX(), (float) (getY() + SPlayerStyle.px(4)),
+                            (float) getWidth(), (float) getHeight(), (float) SPlayerStyle.RADIUS_XL),
+                            SkijaGfx.fillBlurred(SPlayerStyle.a(0, .20, getAlpha()), (float) SPlayerStyle.px(9)));
+                }
                 super.onRender(mouseX, mouseY);
-                SPlayerStyle.stroke(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1),
+                SPlayerStyle.stroke(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_XL, SPlayerStyle.px(1),
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .08, this.getAlpha()));
-                // 标题区。整块面板从底边向上展开，标题在面板最上方：只有高度长到把标题区整个露出来才画。
+                // 标题随面板上沿移动，按钮采用同一组几何。
                 if (qualityHeaderReveal > 0) drawQualityHeader();
             }
         };
@@ -1610,39 +1622,46 @@ public class ControlsBar extends NCMPanel {
                     // 底边固定贴在标签上方，只有上边沿随进度向上展开，看起来是从标签里长出来的。
                     double progress = smoothProgress(qualityMenuAnimation.value());
                     double bottom = qualitySelector.getRelativeY() - SPlayerStyle.px(8);
-                    double visibleHeight = Math.max(.01, menuHeight * progress);
-                    qualityHeaderReveal = (float) smoothProgress(1.0 - (menuHeight - visibleHeight) / QUALITY_MENU_PADDING);
-                    // 菜单比标签宽得多，所以对齐的是<b>右</b>边缘：标签在右侧，菜单往左长才一直看得见。
+                    double room = ControlsBar.this.getY() + bottom - SPlayerStyle.px(8);
+                    qualityRowHeight = QualityMenuStyle.rowHeight(room, QUALITY_HEADER_HEIGHT,
+                            QUALITY_MENU_PADDING, QUALITY_OPTION_HEIGHT, MENU_QUALITIES.length);
+                    double full = menuHeight - (QUALITY_OPTION_HEIGHT - qualityRowHeight) * MENU_QUALITIES.length;
+                    double visibleHeight = full - SPlayerStyle.px(18) * (1 - progress);
+                    double width = Math.min(menuWidth, Math.max(1, ControlsBar.this.getWidth() - 8));
+                    qualityHeaderReveal = PlaybackBarMotion.smooth(qualityMenuAnimation.value(), .12, .85);
                     qualityMenuBackground
-                            .setBounds(menuWidth, visibleHeight)
+                            .setBounds(width, visibleHeight)
                             .setPosition(Math.max(4.0, qualitySelector.getRelativeX()
                                     + qualitySelector.getWidth() - menuWidth), bottom - visibleHeight)
-                            .setRadius(SPlayerStyle.RADIUS_LG)
+                            .setRadius(SPlayerStyle.RADIUS_XL)
                             .setColor(SPlayerStyle.bright())
                             // 底色压薄，让玻璃主题下贴上去的糊背景透出来（非玻璃主题 washAlpha 就是 1）。
                             .setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f))
-                            .setAlpha((float) (ControlsBar.this.getAlpha() * progress));
+                            .setAlpha((float) progress);
                 });
 
     }
 
-    private void buildQualityPage(double menuWidth) {
-        qualityPage = new SPlayerButton(null, () -> extendedQuality ? "常用" : "更多", SPlayerButton.Variant.TERTIARY)
+    private void buildQualityPage() {
+        qualityPage = new SPlayerButton(() -> extendedQuality ? SPlayerIcons.CHEVRON_LEFT : SPlayerIcons.CHEVRON_RIGHT,
+                () -> extendedQuality ? "常用" : "更多", SPlayerButton.Variant.TERTIARY)
+                .iconSize(SPlayerStyle.px(13))
                 .font(SPlayerStyle.textXs(true)).primaryTint(true);
         qualityPage.disabled(() -> !qualityMenuOpen || qualityHeaderReveal < .8f);
         qualityPage.setHidden(true);
         qualityPage.setTooltip(() -> extendedQuality ? "常用音质" : "高清环绕、沉浸音质和母带");
         qualityPage.setBeforeRenderCallback(() -> {
-            double width = SPlayerStyle.px(52);
+            double width = SPlayerStyle.px(62);
             double height = SPlayerStyle.px(28);
-            qualityPage.setBounds(qualityMenuBackground.getRelativeX() + menuWidth - width - QUALITY_HEADER_PAD_X,
+            qualityPage.setBounds(qualityMenuBackground.getRelativeX() + qualityMenuBackground.getWidth() - width - QUALITY_HEADER_PAD_X,
                     qualityMenuBackground.getRelativeY() + (QUALITY_HEADER_HEIGHT - height) * .5, width, height);
-            qualityPage.setAlpha(qualityHeaderReveal);
+            qualityPage.setAlpha(qualityHeaderReveal * qualityMenuBackground.getWidgetAlpha());
         });
         qualityPage.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
             extendedQuality = !extendedQuality;
-            qualityPageReveal = .35f;
+            touchedQuality = -1;
+            qualityChoice.reset();
             return true;
         });
         this.addChild(qualityPage);
@@ -1665,22 +1684,28 @@ public class ControlsBar extends NCMPanel {
                 boolean selected = option == (CloudMusic.quality == null ? Quality.LOSSLESS : CloudMusic.quality);
                 boolean unavailable = isQualityUnavailable(option);
                 float alpha = this.getAlpha();
-                // 底（含玻璃主题的 RIM 边光）交给 RoundedRectWidget；这里只画文字与勾。
+                if (alpha <= .001f) return;
                 super.onRender(mouseX, mouseY);
-                // SPopselect：选中 text-primary，其余 text-on-surface。
                 int ink = selected && !unavailable ? SPlayerStyle.primary()
                         : SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), .75 * hover[optionRow]);
                 float inkAlpha = unavailable ? .38f : 1f;
+                double press = touchedQuality == optionRow ? qualityChoice.press() : 0;
+                double shift = (qualityFlip.value() < .5 ? -1 : 1) * (1 - qualityPageReveal);
+                double dx = SPlayerStyle.px(2 * hover[optionRow] + 6 * shift - 2 * press);
+                if (rejectedQuality && touchedQuality == optionRow) dx += SPlayerStyle.px(3 * qualityChoice.rebound());
                 double centerY = getY() + getHeight() * .5;
-                SPlayerStyle.text(SPlayerStyle.textSm(false), menuQualityLabel(option),
-                        getX() + QUALITY_ROW_INSET + SPlayerStyle.px(2) * hover[optionRow], centerY,
-                        getX() + getWidth() - QUALITY_ROW_INSET - QUALITY_CHECK_RIGHT
-                                - SPlayerStyle.px(8) - (getX() + QUALITY_ROW_INSET),
-                        SPlayerStyle.a(ink, inkAlpha, alpha));
+                double left = getX() + QUALITY_ROW_INSET + dx;
+                double right = getX() + getWidth() - QUALITY_CHECK_RIGHT - SPlayerStyle.px(16);
+                if (getWidth() < SPlayerStyle.px(199)) {
+                    SPlayerStyle.text(SPlayerStyle.textSm(false), menuQualityLabel(option), left, centerY,
+                            Math.max(1, right - left), SPlayerStyle.a(ink, inkAlpha, alpha));
+                } else {
+                    QualityMenuStyle.row(option, left, right, centerY, ink, alpha, selected, unavailable, hover[optionRow]);
+                }
                 if (selected) {
                     // SelectItemIndicator：absolute right-2，size-3.5，text-primary。
                     SPlayerIcons.draw(SPlayerIcons.CHECK, getX() + getWidth() - QUALITY_CHECK_RIGHT, centerY,
-                            QUALITY_CHECK_SIZE * (.8 + .2 * qualityPageReveal + .12 * hover[optionRow]),
+                            QUALITY_CHECK_SIZE * (.8 + .2 * qualityPageReveal + .12 * hover[optionRow] + .24 * press),
                             SPlayerStyle.a(SPlayerStyle.primary(), inkAlpha, alpha));
                 }
             }
@@ -1692,13 +1717,14 @@ public class ControlsBar extends NCMPanel {
                 .setShouldOverrideMouseCursor(true)
                 .setHidden(true)
                 .setBeforeRenderCallback(() -> {
-                    double optionHeight = QUALITY_OPTION_HEIGHT;
+                    double optionHeight = qualityRowHeight;
                     // 与背景共用同一条固定底边，所以展开过程里选项不会整体滑动，只是逐行露出来。
                     double bottom = qualitySelector.getRelativeY() - SPlayerStyle.px(8);
                     double slotY = bottom - QUALITY_MENU_PADDING - (qualityRows - optionRow) * optionHeight;
-                    // 背景的上边沿扫过这一项时它才显形：任何时候都不会有选项浮在面板之外。
-                    double reveal = qualityPageReveal * smoothProgress((slotY + optionHeight - qualityMenuBackground.getRelativeY())
-                            / Math.max(1.0, optionHeight));
+                    double delay = .065 * (qualityRows - optionRow - 1);
+                    float shown = PlaybackBarMotion.smooth(qualityMenuAnimation.value(), delay, delay + .71);
+                    double reveal = qualityPageReveal * shown;
+                    slotY += SPlayerStyle.px(5) * (1 - shown);
                     double slotX = qualityMenuBackground.getRelativeX() + QUALITY_MENU_PADDING;
                     Quality option = qualityAt(optionRow);
                     boolean unavailable = isQualityUnavailable(option);
@@ -1706,7 +1732,7 @@ public class ControlsBar extends NCMPanel {
                             : SPlayerStyle.approach(hover[optionRow],
                                     qualityMenuOpen && qualityOption.isHovering() ? 1f : 0f);
                     qualityOption
-                            .setBounds(menuWidth - QUALITY_MENU_PADDING * 2.0, optionHeight)
+                            .setBounds(Math.min(menuWidth, qualityMenuBackground.getWidth()) - QUALITY_MENU_PADDING * 2.0, optionHeight)
                             .setPosition(slotX, slotY)
                             .setRadius(SPlayerStyle.RADIUS_MD)
                             // 选项排在菜单那块玻璃<em>里面</em>，不能再各自去贴一遍真背景：
@@ -1715,14 +1741,19 @@ public class ControlsBar extends NCMPanel {
                             // SPopselect：只有悬停有底色（on-surface/8），选中项不铺底、靠文字主色和对勾表示。
                             .setFillAlpha(.08f * hover[optionRow])
                             .setColor(SPlayerStyle.onSurface())
-                            .setAlpha((float) (ControlsBar.this.getAlpha() * reveal));
+                            .setAlpha((float) reveal);
                     // 收起动画期间不再接受点击，避免"已经看不清"的选项还能被误中。
-                    qualityOption.setClickable(qualityMenuOpen && reveal > .35);
+                    qualityOption.setClickable(qualityMenuOpen && reveal > .35
+                            && (qualityFlip.value() >= .5) == extendedQuality);
                 })
                 .setOnClickCallback((relativeX, doubleY, mouseButton) -> {
                     if (mouseButton != 0) return true;
+                    if ((qualityFlip.value() >= .5) != extendedQuality) return true;
                     Quality option = qualityAt(optionRow);
-                    if (isQualityUnavailable(option)) {
+                    touchedQuality = optionRow;
+                    qualityChoice.click();
+                    rejectedQuality = isQualityUnavailable(option);
+                    if (rejectedQuality) {
                         // 不切、也不关菜单：用户多半是怀疑这一档被吞了，留在看得见的位置上
                         // 并说清楚原因，比换一个「看起来没反应」的界面有用得多。
                         DownloadDynamicIsland.showPlaybackQuality("这首歌没有「" + formatQuality(option) + "」",
