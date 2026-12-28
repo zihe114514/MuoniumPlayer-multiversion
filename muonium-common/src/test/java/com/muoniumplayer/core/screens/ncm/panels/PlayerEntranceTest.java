@@ -61,4 +61,65 @@ class PlayerEntranceTest {
         reference.advance(100_000_000, 2);
         assertEquals(reference.reveal(0, 7), motion.reveal(0, 7), .00001);
     }
+
+    @Test
+    void headingLeadsCaptionAndFullLinesKeepTheirShaping() {
+        assertTrue(PlayerEntrance.canCascade("反复聆听"));
+        for (String title : new String[]{"", "私人 FM", "晚上好，云", "晚风🎵", "é", "一二三四五六七八九十百"}) {
+            assertFalse(PlayerEntrance.canCascade(title));
+        }
+        PlayerEntrance opening = new PlayerEntrance();
+        opening.advance(0, 3);
+        opening.advance(60_000_000, 3);
+        assertTrue(opening.phase(0, .62) > 0);
+        assertEquals(0, opening.phase(.19, .78));
+        for (int i = 2; i <= 6; i++) opening.advance(i * 60_000_000L, 3);
+        assertEquals(1, opening.phase(.54, 1));
+    }
+
+    @Test
+    void repeatedRollStartsAtVisiblePoseAndSettlesWithoutPointer() {
+        for (int fps : new int[]{30, 60, 144, 240}) {
+            IconGesture roll = new IconGesture();
+            assertFalse(roll.moving());
+            roll.fire();
+            for (int i = 0; i <= fps / 4; i++) roll.advance(i * 1_000_000_000L / fps, 3);
+            double angle = roll.angle(), height = roll.height();
+            assertTrue(angle > 100 && height > .4);
+            roll.fire();
+            roll.advance(300_000_000L, 3);
+            assertEquals(angle, roll.angle());
+            assertEquals(height, roll.height());
+            for (int i = 1; i <= fps; i++) {
+                roll.advance(300_000_000L + i * 1_000_000_000L / fps, 3);
+                assertTrue(roll.height() >= 0 && roll.height() <= 1);
+            }
+            assertFalse(roll.moving());
+            assertEquals(0, roll.angle());
+            assertEquals(0, roll.height());
+        }
+    }
+
+    @Test
+    void interiorStrokesAreStaggeredAndRetainTheirPoseOnASecondClick() {
+        IconGesture icon = new IconGesture();
+        icon.fire();
+        icon.advance(0, 3);
+        icon.advance(45_000_000, 3);
+        assertTrue(icon.lead() > 0);
+        assertEquals(0, icon.middle());
+        icon.advance(110_000_000, 3);
+        assertTrue(icon.lead() > icon.middle() && icon.middle() > icon.tail());
+        icon.advance(166_000_000, 3);
+        double a = icon.lead(), b = icon.middle(), c = icon.tail();
+        assertTrue(c > 0);
+        icon.fire();
+        icon.advance(184_000_000, 3);
+        assertEquals(a, icon.lead());
+        assertEquals(b, icon.middle());
+        assertEquals(c, icon.tail());
+        icon.advance(1_500_000_000L, 3);
+        assertFalse(icon.moving());
+        assertEquals(0, icon.lead() + icon.middle() + icon.tail());
+    }
 }

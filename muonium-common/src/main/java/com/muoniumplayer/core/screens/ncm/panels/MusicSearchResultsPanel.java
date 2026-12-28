@@ -486,7 +486,6 @@ public final class MusicSearchResultsPanel extends NCMPanel {
     }
 
     private final class SearchTitle extends Panel {
-        private final PlayerEntrance entrance = new PlayerEntrance();
         private String shown;
         private double lastBudget;
         private long revision;
@@ -498,9 +497,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            entrance.advance();
-            float heading = entrance.reveal(0, 2);
-            float meta = entrance.reveal(1, 2);
+            pageEntrance.advance();
+            float meta = pageEntrance.phase(.24, .92);
             CFontRenderer title = SPlayerStyle.pageTitle();
             // 右上角原本是平台开关（NCM/QM/KG）的位置；它已交给统一音源系统，标题可以用满整行。
             double available = Math.max(1, getWidth() - MARGIN * 2);
@@ -515,8 +513,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 shown = SPlayerStyle.fitTitle(title, keyword, lastBudget);
             }
             double used = title.getStringWidthD(shown) + gap;
-            SPlayerStyle.text(title, shown, getX() + MARGIN, getY() + SPlayerStyle.TITLE_CENTER + PlayerEntrance.lift(heading),
-                    available, SPlayerStyle.a(SPlayerStyle.onSurface(), heading, getAlpha()));
+            pageEntrance.heading(title, shown, getX() + MARGIN, getY() + SPlayerStyle.TITLE_CENTER,
+                    available, getAlpha(), 0, .67);
             SPlayerStyle.text(detail, suffix, getX() + MARGIN + used, getY() + SPlayerStyle.TITLE_CENTER + SPlayerStyle.px(3) + PlayerEntrance.lift(meta),
                     Math.max(1, available - used), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .88 * meta, getAlpha()));
         }

@@ -22,7 +22,6 @@ public final class StatisticsPanel extends NCMPanel {
     private static final int DAYS = 90;
     private static final int RANK_LIMIT = 10;
     private static final double PAGE_MARGIN = PAGE_INSET;
-    private final PlayerEntrance heading = new PlayerEntrance();
     private static final double GAP = px(14);
     private static final double OVERVIEW_HEIGHT = px(80);
     private static final double CHART_HEIGHT = px(218);
@@ -37,7 +36,7 @@ public final class StatisticsPanel extends NCMPanel {
     @Override
     public void onInit() {
         setNavigationKey("nav:stats");
-        heading.restart();
+        pageEntrance.restart();
         getChildren().clear();
         addChild(scroll);
         scroll.getChildren().clear();
@@ -60,10 +59,9 @@ public final class StatisticsPanel extends NCMPanel {
 
     @Override public void onRender(double mx, double my) {
         super.onRender(mx, my);
-        heading.advance();
-        float shown = heading.reveal(0, 1);
-        text(pageTitle(), "听歌统计", getX() + PAGE_MARGIN, getY() + TITLE_CENTER + PlayerEntrance.lift(shown),
-                Math.max(1, getWidth() - PAGE_MARGIN * 2), a(onSurface(), shown, getAlpha()));
+        pageEntrance.advance();
+        pageEntrance.heading(pageTitle(), "听歌统计", getX() + PAGE_MARGIN, getY() + TITLE_CENTER,
+                Math.max(1, getWidth() - PAGE_MARGIN * 2), getAlpha(), 0, .75);
     }
 
     private void requestSnapshot() {

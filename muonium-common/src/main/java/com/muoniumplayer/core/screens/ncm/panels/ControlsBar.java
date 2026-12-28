@@ -926,7 +926,6 @@ public class ControlsBar extends NCMPanel {
     private SPlayerButton buildQueueToggle() {
         // 播放列表：用 list-music（SPlayer 播放栏同位按钮）。弹层开着时按 tertiary 的底色点亮。
         SPlayerButton queueToggle = SPlayerButton.icon(SPlayerIcons.LIST_MUSIC, SPlayerButton.Variant.GHOST)
-                .iconMotion(0, -1.5, 0)
                 .active(() -> {
                     QueueSurface panel = NCMScreen.getInstance().queueSurface();
                     return panel != null && panel.isOpen();

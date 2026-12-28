@@ -77,6 +77,11 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
     /** 与曲目行同一套进场：淡入 + 从下方落进来 + 微微放大。 */
     private final PanelItemEntrance entrance = new PanelItemEntrance();
     private double entranceEased = 1.0;
+    private PlayerEntrance opening;
+
+    void followHeading(PlayerEntrance motion) {
+        opening = motion;
+    }
     /** 第一次被渲染（= 刚滚进网格视口）时向它领一个错峰号。 */
     private PanelItemEntrance.RevealQueue entranceQueue;
     /** 矩阵变换当前是否已挂上（进场与重排共用同一个槽位，见 {@link #syncTransformations()}）。 */
@@ -118,7 +123,7 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         // 位置/宽度只在网格几何变化时改（applyGridGeometry）；这里每帧只同步主题色，
         // 且仅在颜色真的变了时才 setColor —— 否则每帧都会 new 一个 Color。
         lblName.setBeforeRenderCallback(() -> {
-            float titleAlpha = (float) Math.min(1, .72 + .28 * this.entranceEased);
+            float titleAlpha = (float) (entranceEased * entranceEased);
             if (lblName.getWidgetAlpha() != titleAlpha) lblName.setAlpha(titleAlpha);
             final int color = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
             if (this.titleColor != color) {
@@ -234,6 +239,11 @@ final class PlaylistWidget extends AbstractWidget<PlaylistWidget> {
         // 进场与重排共用同一个矩阵通道：任一条还在动就挂上合成变换，两条都停了才摘掉。
         // 摘掉之后停住的卡片每帧只付一次 null 判断，不再有 pushMatrix。
         this.syncTransformations();
+        if (opening != null) {
+            float level = opening.complete() || container.isScrollActive() ? 1 : opening.phase(.25, .85);
+            float alpha = (float) entranceEased * (.16f + .84f * level);
+            if (getWidgetAlpha() != alpha) setAlpha(alpha);
+        }
 
         // 悬停按本帧布局推进一次。底色、封面和播放键共享结果，放大的封面不扩大命中区域。
         boolean over = testHovered(mouseX, mouseY) && isHovered(mouseX, mouseY, container.getX(),

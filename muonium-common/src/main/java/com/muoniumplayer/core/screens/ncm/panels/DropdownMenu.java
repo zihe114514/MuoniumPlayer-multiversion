@@ -419,8 +419,12 @@ public final class DropdownMenu extends Panel {
             double dx = SPlayerStyle.px(2) * amount * (1 - motion.pressed());
             double textLeft = left + PADDING + ITEM_PADDING_X;
             if (item.icon != null) {
-                SPlayerIcons.draw(item.icon, textLeft + ICON * .5 + dx, cy, ICON * (1 + .10 * amount),
-                        SPlayerStyle.a(tint, .65 + .35 * amount, alpha));
+                double center = textLeft + ICON * .5 + dx;
+                double size = ICON * (1 + .10 * amount);
+                int color = SPlayerStyle.a(tint, .65 + .35 * amount, alpha);
+                IconGesture action = motion.action(index);
+                if (action != null) action.draw(item.icon, center, cy, size, color);
+                else SPlayerIcons.draw(item.icon, center, cy, size, color);
                 textLeft += ICON + ICON_GAP;
             }
             double textRight = left + width - PADDING - ITEM_PADDING_X;

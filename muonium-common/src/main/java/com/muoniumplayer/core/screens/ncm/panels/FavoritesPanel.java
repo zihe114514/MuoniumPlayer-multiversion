@@ -109,7 +109,7 @@ public class FavoritesPanel extends NCMPanel {
         this.gridViewport = -1.0;
         this.asyncGeneration++;
 
-        this.header = new DetailHeader();
+        this.header = new DetailHeader().enterWith(pageEntrance);
         this.addChild(this.header);
         this.header.title(() -> "我的收藏")
                 .titleNote(this::countNote, SPlayerIcons.LIST_MUSIC);

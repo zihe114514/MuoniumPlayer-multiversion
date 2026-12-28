@@ -124,20 +124,20 @@ public final class RadioDetailPanel extends NCMPanel {
         LabelWidget name = new LabelWidget(radio::displayName, SPlayerStyle.pageTitle());
         addChild(name);
         name.setClickable(false);
-        name.setBeforeRenderCallback(() -> name
+        name.setBeforeRenderCallback(() -> name.setAlpha(pageEntrance.label(false))
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - HERO_TEXT_X - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(HERO_TEXT_X, HERO_TOP + 2));
+                .setPosition(HERO_TEXT_X, HERO_TOP + 2 + PlayerEntrance.lift(name.getWidgetAlpha())));
 
         LabelWidget meta = new LabelWidget(this::metaText, FontManager.pf12);
         addChild(meta);
         meta.setClickable(false);
-        meta.setBeforeRenderCallback(() -> meta
+        meta.setBeforeRenderCallback(() -> meta.setAlpha(pageEntrance.label(true))
                 .setColor(this.secondaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - HERO_TEXT_X - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(HERO_TEXT_X, HERO_TOP + 36));
+                .setPosition(HERO_TEXT_X, HERO_TOP + 36 + PlayerEntrance.lift(meta.getWidgetAlpha())));
 
         LabelWidget desc = new LabelWidget(this::descText, FontManager.pf12);
         addChild(desc);

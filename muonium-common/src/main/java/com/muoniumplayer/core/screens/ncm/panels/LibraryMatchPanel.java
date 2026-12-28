@@ -158,9 +158,10 @@ final class LibraryMatchPanel extends NCMPanel {
         double gap = px(20), width = getWidth() - gap * 2, h = px(36);
         double x = getX() + gap, y = getY();
         back.setBounds(gap, px(12), h, h);
-        text(pageTitle(), "在线补全 · " + track.title(), x + h, y + px(30), width - h, a(onSurface(), 1, getAlpha()));
-        text(textSm(false), describe(track.artist(), track.album(), track.duration()), x, y + px(64),
-                width, a(onSurfaceVariant(), .9, getAlpha()));
+        pageEntrance.advance();
+        pageEntrance.heading(pageTitle(), "在线补全 · " + track.title(), x + h, y + px(30), width - h, getAlpha(), 0, .68);
+        pageEntrance.line(textSm(false), describe(track.artist(), track.album(), track.duration()), x, y + px(64),
+                width, onSurfaceVariant(), .9f * getAlpha(), .21, .95);
         field.setBounds(gap, px(86), width - px(106), h);
         search.setBounds(getWidth() - gap - px(96), px(86), px(96), h);
         String hint = "点击查询后仅将输入框中的文字发送给 " + MusicSourceIdentity.current().platform().getDisplayName();

@@ -117,11 +117,11 @@ public final class RadioHubPanel extends NCMPanel {
         LabelWidget title = new LabelWidget("电台 · 播客", SPlayerStyle.pageTitle());
         this.addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0 - searchField.getWidth() - 10))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER)));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER) + PlayerEntrance.lift(title.getWidgetAlpha())));
 
         this.attachSearchField();
 

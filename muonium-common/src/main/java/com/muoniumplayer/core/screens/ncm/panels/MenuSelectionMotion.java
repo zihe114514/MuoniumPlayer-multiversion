@@ -11,16 +11,24 @@ final class MenuSelectionMotion {
     private final ActionFeedback click = new ActionFeedback();
     private boolean placed;
     private int confirmed = -1;
+    private final IconGesture action = new IconGesture();
+
+    IconGesture action(int row) {
+        return row == confirmed ? action : null;
+    }
 
     void clear() {
         placed = false;
         confirmed = -1;
         click.reset();
+        action.reset();
         opacity.jump(0);
     }
 
     void confirm(int index) {
+        if (confirmed != index) action.reset();
         confirmed = index;
+        action.fireBriefly();
         click.click();
     }
 

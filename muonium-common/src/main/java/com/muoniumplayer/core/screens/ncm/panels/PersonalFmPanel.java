@@ -277,7 +277,8 @@ public final class PersonalFmPanel extends NCMPanel {
                 SPlayerStyle.pageTitle());
         addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title.setPosition(MARGIN, HEADER_TOP)
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
+                .setPosition(MARGIN, HEADER_TOP)
                 .setColor(SPlayerStyle.onSurface()));
 
         SPlayerButton back = SPlayerButton.icon(SPlayerIcons.CHEVRON_LEFT, SPlayerButton.Variant.TERTIARY);

@@ -50,6 +50,9 @@ public final class SPlayerSearchField extends Panel {
     /** 清空键的淡入程度；有内容才出现。 */
     private float clearShown;
     private float clearHover;
+    private final IconGesture lens = new IconGesture();
+    private final IconGesture erase = new IconGesture();
+    private boolean hadFocus;
     private final ActionFeedback clearFeedback = new ActionFeedback();
     private boolean pointerDown;
     private boolean enabled = true;
@@ -160,6 +163,8 @@ public final class SPlayerSearchField extends Panel {
         int primary = SPlayerStyle.primary();
         boolean inside = RenderSystem.isHovered(mouseX, mouseY, x, y, w, h);
         boolean focused = this.field.isFocused();
+        if (focused && !hadFocus) lens.fire();
+        hadFocus = focused;
 
         // 点到了外面：这一下多半被别的控件吃掉，到不了文本框自己的失焦逻辑，只能每帧看鼠标。
         boolean down = Mouse.isButtonDown(0);
@@ -190,7 +195,7 @@ public final class SPlayerSearchField extends Panel {
                 SPlayerStyle.a(borderColor, borderAlpha, alpha));
 
         double centerY = y + h * .5;
-        SPlayerIcons.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON * (1 + .09 * f),
+        lens.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON * (1 + .09 * f),
                 SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, f), .78 + .22 * f, alpha));
         // 占位符：没有内容且未聚焦时才出现；垂直公式与 TextField.getRenderOffsetY 相同。
         if (!focused && this.field.getText().isEmpty() && this.field.isEnabled()) {
@@ -203,7 +208,7 @@ public final class SPlayerSearchField extends Panel {
             double cx = x + clearLeft + CLEAR_ICON * .5;
             SPlayerStyle.circle(cx, centerY, CLEAR_ICON * .82 * clearShown,
                     SPlayerStyle.a(primary, .13 * clearHover + .15 * clearFeedback.press(), alpha * clearShown));
-            SPlayerIcons.draw(SPlayerIcons.CLOSE, cx, centerY, CLEAR_ICON * clearFeedback.scale() * (.7 + .3 * clearShown),
+            erase.draw(SPlayerIcons.CLOSE, cx, centerY, CLEAR_ICON * clearFeedback.scale() * (.7 + .3 * clearShown),
                     SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, clearHover),
                             lerp(.60, 1.0, clearHover), alpha * clearShown));
         }
@@ -222,6 +227,8 @@ public final class SPlayerSearchField extends Panel {
         if (clearable && this.clearShown > .5f && relativeX >= clearLeft - GAP * .5) {
             // 只清内容，焦点留给输入框（SInput：mousedown.prevent 保留焦点，宽度不会回缩）。
             clearFeedback.click();
+            erase.fireBriefly();
+            lens.fire();
             this.requestFocus();
             this.field.setText("");
             return true;

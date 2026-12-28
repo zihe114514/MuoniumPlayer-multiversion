@@ -3,6 +3,8 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
+import com.muoniumplayer.core.screens.ncm.panels.IconGesture;
+import com.muoniumplayer.core.screens.ncm.panels.PlayerEntrance;
 import com.muoniumplayer.core.screens.ncm.panels.DropdownMenu;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -119,6 +121,115 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     @Test
+    void pageNavigationSelectsExactlyOneFixedSidebarRowWithoutAPointerClick() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        var rows = (java.util.Map<?, ?>) get(get(bar, "transitions"), "sidebarRows");
+        NCMPanel destination = new NCMPanel() {
+            @Override public void onInit() {}
+        };
+        for (String key : List.of("nav:stats", "nav:library", "nav:home", "nav:stats")) {
+            destination.setNavigationKey(key);
+            bar.selectCurrentPanel(destination);
+            assertTrue(rows.containsKey(key));
+            for (var entry : rows.entrySet()) {
+                assertEquals(key.equals(entry.getKey()), get(entry.getValue(), "selected"), key);
+            }
+        }
+    }
+
+    @Test
+    void likedSidebarHeartIsHollowUntilSelectedAndReversesOnExit() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        var rows = (java.util.Map<?, ?>) get(get(bar, "transitions"), "sidebarRows");
+        var liked = (AbstractWidget<?>) rows.get("nav:liked");
+        assertEquals(SPlayerIcons.HEART, get(liked, "splayerIcon"));
+        ((AbstractWidget<?>) get(bar, "playlistPanel")).setBounds(0, 0, 144, 64);
+        liked.setPosition(0, 0);
+        liked.setTransformations(null);
+        liked.setAlpha(1);
+        NCMPanel page = new NCMPanel() {
+            @Override public void onInit() {}
+        };
+        try (Surface surface = Surface.makeRasterN32Premul(432, 90); Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(432, 90));
+            // 顶栏负责推进侧栏共用的入场时间线，单画一行会使图标一直处在首帧。
+            var header = bar.getHeaderLayer();
+            header.setBounds(0, 0, 570, SPlayerStyle.HEADER_HEIGHT);
+            header.beginOpening(1);
+            for (int frame = 0; frame <= 90; frame++) {
+                if (frame < 24) paintFrame(surface.getCanvas(), header, frame, -100, -100);
+                if (frame == 30 || frame == 60) {
+                    page.setNavigationKey(frame == 30 ? "nav:liked" : "nav:home");
+                    bar.selectCurrentPanel(page);
+                }
+                paintFrame(surface.getCanvas(), liked, frame, -100, -100);
+                if (frame == 35) assertTrue(((IconGesture) get(liked, "gesture")).moving());
+                if (frame == 29 || frame == 59 || frame == 90) {
+                    assertTrue(surface.readPixels(pixels, 0, 0));
+                    int x = (int) Math.round((liked.getX() + SPlayerStyle.px(22)) * 3);
+                    int y = (int) Math.round((liked.getY() + liked.getHeight() * .5) * 3);
+                    int background = pixels.getColor(x + 26, y);
+                    assertTrue(pixels.getColor(x - 12, y) != background || pixels.getColor(x - 14, y) != background,
+                            "爱心的轮廓应始终可见");
+                    assertEquals(frame == 59, pixels.getColor(x, y) != background, "frame " + frame);
+                }
+            }
+        }
+    }
+
+    @Test
+    void acceptedTapDrivesTheGlyphAfterPointerExitAndRestoresItsOriginalPixels() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        try (Surface surface = Surface.makeRasterN32Premul(96, 96)) {
+            for (String glyph : List.of(SPlayerIcons.DICES, SPlayerIcons.HISTORY, SPlayerIcons.CALENDAR_DAYS,
+                    SPlayerIcons.RADIO, SPlayerIcons.SLIDERS, SPlayerIcons.DOWNLOAD, SPlayerIcons.VOLUME_2,
+                    SPlayerIcons.CAPTIONS, SPlayerIcons.LIST_MUSIC, SPlayerIcons.SETTINGS, SPlayerIcons.SKIP_FORWARD)) {
+                SPlayerButton button = SPlayerButton.icon(glyph, SPlayerButton.Variant.GHOST);
+                button.setBounds(0, 0, 32, 32);
+                int[] calls = {0};
+                button.onPrimaryClick(() -> calls[0]++);
+                IconGesture pose = (IconGesture) get(button, "activation");
+                paintFrame(surface.getCanvas(), button, 0, 16, 16);
+                assertFalse(pose.moving());
+                assertFalse(button.onMouseClicked(16, 16, 1));
+                button.disabled(() -> true);
+                assertFalse(button.onMouseClicked(16, 16, 0));
+                assertFalse(pose.moving());
+                button.disabled(() -> false);
+                assertTrue(button.onMouseClicked(16, 16, 0));
+                assertTrue(pose.moving());
+                paintFrame(surface.getCanvas(), button, 1, -100, -100);
+                byte[] initial = glyphPixels(surface, pose, glyph);
+                for (int frame = 2; frame <= 9; frame++) paintFrame(surface.getCanvas(), button, frame, -100, -100);
+                assertFalse(Arrays.equals(initial, glyphPixels(surface, pose, glyph)), glyph);
+                for (int frame = 10; frame <= 26; frame++) paintFrame(surface.getCanvas(), button, frame, -100, -100);
+                assertFalse(pose.moving());
+                assertEquals(1, calls[0]);
+                assertTrue(Arrays.equals(glyphPixels(surface, new IconGesture(), glyph), glyphPixels(surface, pose, glyph)), glyph);
+            }
+        }
+    }
+
+    // 只采样图标，避免按钮涟漪、背景或悬停变化让断言误通过。
+    private static byte[] glyphPixels(Surface surface, IconGesture pose, String glyph) {
+        assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+            surface.getCanvas().clear(0);
+            pose.paint(glyph, 48, 48, 64, 0xff65418a, false);
+        }));
+        try (Image image = surface.makeImageSnapshot(); Data data = EncoderPNG.encode(image)) {
+            return data.getBytes();
+        }
+    }
+
+    @Test
     void sourceDropdownUsesPaintedRowsAndRoutesManagementSeparately() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         seedApi();
@@ -126,10 +237,14 @@ class MusicSearchOverlayRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
         Files.createDirectories(output);
         SourceDropdown menu = new SourceDropdown();
+        PlayerEntrance opening = new PlayerEntrance();
+        Method advance = PlayerEntrance.class.getDeclaredMethod("advance", long.class, double.class);
+        advance.setAccessible(true);
+        for (int frame = 0; frame <= 20; frame++) advance.invoke(opening, frame * 20_000_000L, 3.0);
         var constructor = Class.forName("com.muoniumplayer.core.screens.ncm.panels.SidebarAccountPill")
-                .getDeclaredConstructor();
+                .getDeclaredConstructor(PlayerEntrance.class);
         constructor.setAccessible(true);
-        AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();
+        AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance(opening);
         // Match SidebarHeader's first frame: bind the account identity before measuring and painting.
         Method refresh = account.getClass().getDeclaredMethod("refresh");
         refresh.setAccessible(true);

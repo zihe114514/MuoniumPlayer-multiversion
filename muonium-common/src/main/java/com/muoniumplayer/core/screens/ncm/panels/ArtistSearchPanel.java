@@ -136,7 +136,7 @@ public final class ArtistSearchPanel extends NCMPanel {
         for (ArtistCatalogService.ArtistRef artist : this.artists) this.results.addChild(new ArtistRow(artist));
     }
 
-    private static final class Label extends Panel {
+    private final class Label extends Panel {
         private final java.util.function.Supplier<String> text;
         private final boolean bold;
 
@@ -145,9 +145,10 @@ public final class ArtistSearchPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.text(this.bold ? SPlayerStyle.pageTitle() : SPlayerStyle.pageMeta(), this.text.get(),
+            pageEntrance.advance();
+            pageEntrance.line(this.bold ? SPlayerStyle.pageTitle() : SPlayerStyle.pageMeta(), this.text.get(),
                     this.getX(), this.getY() + this.getHeight() * .5, this.getWidth(),
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+                    SPlayerStyle.onSurface(), getAlpha(), bold ? 0 : .2, bold ? .68 : .95);
         }
     }
 

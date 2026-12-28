@@ -128,6 +128,13 @@ public final class DetailHeader extends Panel {
     private double foldClipHeight;
     private boolean foldClipped;
 
+    private PlayerEntrance entrance;
+
+    DetailHeader enterWith(PlayerEntrance opening) {
+        entrance = opening;
+        return this;
+    }
+
     public DetailHeader() {
         this.setClickable(false);
         this.setBeforeRenderCallback(this::frame);
@@ -363,6 +370,9 @@ public final class DetailHeader extends Panel {
     @Override
     public void onRender(double mouseX, double mouseY) {
         float alpha = this.getAlpha() * titleReveal;
+        if (entrance != null) entrance.advance();
+        float heading = entrance == null ? 1 : entrance.phase(0, .66);
+        float caption = entrance == null ? 1 : entrance.phase(.23, .93);
         if (this.cover != null) {
             // 封面底下垫一块：纹理还没到（或这张单根本没有图）时不至于留一个透明的洞。
             double size = this.cover.getWidth();
@@ -379,13 +389,14 @@ public final class DetailHeader extends Panel {
         double left = this.getX() + this.infoLeft;
         String rawTitle = this.title.get();
         CFontRenderer titleFont = SPlayerStyle.pageTitle();
-        double textWidth = titleLine.draw(titleFont, rawTitle, left, this.getY() + this.titleCenterY,
+        double textWidth = titleLine.draw(titleFont, rawTitle, left, this.getY() + this.titleCenterY + PlayerEntrance.lift(heading),
                 this.titleWidth - SPlayerStyle.px(2), LINE_EXPANDED * scale, scale,
-                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha), mouseX, mouseY);
+                SPlayerStyle.a(SPlayerStyle.onSurface(), heading, alpha), mouseX, mouseY);
 
+        alpha *= caption;
         if (this.titleSourceIcon != null) {
             int primary = SPlayerStyle.primary();
-            double centerY = this.getY() + this.titleCenterY;
+            double centerY = this.getY() + this.titleCenterY + PlayerEntrance.lift(caption);
             // h1 是 flex-1 truncate，图标组 shrink-0：它跟在（可能被截断的）标题后面。
             double slotLeft = left + Math.min(textWidth, this.titleWidth) + TITLE_ICON_GROUP_GAP;
             SPlayerIcons.draw(this.titleSourceIcon, slotLeft + TITLE_ICON_SLOT * .5, centerY, TITLE_ICON,
@@ -407,7 +418,7 @@ public final class DetailHeader extends Panel {
             int noteColor = SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .86, alpha);
             GlyphInkMetrics titleInk = GlyphInkMetrics.of(SPlayerStyle.pageTitle(), '国');
             GlyphInkMetrics noteInk = GlyphInkMetrics.of(noteFont, '国');
-            double centerY = this.getY() + this.titleCenterY;
+            double centerY = this.getY() + this.titleCenterY + PlayerEntrance.lift(caption);
             double titleBottom = centerY + (titleInk == null ? 0.0 : titleInk.height * .5 * scale);
             double noteY = titleBottom - (noteInk == null ? 0.0 : noteInk.offsetY + noteInk.height);
             double noteX = left + Math.min(textWidth, this.titleWidth) + TITLE_NOTE_GAP;

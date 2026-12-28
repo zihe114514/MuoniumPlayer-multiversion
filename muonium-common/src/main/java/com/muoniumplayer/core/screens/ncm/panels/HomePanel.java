@@ -175,6 +175,7 @@ public class HomePanel extends NCMPanel {
 
     /** A short-lived visual snapshot is safe only after construction and scroll motion settle. */
     public boolean isTransitionSnapshotReady() {
+        if (scrollPanel instanceof CardGrid grid && grid.liveSections()) return false;
         return greetingMotion.complete() && (actionsMotion == null || actionsMotion.complete())
                 && this.pendingCards == null && this.pendingHomeTracks == null && this.pendingUi.pending == null
                 && !this.revealQueue.isRevealing() && !this.reshape.isRunning() && this.scrollPanel != null
@@ -216,6 +217,17 @@ public class HomePanel extends NCMPanel {
         private PlayerTransitionContentCache tiles;
         private final java.util.Set<AbstractWidget<?>> replayed =
                 Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+
+        boolean liveSections() {
+            for (AbstractWidget<?> child : getRenderChildren()) {
+                if (child instanceof PlaylistWidget) break;
+                if (child.isHidden() || child.getY() + child.getHeight() <= getY()
+                        || child.getY() >= getY() + getHeight()) continue;
+                if (child instanceof HomeSections.QuickActions quick && !quick.neutral()) return true;
+                if (child instanceof HomeSections.DailyHero hero && hero.available() && !hero.neutral()) return true;
+            }
+            return false;
+        }
 
         private static boolean neutral(AbstractWidget<?> child) {
             if (child.isHidden() || child.hasTransformations()) return false;
@@ -343,10 +355,6 @@ public class HomePanel extends NCMPanel {
 
     /** Only a real host reopen refreshes the retained page; history navigation does not re-request. */
     public void onHostOpened() {
-        if (hostClosed) {
-            greetingMotion.restart();
-            if (actionsMotion != null) actionsMotion.restart();
-        }
         if (hostClosed && retainedSource != null) {
             boolean changed = retainedSource.invalidated() || platform != MusicServices.getCurrentPlatform()
                     || platform == MusicPlatform.BODIAN && !platformAccountId.equals(BodianMusicService.getAccountId());
@@ -653,10 +661,8 @@ public class HomePanel extends NCMPanel {
             public void onRender(double mouseX, double mouseY) {
                 this.setBounds(PAGE_MARGIN, 0, Math.max(1.0, HomePanel.this.getWidth() - PAGE_MARGIN * 2.0),
                         CONTENT_TOP);
-                float heading = greetingMotion.reveal(0, 5);
-                SPlayerStyle.text(SPlayerStyle.pageTitle(), welcomeText, this.getX(),
-                        this.getY() + SPlayerStyle.TITLE_CENTER + PlayerEntrance.lift(heading), this.getWidth(),
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), heading, this.getAlpha()));
+                greetingMotion.heading(SPlayerStyle.pageTitle(), welcomeText, getX(),
+                        getY() + SPlayerStyle.TITLE_CENTER, getWidth(), getAlpha(), 0, .62);
             }
         };
         lblWelcome.setClickable(false);
@@ -831,8 +837,8 @@ public class HomePanel extends NCMPanel {
                 sections.add(this.dailyHero.primeSize());
                 if (actionsMotion == null) actionsMotion = new PlayerEntrance();
                 sections.add(new HomeSections.QuickActions(scrollPanel, platform, actionsMotion).primeSize());
-                sections.add(new HomeSections.RepeatListening(scrollPanel).primeSize());
-                sections.add(new HomeSections.GridTitle(scrollPanel, () -> this.recommendationsText,
+                sections.add(new HomeSections.RepeatListening(scrollPanel, actionsMotion).primeSize());
+                sections.add(new HomeSections.GridTitle(scrollPanel, actionsMotion, () -> this.recommendationsText,
                         () -> "为你量身定制的歌单精选").primeSize());
             } else {
                 this.dailyHero = null;
@@ -1057,7 +1063,13 @@ public class HomePanel extends NCMPanel {
     private volatile String recommendationsText;
     /** 直接曲目流时钉在列表上方的页头（网格模式下页头在网格里，这里是 null）。 */
     private HomeSections.Greeting directFeedHeader;
-    private final PlayerEntrance greetingMotion = new PlayerEntrance();
+    private final PlayerEntrance greetingMotion = pageEntrance;
+
+    @Override
+    protected void restartHeading() {
+        super.restartHeading();
+        if (actionsMotion != null) actionsMotion.restart();
+    }
     private PlayerEntrance actionsMotion;
     /** 每日推荐大卡：没有数据时从网格里隐藏，不留一行空白。 */
     private HomeSections.DailyHero dailyHero;
@@ -1093,6 +1105,7 @@ public class HomePanel extends NCMPanel {
                         this.cardsPanel);
                 card.setShouldOverrideMouseCursor(true);
                 card.setEntranceAnimation(this.revealQueue);
+                card.followHeading(actionsMotion);
                 batch.add(card);
                 if (System.nanoTime() - startedAt >= CARD_BUILD_BUDGET_NANOS) break;
             }

@@ -448,8 +448,9 @@ public final class LibraryPanel extends NCMPanel {
         search.setHidden(editing);
         search.setBounds(scan.getRelativeX() - gap - searchWidth, cy - SPlayerSearchField.height() / 2,
                 searchWidth, SPlayerSearchField.height());
-        text(pageTitle(), "资料库", getX() + edge, getY() + cy, Math.max(1, search.getRelativeX() - edge - gap),
-                a(onSurface(), 1, getAlpha()));
+        pageEntrance.advance();
+        pageEntrance.heading(pageTitle(), "资料库", getX() + edge, getY() + cy,
+                Math.max(1, search.getRelativeX() - edge - gap), getAlpha(), 0, .72);
         tabs.selected(tab.ordinal()).setBounds(edge - px(2), px(58), w, SPlayerTabs.height());
         double top = tabs.getRelativeY() + SPlayerTabs.height() + px(12);
         slot.setBounds(edge, top, w, Math.max(1, getHeight() - top));
@@ -534,7 +535,7 @@ public final class LibraryPanel extends NCMPanel {
             double space = Math.max(1, right - left);
             double titleWidth = Math.min(space * .65, sectionHeading().getStringWidthD(heading) + 1);
             double cy = getY() + y + h / 2;
-            text(sectionHeading(), heading, getX() + left, cy, titleWidth, a(onSurface(), 1, getAlpha()));
+            pageEntrance.heading(sectionHeading(), heading, getX() + left, cy, titleWidth, getAlpha(), .24, .92);
             double rest = space - titleWidth - px(12);
             if (rest > px(28)) text(textSm(false), summary, getX() + left + titleWidth + px(12), cy,
                     rest, a(onSurfaceVariant(), .8, getAlpha()));

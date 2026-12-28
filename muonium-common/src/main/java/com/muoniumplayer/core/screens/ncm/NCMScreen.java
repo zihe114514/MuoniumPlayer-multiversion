@@ -1042,6 +1042,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         boolean cachedViewport = motionRunning && this.transitionContent.canDraw(this.currentPanel,
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+        if (playlistsPanel != null) playlistsPanel.getHeaderLayer().beginOpening(headerOpening);
         this.basePanel.setAlpha(alpha);
         int baseDepth = SkijaGfx.saveDepth();
         try {
@@ -1138,7 +1139,6 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 搜索联想下拉要压住内容区，而不是被内容区盖住。
         if (this.playlistsPanel != null && alpha * pageReveal > 0f) {
             NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
-            header.beginOpening(headerOpening);
             header.setAlpha(alpha * pageReveal);
             header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
                     Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()));

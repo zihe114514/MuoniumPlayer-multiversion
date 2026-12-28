@@ -65,10 +65,11 @@ class SidebarHeader extends Panel {
     private SidebarAccountPill account;
     private boolean unread, download;
     private int searchMode;
-    private final PlayerEntrance entrance;
+    final PlayerEntrance entrance;
     private long opening;
     private int menuFocus = -1;
     private final WidgetFeedback.Pulse menuSelection = new WidgetFeedback.Pulse();
+    private final IconGesture menuAction = new IconGesture();
     private int chosen = -1;
     private float menuLight;
     private double menuOffset;
@@ -196,7 +197,7 @@ class SidebarHeader extends Panel {
         this.addChild(announcement);
 
         this.settingsButton = SPlayerButton.icon(SPlayerIcons.SETTINGS, SPlayerButton.Variant.TERTIARY)
-                .iconMotion(0, 0, 24)
+                .iconMotion(0, 0, 7)
                 .active(() -> this.menuOpen)
                 .badge(AnnouncementChecker::hasUnread);
         this.settingsButton.setTooltip(() -> isMenuOpen() ? "" : "设置");
@@ -212,14 +213,14 @@ class SidebarHeader extends Panel {
                 this.getWidth() - layout.gap - this.buttonSize(), this.rowTop(settingsButton, 6 + (unread ? 1 : 0) + (download ? 1 : 0)), this.buttonSize(), this.buttonSize()));
         this.addChild(this.settingsButton);
 
-        account = new SidebarAccountPill();
+        account = new SidebarAccountPill(entrance);
         account.setBeforeRenderCallback(() -> account.setBounds(
                 this.settingsButton.getRelativeX() - layout.gap - layout.account, this.rowTop(account, 5 + (unread ? 1 : 0) + (download ? 1 : 0)),
                 layout.account, this.buttonSize()));
         this.addChild(account);
 
         SPlayerButton downloads = SPlayerButton.icon(SPlayerIcons.DOWNLOAD, SPlayerButton.Variant.TERTIARY)
-                .iconMotion(0, 1.8, 0)
+                .iconMotion(0, .6, 0)
                 .badge(() -> DownloadCatalog.activeTasks() > 0 || DownloadCatalog.waitingTasks() > 0);
         downloads.setTooltip("下载管理");
         downloads.onPrimaryClick(() -> NCMScreen.getInstance().openDownloadManager());
@@ -269,7 +270,7 @@ class SidebarHeader extends Panel {
                 || bar.suggestionLayerVisibleNow()) return false;
         part.watch(source, source.feedback.hover() > 0 || source.feedback.press() > 0);
         part.watch(account, account.hoverActive());
-        part.watch(searchBox, searchBox.hover > 0 || searchBox.feedback.press() > 0);
+        part.watch(searchBox, searchBox.lens.moving() || searchBox.hover > 0 || searchBox.feedback.press() > 0);
         for (AbstractWidget<?> child : getChildren()) {
             if (!child.isHidden() && child instanceof SPlayerButton button && !button.stableIcon(part)) return false;
         }
@@ -361,6 +362,7 @@ class SidebarHeader extends Panel {
         if (index >= 0 && (mouseButton == 0 || mouseButton == 1 && menu.menuEntries.get(index) == menu.scaleEntry)) {
             chosen = index;
             menuSelection.click();
+            menuAction.fireBriefly();
         }
         if (index >= 0 && mouseButton == 0) {
             this.menu.menuEntries.get(index).action.run();
@@ -414,6 +416,7 @@ class SidebarHeader extends Panel {
                 menuOpen = false;
                 chosen = menuFocus;
                 menuSelection.click();
+                menuAction.fireBriefly();
                 menu.menuEntries.get(chosen).action.run();
             }
             return true;
@@ -489,10 +492,13 @@ class SidebarHeader extends Panel {
             double shift = SPlayerStyle.px(5) * (1 - cascade) + SPlayerStyle.px(2) * entry.hover;
             double centerY = rowY + itemHeight * .5;
             double iconX = x + shift + inner + SPlayerStyle.px(8) + SPlayerStyle.px(7);
-            SPlayerIcons.draw(entry.icon, iconX, centerY, SPlayerStyle.px(14 + 1.5 * entry.hover),
-                    SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), entry.hover), .6 + .4 * entry.hover, rowAlpha));
+            double iconSize = SPlayerStyle.px(14 + 1.5 * entry.hover);
+            int tint = SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), entry.hover),
+                    .6 + .4 * entry.hover, rowAlpha);
+            if (index == chosen && !menuOpen) menuAction.draw(entry.icon, iconX, centerY, iconSize, tint);
+            else SPlayerIcons.draw(entry.icon, iconX, centerY, iconSize, tint);
             double textX = iconX + SPlayerStyle.px(7) + SPlayerStyle.px(8);
-            SPlayerStyle.text(font, entry.label.get(), textX, centerY, x + width - inner - textX - SPlayerStyle.px(14),
+            SPlayerStyle.text(font, entry.label.get(), textX, centerY + SPlayerStyle.px(3) * (1 - cascade), x + width - inner - textX - SPlayerStyle.px(14),
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), .65 * entry.hover), 1, rowAlpha));
             if (SPlayerIcons.MEGAPHONE.equals(entry.icon) && AnnouncementChecker.hasUnread()) {
                 NotificationBadge.draw(x + width - inner - SPlayerStyle.px(12), centerY,
@@ -525,6 +531,7 @@ class SidebarHeader extends Panel {
      * 搜索分类由结果页管理，顶栏只展示查询并打开搜索弹层。
      */
     private final class SearchBox extends Panel {
+        private final IconGesture lens = new IconGesture();
         private float hover;
         private float focus;
         private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
@@ -539,6 +546,7 @@ class SidebarHeader extends Panel {
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
                 feedback.click();
+                lens.fireBriefly();
                 bar.search.searchField.setFocused(false);
                 NCMScreen.getInstance().openMusicSearch();
                 return true;
@@ -550,7 +558,9 @@ class SidebarHeader extends Panel {
                 bar.search.searchField.setEnabled(false);
                 bar.search.searchField.setClickable(false);
                 double left = SPlayerStyle.px(16) + SPlayerStyle.px(16) + SPlayerStyle.px(8);
-                bar.search.searchField.setBounds(left, 0, Math.max(1.0, this.getWidth() - left - shortcutSpace() - SPlayerStyle.px(12)), this.getHeight());
+                float caption = entrance.phase(.18, .78);
+                bar.search.searchField.setAlpha(caption);
+                bar.search.searchField.setBounds(left + PlayerEntrance.lift(caption), 0, Math.max(1.0, this.getWidth() - left - shortcutSpace() - SPlayerStyle.px(12)), this.getHeight());
                 int placeholderMode = bar.search.selectedMode();
                 bar.search.searchField.setPlaceholder(placeholderMode == 2 && SidebarSearch.supportsArtistSearch(platform)
                         ? "搜索歌手…"
@@ -587,14 +597,16 @@ class SidebarHeader extends Panel {
             int border = SPlayerStyle.mix(onSurface, primary, Math.max(.65 * hover, this.focus));
             double borderLevel = (.15 + .10 * this.hover) * (1f - this.focus) + this.focus;
             SPlayerStyle.stroke(x, y, width, height, radius, SPlayerStyle.px(1), SPlayerStyle.a(border, borderLevel, alpha));
-            SPlayerIcons.draw(SPlayerIcons.SEARCH, x + (layout.iconSearch ? width * .5 : SPlayerStyle.px(24)), y + height * .5,
+            lens.draw(SPlayerIcons.SEARCH, x + (layout.iconSearch ? width * .5 : SPlayerStyle.px(24)), y + height * .5,
                     SPlayerStyle.px(16 + 2 * hover - 2 * feedback.press()),
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), primary, Math.max(hover, focus)),
                             .65 + .35 * Math.max(hover, focus), alpha));
             if (shortcutSpace() > 0) {
                 double w = SPlayerStyle.px(50), h = SPlayerStyle.px(22);
                 double left = x + width - w - SPlayerStyle.px(10);
-                double cy = y + height * .5;
+                float key = entrance.phase(.34, .91);
+                double cy = y + height * .5 + PlayerEntrance.lift(key) * .5;
+                alpha *= key;
                 SPlayerStyle.fill(left, cy - h * .5, w, h, SPlayerStyle.px(7),
                         SPlayerStyle.a(border, .065 + .05 * hover, alpha));
                 SPlayerStyle.textCentered(SPlayerStyle.textXs(false), "Ctrl+F", left, cy, w,
@@ -661,12 +673,13 @@ class SidebarHeader extends Panel {
             CFontRenderer font = SPlayerStyle.textSm(false);
             double textX = x + SPlayerStyle.px(12) + SPlayerStyle.px(16) + SPlayerStyle.px(6);
             String name = MusicServices.getCurrentPlatform().getDisplayName();
-            SPlayerStyle.text(font, name, textX, y + height * .5, 0, SPlayerStyle.a(onSurface, 1.0, alpha));
+            entrance.line(font, name, textX, y + height * .5, 0, onSurface, alpha, .24, .81);
             double cx = textX + font.getStringWidthD(name) + SPlayerStyle.px(12);
             double cy = y + height * .5;
-            double dy = SPlayerStyle.px(1.8) * (1 - 2 * expanded);
+            float arrow = entrance.phase(.37, .90);
+            double dy = SPlayerStyle.px(1.8) * (1 - 2 * expanded) * arrow;
             double dx = SPlayerStyle.px(3.5 + .6 * feedback.hover());
-            int ink = SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), accent, expanded), 1, alpha);
+            int ink = SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), accent, expanded), arrow, alpha);
             SPlayerStyle.line(cx - dx, cy - dy, cx, cy + dy, SPlayerStyle.px(1.6), ink);
             SPlayerStyle.line(cx, cy + dy, cx + dx, cy - dy, SPlayerStyle.px(1.6), ink);
         }

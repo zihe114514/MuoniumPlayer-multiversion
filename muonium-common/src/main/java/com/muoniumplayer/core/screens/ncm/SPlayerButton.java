@@ -8,6 +8,7 @@ import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.screens.ncm.panels.PanelLoadingWidget;
+import com.muoniumplayer.core.screens.ncm.panels.IconGesture;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
@@ -74,6 +75,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private float disabledLevel = -1f;
     private float badgeLevel = -1f;
     private float solidLevel = -1f;
+    private final IconGesture activation = new IconGesture();
     private final IconTransition changingIcon = new IconTransition();
 
     /** 只给播放器首开的离屏准备使用。不推进悬停、涟漪和图标交换。 */
@@ -86,12 +88,12 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     }
 
     public boolean hasPointerFeedback() {
-        return isHovering() || feedback.hover() != 0f || feedback.moving() || rippleVisible;
+        return isHovering() || feedback.hover() != 0f || feedback.moving() || activation.moving() || rippleVisible;
     }
 
     /** Validate the neutral icon. A moving hover is redrawn with its original hit/tooltip callbacks. */
     public boolean stableIcon(PlayerBarCache part) {
-        part.watch(this, feedback.hover() != 0f);
+        part.watch(this, feedback.hover() != 0f || activation.moving());
         return !hasTransformations() && !rippleVisible && !feedback.moving()
                 && !loading.getAsBoolean() && activeLevel == (active.getAsBoolean() ? 1f : 0f)
                 && disabledLevel == (disabled.getAsBoolean() ? 1f : 0f)
@@ -234,6 +236,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         if (handled && (mouseButton == 0 || mouseButton == 1)) {
             // A complete click (or touch tap) may arrive between two polls.
             feedback.click();
+            activation.fire();
             advanceRipple(true, getX() + relativeX, getY() + relativeY, SPlayerStyle.frameNanos());
         }
         return handled;
@@ -257,7 +260,10 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
         // 圆钮可整体浮起，长胶囊只轻微收紧，避免左右两端碰到相邻按钮。
         float pressScale = getWidth() <= getHeight() * 1.2 ? feedback.scale()
                 : 1f - .04f * feedback.press() + .014f * feedback.rebound();
+        boolean wasPlaying = swapTarget == 1;
         this.advanceIconSwap(frameNow);
+        if (iconOn != null && wasPlaying != (swapTarget == 1) && !activation.moving()) activation.fire();
+        if (activation.moving()) activation.advance(frameNow, SheetClock.speed());
         this.advanceRipple(pressed, mouseX, mouseY, frameNow);
         float alpha = this.getAlpha() * (1f - .6f * disabledLevel);
         double x = this.getX();
@@ -331,13 +337,14 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                 this.drawIconSwap(centerX, centerY, inkColor, solid);
             } else {
                 String glyph = this.icon.get();
+                if (!activation.moving() && changingIcon.willChange(glyph)) activation.fire();
                 changingIcon.update(glyph, frameNow);
                 if (glyph != null && changingIcon.previous() != null) {
                     double t = changingIcon.mix();
                     double distance = changingIcon.direction() * iconSize * .28;
                     SPlayerIcons.drawWithFallback(changingIcon.previous(), centerX, centerY - distance * t,
                             iconSize * (1 - .32 * t), SPlayerStyle.a(ink, 1 - t, alpha), solid);
-                    SPlayerIcons.drawWithFallback(glyph, centerX, centerY + distance * (1 - t),
+                    activation.paint(glyph, centerX, centerY + distance * (1 - t),
                             iconSize * (.68 + .32 * t), SPlayerStyle.a(ink, t, alpha), solid);
                 } else if (glyph != null) {
                     double amount = hover * (1 - .65 * press) + .32 * feedback.rebound();
@@ -364,7 +371,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
                     font.getStringWidthD(text), SPlayerStyle.px(10));
             if (glyph != null) {
                 if (isLoading) drawLoading(x + content.iconCenter(), centerY, inkColor);
-                else SPlayerIcons.drawWithFallback(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
+                else activation.paint(glyph, x + content.iconCenter(), centerY, iconSize, inkColor, solid);
             }
             double available = width - content.textLeft();
             if (available > 0) SPlayerStyle.text(font, text, x + content.textLeft(), centerY, available, inkColor);
@@ -406,7 +413,7 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
 
     private void drawGlyph(String glyph, double x, double y, int ink, float alpha, boolean solid) {
         if (solidLevel == 0f || solidLevel == 1f) {
-            SPlayerIcons.drawWithFallback(glyph, x, y, iconSize, SPlayerStyle.a(ink, 1, alpha), solid);
+            activation.paint(glyph, x, y, iconSize, SPlayerStyle.a(ink, 1, alpha), solid);
         } else {
             double size = iconSize * (1 + .56 * solidLevel * (1 - solidLevel));
             SPlayerIcons.drawWithFallback(glyph, x, y, size, SPlayerStyle.a(ink, 1 - solidLevel, alpha), false);
@@ -415,10 +422,17 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     }
 
     @Override
+    public void finishTransientAnimations() {
+        activation.reset();
+        super.finishTransientAnimations();
+    }
+
+    @Override
     public void resetForReuse() {
         super.resetForReuse();
         feedback.reset();
         changingIcon.clear();
+        activation.reset();
         rippleVisible = rippleFading = false;
         activeLevel = disabledLevel = badgeLevel = solidLevel = -1;
     }
@@ -459,24 +473,24 @@ public class SPlayerButton extends AbstractWidget<SPlayerButton> implements Shar
     private void drawIconSwap(double centerX, double centerY, int argb, boolean solid) {
         if (this.swap <= .001) {
             String glyph = this.icon.get();
-            if (glyph != null) SPlayerIcons.drawWithFallback(glyph, centerX, centerY, this.iconSize, argb, solid);
+            if (glyph != null) activation.paint(glyph, centerX, centerY, this.iconSize, argb, solid);
             return;
         }
         if (this.swap >= .999) {
             String on = this.iconOn.get();
-            if (on != null) SPlayerIcons.drawWithFallback(on, centerX, centerY, this.iconSize, argb, solid);
+            if (on != null) activation.paint(on, centerX, centerY, this.iconSize, argb, solid);
             return;
         }
         double[] frame = iconSwapFrame(this.swap);
         String off = this.icon.get();
         String on = this.iconOn.get();
         if (off != null && frame[0] > .004) {
-            SPlayerIcons.drawWithFallback(off, centerX, centerY, this.iconSize * frame[1],
-                    SPlayerStyle.a(argb, frame[0]), solid);
+            activation.paint(off, centerX, centerY, this.iconSize * frame[1],
+                    SPlayerStyle.a(argb, frame[0], (argb >>> 24) / 255f), solid);
         }
         if (on != null && frame[2] > .004) {
-            SPlayerIcons.drawWithFallback(on, centerX, centerY, this.iconSize * frame[3],
-                    SPlayerStyle.a(argb, frame[2]), solid);
+            activation.paint(on, centerX, centerY, this.iconSize * frame[3],
+                    SPlayerStyle.a(argb, frame[2], (argb >>> 24) / 255f), solid);
         }
     }
 

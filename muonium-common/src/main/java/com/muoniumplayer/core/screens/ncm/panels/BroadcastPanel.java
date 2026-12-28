@@ -86,21 +86,21 @@ public final class BroadcastPanel extends NCMPanel {
         LabelWidget title = new LabelWidget("广播电台", SPlayerStyle.pageTitle());
         this.addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER)));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER) + PlayerEntrance.lift(title.getWidgetAlpha())));
 
         LabelWidget subtitle = new LabelWidget(
                 () -> status.isEmpty() ? "左键收听直播 · 右键收藏电台" : status, SPlayerStyle.pageMeta());
         this.addChild(subtitle);
         subtitle.setClickable(false);
-        subtitle.setBeforeRenderCallback(() -> subtitle
+        subtitle.setBeforeRenderCallback(() -> subtitle.setAlpha(pageEntrance.label(true))
                 .setColor(this.secondaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57))));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57)) + PlayerEntrance.lift(subtitle.getWidgetAlpha())));
 
         RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         this.addChild(btnBack);

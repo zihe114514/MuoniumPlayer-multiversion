@@ -38,6 +38,10 @@ final class IconTransition {
         changed = now - Math.round(progress * 185_000_000.0);
     }
 
+    boolean willChange(String glyph) {
+        return current != null && glyph != null && !current.equals(glyph);
+    }
+
     boolean stable(String glyph) { return previous == null && Objects.equals(glyph, current); }
     String previous() { return previous; }
     int direction() { return direction; }

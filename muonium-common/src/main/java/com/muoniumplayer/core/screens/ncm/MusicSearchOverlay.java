@@ -8,6 +8,7 @@ import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.SearchSuggestService;
 import com.muoniumplayer.core.ncm.music.UnifiedMusicSearchService;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.screens.ncm.panels.IconGesture;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -38,6 +39,9 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     private static final double DIALOG_WIDTH = SPlayerStyle.px(680);
     /** 与音效控制台的主面板一致。 */
     private static final double DIALOG_RADIUS = SPlayerStyle.px(18);
+    private final IconGesture lens = new IconGesture();
+    private final IconGesture closeIcon = new IconGesture();
+    private final IconGesture erase = new IconGesture();
     private final ActionFeedback dismiss = new ActionFeedback();
     private double fieldTop, closeX, closeY;
     private boolean showHeading;
@@ -108,7 +112,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     private static final double SINGLE_COLUMN_BELOW = SPlayerStyle.px(394);
     private final TextFieldWidget searchField = new TextFieldWidget(FontManager.pf16);
     private final ScrollPanel entries = new ScrollPanel();
-    private final Panel clearHistory = new ClearHistoryButton();
+    private final ClearHistoryButton clearHistory = new ClearHistoryButton();
     private List<String> history = Collections.emptyList();
     private SearchHistoryMotion historyMotion;
     private HistoryTagFlow historyFlow;
@@ -193,6 +197,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         });
         this.searchField.getTextField().setCanLoseFocus(false);
         this.searchField.setFocused(true);
+        lens.fire();
 
         this.entries.setAlignment(ScrollPanel.Alignment.VERTICAL);
         this.entries.setSpacing(0);
@@ -205,6 +210,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         this.clearHistory.setShouldOverrideMouseCursor(true);
         this.clearHistory.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
+            clearHistory.lid.fireBriefly();
             MultiThreadingUtil.runAsync(MusicSearchHistoryStore::clear);
             this.changeHistory(Collections.emptyList());
             return true;
@@ -547,7 +553,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
         }
         SPlayerStyle.circle(closeX, cy, SPlayerStyle.px(14) * dismiss.scale(),
                 SPlayerStyle.a(palette.text(), .055 + .07 * dismiss.hover(), dialogAlpha));
-        SPlayerIcons.draw(SPlayerIcons.CLOSE, closeX, cy, SPlayerStyle.px(15) * dismiss.scale(),
+        closeIcon.draw(SPlayerIcons.CLOSE, closeX, cy, SPlayerStyle.px(15) * dismiss.scale(),
                 SPlayerStyle.a(palette.text(), .72 + .28 * dismiss.hover(), dialogAlpha));
     }
 
@@ -594,7 +600,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
                     SPlayerStyle.px(1.6), SPlayerStyle.a(SPlayerStyle.primary(), .68 * typing, dialogAlpha));
         }
         double textX = fieldX + SPlayerStyle.px(40);
-        SPlayerIcons.draw(SPlayerIcons.SEARCH, x + fieldX + SPlayerStyle.px(20),
+        lens.draw(SPlayerIcons.SEARCH, x + fieldX + SPlayerStyle.px(20),
                 y + fieldY + FIELD_HEIGHT * .5, SPlayerStyle.px(15 + 2 * fieldFocus + 3 * emptyFeedback.press() + 1.8 * typing + fieldTap.rebound()),
                 SPlayerStyle.a(SPlayerStyle.primary(), .90, dialogAlpha));
         double trailing = drawFieldAction(mouseX, mouseY, x + fieldX + fieldWidth,
@@ -654,7 +660,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
             double scale = .72 + .28 * clearReveal - .12 * clearFeedback.press();
             SPlayerStyle.circle(cx, cy, clearSize * .29 * scale,
                     SPlayerStyle.a(ink, .09 + .09 * hover, dialogAlpha * clearReveal));
-            SPlayerIcons.draw(SPlayerIcons.CLOSE, cx, cy, clearSize * .32 * scale,
+            erase.draw(SPlayerIcons.CLOSE, cx, cy, clearSize * .32 * scale,
                     SPlayerStyle.a(ink, .85 + .15 * hover, dialogAlpha * clearReveal));
         }
         if (!filled && width >= SPlayerStyle.px(460)) {
@@ -688,17 +694,23 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
     protected void clickDialog(double x, double y, int button) {
         if (button == 0 && overClose(x, y)) {
             dismiss.click();
+            closeIcon.fireBriefly();
             requestClose();
             return;
         }
         if (button == 0 && !searchField.getText().isEmpty() && overClear(x, y)) {
             clearFeedback.click();
+            erase.fireBriefly();
+            lens.fire();
             searchField.setText("");
             searchField.setFocused(true);
             return;
         }
         if (button == 0 && y >= clearY && y <= clearY + clearSize
-                && x >= getX() + dialogX + INSET && x < clearX + clearSize) fieldTap.click();
+                && x >= getX() + dialogX + INSET && x < clearX + clearSize) {
+            fieldTap.click();
+            lens.fire();
+        }
         if (button == 0 && entries.isHovered(x, y, entries.getX(), entries.getY(),
                 entries.getWidth(), entries.getHeight())) {
             // 离场和重排期间以已画出的标签、热搜格为准，避免跳到上一帧的词条。
@@ -1201,6 +1213,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
 
     /** 清空搜索历史：24px 的圆形图标按钮（SPlayer 的 {@code variant="ghost" size="tiny" circle}）。 */
     private static final class ClearHistoryButton extends Panel {
+        private final IconGesture lid = new IconGesture();
         @Override
         protected boolean shouldClickChildren(double x, double y) {
             return testHovered(x, y);
@@ -1221,7 +1234,7 @@ public final class MusicSearchOverlay extends ScaledDialogPanel {
                         this.getHeight() * .5,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .12 * hover, alpha));
             }
-            SPlayerIcons.draw(SPlayerIcons.TRASH, this.getX() + this.getWidth() * .5,
+            lid.draw(SPlayerIcons.TRASH, this.getX() + this.getWidth() * .5,
                     this.getY() + this.getHeight() * .5, SPlayerStyle.px(12 + 2 * hover),
                     SPlayerStyle.a(SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), hover),
                             .75 + .25 * hover, alpha));

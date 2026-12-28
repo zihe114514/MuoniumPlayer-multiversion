@@ -98,10 +98,11 @@ public final class DeferredPanel extends NCMPanel {
         final AbstractWidget<?> header = new Panel() {
             @Override
             public void onRender(double mouseX, double mouseY) {
-                SPlayerStyle.text(SPlayerStyle.pageTitle(), DeferredPanel.this.title,
+                pageEntrance.advance();
+                pageEntrance.heading(SPlayerStyle.pageTitle(), DeferredPanel.this.title,
                         this.getX() + PAGE_MARGIN, this.getY() + HEADER_TOP + TITLE_LINE * .5,
                         Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2),
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+                        getAlpha(), 0, .68);
             }
         };
         header.setClickable(false);

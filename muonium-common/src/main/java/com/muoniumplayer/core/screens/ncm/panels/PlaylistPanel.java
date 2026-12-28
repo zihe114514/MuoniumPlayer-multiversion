@@ -575,7 +575,7 @@ public class PlaylistPanel extends NCMPanel {
      * 是没有封面的两行简洁档。操作栏（播放全部、收藏、「…」、搜索框）两档共用。
      */
     private DetailHeader buildHeader() {
-        DetailHeader header = new DetailHeader();
+        DetailHeader header = new DetailHeader().enterWith(pageEntrance);
         // 页头先于封面、按钮加进面板：它的布局每帧先跑，那些控件随后渲染时读到的就是这一帧的新位置。
         this.addChild(header);
         final boolean plain = this.plainTitle != null;
