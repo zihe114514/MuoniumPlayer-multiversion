@@ -57,6 +57,34 @@ class LibraryIndexTest {
         assertTrue(Files.exists(first) && Files.exists(second));
     }
 
+    @Test void existingFlacGetsItsRealDurationOnceWithoutLosingIdentityOrChangingTheFile() throws IOException {
+        // 静音 FLAC 文件头。ffprobe 实测 255 秒，末块标记后省略音频帧。
+        byte[] header = HexFormat.of().parseHex("664c6143800000220400040000000e0000120ac442f000ab97bc"
+                + "00000000000000000000000000000000");
+        Path file = Files.write(temp.resolve("Old.FLAC"), header);
+        var source = new Source(file, false, true);
+        var index = new LibraryIndex(temp.resolve("flac.idx"));
+        Track old = new Track(file, Files.size(file), Files.getLastModifiedTime(file).toMillis(), 17L,
+                "原曲", "歌手", "专辑", 356662, false, "original", "stamp", "file-id",
+                LibraryAssets.ART | LibraryAssets.WORDS, 0);
+        index.write(new Snapshot(List.of(source), List.of(old)));
+        Snapshot fixed = scan(index.read(), source);
+        assertEquals(1, progress.changed());
+        Track item = fixed.tracks().get(0);
+        assertEquals(255000, item.duration());
+        assertTrue(item.available());
+        assertEquals(old.added(), item.added());
+        assertEquals(old.key(), item.key());
+        assertEquals(old.title(), item.title());
+        assertEquals(old.sample(), item.sample());
+        assertEquals(old.fileKey(), item.fileKey());
+        assertEquals(old.embedded(), item.embedded() & old.embedded());
+        index.write(fixed);
+        assertEquals(fixed, scan(index.read(), source));
+        assertEquals(0, progress.changed());
+        assertArrayEquals(header, Files.readAllBytes(file));
+    }
+
     @Test void cancellationCannotPublishPartialState() throws IOException {
         var index = new LibraryIndex(temp.resolve("cancel.idx"));
         var source = new Source(temp, true, false);
