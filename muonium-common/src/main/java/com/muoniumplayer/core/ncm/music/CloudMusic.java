@@ -592,7 +592,14 @@ public class CloudMusic implements SharedConstants {
         return PlaybackQueueEdits.isQueuedNext(song);
     }
 
+    public enum PlayNextResult { REJECTED, ROOM_HANDLED, STARTED, QUEUED }
+
     public static boolean playNext(Music song) {
+        return playNextResult(song) != PlayNextResult.REJECTED;
+    }
+
+    /** 房间接管不代表已入队，直接起播也不产生待播项。 */
+    public static PlayNextResult playNextResult(Music song) {
         return PlaybackQueueEdits.playNext(song);
     }
 

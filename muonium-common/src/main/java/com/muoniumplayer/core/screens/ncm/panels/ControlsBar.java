@@ -67,6 +67,15 @@ public class ControlsBar extends NCMPanel {
     private Location artwork, lastArtwork, outgoingArtwork;
     private double pointerX;
     private final ControlsFace face = new ControlsFace();
+    private final QueueFlight queueFlight = new QueueFlight();
+    private SPlayerButton queueTarget;
+
+    public void flyToQueue(double x, double y) {
+        if (queueTarget == null || queueTarget.isHidden() || queueTarget.getWidth() <= 0) return;
+        queueFlight.launch(x, y, SPlayerStyle.frameNanos(), SheetClock.speed());
+    }
+
+    public void clearQueueFlights() { queueFlight.clear(); }
     /** 主界面稳定后分帧预热全屏歌词页，避免点击瞬间同步量整首歌词。 */
     private int lyricPrewarmStableFrames;
     private String lyricPrewarmTrackKey;
@@ -353,6 +362,15 @@ public class ControlsBar extends NCMPanel {
         pointerX = mouseX;
         if (dWheel != 0) onDWheelReceived(mouseX, mouseY, dWheel);
         super.renderWidget(mouseX, mouseY, 0);
+        // 列表裁剪与底栏图层缓存均已结束，仍在播放器共同的逻辑坐标内。
+        if (queueFlight.active()) {
+            if (queueTarget == null || queueTarget.isHidden() || inputBlocked || PlayQueueRoomBridge.roomActive()) {
+                queueFlight.clear();
+            } else if (queueFlight.draw(SPlayerStyle.frameNanos(), queueTarget.getX() + queueTarget.getWidth() * .5,
+                    queueTarget.getY() + queueTarget.getHeight() * .5, getAlpha())) {
+                face.countChange.click();
+            }
+        }
     }
 
     @Override
@@ -984,6 +1002,7 @@ public class ControlsBar extends NCMPanel {
             int queued = PlayQueueRoomBridge.displayQueuedCount();
             return queued > 0 ? "播放列表 · 待播 " + queued + " 首" : "播放列表";
         });
+        queueTarget = queueToggle;
         face.addChild(queueToggle);
 
         // 待播数量贴在图标右上角：作为图标的子组件，继承它的透明度与显隐。

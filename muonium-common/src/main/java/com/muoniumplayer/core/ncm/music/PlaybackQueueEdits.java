@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.queue.PlayNextLedger;
 import com.muoniumplayer.core.ncm.music.queue.PlaybackQueue;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.CloudMusic.QueuedRemoval;
+import com.muoniumplayer.core.ncm.music.CloudMusic.PlayNextResult;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.party.MpPartyClient;
@@ -91,14 +92,17 @@ final class PlaybackQueueEdits {
     }
 
     /** 紧跟已有的待播段插入。没有活队列时直接起播。 */
-    static boolean playNext(Music song) {
-        if (song == null) return false;
-        if (MpPartyClient.interceptPlayNext(song)) return true;
+    static PlayNextResult playNext(Music song) {
+        if (song == null) return PlayNextResult.REJECTED;
+        if (MpPartyClient.interceptPlayNext(song)) return PlayNextResult.ROOM_HANDLED;
         int rank = enqueue(List.of(song.queueIdentityCopy()));
-        if (rank < 0) return false;
-        if (rank == 0) DownloadDynamicIsland.showQueuedNextStarted(song.getName());
-        else DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
-        return true;
+        if (rank < 0) return PlayNextResult.REJECTED;
+        if (rank == 0) {
+            DownloadDynamicIsland.showQueuedNextStarted(song.getName());
+            return PlayNextResult.STARTED;
+        }
+        DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
+        return PlayNextResult.QUEUED;
     }
 
     static int playNextBatch(List<Music> chosen) {

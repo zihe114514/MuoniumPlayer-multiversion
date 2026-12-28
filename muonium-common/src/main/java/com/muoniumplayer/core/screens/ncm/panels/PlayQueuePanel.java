@@ -28,6 +28,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.NcmExpressivePalette;
 import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.utils.Location;
 
@@ -60,9 +61,9 @@ public class PlayQueuePanel extends NCMPanel {
     static final double SLOT_HEIGHT = ROW_HEIGHT + ROW_GAP;
     /** 错峰只覆盖开头几行，后续行不会因队列长度额外等待。 */
     static long entranceDelayMillis(int slot) {
-        return Math.min(4, slot) * 7L;
+        return Math.min(4, slot) * 14L;
     }
-    private static final long ROW_FADE_MILLIS = 80L;
+    private static final long ROW_FADE_MILLIS = 150L;
     /** 排列结果那一句话在提示位上停留多久。 */
     private static final long FLOW_NOTICE_MILLIS = 4_000L;
     /** 单帧最多补这么多毫秒：与换页、侧栏高亮条同一档。 */
@@ -411,7 +412,7 @@ public class PlayQueuePanel extends NCMPanel {
 
         double y = row.animation.getCurrentPosition() - this.list.scrollActual;
         double rowHeight = ROW_HEIGHT;
-        double exitX = row.removing ? -SPlayerStyle.px(14) * (1 - row.fade) : 0;
+        double exitX = row.removing ? -SPlayerStyle.px(26) * (1 - row.fade) : 0;
         row.setBounds(Math.max(0, this.list.getWidth() - SPlayerStyle.px(14)), rowHeight).setPosition(exitX, y);
 
         boolean offscreen = y + rowHeight < -.5 || y > this.list.getHeight() + .5;
@@ -427,7 +428,9 @@ public class PlayQueuePanel extends NCMPanel {
         double entrance = row.removing ? 1.0 : Math.max(0.0, Math.min(1.0,
                 (now - row.appearedAt) / (double) ROW_FADE_MILLIS));
         row.setClickable((fullyInside || dragging) && !row.removing && entrance > .15);
-        row.setAlpha((float) (row.fade * smooth(entrance)));
+        double reveal = smooth(entrance);
+        if (!row.removing && reveal < 1) row.setPosition(-SPlayerStyle.px(9) * (1 - reveal), y);
+        row.setAlpha((float) (row.fade * reveal));
     }
 
     /** 用队列快照对齐界面上的行，尽量复用同一个行对象，动画状态才不会被重建打断。 */
@@ -885,8 +888,14 @@ public class PlayQueuePanel extends NCMPanel {
                     && testHovered(mouseX, mouseY) && !list.bar.active();
             tap.update(hovered);
             hover = tap.hover();
-            this.setFillAlpha(dragging ? 1.0f : .08f * hover + .09f * tap.press());
+            boolean next = !roomMode && slot == 0 && !removing;
+            this.setFillAlpha(dragging ? 1.0f : (next ? .10f : 0f) + .085f * hover + .09f * tap.press());
             super.onRender(mouseX, mouseY);
+            if (next && !dragging) {
+                double h = SPlayerStyle.px(16 + hover * 8);
+                SPlayerStyle.fill(getX(), getY() + (ROW_HEIGHT - h) / 2, SPlayerStyle.px(2.6), h, SPlayerStyle.px(1.3),
+                        SPlayerStyle.a(SPlayerStyle.primary(), .93, getAlpha()));
+            }
             if (cover.getWidgetAlpha() < 1f) {
                 double size = SPlayerStyle.px(40);
                 double x = getX() + SPlayerStyle.px(8);
@@ -935,8 +944,7 @@ public class PlayQueuePanel extends NCMPanel {
 
                 boolean dragging = this == PlayQueuePanel.this.draggingRow;
                 this.setRadius(SPlayerStyle.RADIUS_MD);
-                // SPlayer 队列行：静止没有底，悬停 bg-on-surface/8；拖起来的那一行仍是实心主色。
-                this.setColor(dragging ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT) : SPlayerStyle.onSurface());
+                this.setColor(dragging || !roomMode && slot == 0 ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
             });
 
             // 拖起来的一行略微放大浮起，放手后 lift 归零就自己恢复原样。放大比例必须和
@@ -969,23 +977,23 @@ public class PlayQueuePanel extends NCMPanel {
                     .setPosition(SPlayerStyle.px(8),
                             (ROW_HEIGHT - cover.getHeight()) * .5));
 
-            LabelWidget name = new LabelWidget(this.music.getName(), SPlayerStyle.textXs(true));
+            LabelWidget name = new LabelWidget(this.music.getName(), SPlayerStyle.textSm(true));
             this.name = name;
             this.addChild(name);
-            name.setClickable(false);
+            name.setClickable(false).setTooltip(() -> this.music.getName());
             name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             name.setBeforeRenderCallback(() -> name
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
+                    .setColor(this == draggingRow ? SPlayerStyle.onPrimary() : SPlayerStyle.onSurface())
                     .setMaxWidth(Math.max(10.0, this.getWidth() - this.textLeft() - this.textRightReserve()))
                     .setPosition(this.textLeft(), this.textTop()));
 
             LabelWidget artist = new LabelWidget(this.music.getArtistsName(), FontManager.pf12);
             this.artist = artist;
             this.addChild(artist);
-            artist.setClickable(false);
+            artist.setClickable(false).setTooltip(() -> this.music.getArtistsName());
             artist.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             artist.setBeforeRenderCallback(() -> artist
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                    .setColor(this == draggingRow ? SPlayerStyle.onPrimary() : SPlayerStyle.onSurfaceVariant())
                     .setMaxWidth(Math.max(10.0, this.getWidth() - this.textLeft() - this.textRightReserve()))
                     .setPosition(this.textLeft(), this.artistTop()));
 
@@ -1005,8 +1013,8 @@ public class PlayQueuePanel extends NCMPanel {
                         .setPosition(Math.max(0.0, this.getWidth() - removeSize - this.removeRight()),
                                 (ROW_HEIGHT - removeSize) * .5)
                         .setRadius(SPlayerStyle.RADIUS_MD)
-                        .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), SPlayerStyle.primary(),
-                                .04 + .18 * removeHover));
+                        .setColor(SPlayerStyle.mix(SPlayerStyle.bright(), NcmExpressivePalette.live().error(),
+                                .06 + .16 * removeHover));
                 // SPlayer：size=tiny 的 ghost 圆钮，只有行悬停时才显形（opacity-0 group-hover:opacity-100）。
                 remove.setAlpha(hover);
                 remove.setPosition(remove.getRelativeX() + SPlayerStyle.px(4) * (1 - hover), remove.getRelativeY());
@@ -1023,7 +1031,7 @@ public class PlayQueuePanel extends NCMPanel {
             remove.addChild(removeText);
             removeText.setClickable(false);
             removeText.setBeforeRenderCallback(() -> removeText
-                    .setColor(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), removeHover))
+                    .setColor(SPlayerStyle.mix(SPlayerStyle.onSurface(), NcmExpressivePalette.live().error(), removeHover))
                     .center());
 
             this.addChild(handle);
@@ -1047,7 +1055,7 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         private double textRightReserve() {
-            return SPlayerStyle.px(canRemove ? 58 : canDrag ? 26 : 8);
+            return SPlayerStyle.px((canDrag ? 26 : 8) + (canRemove ? 32 * hover : 0));
         }
 
         // 以两行中心定位，避免字体回填高度或空歌手让歌名贴到第二行。
@@ -1061,7 +1069,7 @@ public class PlayQueuePanel extends NCMPanel {
         }
 
         private double removeRight() {
-            return SPlayerStyle.px(24);
+            return SPlayerStyle.px(canDrag ? 24 : 6);
         }
     }
 

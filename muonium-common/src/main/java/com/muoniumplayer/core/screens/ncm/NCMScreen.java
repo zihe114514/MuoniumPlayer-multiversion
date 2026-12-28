@@ -481,6 +481,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void onGuiClosed() {
         cancelPointer();
         this.hostOpen = false;
+        if (controlsBar != null) controlsBar.clearQueueFlights();
         if (this.dirty) discardPreparedLayout();
         this.modelCheck.reset();
         PlayerBarCache.clearAll();
@@ -593,6 +594,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.playQueuePanel = new QueuePopover();
         this.playQueuePanel.onInit();
         if (queueWasOpen) this.playQueuePanel.setOpen(true);
+    }
+
+    public void flyToQueue(double x, double y) {
+        if (controlsBar != null && hostOpen && !closing) controlsBar.flyToQueue(x, y);
     }
 
     public QueueSurface queueSurface() {

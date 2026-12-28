@@ -522,7 +522,10 @@ public class MusicWidget extends RoundedRectWidget {
         btnPlayNext.setOnClickCallback((x, y, button) -> {
             if (button != 0)
                 return false;
-            CloudMusic.playNext(music);
+            if (CloudMusic.playNextResult(music) == CloudMusic.PlayNextResult.QUEUED) {
+                NCMScreen.getInstance().flyToQueue(btnPlayNext.getX() + btnPlayNext.getWidth() * .5,
+                        btnPlayNext.getY() + btnPlayNext.getHeight() * .5);
+            }
             return true;
         });
 
