@@ -2,6 +2,8 @@ package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.FocusVolumeDucker;
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.ncm.music.VoicechatBroadcast;
@@ -19,13 +21,37 @@ final class PlaybackHudSection {
     private PlaybackHudSection() {}
 
     static Category create() {
-        return new Category("播放设置", "歌曲衔接、音量与输出设备", 0xFF5FD3E8, HudSettingsIcons.SPEED,
+        return new Category("播放设置", "歌曲获取、衔接与音频输出", 0xFF5FD3E8, HudSettingsIcons.SPEED,
+                sources(),
                 automix(),
                 transitions(),
                 vocalModel(),
                 focus(),
                 broadcast(),
                 output());
+    }
+
+    private static Group sources() {
+        var platforms = CrossSourceSwitcher.switchPlatforms();
+        String[] names = new String[platforms.size() + 1];
+        names[0] = "自动匹配";
+        for (int i = 0; i < platforms.size(); i++) names[i + 1] = platforms.get(i).getDisplayName();
+        return new Group("歌曲获取", HudSettingsIcons.TUNE,
+            choice("歌曲获取优先级", "跨平台换源时优先匹配，找不到合适版本就自动选择",
+                    () -> {
+                        MusicPlatform current = CrossSourceSwitcher.preferredPlatform();
+                        return current == null ? names[0] : current.getDisplayName();
+                    }, () -> {
+                        MusicPlatform current = CrossSourceSwitcher.preferredPlatform();
+                        int next = current == null ? 0 : platforms.indexOf(current) + 1;
+                        CrossSourceSwitcher.preferPlatform(next == platforms.size() ? null : platforms.get(next));
+                        saveNow();
+                    }, names, label -> {
+                        if (names[0].equals(label)) CrossSourceSwitcher.preferPlatform(null);
+                        else for (MusicPlatform platform : platforms) {
+                            if (platform.getDisplayName().equals(label)) CrossSourceSwitcher.preferPlatform(platform);
+                        }
+                    }));
     }
 
     private static Group automix() {

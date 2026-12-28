@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.settings;
 
+import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -18,6 +19,11 @@ import java.io.File;
  * ClickGUI 值存储。</p>
  */
 public final class HudConfig {
+    /** 空字符串沿用自动匹配。平台使用稳定枚举名，不保存界面文案。 */
+    public static volatile String preferredSwitchPlatform = "";
+    public static volatile LyricPriority lyricPriority = LyricPriority.DEFAULT;
+    public static volatile int defaultLyricSource = 0;
+
 
     public static final float SCALE_MIN = 0.5f;
     public static final float SCALE_MAX = 2.0f;
@@ -947,6 +953,12 @@ public final class HudConfig {
         }
         try {
             JsonObject o = JsonConfigStorage.readObject(FILE, GSON);
+            lyricPriority = new LyricPriority(getString(o, "lyricFormats", ""), getString(o, "lyricProviders", ""),
+                    getBoolean(o, "lyricSearchOthers", true), getBoolean(o, "lyricOnlineFirst", false),
+                    getBoolean(o, "lyricSourceFirst", false));
+            preferredSwitchPlatform = getString(o, "preferredSwitchPlatform", "");
+            defaultLyricSource = com.muoniumplayer.core.ncm.music.lyrics.LyricSourceMemory.clamp(
+                    getInt(o, "defaultLyricSource", 0));
             RenderMode.load(getString(o, "renderBackend", ""), getInt(o, "dx12Fps", 0));
             // 默认值迁移只作用于本机读档，不进 applyJson：applyJson 同时是预设/分享码的应用缝，
             // 外来预设里的值必须原样生效，不能被本机的「旧出厂值」判断改写。
@@ -1235,9 +1247,17 @@ public final class HudConfig {
         }
     }
 
-    /** Machine-local graphics preferences must never travel in a preset or share code. */
+    /** Local source and graphics preferences must never travel in a preset or share code. */
     static JsonObject localSnapshot() {
         JsonObject json = toJson();
+        LyricPriority order = lyricPriority;
+        json.addProperty("lyricFormats", order.formats());
+        json.addProperty("lyricProviders", order.providers());
+        json.addProperty("lyricSearchOthers", order.searchOthers());
+        json.addProperty("lyricSourceFirst", order.sourceFirst());
+        json.addProperty("lyricOnlineFirst", order.onlineFirst());
+        json.addProperty("preferredSwitchPlatform", preferredSwitchPlatform);
+        json.addProperty("defaultLyricSource", defaultLyricSource);
         json.addProperty("renderBackend", RenderMode.key());
         json.addProperty("dx12Fps", RenderMode.fps());
         return json;

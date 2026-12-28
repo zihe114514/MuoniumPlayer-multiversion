@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.hud;
 
+import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
@@ -112,6 +113,20 @@ public final class HudSettingsModel {
         private String choiceLimitHint;
         private Boolean defaultToggleState;
         private Supplier<String> actionLabel;
+        private LyricPriority.Order priority;
+
+        Entry priority(LyricPriority.Order order) {
+            priority = order;
+            return this;
+        }
+
+        public LyricPriority.Order priority() { return priority; }
+        public int itemAt(int position) { return priority.itemAt(HudConfig.lyricPriority, position); }
+        public void moveItem(int position, int destination) {
+            if (!isLocked()) com.muoniumplayer.core.ncm.music.lyrics.LyricRequests.changePriority(
+                    priority.place(HudConfig.lyricPriority, position, destination));
+        }
+
         private Preview preview;
         private MotionSample sample;
 

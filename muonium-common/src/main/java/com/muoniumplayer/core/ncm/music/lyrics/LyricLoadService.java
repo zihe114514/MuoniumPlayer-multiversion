@@ -87,6 +87,7 @@ final class LyricLoadService {
     enum Confidence { PINNED, EXACT, VERIFIED, STRONG_METADATA, FALLBACK }
 
     private final java.util.function.BooleanSupplier current;
+    private final LyricPriority priority = com.muoniumplayer.core.settings.HudConfig.lyricPriority;
 
     private LyricLoadService(java.util.function.BooleanSupplier current) {
         this.current = current;
@@ -101,49 +102,52 @@ final class LyricLoadService {
     static LyricLoadResult load(Music music, long songId, long profileId, File embeddedLyricFile,
                                 java.util.function.BooleanSupplier current) {
         final String trackKey = music.getStableKey();
-        final String cacheKey = cacheKeyFor(trackKey, LyricSourceMemory.read(trackKey),
-                manualSuffix(firstReadablePin(music, trackKey)));
+        final int songSource = LyricSourceMemory.read(trackKey);
+        final int preference = LyricSourceMemory.effective(songSource);
+        var loader = new LyricLoadService(current);
+        final String cacheKey = cacheKeyFor(trackKey, preference,
+                manualSuffix(firstReadablePin(music, trackKey)), loader.priority);
 
         var file = LyricCacheStore.fileFor(cacheKey);
         try (var guard = com.muoniumplayer.core.ncm.music.CacheGuard.writer(
                 file.toPath().toAbsolutePath().getParent().getParent(), file.getName())) {
             if (!current.getAsBoolean()) return LyricLoadResult.empty();
-            return resolveCached(music, songId, profileId, embeddedLyricFile, current, trackKey, cacheKey);
+            return loader.resolveCached(music, songId, profileId, embeddedLyricFile, trackKey, cacheKey, songSource, preference);
         } catch (java.io.IOException unavailable) {
             if (!current.getAsBoolean() || Thread.currentThread().isInterrupted()) return LyricLoadResult.empty();
-            return resolveCached(music, songId, profileId, embeddedLyricFile, current, trackKey, cacheKey);
+            return loader.resolveCached(music, songId, profileId, embeddedLyricFile, trackKey, cacheKey, songSource, preference);
         }
     }
 
-    private static LyricLoadResult resolveCached(Music music, long songId, long profileId, File embeddedLyricFile,
-            java.util.function.BooleanSupplier current, String trackKey, String cacheKey) {
+    private LyricLoadResult resolveCached(Music music, long songId, long profileId, File embeddedLyricFile,
+            String trackKey, String cacheKey,
+            int songSource, int preference) {
         // Read the actual file before any online cache. A local sidecar can change
         // independently of both the audio tag and the last online match.
         if (music.isLocal() && embeddedLyricFile != null && firstReadablePin(music, trackKey) == null) {
-            int fixed = LyricSourceMemory.read(trackKey);
-            if (fixed == LyricSourceMemory.AUTO || fixed == LyricSourceMemory.PLATFORM) {
+            if (songSource == LyricSourceMemory.PLATFORM || (songSource == LyricSourceMemory.AUTO
+                    && !(priority.onlineFirst() && priority.searchOthers()))) {
                 LyricLoadResult local = localLyrics(embeddedLyricFile, trackKey, music.getSourceId());
                 if (local != null) return current.getAsBoolean() ? local : LyricLoadResult.empty();
                 embeddedLyricFile = null;
             }
         }
-        LyricCacheStore.CachedLyrics cached = LyricCacheStore.loadEntry(cacheKey);
+        LyricCacheStore.CachedLyrics cached = music.isLocal() ? null : LyricCacheStore.loadEntry(cacheKey);
         if (cached != null && !cached.lines.isEmpty()) {
             System.out.println("[Music/Cache] Loaded lyrics from disk cache for " + trackKey);
             return new LyricLoadResult(cached.rawJson, cached.lines, cached.source, cached.confidence);
         }
 
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
-        LyricLoadResult result = new LyricLoadService(current).resolve(music, songId, profileId, embeddedLyricFile);
+        LyricLoadResult result = resolve(music, songId, profileId, embeddedLyricFile, preference);
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
         if (result.lines != null && !result.lines.isEmpty()) {
             markChorus(music, songId, result.lines);
             if (!current.getAsBoolean()) return LyricLoadResult.empty();
-            int preference = LyricSourceMemory.read(trackKey);
             boolean missingPin = firstReadablePin(music, trackKey) != null && result.confidence != Confidence.PINNED;
             boolean missingFixedSource = preference != LyricSourceMemory.AUTO && preference != result.source
                     && result.confidence != Confidence.PINNED;
-            if (!missingPin && !missingFixedSource && !Thread.currentThread().isInterrupted()
+            if (!music.isLocal() && !missingPin && !missingFixedSource && !Thread.currentThread().isInterrupted()
                     && (!music.isCloudSong() || profileId > 0L)) {
                 // An exact line or metadata-only selection may be upgraded after a transient outage.
                 long ttl = result.confidence == Confidence.FALLBACK ? 0L
@@ -159,7 +163,7 @@ final class LyricLoadService {
 
     /** 缓存键：歌曲稳定键 + 影响解析结果的用户开关 + 这首歌指定的来源 + 手动钉住的那一条。 */
     static String cacheKey(String trackKey) {
-        return cacheKeyFor(trackKey, LyricSourceMemory.read(trackKey));
+        return cacheKeyFor(trackKey, LyricSourceMemory.effective(LyricSourceMemory.read(trackKey)));
     }
 
     private static String cacheKeyFor(String trackKey, int source) {
@@ -167,9 +171,13 @@ final class LyricLoadService {
     }
 
     private static String cacheKeyFor(String trackKey, int source, String manualSuffix) {
+        return cacheKeyFor(trackKey, source, manualSuffix, com.muoniumplayer.core.settings.HudConfig.lyricPriority);
+    }
+
+    private static String cacheKeyFor(String trackKey, int source, String manualSuffix, LyricPriority priority) {
         return trackKey + ALGORITHM + "|a" + (AmllTtmlLyricService.isEnabled() ? 1 : 0)
                 + "q" + (QQQrcLyricService.isEnabled() ? 1 : 0)
-                + "s" + source + manualSuffix;
+                + "s" + source + manualSuffix + priority.cacheSuffix();
     }
 
     /**
@@ -318,7 +326,7 @@ final class LyricLoadService {
         return null;
     }
 
-    private LyricLoadResult resolve(Music music, long songId, long profileId, File embeddedLyricFile) {
+    private LyricLoadResult resolve(Music music, long songId, long profileId, File embeddedLyricFile, int fixed) {
         String key = music.getStableKey();
         LyricManualMemory.Pin manual = firstReadablePin(music, key);
         if (manual != null) {
@@ -329,7 +337,6 @@ final class LyricLoadService {
             }
         }
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
-        int fixed = LyricSourceMemory.read(key);
         if (fixed != LyricSourceMemory.AUTO && fixed != LyricSourceMemory.PLATFORM) {
             List<LyricLine> lines = wordSource(fixed, music);
             if (LyricParser.hasWordByWordTiming(lines)) {
@@ -339,20 +346,23 @@ final class LyricLoadService {
 
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
         PlatformLyrics platform = nativeLyrics(music, songId, profileId, embeddedLyricFile);
-        if (platform != null && (music.isLocal() || fixed == LyricSourceMemory.PLATFORM ||
-                LyricParser.hasWordByWordTiming(platform.lines))) {
+        boolean onlineFirst = music.isLocal() && priority.onlineFirst() && priority.searchOthers();
+        if (platform != null && (fixed == LyricSourceMemory.PLATFORM || !priority.searchOthers()
+                || (music.isLocal() && !onlineFirst)
+                || (!onlineFirst && priority.rank(format(platform.lines), 'p') == 0))) {
             return served(key, platform.rawJson, platform.lines, LyricSourceMemory.PLATFORM,
                     Confidence.EXACT, "native identifier");
         }
 
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
-        if (fixed != LyricSourceMemory.PLATFORM) {
+        if (fixed != LyricSourceMemory.PLATFORM && priority.searchOthers()) {
             List<LyricLine> reference = platform == null ? null : platform.lines;
             // An explicit instrumental placeholder is an official verdict, not a missing fingerprint.
             if (reference == null || !reference.stream().anyMatch(line -> line != null
                     && LyricContentCheck.isPlaceholderLine(line.lyric))) {
                 WordSource best = autoWordSource(music, reference);
-                if (best != null) {
+                if (best != null && (reference == null || onlineFirst ||
+                        best.priority(priority) < priority.rank(format(reference), 'p'))) {
                     if (reference != null) preserveSidecars(reference, best.lines);
                     return served(key, platform == null ? new JsonObject() : platform.rawJson, best.lines,
                             best.source, best.confidence, best.reason);
@@ -366,6 +376,7 @@ final class LyricLoadService {
         }
 
         if (!current.getAsBoolean()) return LyricLoadResult.empty();
+        if (!priority.searchOthers()) return LyricLoadResult.empty();
         try {
             com.muoniumplayer.core.ncm.lxsource.LxSourceService.Lyrics script = music.resolveLxLyrics();
             if (script != null && script.lyric != null && !script.lyric.trim().isEmpty()) {
@@ -685,7 +696,7 @@ final class LyricLoadService {
                 else {
                     found.add(event);
                     // A vetted exact ID outranks every text-search candidate when no native track exists.
-                    if (reference == null && event.confidence == Confidence.EXACT) break;
+                    if (reference == null && event.confidence == Confidence.EXACT && event.priority(priority) == 0) break;
                 }
             }
             for (WordSource ready; (ready = events.poll()) != null;) {
@@ -699,7 +710,8 @@ final class LyricLoadService {
             AUTO_SEARCH.purge();
         }
 
-        found.sort(java.util.Comparator.comparingDouble((WordSource match) -> match.rank).reversed()
+        found.sort(java.util.Comparator.comparingInt((WordSource match) -> match.priority(priority))
+                .thenComparing(java.util.Comparator.comparingDouble((WordSource match) -> match.rank).reversed())
                 .thenComparing(match -> match.reason));
         if (found.isEmpty()) return null;
         WordSource best = found.get(0);
@@ -758,7 +770,7 @@ final class LyricLoadService {
         boolean word = wordCoverage > 0.0 && LyricParser.hasWordByWordTiming(lines);
         String reason = id + " " + (evidence == null ? "same recording ID" : evidence.describe());
         if (reference != null) {
-            if (!word) return null;
+            if (!word && source != LyricSourceMemory.PLATFORM) return null;
             LyricContentCheck.Result compare = LyricContentCheck.check(reference, lines);
             reason += " " + compare.describe();
             if (compare.verdict != LyricContentCheck.Verdict.VERIFIED) {
@@ -829,7 +841,23 @@ final class LyricLoadService {
         }
     }
 
+    static char format(List<LyricLine> lines) {
+        for (LyricLine line : lines) if (line != null && line.fromTtml) return 't';
+        return LyricParser.hasWordByWordTiming(lines) ? 'w' : 'l';
+    }
+
     private static final class WordSource {
+        int priority(LyricPriority order) {
+            // 搜索返回的 PLATFORM 是网易云检索结果，原曲 ID 的结果独立参与比较。
+            char provider = switch (source) {
+                case LyricSourceMemory.AMLL -> 'a';
+                case LyricSourceMemory.QQ -> 'q';
+                case LyricSourceMemory.KUGOU -> 'k';
+                default -> 'n';
+            };
+            return order.rank(format(lines), provider);
+        }
+
         static final WordSource DONE = new WordSource(-1, Collections.emptyList(), Confidence.FALLBACK, 0.0, "");
         final int source;
         final List<LyricLine> lines;

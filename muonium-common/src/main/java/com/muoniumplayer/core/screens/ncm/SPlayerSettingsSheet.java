@@ -138,6 +138,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     public void handleEscape() {
+        if (sorting != null) { cancelSort(); return; }
         if (this.openChoice != null) {
             closeChoice();
             return;
@@ -184,6 +185,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     private void finishEdits() {
+        cancelSort();
         if (search != null) search.setFocused(false);
         if (hexEditing) commitHex();
         choiceAnchor = null;
@@ -317,7 +319,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     private boolean blocked() {
-        return paintingExit || closing || editingColor != null || openChoice != null;
+        return sorting != null || paintingExit || closing || editingColor != null || openChoice != null;
     }
 
     private void clearSearch() {
@@ -578,7 +580,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         contentHost = new Panel() {
             @Override
             public void renderWidget(double x, double y, int wheel) {
-                super.renderWidget(localX(x), localY(y), wheel);
+                super.renderWidget(localX(x), localY(y), sorting == null ? wheel : 0);
             }
 
             @Override
@@ -844,8 +846,21 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         layoutBodyNow();
         advanceSearchSwap();
         applySearchSwap();
-        // 取色器在触屏模式下也按下时起手。弹窗已经接管输入，不能让正文滚动。
+        // 触屏只从手柄起拖，正文的其余区域仍交给滚动面板。
         var gesture = TouchGestures.get();
+        if (!blocked() && gesture.isVerticalDrag() && gesture.claimedBy() == null
+                && inside(gesture.startX(), gesture.startY(), body.getX(), body.getY(), body.getWidth(), body.getHeight())) {
+            for (SettingRow row : rows) {
+                if (!(row.control instanceof PriorityControl list) || !list.usable()) continue;
+                double x = gesture.startX() - list.getX();
+                int slot = list.slot(x, gesture.startY() - list.getY());
+                if (slot >= 0 && slot < list.count && x >= list.getWidth() - u(48) && gesture.claim(list)) {
+                    list.begin(slot, gesture.startY(), true);
+                    break;
+                }
+            }
+        }
+        if (sorting != null) sorting.updateDrag(localX(mouseX), localY(mouseY));
         if (editingColor != null && colorLayout != null && gesture.isPressed()
                 && colorDragChannel < 0 && (gesture.isHorizontalDrag() || gesture.isVerticalDrag())) {
             if (colorLayout.inHue(gesture.startX(), gesture.startY())) colorDragChannel = COLOR_DRAG_HUE;
@@ -1054,6 +1069,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     private void rebuild(boolean navigate) {
+        cancelSort();
         var retained = new java.util.IdentityHashMap<HudSettingsModel.Entry, SettingRow>();
         for (SettingRow row : rows) {
             if (navigate || !usable(row.entry)) releaseRow(row.entry, row.control);
@@ -1670,7 +1686,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 addChild(control);
             }
             double width = Math.max(1, getParent().getWidth());
-            boolean gallery = control instanceof ThemeControl;
+            boolean gallery = control instanceof ThemeControl || control instanceof PriorityControl;
             double pad = u(SettingsMetrics.ROW_PAD_X);
             double controlHeight = control.preferredHeight();
             double controlWidth = Math.min(width - 2 * pad, control.preferredWidth());
@@ -1770,7 +1786,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             if (shown <= .003) return;
             float opacity = getAlpha() * (float) shown;
             background(opacity, hot, feedback.value(now));
-            if (control instanceof ThemeControl) return;
+            if (control instanceof ThemeControl || control instanceof PriorityControl) return;
             float alpha = opacity * (float) (1 - .42 * dim);
             if (meter != null) {
                 meter.draw(mouseX, mouseY, alpha);
@@ -1811,6 +1827,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     }
 
     private Control newControl(HudSettingsModel.Entry entry) {
+        if (entry.priority() != null) return new PriorityControl(entry);
         return switch (entry.kind) {
             case THEME_GRID -> new ThemeControl(entry);
             case TOGGLE -> new ToggleControl(entry);
@@ -1881,6 +1898,186 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         showingSave = true;
     }
 
+    }
+
+    private PriorityControl sorting;
+
+    private void cancelSort() {
+        if (sorting != null) sorting.finish(false);
+    }
+
+    /** 拖动时只改变槽位预览。松开时整段插入，只向匹配器提交一次。 */
+    private final class PriorityControl extends Control {
+        private static final int HEADER = 49, STEP = 40;
+        private final int count;
+        private final EffectsMotion.Spring[] positions;
+        private final Tween[] hover;
+        private final Tween resetHover = new Tween(0, 140, SettingsMotion.EASE_OUT);
+        private final Press resetPress = new Press();
+        private final Press landed = new Press();
+        private final EffectsMotion.Spring lift = new EffectsMotion.Spring(0, EffectsMotion.Scheme.FAST_SPATIAL);
+        private int moving = -1, from, destination;
+        private double grab, pointerStart, initialUnit;
+        private long previous;
+        private boolean dragged, touch;
+
+        PriorityControl(HudSettingsModel.Entry entry) {
+            super(entry);
+            count = entry.priority().labels.size();
+            positions = new EffectsMotion.Spring[count];
+            for (int i = 0; i < count; i++) {
+                positions[entry.itemAt(i)] = new EffectsMotion.Spring(i, EffectsMotion.Scheme.FAST_SPATIAL);
+            }
+            hover = new Tween[count];
+            java.util.Arrays.setAll(hover, i -> new Tween(0, 125, SettingsMotion.EASE_OUT));
+            setShouldOverrideMouseCursor(true);
+        }
+
+        @Override double preferredHeight() { return u(HEADER + STEP * count); }
+
+        private boolean resetHit(double x, double y) {
+            return inside(x, y, getWidth() - u(74), u(2), u(74), u(32));
+        }
+
+        private int slot(double x, double y) {
+            if (x < 0 || x > getWidth() || y < u(HEADER) || y >= getHeight()) return -1;
+            return (int) ((y / unit - HEADER) / STEP);
+        }
+
+        private void begin(int row, double y, boolean touchscreen) {
+            sorting = this;
+            touch = touchscreen;
+            dragged = false;
+            from = destination = row;
+            moving = entry.itemAt(row);
+            pointerStart = y;
+            initialUnit = unit;
+            grab = (y - getY()) / unit - HEADER - row * STEP;
+            body.targetScrollOffset = body.actualScrollOffset;
+            previous = SPlayerSettingsMotion.now();
+            lift.retarget(1, previous, .78);
+        }
+
+        @Override public boolean onMouseClicked(double x, double y, int button) {
+            if (button != 0 || !usable() || blocked()) return false;
+            if (resetHit(x, y)) {
+                resetPress.trigger(SPlayerSettingsMotion.now());
+                changed(entry::activate);
+                commit();
+                return true;
+            }
+            int row = slot(x, y);
+            if (row < 0 || row >= count) return false;
+            begin(row, getY() + y, false);
+            return true;
+        }
+
+        void updateDrag(double mx, double my) {
+            if (initialUnit != unit || !usable() || entry.itemAt(from) != moving) {
+                finish(false);
+                return;
+            }
+            long now = SPlayerSettingsMotion.now();
+            double dt = Math.min(.05, Math.max(0, now - previous) / 1e9);
+            previous = now;
+            boolean held = touch ? TouchGestures.get().isPressed() : Mouse.isButtonDown(0);
+            if (Math.abs(my - pointerStart) > u(3)) dragged = true;
+            if (dragged) {
+                double top = body.getY(), bottom = top + body.getHeight();
+                double offset = 0;
+                if (held && my < top + u(34) && getY() + u(HEADER) < top)
+                    offset = -Math.min(1, (top + u(34) - my) / u(34));
+                if (held && my > bottom - u(34) && getY() + getHeight() > bottom)
+                    offset = Math.min(1, (my - bottom + u(34)) / u(34));
+                if (offset != 0) body.scrollToOffsetImmediately(body.actualScrollOffset + u(350 * dt * offset));
+                double pos = ((my - getY()) / unit - HEADER - grab) / STEP;
+                pos = Math.max(0, Math.min(count - 1, pos));
+                if (Math.abs(pos - destination) > .55) destination = (int) Math.round(pos);
+                positions[moving].snap(pos);
+            }
+            if (!held) finish(inside(mx, my, getX() - u(24), body.getY() - u(24),
+                    getWidth() + u(48), body.getHeight() + u(48)));
+        }
+
+        void finish(boolean accept) {
+            sorting = null;
+            long now = SPlayerSettingsMotion.now();
+            lift.retarget(0, now, .90);
+            if (accept && dragged && from != destination && usable()) {
+                changed(() -> entry.moveItem(from, destination));
+                landed.trigger(now);
+                commit();
+            }
+        }
+
+        private int preview(int index) {
+            if (sorting != this) return index;
+            if (index == from) return destination;
+            if (index > from && index <= destination) return index - 1;
+            if (index < from && index >= destination) return index + 1;
+            return index;
+        }
+
+        @Override public void onRender(double mx, double my) {
+            long now = SPlayerSettingsMotion.now();
+            double x = getX(), y = getY(), width = getWidth();
+            float alpha = getAlpha();
+            boolean active = usable() && !blocked();
+            int hot = active ? slot(mx - x, my - y) : -1;
+            double reset = resetHover.update(active && resetHit(mx - x, my - y) ? 1 : 0, now);
+            double down = resetPress.value(now);
+            SPlayerStyle.text(font(u(15), true), entry.getLabel(), x, y + u(10), width - u(78),
+                    SPlayerStyle.a(palette.onSurface(), 1, alpha));
+            SPlayerStyle.text(font(u(13), false), entry.isLocked() ? entry.lockedHint() : entry.description,
+                    x, y + u(31), width - u(78), SPlayerStyle.a(palette.onSurfaceVariant(), .86, alpha));
+            SPlayerStyle.fill(x + width - u(74 - down), y + u(3 + down), u(74 - 2 * down), u(30 - 2 * down),
+                    u(10), SPlayerStyle.a(palette.primary(), .06 + .1 * reset + .12 * down, alpha));
+            SPlayerStyle.textCentered(font(u(13), false), "恢复默认", x + width - u(74), y + u(18 - reset), u(74),
+                    SPlayerStyle.a(palette.primary(), .92, alpha));
+            double floating = Math.max(0, lift.value(now));
+            if (sorting == this) {
+                double gap = y + u(HEADER + STEP * destination);
+                SPlayerStyle.fill(x, gap, width, u(35), u(10), SPlayerStyle.a(palette.primary(), .065, alpha));
+                SPlayerStyle.stroke(x, gap, width, u(35), u(10), u(1), SPlayerStyle.a(palette.primary(), .38, alpha));
+            }
+            int front = -1;
+            for (int i = 0; i < count; i++) {
+                int id = entry.itemAt(i);
+                int target = preview(i);
+                if (id != moving || sorting != this) positions[id].retarget(target, now, .86);
+                hover[id].update(hot == i ? 1 : 0, now);
+                if (id == moving) front = target;
+                else drawItem(id, target, now, 0, 0);
+            }
+            if (front >= 0) drawItem(moving, front, now, floating, landed.value(now));
+        }
+
+        private void drawItem(int id, int target, long now, double raised, double flash) {
+            double hot = hover[id].value();
+            double cy = getY() + u(HEADER + positions[id].value(now) * STEP + 17.5);
+            double x = getX() - u(3 * raised), width = getWidth() + u(6 * raised);
+            double h = u(35 + 2 * raised);
+            float alpha = getAlpha();
+            double focus = Math.min(1, .65 * hot + raised + flash);
+            int base = SPlayerStyle.mix(palette.panel(), palette.onSurface(), .055 + hot * .03);
+            int fill = SPlayerStyle.mix(base, palette.primary(), (target == 0 ? .075 : 0) + .12 * focus);
+            if (raised > .01) SPlayerStyle.shadowLg(x, cy - h / 2, width, h, u(10), (float) (alpha * raised));
+            SPlayerStyle.fill(x, cy - h / 2, width, h, u(10), SPlayerStyle.a(fill, 1, alpha));
+            if (raised > .01 || flash > .01) SPlayerStyle.stroke(x, cy - h / 2, width, h, u(10), u(1.2),
+                    SPlayerStyle.a(palette.primary(), .66 * raised + .3 * flash, alpha));
+            SPlayerStyle.textCentered(font(u(13), true), Integer.toString(target + 1), x, cy, u(36),
+                    SPlayerStyle.a(palette.primary(), target == 0 ? 1 : .78, alpha));
+            SPlayerStyle.text(font(u(14), true), entry.priority().labels.get(id), x + u(37 + focus * 3),
+                    cy, width - u(88), SPlayerStyle.a(palette.onSurface(), 1, alpha));
+            double size = u(2.7 + .45 * focus);
+            for (int i = 0; i < 6; i++) {
+                double dx = x + width - u(24 - (i % 2) * 5.6);
+                double dy = cy + u((i / 2 - 1) * (5 + focus));
+                SPlayerStyle.fill(dx - size / 2, dy - size / 2, size, size, size / 2,
+                        SPlayerStyle.a(SPlayerStyle.mix(palette.onSurfaceVariant(), palette.primary(), focus),
+                                .63 + focus * .35, alpha));
+            }
+        }
     private final class ThemeControl extends Control {
         private final SPlayerThemeGallery gallery;
 
@@ -2802,6 +2999,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     public void onMouseClickReceived(double mouseX, double mouseY, int mouseButton) {
         // 下拉与取色器是这一层里的模态：打开时先吃掉点击，不让它落到后面的条目上。
         if (isDismissing()) return;
+        if (sorting != null) {
+            if (mouseButton == 1) cancelSort();
+            return;
+        }
         if (mouseButton != 0 && blocked()) return;
         if (mouseButton == 0 && openChoice != null) {
             handleChoiceClick(mouseX, mouseY);
@@ -2842,6 +3043,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     public boolean onKeyTypedReceived(char character, int key) {
         if (isDismissing() || search == null) return false;
         if (key == Keyboard.KEY_ESCAPE) return false;
+        if (sorting != null) return true;
         boolean enter = key == Keyboard.KEY_RETURN || key == Keyboard.KEY_NUMPADENTER;
         int direction = key == Keyboard.KEY_UP ? -1 : key == Keyboard.KEY_DOWN ? 1 : 0;
         if (openChoice != null) {

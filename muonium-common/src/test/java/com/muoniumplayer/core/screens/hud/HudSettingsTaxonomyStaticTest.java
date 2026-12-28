@@ -50,9 +50,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 42, 31, 5, 10, 18, 5, 23, 5, 41, 5, 3);
+            8, 27, 51, 42, 31, 5, 10, 18, 5, 23, 5, 41, 5, 3);
 
-    private static final int TOTAL = 254;
+    private static final int TOTAL = 274;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -68,6 +68,39 @@ class HudSettingsTaxonomyStaticTest {
                 + "并确认 HudSettingsInventoryTest 的基线也重新生成过");
         assertEquals(COUNTS, counts, "某一页的条目数变了");
         assertEquals(TOTAL, sum(counts), "条目总数不再是 " + TOTAL + " 条");
+    }
+
+    @Test
+    void lyricSourcesSeparateInGameControlsFromFullscreenControls() {
+        var page = Arrays.stream(HudSettingsModel.categories()).filter(c -> "歌词设置".equals(c.title))
+                .findFirst().orElseThrow();
+        var groups = Arrays.stream(page.groups).map(g -> g.title).toList();
+        assertEquals("样式与大小", groups.get(0));
+        assertEquals(List.of("歌词来源", "全屏歌词", "全屏背景"), groups.subList(groups.size() - 3, groups.size()));
+        var orders = Arrays.stream(page.groups[groups.size() - 3].entries).filter(e -> e.priority() != null).toList();
+        assertEquals(2, orders.size());
+        assertEquals(5, orders.get(0).priority().labels.size());
+        assertEquals(3, orders.get(1).priority().labels.size());
+    }
+
+    @Test
+    void fullscreenStyleSharesTheQuickPanelValueAndRevealsOnlyItsControls() {
+        int before = HudConfig.fullscreenLyricStyle;
+        try {
+            var entries = Arrays.stream(HudSettingsModel.categories())
+                    .flatMap(page -> Arrays.stream(page.groups))
+                    .flatMap(group -> Arrays.stream(group.entries)).toList();
+            var style = entries.stream().filter(e -> "全屏歌词样式".equals(e.getLabel())).findFirst().orElseThrow();
+            var gear = entries.stream().filter(e -> "齿轮装饰".equals(e.getLabel())).findFirst().orElseThrow();
+            style.setChoice("时计");
+            assertEquals("时计", com.muoniumplayer.core.screens.ncm.FullscreenLyricStyle.current().getDisplayName());
+            assertTrue(gear.isVisible());
+            HudConfig.fullscreenLyricStyle = 0;
+            assertEquals("逐行滚动", style.getValueText());
+            assertFalse(gear.isVisible());
+        } finally {
+            HudConfig.fullscreenLyricStyle = before;
+        }
     }
 
     @Test
@@ -114,7 +147,7 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
-    @DisplayName("滑块条目恰好各出现一次，覆盖 63 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
+    @DisplayName("滑块条目恰好各出现一次，覆盖 65 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
     void slidersAppearExactlyOnce() {
         List<String> settings = new ArrayList<String>();
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
@@ -126,7 +159,7 @@ class HudSettingsTaxonomyStaticTest {
                 }
             }
         }
-        assertEquals(63, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
+        assertEquals(65, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
         assertFalse(settings.contains("GLASS_BLOOM"), "退役的磨砂 bloom 不能作为无效设置暴露");
         assertFalse(settings.contains("GLASS_FUSION"), "参考透镜不使用旧融合描边");
         assertEquals(settings.size(), new HashSet<String>(settings).size(),

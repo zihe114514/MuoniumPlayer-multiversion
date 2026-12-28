@@ -49,13 +49,17 @@
 1 × ACTION | 恢复默认模型位置 | setting=- | inline | 使用当前存储模式的默认目录
 1 × ACTION | 恢复默认设置 | setting=- | 只重置外观和音效，保留位置与画质，可撤销
 1 × ACTION | 撤销上次套用 | setting=- | 恢复到套用模板前的状态
+1 × ACTION | 歌词格式优先级 | setting=- | 拖动排序，越靠前的格式越优先
+1 × ACTION | 歌词音源优先级 | setting=- | 拖动排序，自动匹配时优先选用靠前的音源
 1 × ACTION | 管理模板预设 | setting=- | 预览、套用、分享或删除模板
 1 × ACTION | 重载音频输出 | setting=- | 切换设备后没声音时，重新连接默认输出并保留进度
+1 × CHOICE | 优先比较 | setting=- | 第一项相同时，再比较另一项
 1 × CHOICE | 保存到 | setting=- | 重启后迁移。自定义与默认共享目录适用于所有实例
 1 × CHOICE | 信息卡背景 | setting=- | 选择歌卡的底色和材质
 1 × CHOICE | 全宽频谱柱数 | setting=- | 柱数越多越密，选「自定义」可细调
 1 × CHOICE | 全局配色 | setting=- | 跟随封面取色，切歌时自动更新
 1 × CHOICE | 全屏播放器频谱 | setting=- | 铺满底部，或分列在左右两侧
+1 × CHOICE | 全屏歌词样式 | setting=- | 切换排版和演唱动效
 1 × CHOICE | 关键字染色 | setting=- | 在「绘光」里为指定歌词单独上色
 1 × CHOICE | 出现位置 | setting=- | 显示在视线中央、四角或随机位置
 1 × CHOICE | 切换频率 | setting=- | 拍数越少切镜越快，副歌会加快切换
@@ -82,6 +86,9 @@
 1 × CHOICE | 标签语言 | setting=- | 设置音源、音质和歌词标签的语言
 1 × CHOICE | 桌面歌词对齐 | setting=- | 调整整行位置，对唱仍按左右分列
 1 × CHOICE | 桌面歌词样式 | setting=- | 经典用描边文字，Blossom 用毛玻璃卡片
+1 × CHOICE | 歌曲获取优先级 | setting=- | 跨平台换源时优先匹配，找不到合适版本就自动选择
+1 × CHOICE | 歌词背景 | setting=- | 选择封面、流体或场景
+1 × CHOICE | 流体算法 | setting=- | 改变色块的形状和流动方式
 1 × CHOICE | 渲染后端 | setting=- | 仅影响播放器和 HUD，初始化失败会自动回退
 1 × CHOICE | 渲染画质 | setting=- | 档位越高文字越清晰，也更耗性能
 1 × CHOICE | 灵动岛样式 | setting=- | 切换顶部胶囊的外观与动效
@@ -96,6 +103,7 @@
 1 × CHOICE | 追踪柔度 | setting=- | 调高后镜头跟随更平缓
 1 × CHOICE | 频谱配色 | setting=- | 跟随主题或从专辑封面取色
 1 × CHOICE | 频谱风格 | setting=- | 全宽铺开，或在中间为快捷栏留空
+1 × CHOICE | 默认歌词来源 | setting=- | 单曲指定和手动选词优先
 1 × COLOR | 发光颜色 | setting=- | color=WORLD_LYRICS_GLOW | 自定义文字周围的光晕
 1 × COLOR | 当前歌词颜色 | setting=- | color=CURRENT | 正在演唱的这一行
 1 × COLOR | 文字颜色 | setting=- | color=WORLD_LYRICS | 自定义 3D 歌词的字色
@@ -144,6 +152,7 @@
 1 × SLIDER | 桌面歌词宽度 | setting=OSD_WIDTH | 超过这个宽度时自动换行
 1 × SLIDER | 桌面歌词高度 | setting=OSD_HEIGHT | 空间不足时优先显示原文
 1 × SLIDER | 歌词卡模糊倍率 | setting=GLASS_BLUR_LYRIC | 开启歌词真玻璃后生效，1× 跟随全局
+1 × SLIDER | 歌词字号 | setting=LYRIC_FONT_SCALE | 调整舞台歌词的文字大小
 1 × SLIDER | 歌词间距 | setting=NORMAL_SPACING | 调整相邻两行的距离
 1 × SLIDER | 淡出高度 | setting=EDGE_FADE | 控制上下边缘的渐隐范围
 1 × SLIDER | 滚动柔和 | setting=SCROLL_SMOOTHNESS | 调高后换行更平缓
@@ -163,6 +172,7 @@
 1 × SLIDER | 进度条粗细 | setting=DYNAMIC_ISLAND_PROGRESS_HEIGHT | 调整下载进度条的高度
 1 × SLIDER | 逐字KTV动画 | setting=OSD_TRANSITION | 调节已唱和未唱部分的颜色过渡
 1 × SLIDER | 逐字动画平滑 | setting=OSD_SMOOTHNESS | 调高后逐字过渡更柔和
+1 × SLIDER | 逐字放大 | setting=CURRENT_WORD_SCALE | 放大正在唱的字词
 1 × SLIDER | 逐字鼓动 | setting=OSD_PULSE | 开启 OSD 逐字强调后，调节每个字的放大幅度
 1 × SLIDER | 通透模式 压缩幅度 | setting=TRANSPARENT_COMPRESSION | 鼓点处压低的高度，50% 为原高的一半
 1 × SLIDER | 通透模式 变宽幅度 | setting=TRANSPARENT_WIDTH | 压低时向两侧伸展的比例
@@ -181,6 +191,7 @@
 1 × TOGGLE | OSD 逐字强调 | setting=- | 跟随演唱进度，逐字放大并点亮
 1 × TOGGLE | 不沉入地面 | setting=- | 避免歌词陷入地面或方块
 1 × TOGGLE | 仅内存播放 | setting=- | 下次取流起，音频只存内存。部分音源需等整曲加载，长曲或内存不足时建议关闭。封面和歌词仍可缓存
+1 × TOGGLE | 优先在线歌词 | setting=- | 本地歌曲先找在线歌词，找不到再用本地文件
 1 × TOGGLE | 低频交换 | setting=- | 切歌时压低一首歌的鼓和贝斯，避免低频堆叠
 1 × TOGGLE | 分割歌词行 | setting=- | 把挤在同一行的两句歌词分开
 1 × TOGGLE | 切点标记 | setting=- | 在进度条上标出交接点与重叠区间
@@ -194,6 +205,7 @@
 1 × TOGGLE | 场景声学 | setting=- | 音乐随水下、天气和室内环境变化
 1 × TOGGLE | 失焦压低音乐 | setting=- | 切出游戏时临时降低音量，返回后恢复
 1 × TOGGLE | 头乱晃 | setting=- | 跟随节拍摇头或旋转，暂停后缓缓回正
+1 × TOGGLE | 字词旋转 | setting=- | 让流光中的字词轻轻转动
 1 × TOGGLE | 实时背景采集 | setting=- | 玻璃背景从每秒 30 次改为逐帧更新，可能降低帧率
 1 × TOGGLE | 封闭空间 | setting=- | 在洞穴和封闭房间里加入回声
 1 × TOGGLE | 封面渐变 | setting=- | 用封面代表色为文字添加从左到右的渐变
@@ -206,6 +218,8 @@
 1 × TOGGLE | 常驻 · 轮换显示 | setting=- | 关闭后固定显示状态页，没有状态项时显示歌曲
 1 × TOGGLE | 常驻灵动岛 | setting=- | 无下载或通知时也保留顶部胶囊
 1 × TOGGLE | 当前歌词特效 | setting=- | 演唱中的字会放大、发光，关闭后只变色
+1 × TOGGLE | 指示线 | setting=- | 连接云阶里错落的词组
+1 × TOGGLE | 搜索其他音源 | setting=- | 自动匹配时，从其他平台补全歌词
 1 × TOGGLE | 播放器内显示 | setting=- | 在播放栏和全屏歌词页显示频谱
 1 × TOGGLE | 播放器面板用真玻璃 | setting=- | 透出游戏画面。需选「液态玻璃」或「琉璃」主题
 1 × TOGGLE | 无缝切换 | setting=- | 在上一首结束前淡入下一首，消除切歌空隙
@@ -213,6 +227,7 @@
 1 × TOGGLE | 智能动态均衡 | setting=- | Folia 交接时自动压低两首歌重叠的频段
 1 × TOGGLE | 更激进的适配 | setting=- | 光影下歌词缺失或发暗时开启，被界面遮挡时可关闭
 1 × TOGGLE | 朝向玩家 | setting=- | 从侧面看时，文字也会正对你
+1 × TOGGLE | 未到行模糊 | setting=- | 淡化还没唱到的歌词
 1 × TOGGLE | 极光天幕 | setting=- | 在天空绘制随节拍起伏的极光，需支持天幕渲染
 1 × TOGGLE | 桌面歌词 | setting=- | 在屏幕下方显示歌词
 1 × TOGGLE | 桌面歌词取色跟随封面 | setting=- | 经典样式下按封面取色，替代下方两种自定义颜色
@@ -220,6 +235,7 @@
 1 × TOGGLE | 模型推理状态 | setting=- | 在灵动岛显示 Folia 的分析进度和结果
 1 × TOGGLE | 歌曲信息栏 | setting=- | 在左上角显示封面和歌名
 1 × TOGGLE | 水面之下 | setting=- | 潜入水下时让音乐变得低沉
+1 × TOGGLE | 浮尘 | setting=- | 在镜台前后加入飘动的微粒
 1 × TOGGLE | 游戏内显示 | setting=- | 在游戏画面底部显示频谱
 1 × TOGGLE | 灵动岛 | setting=- | 在屏幕顶部显示音乐和通知
 1 × TOGGLE | 灵动岛用真玻璃 | setting=- | 让岛内背景透出游戏画面，回弹胶囊除外
@@ -229,10 +245,12 @@
 1 × TOGGLE | 窗口自适应缩放 | setting=- | 跟随窗口大小缩放，独立于游戏的界面大小
 1 × TOGGLE | 绘光拖尾 | setting=- | 为换句时飞出的文字添加光迹，关闭后仍会逐字点亮
 1 × TOGGLE | 翻译副行特效 | setting=- | 逐字点亮时，译文也会发光并飞入。可能影响帧率
+1 × TOGGLE | 背景几何体 | setting=- | 在浮名文字背后显示几何图形
 1 × TOGGLE | 自动避让 | setting=- | 靠近歌词时，文字自动后退
 1 × TOGGLE | 节奏锁定 | setting=- | 节奏接近时微调上一首的速度来对拍，保持音高
 1 × TOGGLE | 花信蝴蝶 | setting=- | 让蝴蝶沿花藤飞过
 1 × TOGGLE | 花信飘瓣 | setting=- | 开花时落下花瓣，换句时随风散去
+1 × TOGGLE | 表情气泡 | setting=- | 在群唱对话中穿插表情
 1 × TOGGLE | 设置界面用真玻璃 | setting=- | 让 HUD 编辑器透出游戏背景
 1 × TOGGLE | 语音广播 | setting=- | 向附近玩家播放音乐。你和服务器都需安装 Simple Voice Chat
 1 × TOGGLE | 距离保持 | setting=- | 移动时歌词与你保持固定距离，自动避让暂停
@@ -249,6 +267,8 @@
 1 × TOGGLE | 降水天气 | setting=- | 雨雪或雷暴时稍微降低音乐音量
 1 × TOGGLE | 随机距离 | setting=- | 每句在最近和最远距离之间随机出现
 1 × TOGGLE | 隐藏 HUD | setting=- | 运镜时隐藏 HUD，退出后恢复。保留转场和黑边
+1 × TOGGLE | 静态流体 | setting=- | 保留配色，停止流动
 1 × TOGGLE | 音乐卡 · 显示歌词 | setting=- | 显示当前歌词，关闭后显示歌名和歌手
 1 × TOGGLE | 音乐频谱 | setting=- | 用跳动的柱形显示音乐频谱
 1 × TOGGLE | 音高跳跃 | setting=- | 原版方案下，两首歌速度不匹配时可升降半音来协调调性
+1 × TOGGLE | 齿轮装饰 | setting=- | 显示时计周围的齿轮

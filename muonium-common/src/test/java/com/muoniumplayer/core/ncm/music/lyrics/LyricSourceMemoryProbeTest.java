@@ -112,6 +112,63 @@ class LyricSourceMemoryProbeTest {
     }
 
     @Test
+    void priorityListsHaveStableSlotsAndIndependentReset() {
+        var defaults = LyricPriority.DEFAULT;
+        var source = LyricPriority.Order.PROVIDER;
+        var format = LyricPriority.Order.FORMAT;
+        assertEquals(defaults, new LyricPriority("ttt", "other", true, false, false));
+        assertEquals(defaults, source.place(defaults, 0, -1));
+        assertEquals(defaults, format.place(defaults, 2, 3));
+        var end = source.place(defaults, 0, 4);
+        assertEquals("aqknp", end.providers());
+        assertEquals(defaults, source.place(end, 4, 0));
+        assertEquals(end, source.place(end, 2, 2));
+        var moved = source.place(defaults, 2, 1);
+        assertEquals(2, source.itemAt(moved, 1));
+        assertEquals(1, source.itemAt(moved, 2));
+        assertEquals(defaults, source.reset(moved));
+        assertEquals(moved, format.reset(format.place(moved, 1, 0)));
+        assertNotEquals(defaults.cacheSuffix(), moved.cacheSuffix());
+        assertNotEquals(moved.cacheSuffix(), format.place(moved, 1, 0).cacheSuffix());
+        org.junit.jupiter.api.Assertions.assertTrue(defaults.rank('w', 'a') < defaults.rank('w', 'q'));
+        org.junit.jupiter.api.Assertions.assertTrue(moved.rank('w', 'q') < moved.rank('w', 'a'));
+        org.junit.jupiter.api.Assertions.assertTrue(moved.rank('t', 'a') < moved.rank('w', 'q'));
+        var preferSource = new LyricPriority(moved.formats(), moved.providers(), true, false, true);
+        org.junit.jupiter.api.Assertions.assertTrue(preferSource.rank('w', 'q') < preferSource.rank('t', 'a'));
+        org.junit.jupiter.api.Assertions.assertTrue(format.place(moved, 1, 0).rank('w', 'q') < moved.rank('w', 'q'));
+    }
+
+    @Test
+    void formatDetectsTtmlEvenWhenItsTimingIsLineLevel() {
+        var lines = new java.util.ArrayList<com.muoniumplayer.core.screens.ncm.LyricLine>();
+        com.muoniumplayer.core.screens.ncm.LyricParser.parseTtml(
+                "<tt><body><div><p begin='0s' end='2s'>Hello</p></div></body></tt>", lines);
+        assertEquals('t', LyricLoadService.format(lines));
+        assertEquals('l', LyricLoadService.format(java.util.List.of(
+                new com.muoniumplayer.core.screens.ncm.LyricLine(100L, "Hello"))));
+    }
+
+    @Test
+    void defaultChangesCacheWithoutWritingSongOverrides() {
+        String key = "probe:source:inherited";
+        int before = com.muoniumplayer.core.settings.HudConfig.defaultLyricSource;
+        try {
+            com.muoniumplayer.core.settings.HudConfig.defaultLyricSource = LyricSourceMemory.AMLL;
+            String amll = LyricLoadService.cacheKey(key);
+            assertEquals(LyricSourceMemory.AUTO, LyricSourceMemory.read(key));
+            com.muoniumplayer.core.settings.HudConfig.defaultLyricSource = LyricSourceMemory.QQ;
+            assertNotEquals(amll, LyricLoadService.cacheKey(key));
+            LyricSourceMemory.write(key, LyricSourceMemory.AMLL);
+            assertEquals(amll, LyricLoadService.cacheKey(key));
+            com.muoniumplayer.core.settings.HudConfig.defaultLyricSource = LyricSourceMemory.PLATFORM;
+            assertEquals(amll, LyricLoadService.cacheKey(key));
+        } finally {
+            LyricSourceMemory.write(key, LyricSourceMemory.AUTO);
+            com.muoniumplayer.core.settings.HudConfig.defaultLyricSource = before;
+        }
+    }
+
+    @Test
     void diskCacheKeyFollowsTheChosenSource() {
         String key = "probe:source:cache-key";
         try {

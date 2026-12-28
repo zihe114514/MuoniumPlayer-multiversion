@@ -179,37 +179,6 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
     private static final int FLUID_SATURATION_SLIDER = 0;
     private static final int FLUID_AUDIO_SLIDER = 1;
 
-    /**
-     * 流体算法的底层档位：显示名 + 渲染层风格索引两列并行。渲染层的
-     * SkijaFluidBackground 里 8/9 是叠加层内部代号，不进这个轮换表，
-     * 所以这里用显式映射而不是直接拿下标当风格值——改渲染层常量时
-     * 只动 STYLE_INDEXES 这一列。
-     *
-     * <p><b>只剩 QPlayer 自己的三支</b>：原先混在这里的「隐现 / 星空 / 像素 / 无 / 隐现网格 /
-     * 像素抖动 / 半调网点」是 folia 背景的旧移植，已经从这一组撤掉 —— Folia 的背景现在走
-     * 本面板「背景」那一行（{@code FoliaBackgroundOptions}），存档在
-     * {@code folia_lyrics_background.json}，与 QPlayer 的 {@code fullscreenLyricFluidStyle}
-     * 没有任何关系。旧配置里指向那几档的数值在渲染层统一折回 0。</p>
-     */
-    private static final String[] FLUID_STYLE_NAMES = {
-            "Pixi 四层", "AMLL 网格", "Classic warp"
-    };
-    /** 上表每档对应的 SkijaFluidBackground 风格常量值（顺序严格一致）。 */
-    private static final int[] FLUID_STYLE_INDEXES = {
-            0, 1, 2
-    };
-
-    /**
-     * 渲染层风格值 → 轮换表下标。找不到（理论上只有叠加层内部代号 8/9 会落到
-     * 这里，而它们不该被存进配置）时退回第一档，轮换从那里继续。
-     */
-    private static int displayIndexForStyle(int style) {
-        for (int i = 0; i < FLUID_STYLE_INDEXES.length; i++) {
-            if (FLUID_STYLE_INDEXES[i] == style) return i;
-        }
-        return 0;
-    }
-
     /** 叠加层的两个位索引：bit0 = Latent 抖动层，bit1 = Sora 星空层。 */
     private static final int LAYER_BIT_LATENT = 0;
     private static final int LAYER_BIT_SORA = 1;
@@ -441,34 +410,6 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
      * 只维护一份行表的话就只能「瞬间换掉」——那正是「切换时大小突变、栏目凭空增减」的来源。分成两份
      * 之后，新行可以从透明淡入、消失的行可以留在原地淡出，其余行平滑挪到新位置。</p>
      */
-    /**
-     * 把 QPlayer 的那两个字段登记给 {@code FoliaBackgroundOptions}。
-     *
-     * <p>{@code HudConfig} 是按版本分叉的类（见 {@code SHARE-MANIFEST.md}），共享层的
-     * options 类不能直接 import 它；这里用一个静态块登记实现，取代「options 里反射读字段」。</p>
-     */
-    static {
-        com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions.installHudBridge(
-                new com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions.HudBridge() {
-                    @Override
-                    public void setBackgroundMode(int mode) {
-                        HudConfig.fullscreenLyricBackgroundMode = mode;
-                        HudConfig.save();
-                    }
-
-                    @Override
-                    public int backgroundMode() {
-                        return HudConfig.fullscreenLyricBackgroundMode;
-                    }
-
-                    @Override
-                    public String fluidStyleName() {
-                        int index = displayIndexForStyle(HudConfig.fullscreenLyricFluidStyle);
-                        return FLUID_STYLE_NAMES[Math.max(0, Math.min(FLUID_STYLE_NAMES.length - 1, index))];
-                    }
-                });
-    }
-
     /** 当前档位下要显示的行；每帧算一次（档位或子选项变了就变）。 */
     private static java.util.List<com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions.Spec>
             foliaSpecs() {
@@ -1105,12 +1046,7 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
             return;
         }
         if (row.kind == KIND_FLUID_STYLE) {
-            int current = displayIndexForStyle(HudConfig.fullscreenLyricFluidStyle);
-            int next = current + (right ? -1 : 1);
-            next = ((next % FLUID_STYLE_NAMES.length) + FLUID_STYLE_NAMES.length)
-                    % FLUID_STYLE_NAMES.length;
-            HudConfig.fullscreenLyricFluidStyle = FLUID_STYLE_INDEXES[next];
-            HudConfig.save();
+            FoliaBackgroundOptions.selectFluid(FoliaBackgroundOptions.fluidIndex() + (right ? -1 : 1));
             return;
         }
         if (row.kind == KIND_LAYER_TOGGLE) {
@@ -1517,8 +1453,7 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
             return;
         }
         if (row.kind == KIND_FLUID_STYLE) {
-            int style = displayIndexForStyle(HudConfig.fullscreenLyricFluidStyle);
-            renderPickRow(row, "流体算法", FLUID_STYLE_NAMES[style],
+            renderPickRow(row, "流体算法", FoliaBackgroundOptions.fluidName(),
                     mouseX, mouseY, panelAlpha);
             return;
         }
@@ -1637,6 +1572,11 @@ final class LyricStyleQuickPanel implements SharedRenderingConstants, SharedCons
         if (pinned != LyricSourceMemory.AUTO) {
             if (served < 0 || served == pinned) return pinnedName;
             return pinnedName + " · 未命中";
+        }
+        int inherited = LyricSourceMemory.effective(pinned);
+        if (inherited != LyricSourceMemory.AUTO) {
+            return "全局 · " + LyricSourceMemory.displayName(inherited)
+                    + (served >= 0 && served != inherited ? " · 未命中" : "");
         }
         return served < 0 ? pinnedName : pinnedName + " · " + LyricSourceMemory.displayName(served);
     }

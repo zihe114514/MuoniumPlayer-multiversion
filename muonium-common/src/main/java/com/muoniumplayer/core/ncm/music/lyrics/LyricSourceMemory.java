@@ -91,6 +91,17 @@ public final class LyricSourceMemory {
         return source < 0 || source >= COUNT ? AUTO : source;
     }
 
+    /** 单曲指定始终高于全局默认，读取时合并，不将默认值写入单曲记录。 */
+    public static int effective(int songSource) {
+        return songSource == AUTO ? clamp(com.muoniumplayer.core.settings.HudConfig.defaultLyricSource)
+                : clamp(songSource);
+    }
+
+    public static String[] labels() {
+        return java.util.stream.IntStream.range(0, COUNT).mapToObj(LyricSourceMemory::displayName)
+                .toArray(String[]::new);
+    }
+
     public static int next(int source) {
         return (clamp(source) + 1) % COUNT;
     }

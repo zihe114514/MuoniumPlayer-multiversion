@@ -713,6 +713,7 @@ public class LyricParser {
             if (lineText.isEmpty()) continue;
 
             LyricLine line = new LyricLine(lineStart, lineText);
+            line.fromTtml = true;
             // 和声 span 常常越过 <p> 自己的 end(它一直唱到下一行开始),行窗口必须覆盖到
             // 最后一个词,否则 normalizeWordDurations 之后仍有词落在行外,逐字扫词会提前停住。
             long wordsEnd = lineEnd;

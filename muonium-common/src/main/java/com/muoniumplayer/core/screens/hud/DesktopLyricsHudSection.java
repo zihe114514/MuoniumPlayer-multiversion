@@ -1,6 +1,15 @@
 package com.muoniumplayer.core.screens.hud;
 
+import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricRequests;
+import com.muoniumplayer.core.ncm.music.lyrics.LyricSourceMemory;
+import com.muoniumplayer.core.screens.ncm.FullscreenLyricStyle;
+import com.muoniumplayer.core.screens.ncm.foliabg.FoliaBackgroundOptions;
+
+import java.util.Arrays;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.core.widget.impl.BlossomLyricStyle;
@@ -22,14 +31,117 @@ final class DesktopLyricsHudSection {
                         "毛玻璃卡片，字会逐个点亮。"})
                     .illustrate(Preview.LYRICS);
 
-        return new Category("歌词设置", "桌面歌词的样式、配色与逐字动效", 0xFF8C7CFF, HudSettingsIcons.MIC,
+        return new Category("歌词设置", "游戏内歌词、获取顺序与全屏样式", 0xFF8C7CFF, HudSettingsIcons.MIC,
                 style(osdStyleChoice),
                 currentLine(),
                 otherLines(),
                 glow(),
                 karaoke(),
                 layout(),
-                blossom());
+                blossom(),
+                sources(),
+                fullscreen(),
+                background());
+    }
+
+    private static Entry pick(String label, String hint, String[] names, IntSupplier current, IntConsumer select) {
+        return choice(label, hint, () -> names[current.getAsInt()], () -> {
+            select.accept((current.getAsInt() + 1) % names.length);
+            saveNow();
+        }, names, text -> {
+            int index = Arrays.asList(names).indexOf(text);
+            if (index >= 0 && index != current.getAsInt()) select.accept(index);
+        });
+    }
+
+    private static Group sources() {
+        return new Group("歌词来源", HudSettingsIcons.SUBTITLES,
+            pick("默认歌词来源", "单曲指定和手动选词优先", LyricSourceMemory.labels(),
+                    () -> LyricSourceMemory.clamp(HudConfig.defaultLyricSource), LyricRequests::changeDefaultSource),
+            toggle("优先在线歌词", "本地歌曲先找在线歌词，找不到再用本地文件",
+                    () -> HudConfig.lyricPriority.onlineFirst(), () -> {
+                        var p = HudConfig.lyricPriority;
+                        LyricRequests.changePriority(new LyricPriority(p.formats(), p.providers(),
+                                p.searchOthers(), !p.onlineFirst(), p.sourceFirst()));
+                        saveNow();
+                    }).lockedWhen(() -> !HudConfig.lyricPriority.searchOthers(), "先开启「搜索其他音源」"),
+            toggle("搜索其他音源", "自动匹配时，从其他平台补全歌词",
+                    () -> HudConfig.lyricPriority.searchOthers(), () -> {
+                        var p = HudConfig.lyricPriority;
+                        LyricRequests.changePriority(new LyricPriority(p.formats(), p.providers(),
+                                !p.searchOthers(), p.onlineFirst(), p.sourceFirst()));
+                        saveNow();
+                    }),
+            pick("优先比较", "第一项相同时，再比较另一项", new String[]{"歌词格式", "歌词音源"},
+                    () -> HudConfig.lyricPriority.sourceFirst() ? 1 : 0, index -> {
+                        var p = HudConfig.lyricPriority;
+                        LyricRequests.changePriority(new LyricPriority(p.formats(), p.providers(),
+                                p.searchOthers(), p.onlineFirst(), index == 1));
+                    }).lockedWhen(() -> !HudConfig.lyricPriority.searchOthers(), "先开启「搜索其他音源」"),
+            order("歌词音源优先级", "拖动排序，自动匹配时优先选用靠前的音源", LyricPriority.Order.PROVIDER),
+            order("歌词格式优先级", "拖动排序，越靠前的格式越优先", LyricPriority.Order.FORMAT));
+    }
+
+    private static Entry order(String label, String hint, LyricPriority.Order order) {
+        return action(label, hint, () -> LyricRequests.changePriority(order.reset(HudConfig.lyricPriority)))
+                .priority(order).lockedWhen(() -> !HudConfig.lyricPriority.searchOthers(), "先开启「搜索其他音源」");
+    }
+
+    private static Group fullscreen() {
+        String[] styles = Arrays.stream(FullscreenLyricStyle.values())
+                .map(FullscreenLyricStyle::getDisplayName).toArray(String[]::new);
+        return new Group("全屏歌词", HudSettingsIcons.FULLSCREEN,
+            pick("全屏歌词样式", "切换排版和演唱动效", styles,
+                    () -> FullscreenLyricStyle.current().ordinal(), i -> HudConfig.fullscreenLyricStyle = i),
+            slider(HudSetting.LYRIC_FONT_SCALE, "调整舞台歌词的文字大小"),
+            slider(HudSetting.CURRENT_WORD_SCALE, "放大正在唱的字词"),
+            slider(HudSetting.FULLSCREEN_GLOW, "调节全屏歌词的光晕亮度"),
+            toggle("未到行模糊", "淡化还没唱到的歌词", () -> HudConfig.fullscreenLyricEdgeBlur, () -> {
+                HudConfig.fullscreenLyricEdgeBlur = !HudConfig.fullscreenLyricEdgeBlur;
+                saveNow();
+            }),
+            toggle("字词旋转", "让流光中的字词轻轻转动", () -> HudConfig.luminousWordRotation, () -> {
+                HudConfig.luminousWordRotation = !HudConfig.luminousWordRotation;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.LUMINOUS
+                    || FullscreenLyricStyle.current() == FullscreenLyricStyle.LUMINOUS_CLASSIC),
+            toggle("指示线", "连接云阶里错落的词组", () -> HudConfig.partitaGuideLines, () -> {
+                HudConfig.partitaGuideLines = !HudConfig.partitaGuideLines;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.PARTITA),
+            toggle("背景几何体", "在浮名文字背后显示几何图形", () -> HudConfig.fumeGeometricBackground, () -> {
+                HudConfig.fumeGeometricBackground = !HudConfig.fumeGeometricBackground;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.FUME),
+            toggle("表情气泡", "在群唱对话中穿插表情", () -> HudConfig.cappellaEmojiEnabled, () -> {
+                HudConfig.cappellaEmojiEnabled = !HudConfig.cappellaEmojiEnabled;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.CAPPELLA),
+            toggle("浮尘", "在镜台前后加入飘动的微粒", () -> HudConfig.dioramaDust, () -> {
+                HudConfig.dioramaDust = !HudConfig.dioramaDust;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.DIORAMA),
+            toggle("齿轮装饰", "显示时计周围的齿轮", () -> HudConfig.pendoloGearDecor, () -> {
+                HudConfig.pendoloGearDecor = !HudConfig.pendoloGearDecor;
+                saveNow();
+            }, () -> FullscreenLyricStyle.current() == FullscreenLyricStyle.PENDOLO));
+    }
+
+    private static boolean fluid() {
+        return FoliaBackgroundOptions.currentKind() == FoliaBackgroundOptions.KIND_QPLAYER_FLUID;
+    }
+
+    private static Group background() {
+        return new Group("全屏背景", HudSettingsIcons.PALETTE,
+            pick("歌词背景", "选择封面、流体或场景", FoliaBackgroundOptions.KIND_LABELS.clone(),
+                    FoliaBackgroundOptions::currentKind, FoliaBackgroundOptions::applyKind),
+            pick("流体算法", "改变色块的形状和流动方式", FoliaBackgroundOptions.fluidNames(),
+                    FoliaBackgroundOptions::fluidIndex, FoliaBackgroundOptions::selectFluid)
+                    .lockedWhen(() -> !fluid(), "歌词背景选「QPlayer 流体」"),
+            toggle("静态流体", "保留配色，停止流动", () -> HudConfig.fullscreenLyricFluidStatic, () -> {
+                HudConfig.fullscreenLyricFluidStatic = !HudConfig.fullscreenLyricFluidStatic;
+                saveNow();
+            }).lockedWhen(() -> !fluid(), "歌词背景选「QPlayer 流体」"));
     }
 
     private static Group style(Entry osdStyleChoice) {
@@ -91,7 +203,6 @@ final class DesktopLyricsHudSection {
             slider(HudSetting.CURRENT_GLOW, "调节演唱行的光晕亮度")
                     // 「当前歌词特效」关着时这条链路恒为 0（MusicLyricsWidget：开关 ? 强度 : 0），数值随之置灰。
                     .lockedWhen(() -> !HudConfig.currentLyricEffectsEnabled, "先开启「当前歌词特效」"),
-            slider(HudSetting.FULLSCREEN_GLOW, "调节全屏歌词的光晕亮度"),
             // 「发光扩散」同时被当前行、普通行与全屏页几条链路读取，不只跟某一个开关，所以不置灰。
             slider(HudSetting.LYRIC_GLOW_SPREAD, "控制光晕向外延伸的范围"));
     }

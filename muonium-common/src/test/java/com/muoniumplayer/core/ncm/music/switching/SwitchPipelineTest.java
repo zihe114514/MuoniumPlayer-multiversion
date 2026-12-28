@@ -39,6 +39,29 @@ class SwitchPipelineTest {
         catch (InterruptedException error) { throw new AssertionError(error); }
     }
 
+    @Test void preferredStrongVersionCanFinishAfterAnotherPlayableMatch() {
+        var otherReady = new CountDownLatch(1);
+        var result = new SwitchPipeline(workers, workers, 3000, 3000, 5000, MusicPlatform.QQ)
+                .run(pair, 210000L, () -> true, platform -> {
+                    if (platform == MusicPlatform.QQ) expect(otherReady);
+                    return List.of(candidate(platform, 1, platform == MusicPlatform.QQ ? .99 : 1));
+                }, track -> {
+                    if (!track.isQQ()) otherReady.countDown();
+                    return Tuple.of("test", "flac");
+                });
+        assertEquals(MusicPlatform.QQ, result.match().music.getSource());
+    }
+
+    @Test void preferredPlatformNeverForcesAWeakOrUnplayableVersion() {
+        for (double score : new double[]{.8, 1}) {
+            var result = new SwitchPipeline(workers, workers, 3000, 3000, 5000, MusicPlatform.QQ)
+                    .run(pair, 210000L, () -> true,
+                            platform -> List.of(candidate(platform, 1, platform == MusicPlatform.QQ ? score : .99)),
+                            track -> track.isQQ() && score == 1 ? null : Tuple.of("test", "flac"));
+            assertEquals(MusicPlatform.KUGOU, result.match().music.getSource());
+        }
+    }
+
     @Test void fastMatchDoesNotWaitForAnotherStrongCandidate() throws Exception {
         var started = new CountDownLatch(1);
         var cancelled = new CountDownLatch(1);
