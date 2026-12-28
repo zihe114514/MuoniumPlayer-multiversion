@@ -28,6 +28,13 @@ class RenderModeTest {
         assertFalse(RenderMode.requested());
         assertFalse(controls[1].isVisible());
         controls[0].setChoice("Direct3D 12");
+        if (!RenderMode.windowsX64()) {
+            assertEquals("host", HudConfig.localSnapshot().get("renderBackend").getAsString());
+            assertFalse(controls[1].isVisible());
+            assertFalse(HudConfig.toJson().has("renderBackend"));
+            assertFalse(HudConfig.toJson().has("dx12Fps"));
+            return;
+        }
         assertTrue(controls[1].isVisible());
         controls[1].setChoice("90 FPS");
         JsonObject local = HudConfig.localSnapshot();
@@ -51,6 +58,32 @@ class RenderModeTest {
             RenderMode.fallback(new IllegalStateException(new UnsatisfiedLinkError("ABI mismatch")));
             assertTrue(info[0].getValueText().contains("未启用"));
             assertTrue(info[2].getValueText().contains("不匹配"));
+        }
+    }
+
+    @Test
+    void backendListKeepsUnsupportedChoicesVisibleButCannotActivateThem() {
+        var controls = Arrays.stream(HudSettingsModel.categories())
+                .filter(category -> category.title.equals("渲染方式")).findFirst().orElseThrow().groups[0].entries;
+        var option = controls[0];
+        assertArrayEquals(new String[]{"跟随游戏", "Direct3D 12", "Vulkan"}, option.getChoices());
+        assertFalse(option.isLocked());
+        assertTrue(option.isChoiceEnabled("跟随游戏"));
+        assertEquals(!RenderMode.windowsX64(), option.hasChoiceLimit());
+        for (var mode : new RenderMode.Backend[]{RenderMode.Backend.DX12, RenderMode.Backend.VULKAN}) {
+            assertEquals(RenderMode.windowsX64(), option.isChoiceEnabled(mode.label));
+            RenderMode.load(mode.key, 120);
+            assertEquals(RenderMode.windowsX64() ? mode : RenderMode.Backend.HOST, RenderMode.selected());
+            if (!RenderMode.windowsX64()) {
+                assertEquals("仅 Windows x64", option.choiceLimitHint());
+                option.setChoice(mode.label);
+                option.activate();
+                RenderMode.select(mode);
+                assertEquals("跟随游戏", option.getValueText());
+                assertFalse(controls[1].isVisible());
+                assertFalse(RenderMode.eligible());
+                assertTrue(RenderMode.details().contains("Windows x64"));
+            }
         }
     }
 
@@ -86,6 +119,13 @@ class RenderModeTest {
         RenderMode.window("Vulkan", "Test adapter");
         try {
             controls[0].setChoice("Vulkan");
+            if (!RenderMode.windowsX64()) {
+                assertTrue(RenderMode.gameVulkan());
+                assertFalse(RenderMode.requested());
+                assertEquals("Vulkan · 跟随游戏", RenderMode.current());
+                assertFalse(controls[1].isVisible());
+                return;
+            }
             assertTrue(RenderMode.vulkan());
             assertEquals("vulkan", HudConfig.localSnapshot().get("renderBackend").getAsString());
             assertFalse(HudConfig.toJson().has("renderBackend"));
@@ -112,12 +152,43 @@ class RenderModeTest {
     }
 
     @Test
+    void unlimitedIsLocalAndAppliesToBothIndependentBackends() {
+        var rate = Arrays.stream(HudSettingsModel.categories())
+                .filter(category -> category.title.equals("渲染方式")).findFirst().orElseThrow().groups[0].entries[1];
+        assertArrayEquals(new String[]{"30 FPS", "60 FPS", "90 FPS", "120 FPS", "144 FPS", "240 FPS", "无限制"},
+                rate.getChoices());
+        for (String backend : new String[]{"dx12", "vulkan"}) {
+            RenderMode.load(backend, 240);
+            assertEquals(1_000_000_000L / 240, RenderMode.frameIntervalNanos());
+            rate.activate();
+            assertEquals("无限制", rate.getValueText());
+            assertEquals(0L, RenderMode.frameIntervalNanos());
+            rate.activate();
+            assertEquals("30 FPS", rate.getValueText());
+            rate.setChoice("无限制");
+            JsonObject local = HudConfig.localSnapshot();
+            assertEquals(-1, local.get("dx12Fps").getAsInt());
+            assertFalse(HudConfig.toJson().has("dx12Fps"));
+            RenderMode.limit(60);
+            RenderMode.load(backend, local.get("dx12Fps").getAsInt());
+            assertEquals(RenderMode.UNLIMITED, RenderMode.fps());
+            assertEquals(0L, RenderMode.frameIntervalNanos());
+            rate.setChoice("144 FPS");
+            assertEquals(1_000_000_000L / 144, RenderMode.frameIntervalNanos());
+            assertEquals("144 FPS", rate.getValueText());
+        }
+    }
+
+    @Test
     void invalidPreferencesKeepRendererAndSubmissionPeriodSafe() {
         RenderMode.load("unknown", 500);
         assertFalse(RenderMode.requested());
         assertEquals(240, RenderMode.fps());
-        RenderMode.load("host", -1);
-        assertTrue(RenderMode.fps() >= 1 && RenderMode.fps() <= 240);
+        RenderMode.load("host", 0);
+        int boot = RenderMode.fps();
+        assertTrue(boot == RenderMode.UNLIMITED || boot >= 1 && boot <= 240);
+        RenderMode.load("host", -2);
+        assertEquals(boot, RenderMode.fps());
         RenderMode.limit(0);
         assertEquals(1, RenderMode.fps());
     }

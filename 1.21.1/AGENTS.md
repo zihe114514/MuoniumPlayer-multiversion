@@ -66,4 +66,4 @@
 
 两端通过 Window.getWindow() 取 GLFW 窗口。普通 UI 回调在绘制点收集，主 RenderTarget.blitToScreen(II)V TAIL 用 finishImmediateFrame 一次交接 HUD、主界面与运镜。GGTU 真实帧提前交接时不得重复。Window.close()V HEAD 释放。游戏内回退仍写入原绘制点保存的 FBO，世界歌词调用不变。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

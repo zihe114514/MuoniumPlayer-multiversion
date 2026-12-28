@@ -7,6 +7,8 @@ import java.nio.file.Path;
  * export descriptor belong to the producer. A COM address is never an NT handle.
  */
 public final class D3DDevice implements AutoCloseable {
+    private static final int VULKAN_ABI = 4;
+    private static final int IMMEDIATE_ABI = 5;
     public record Exports(long ready, long returned, long first, long second, long third) {
         public long texture(int index) {
             return switch (index) {
@@ -20,6 +22,7 @@ public final class D3DDevice implements AutoCloseable {
 
     private final Thread owner = Thread.currentThread();
     private final long[] pointers;
+    private final int abi;
     private final Exports exports;
     private boolean drained, closed;
 
@@ -38,8 +41,8 @@ public final class D3DDevice implements AutoCloseable {
     private D3DDevice(Path dll, long source, int width, int height, boolean compose, long preferred) {
         if (width < 1 || height < 1 || width > 16384 || height > 16384 || source == 0)
             throw new IllegalArgumentException("Invalid D3D12 dimensions, adapter or window");
-        int abi = load(dll);
-        if (abi != 4 && abi != 3 && (compose || abi != 2)) throw new IllegalStateException("DX12 native ABI mismatch: " + abi);
+        abi = load(dll);
+        if (abi < (compose ? 3 : 2) || abi > IMMEDIATE_ABI) throw new IllegalStateException("DX12 native ABI mismatch: " + abi);
         pointers = compose ? createComposition(source, width, height, preferred) : create(source, width, height);
         exports = compose ? null : new Exports(pointers[5], pointers[6], pointers[8], pointers[10], pointers[12]);
     }
@@ -67,10 +70,14 @@ public final class D3DDevice implements AutoCloseable {
     }
     public int nextBuffer() { return nextBuffer(compositionHandle()); }
     public void present(int index) { presentBuffer(compositionHandle(), index); }
+    public void present(int index, boolean unlimited) {
+        if (unlimited && abi >= IMMEDIATE_ABI) presentImmediate(compositionHandle(), index);
+        else present(index);
+    }
     public long compositionAdapter() { compositionHandle(); return pointers[5]; }
     public String compositionGpu() {
         long pointer = compositionHandle();
-        return abiVersion() == 4 ? describeAdapter(pointer) : null;
+        return abi >= VULKAN_ABI ? describeAdapter(pointer) : null;
     }
 
     private static int load(Path dll) {
@@ -80,7 +87,8 @@ public final class D3DDevice implements AutoCloseable {
     }
 
     public static void requireVulkan(Path dll) {
-        if (load(dll) != 4) throw new IllegalStateException("Vulkan native ABI mismatch");
+        int version = load(dll);
+        if (version < VULKAN_ABI || version > IMMEDIATE_ABI) throw new IllegalStateException("Vulkan native ABI mismatch");
     }
 
     public long copyFromVulkan(int index, D3DDevice source, long value) {
@@ -170,6 +178,7 @@ public final class D3DDevice implements AutoCloseable {
     private static native void dropLayer(long layer);
     private static native int nextBuffer(long pointer);
     private static native void presentBuffer(long pointer, int slot);
+    private static native void presentImmediate(long pointer, int slot);
     private static native long[] input(long pointer, int slot, int width, int height);
     private static native long[] create(long luid, int width, int height);
     private static native long completed(long pointer, boolean gl);

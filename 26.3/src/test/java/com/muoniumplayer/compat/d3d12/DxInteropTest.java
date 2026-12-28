@@ -3,6 +3,7 @@ package com.muoniumplayer.compat.d3d12;
 import com.muoniumplayer.render.skija.SkijaGlBlit;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.d3d12.D3DDevice;
+import com.muoniumplayer.render.d3d12.RenderMode;
 import com.muoniumplayer.core.cine.CineDirector.OverlaySnapshot;
 import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.Image;
@@ -164,7 +165,7 @@ class DxInteropTest {
                     back.getCanvas().drawRect(Rect.makeWH(1, 1), paint.setColor(-1));
                     dx.flush(back);
                     assertTrue(dx.submit(false));
-                    display.present(index);
+                    display.present(index, (i & 1) == 0);
                     sampled |= 1 << index;
                 }
                 assertEquals(7, sampled);
@@ -177,6 +178,8 @@ class DxInteropTest {
 
     private static void verifyIndependentTransition(long hwnd, boolean vulkan) throws InterruptedException {
         assertFalse(CompositionWorker.PROBE, "This must exercise the normal animation clock");
+        int previous = RenderMode.fps();
+        RenderMode.limit(30);
         try (CompositionWorker worker = new CompositionWorker(hwnd, 320, 160, 0, vulkan)) {
             assertEquals(vulkan, worker.vulkan());
             long timeout = System.nanoTime() + 10_000_000_000L;
@@ -198,6 +201,7 @@ class DxInteropTest {
             // Release the game-side recording immediately. No probe, replay callback or GL swap
             // will advance the slider. Its media clock must produce more than one visible frame.
             long baseline = worker.presentCount();
+            RenderMode.limit(RenderMode.UNLIMITED);
             try (DxCapture capture = new DxCapture(true);
                  var scratch = io.github.humbleui.skija.Surface.makeRasterN32Premul(320, 160)) {
                 var hud = (CompositionCanvas) capture.begin(scratch.getCanvas(), 320, 160, true, true);
@@ -209,7 +213,18 @@ class DxInteropTest {
             timeout = System.nanoTime() + 2_000_000_000L;
             while (worker.presentCount() < baseline + 3 && System.nanoTime() < timeout) Thread.sleep(10);
             assertTrue(worker.presentCount() >= baseline + 3, "No independent progress updates");
+            Thread.sleep(800);
+            long idle = worker.presentCount();
+            Thread.sleep(150);
+            assertEquals(idle, worker.presentCount(), "An unlimited clock must still sleep when settled");
+            RenderMode.limit(60);
+            worker.submit(null, 0, false, null);
+            timeout = System.nanoTime() + 2_000_000_000L;
+            while (worker.presentCount() == idle && System.nanoTime() < timeout) Thread.sleep(10);
+            assertEquals(idle + 1, worker.presentCount(), "Resume a capped worker for the clear frame");
             assertNull(worker.failure());
+        } finally {
+            RenderMode.limit(previous);
         }
     }
 

@@ -73,6 +73,7 @@ final class SPlayerChoicePopup {
     String choice() { return choices[cursor]; }
 
     void move(int delta, long now) {
+        if (entry.hasChoiceLimit()) return;
         keyboard = true;
         cursor = Math.floorMod(cursor + delta, choices.length);
         if (cursor < first || cursor >= first + count) {
@@ -131,7 +132,7 @@ final class SPlayerChoicePopup {
         }
         int hovered = closing || keyboard ? -1 : menu.itemAt(mx, my);
         int item = hovered - (overflow ? 1 : 0);
-        if (item >= 0 && item < count) cursor = first + item;
+        if (item >= 0 && item < count && entry.isChoiceEnabled(choices[first + item])) cursor = first + item;
         if (overflow) {
             arrow(p, true, first > 0, hovered == 0, alpha, now);
             arrow(p, false, first + count < choices.length, hovered == count + 1, alpha, now);
@@ -143,6 +144,16 @@ final class SPlayerChoicePopup {
             String choice = choices[index];
             boolean selected = choice.equals(current);
             double cy = menu.itemY(slot) + rowH * .5;
+            if (!entry.isChoiceEnabled(choice)) {
+                String hint = entry.choiceLimitHint();
+                var small = fonts.get(12 * unit, false);
+                double hintWidth = Math.min(w * .48, small.getStringWidthD(hint));
+                int muted = a(p.onSurfaceVariant(), .72, alpha);
+                text(fonts.get(14 * unit, false), choice, x + unit * 13, cy + slide,
+                        w - hintWidth - unit * 34, muted);
+                text(small, hint, x + w - unit * 13 - hintWidth, cy + slide, hintWidth, muted);
+                continue;
+            }
             double hot = highlights[index].update(hovered == slot || hovered < 0 && cursor == index ? 1 : 0, now);
             fill(menu.itemX(), cy - rowH * .5, menu.itemWidth(), rowH, 7 * unit,
                     a(p.primary(), .11 * hot + (selected ? .075 : 0), alpha));

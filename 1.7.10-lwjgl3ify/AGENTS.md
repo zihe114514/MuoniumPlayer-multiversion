@@ -53,7 +53,7 @@
 ## 跟随 dev 更新
 
 - 更新检查和公告使用 `1.7.10` 与 `forge-lwjgl3ify`，Gradle 子工程名为 `client`。根升版脚本同步本树 gradle.properties、MuoniumPlayerClient.MOD_VERSION 和 MuoniumPlayerExtension.VERSION。单线热修保留其他树的版本。
-- 默认 buildAll 包含本树。核对主包元数据、引导、凭据存储、RawGl、FFmpeg 与 ABI 4 DLL，排除两种 slim 中间包。本树使用 :client:test，与 Fabric 测试分开。
+- 默认 buildAll 包含本树。核对主包元数据、引导、凭据存储、RawGl、FFmpeg 与 ABI 5 DLL，排除两种 slim 中间包。本树使用 :client:test，与 Fabric 测试分开。
 - 交付默认带 IRC。开发构建传入 `-PircRoot=<IRC目录>` 或设置 `MUONIUM_IRC_ROOT`。协议握手用 forge，更新检查仍为 forge-lwjgl3ify。`legacy-chat.gradle` 挂载 IRC 共享层、Forge 适配和测试，随主项目完成 SRG 重映射。
 - 正式签名构建在已配对的 IRC 仓库根目录执行 `py -B IRC/integration/legacy_release.py --output dist/legacy-signed`。只交付该命令输出的主包和配套签名。该树使用平铺 JAR，核对 `META-INF/services/com.muoniumplayer.loader.forge.ChatHost`、服务实现和 `META-INF/muonium/irc/connection.properties`。正式包还须通过运行时验签和整包验签。开发包不可用于正式服。
 

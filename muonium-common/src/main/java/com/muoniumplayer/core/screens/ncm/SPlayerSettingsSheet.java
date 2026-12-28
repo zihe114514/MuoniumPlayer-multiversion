@@ -2327,7 +2327,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 double text = font(u(13.5), false).getStringWidthD(entry.getValueText());
                 return Math.max(u(96), Math.min(u(170), text + u(38)));
             }
-            segmented = options.length >= 2 && options.length <= 3 && index() >= 0;
+            // 受限选项需要下拉菜单的说明空间，搜索结果也走同一菜单。
+            segmented = !entry.hasChoiceLimit() && options.length >= 2 && options.length <= 3 && index() >= 0;
             if (segmented) {
                 var f = font(u(13), true);
                 double slot = u(64);
@@ -2740,8 +2741,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     private void choose(String choice) {
         HudSettingsModel.Entry entry = openChoice;
+        if (choice != null && entry != null && !entry.isChoiceEnabled(choice)) return;
         closeChoice();
-        if (choice == null || entry == null || !usable(entry)) return;
+        if (choice == null || entry == null || !usable(entry) || entry.hasChoiceLimit()) return;
         choiceAnchor.changed(() -> entry.setChoice(choice));
         commit();
     }

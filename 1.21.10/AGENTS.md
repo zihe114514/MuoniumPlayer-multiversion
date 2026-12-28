@@ -59,4 +59,4 @@
 
 两端通过 Window.handle() 获取 GLFW 窗口，主 RenderTarget.blitToScreen()V TAIL 走无参数 SkijaHost.compositeFrame()，独立输出使用窗口目标 0。在 Window.close()V HEAD 关闭。保留本树世界渲染与 NeoForge 验证纹理适配。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

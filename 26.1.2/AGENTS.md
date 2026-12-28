@@ -59,4 +59,4 @@
 
 两端通过 Window.handle() 获取 GLFW 窗口。主 RenderTarget.blitToScreen()V TAIL 在真实帧调用 beginComposite，GGTU 已处理帧不得重复消费。在 Window.close()V HEAD 关闭。独立界面模式仍在游戏内调用 WorldLyricsHudDraw.presentComposite。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

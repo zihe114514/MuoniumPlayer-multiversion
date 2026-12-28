@@ -32,7 +32,7 @@ public final class CompositionWorker implements AutoCloseable {
     private final long hwnd, preferred;
     private final boolean vulkan;
     private final int width, height;
-    private volatile boolean stopping, ready;
+    private volatile boolean stopping, ready, waitingForScene;
     private volatile Throwable failure;
     private volatile long presents;
     private long adapter;
@@ -41,7 +41,7 @@ public final class CompositionWorker implements AutoCloseable {
     private long sampledAnimation;
     // Host counters only. No scheduling dependency on Minecraft swaps.
     private long lastSample, sampledPresents, previous;
-    private int swaps, maxBetween;
+    private int swaps, maxBetween, sampledLimit;
     private int visibleLayers;
     private OverlaySnapshot lastCine;
     private boolean fallback;
@@ -126,7 +126,7 @@ public final class CompositionWorker implements AutoCloseable {
     private boolean offer(Scene scene) {
         Scene dropped = pending.getAndSet(scene);
         if (dropped != null) dropped.close();
-        else LockSupport.unpark(thread);
+        else if (waitingForScene) LockSupport.unpark(thread);
         if (ready()) return true;
         discardPending();
         return false;
@@ -135,7 +135,11 @@ public final class CompositionWorker implements AutoCloseable {
     public void afterSwap() {
         if (!STATS || !ready()) return;
         long now = System.nanoTime(), count = presents;
-        if (lastSample == 0) {
+        int limit = RenderMode.fps();
+        if (lastSample == 0 || sampledLimit != limit) {
+            // A partial sample from the previous limit would misreport a live switch.
+            sampledLimit = limit;
+            swaps = maxBetween = 0;
             sampledPresents = previous = count;
             sampledAnimation = animationPresents;
             lastSample = now;
@@ -147,7 +151,7 @@ public final class CompositionWorker implements AutoCloseable {
         if (now - lastSample >= 2_000_000_000L) {
             System.out.println("[Muonium/DComp] elapsedMs=" + (now - lastSample) / 1_000_000
                     + " gameSwaps=" + swaps + " dxgiPresents=" + (count - sampledPresents)
-                    + " maxBetween=" + maxBetween + " limit=" + RenderMode.fps()
+                    + " maxBetween=" + maxBetween + " limit=" + limit
                     + " uiBetweenUpdates=" + (animationPresents - sampledAnimation));
             sampledAnimation = animationPresents;
             lastSample = now;
@@ -189,19 +193,31 @@ public final class CompositionWorker implements AutoCloseable {
     private void render(D3DDevice device, DirectContext context, DxWorker.Targets targets, VulkanOutput vk) {
         Scene current = null;
         long deadline = System.nanoTime(), epoch = deadline;
+        long interval = RenderMode.frameIntervalNanos();
         boolean loggedScene = false;
         boolean animate = false;
         int initialized = 0;
         try (Paint brush = new Paint()) {
             while (!stopping) {
                 if (ready && !PROBE && !animate && pending.get() == null) {
-                    LockSupport.park();
+                    // Publish intent before rechecking the mailbox so a racing
+                    // submit cannot strand the worker. Timed waits need no wakeup.
+                    waitingForScene = true;
+                    if (!stopping && pending.get() == null) LockSupport.park();
+                    waitingForScene = false;
                     continue;
                 }
-                long wait = deadline - System.nanoTime();
-                if (wait > 0) {
-                    LockSupport.parkNanos(wait);
-                    continue;
+                long step = RenderMode.frameIntervalNanos();
+                if (step != interval) {
+                    interval = step;
+                    deadline = System.nanoTime();
+                }
+                if (step != 0) {
+                    long wait = deadline - System.nanoTime();
+                    if (wait > 0) {
+                        LockSupport.parkNanos(wait);
+                        continue;
+                    }
                 }
                 int index = device.nextBuffer();
                 if (stopping) break;
@@ -209,7 +225,7 @@ public final class CompositionWorker implements AutoCloseable {
                     if (index == -2) LockSupport.parkNanos(100_000_000L);
                     continue;
                 }
-                Scene update = pending.getAndSet(null);
+                Scene update = pending.get() == null ? null : pending.getAndSet(null);
                 if (update != null) {
                     if (current != null) current.close();
                     current = update;
@@ -261,7 +277,7 @@ public final class CompositionWorker implements AutoCloseable {
                     if (!context.submit(false)) throw new IllegalStateException("Composition submit failed");
                 }
                 if (vk != null) vk.copy(device, index);
-                device.present(index);
+                device.present(index, step == 0);
                 if (STATS && interpolated) animationPresents++;
                 presents++;
                 if (!ready) {
@@ -273,9 +289,8 @@ public final class CompositionWorker implements AutoCloseable {
                     System.out.println("[Muonium/DComp] UI picture presented");
                     loggedScene = true;
                 }
-                long step = 1_000_000_000L / RenderMode.fps();
                 // Keep phase across scheduler jitter, without banking credits while idle.
-                deadline = now - deadline >= step ? now + step : deadline + step;
+                if (step != 0) deadline = now - deadline >= step ? now + step : deadline + step;
             }
         } finally {
             if (current != null) current.close();

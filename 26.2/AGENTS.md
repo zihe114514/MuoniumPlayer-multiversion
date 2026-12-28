@@ -80,4 +80,4 @@ NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleCl
 
 两端用 GLFW 窗口句柄。Blaze3D 的 GlSurface 在 present()V HEAD 调用 beginComposite，RETURN 更新真实帧计数，close()V 释放。VulkanGpuSurface 经 SkijaVulkanLayer.renderUi 先交接 UI，再执行世界歌词与必要的游戏内回放。单独验证 NeoForge 早期窗口设置与 Fabric 的 Vulkan 启动。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

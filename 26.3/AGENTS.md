@@ -78,7 +78,7 @@ Fabric 和 NeoForge 经共享 MuoniumPlayerExtension.init 登记 Display::getHwn
 
 共享根 `compat/d3d12/` 和 `render/skija/DxSession` 负责七树设备与合成，版本差异留在本树。普通 UI 由 DxCapture 在游戏线程录制，DxWorker 在独立线程回放。DxOverlay 负责异步后端生命周期，DxProbe 为可选探针。玻璃、外部纹理、置顶歌词和顶层叠加由窗口线程自有的 DxGpu 接管，GlExchange 负责双向传输，DxLyrics 使用本树 LyricPresentRenderer 的矩阵和页段。禁止把 GL 借用图、直接上下文或可变界面对象交给工作线程。窗口尺寸变化或关闭前先撤掉外部图像源并清理材质、HUD、图集借用和共享句柄。升级时独立核对窗口、类路径、Skija ABI 和驱动扩展。
 
-在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 ABI 4 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
+在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 ABI 5 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
 
 ### Vulkan 渲染与互操作探针（2026-12-18）
 

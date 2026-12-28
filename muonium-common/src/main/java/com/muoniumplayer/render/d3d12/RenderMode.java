@@ -7,8 +7,10 @@ public final class RenderMode {
     private RenderMode() {}
     private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows")
             && java.util.Set.of("amd64", "x86_64").contains(System.getProperty("os.arch", "").toLowerCase(Locale.ROOT));
-    private static final boolean BOOT_DX = Boolean.getBoolean("muonium.dx12.enabled");
-    private static final int BOOT_FPS = Math.max(1, Math.min(240, Integer.getInteger("muonium.dx12.fps", 60)));
+    private static final boolean BOOT_DX = WINDOWS && Boolean.getBoolean("muonium.dx12.enabled");
+    /** Zero is reserved for old configurations without an explicit preference. */
+    public static final int UNLIMITED = -1;
+    private static final int BOOT_FPS = normalizeRate(Integer.getInteger("muonium.dx12.fps", 60));
     private static final boolean INDEPENDENT = !Boolean.getBoolean("muonium.dx12.probe")
             && Boolean.parseBoolean(System.getProperty("muonium.dx12.composition", "true"));
     public enum Backend {
@@ -18,7 +20,13 @@ public final class RenderMode {
     }
     private static volatile Backend selected = BOOT_DX ? Backend.DX12 : Backend.HOST;
     private static boolean independentOnly;
-    private static volatile int fps = BOOT_FPS;
+    private record FrameRate(int fps, long nanos, String label) {
+        FrameRate(int fps) {
+            this(fps, fps == UNLIMITED ? 0L : 1_000_000_000L / fps,
+                    fps == UNLIMITED ? "无限制" : fps + " FPS");
+        }
+    }
+    private static volatile FrameRate frameRate = new FrameRate(BOOT_FPS);
     private static volatile String host = "OpenGL", adapter = "等待窗口就绪", status = "跟随游戏";
     private static volatile String outputGpu;
     private static volatile String detail = "界面使用游戏当前的图形设备。";
@@ -31,13 +39,18 @@ public final class RenderMode {
     public static boolean independent() { return WINDOWS && INDEPENDENT; }
     public static void requireIndependentOutput() { independentOnly = true; }
     public static boolean windowsX64() { return WINDOWS; }
-    public static int fps() { return fps; }
-    public static void limit(int rate) { fps = Math.max(1, Math.min(240, rate)); }
+    private static int normalizeRate(int rate) {
+        return rate == UNLIMITED ? UNLIMITED : Math.max(1, Math.min(240, rate));
+    }
+    public static int fps() { return frameRate.fps; }
+    public static String fpsLabel() { return frameRate.label; }
+    public static long frameIntervalNanos() { return frameRate.nanos; }
+    public static void limit(int rate) { frameRate = new FrameRate(normalizeRate(rate)); }
     public static String key() { return selected.key; }
     public static void load(String value, int rate) {
-        selected = "vulkan".equals(value) ? Backend.VULKAN
+        selected = !WINDOWS ? Backend.HOST : "vulkan".equals(value) ? Backend.VULKAN
                 : "dx12".equals(value) || ("".equals(value) && BOOT_DX) ? Backend.DX12 : Backend.HOST;
-        fps = rate <= 0 ? BOOT_FPS : Math.min(rate, 240);
+        limit(rate > 0 || rate == UNLIMITED ? rate : BOOT_FPS);
     }
     public static void select(boolean dx) {
         select(dx ? Backend.DX12 : Backend.HOST);
@@ -45,7 +58,7 @@ public final class RenderMode {
     public static void select(Backend next) {
         // Only an actual switch requests a new session. Keep the observed state
         // when the settings sheet reapplies the current choice after a failure.
-        if (selected == next) return;
+        if (selected == next || !WINDOWS) return;
         selected = java.util.Objects.requireNonNull(next);
         outputGpu = null;
         if (requested()) {
@@ -63,14 +76,14 @@ public final class RenderMode {
                 ? game + " / 界面 · " + ui : game;
     }
     public static String current() {
-        if (requested() && !WINDOWS) return host + " · 独立界面需要 Windows x64";
         if (requested() && !eligible()) return host + " · 独立呈现已关闭";
         if (active && !requested()) return "正在切回 " + host;
         if (!requested()) return host + " · 跟随游戏";
         return status;
     }
     public static String details() {
-        if (!requested() || !WINDOWS) return "使用游戏的图形设备，不创建额外的独立设备。";
+        if (!WINDOWS) return "界面跟随游戏渲染。独立 Direct3D 12 和 Vulkan 仅支持 Windows x64。";
+        if (!requested()) return "使用游戏的图形设备，不创建额外的独立设备。";
         if (!eligible()) return "此选项需要 DirectComposition，请检查启动参数。";
         return detail;
     }

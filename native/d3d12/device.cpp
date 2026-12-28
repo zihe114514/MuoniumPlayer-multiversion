@@ -52,6 +52,7 @@ struct Slot {
     ComPtr<ID3D12CommandAllocator> copyAllocator;
     ComPtr<ID3D12GraphicsCommandList> copy;
     UiLayer inFlight;
+    bool copied = false;
 };
 
 // Each device has one owner. GL receives NT handles, never COM pointers.
@@ -201,23 +202,22 @@ struct Device {
 
     void execute(ID3D12CommandList* list) { queue->ExecuteCommandLists(1, &list); }
 
-    // nextBuffer has already drained this back buffer's last use. Both Skia
-    // contexts see the exact same texture states before and after the copy.
-    UINT64 copyUi(JNIEnv* env, Slot& out, const UiLayer& layer) {
+    // A closed copy list restores both resources to their original states.
+    bool recordCopy(JNIEnv* env, Slot& out, const UiLayer& layer) {
         auto src = layer.image->GetDesc();
         auto dst = out.image->GetDesc();
         ComPtr<ID3D12Device> owner;
         if (!ok(env, layer.image->GetDevice(IID_PPV_ARGS(&owner)), "UI device")
             || !ok(env, owner.Get() == gpu.Get() && src.Width == dst.Width && src.Height == dst.Height
-                    && src.Format == dst.Format && !out.inFlight.image ? S_OK : E_INVALIDARG, "UI layer mismatch"))
-            return 0;
+                    && src.Format == dst.Format ? S_OK : E_INVALIDARG, "UI layer mismatch"))
+            return false;
         if (!out.copy) {
             if (!ok(env, gpu->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
                     IID_PPV_ARGS(&out.copyAllocator)), "UI copy allocator")
                 || !ok(env, gpu->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, out.copyAllocator.Get(),
-                    nullptr, IID_PPV_ARGS(&out.copy)), "UI copy commands")) return 0;
+                    nullptr, IID_PPV_ARGS(&out.copy)), "UI copy commands")) return false;
         } else if (!ok(env, out.copyAllocator->Reset(), "Reset UI allocator")
-                   || !ok(env, out.copy->Reset(out.copyAllocator.Get(), nullptr), "Reset UI commands")) return 0;
+                   || !ok(env, out.copy->Reset(out.copyAllocator.Get(), nullptr), "Reset UI commands")) return false;
 
         D3D12_RESOURCE_BARRIER barriers[2]{};
         barriers[0].Type = barriers[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
@@ -229,9 +229,17 @@ struct Device {
         out.copy->CopyResource(out.image.Get(), layer.image.Get());
         for (auto& b : barriers) std::swap(b.Transition.StateBefore, b.Transition.StateAfter);
         out.copy->ResourceBarrier(2, barriers);
-        if (!ok(env, out.copy->Close(), "Close UI copy")
-            || !ok(env, queue->Wait(layer.ready.Get(), layer.value), "Wait UI layer")) return 0;
+        return ok(env, out.copy->Close(), "Close UI copy");
+    }
+
+    UINT64 copyUi(JNIEnv* env, Slot& out, const UiLayer& layer) {
+        if (!ok(env, !out.copied && layer.image ? S_OK : E_INVALIDARG, "UI copy slot")) return 0;
+        // nextBuffer drained this slot's last submission. The retained reference
+        // makes identity reliable, even if a live producer is replaced on resize.
+        if (out.inFlight.image.Get() != layer.image.Get() && !recordCopy(env, out, layer)) return 0;
+        if (!ok(env, queue->Wait(layer.ready.Get(), layer.value), "Wait UI layer")) return 0;
         out.inFlight = layer;
+        out.copied = true;
         execute(out.copy.Get());
         if (!ok(env, queue->Signal(layer.sampled.Get(), ++copies), "Return UI layer")) return 0;
         return copies;
@@ -239,7 +247,8 @@ struct Device {
 
     bool drain(JNIEnv* env, Timeline& t, UINT64 value) const {
         if (!value) return true;
-        if (t.fence->GetCompletedValue() < value) {
+        auto done = t.fence->GetCompletedValue();
+        if (done < value) {
             Handle event;
             event.value = CreateEventW(nullptr, FALSE, FALSE, nullptr);
             if (!event.value) return ok(env, HRESULT_FROM_WIN32(GetLastError()), "CreateEvent");
@@ -248,8 +257,8 @@ struct Device {
             if (result != WAIT_OBJECT_0)
                 return ok(env, HRESULT_FROM_WIN32(result == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError()),
                           "Drain fence");
+            done = t.fence->GetCompletedValue();
         }
-        const auto done = t.fence->GetCompletedValue();
         return ok(env, done == UINT64_MAX || done < value ? DXGI_ERROR_DEVICE_REMOVED : S_OK, "Drain");
     }
 };
@@ -259,7 +268,7 @@ template<class T> jlong ptr(T* p) { return reinterpret_cast<jlong>(p); }
 
 #define ENTRY(name) JNICALL Java_com_muoniumplayer_render_d3d12_D3DDevice_##name
 
-extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 4; }
+extern "C" JNIEXPORT jint ENTRY(abiVersion)(JNIEnv*, jclass) { return 5; }
 
 extern "C" JNIEXPORT jstring ENTRY(describeAdapter)(JNIEnv* env, jclass, jlong p) {
     DXGI_ADAPTER_DESC1 info{};
@@ -301,7 +310,7 @@ extern "C" JNIEXPORT jint ENTRY(nextBuffer)(JNIEnv* env, jclass, jlong p) {
     UINT index = d->chain->GetCurrentBackBufferIndex();
     auto& s = d->slots[index];
     if (!d->drain(env, d->produced, s.lastWrite)) return -1;
-    s.inFlight = {};
+    s.copied = false;
     if (s.lastWrite) d->execute(s.acquire.Get());
     return (jint)index;
 }
@@ -353,16 +362,25 @@ extern "C" JNIEXPORT jlong ENTRY(copyVulkan)(JNIEnv* env, jclass, jlong p, jint 
     return (jlong)d->copyUi(env, out, layer);
 }
 
-extern "C" JNIEXPORT void ENTRY(presentBuffer)(JNIEnv* env, jclass, jlong p, jint slot) {
+static void present(JNIEnv* env, jlong p, jint slot, UINT interval) {
     auto d = device(p);
     if (!d->ok(env, (UINT)slot == d->chain->GetCurrentBackBufferIndex() ? S_OK : E_INVALIDARG, "Back buffer")) return;
     auto& s = d->slots[slot];
+    if (!s.copied) s.inFlight = {};
     d->execute(s.release.Get());
-    if (!d->ok(env, d->chain->Present(1, 0), "Composition Present")
+    if (!d->ok(env, d->chain->Present(interval, 0), "Composition Present")
         || !d->ok(env, d->queue->Signal(d->produced.fence.Get(), ++d->sequence), "Composition signal")) return;
     s.lastWrite = d->sequence;
     if (d->sequence == 1 && d->ok(env, d->target->SetRoot(d->visual.Get()), "SetRoot"))
         d->ok(env, d->composition->Commit(), "Composition commit");
+}
+
+extern "C" JNIEXPORT void ENTRY(presentBuffer)(JNIEnv* env, jclass, jlong p, jint slot) {
+    present(env, p, slot, 1);
+}
+
+extern "C" JNIEXPORT void ENTRY(presentImmediate)(JNIEnv* env, jclass, jlong p, jint slot) {
+    present(env, p, slot, 0);
 }
 
 extern "C" JNIEXPORT jlongArray ENTRY(input)(JNIEnv* env, jclass, jlong p, jint slot, jint w, jint h) {

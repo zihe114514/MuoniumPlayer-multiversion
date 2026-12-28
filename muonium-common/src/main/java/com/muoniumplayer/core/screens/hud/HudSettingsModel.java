@@ -108,6 +108,8 @@ public final class HudSettingsModel {
         public final boolean inlineButton;
         /** CHOICE 每个选项各自的一句话说明，与 {@link #choices} 同序；没有时为空数组。 */
         private final String[] choiceHints;
+        private String onlyChoice;
+        private String choiceLimitHint;
         private Boolean defaultToggleState;
         private Supplier<String> actionLabel;
         private Preview preview;
@@ -334,9 +336,23 @@ public final class HudSettingsModel {
             return choiceHints != null && choiceHints.length > 0;
         }
 
+        /** 保留完整选项列表和当前可用项，供菜单说明其余选项的限制。 */
+        Entry restrictTo(String available, String hint) {
+            onlyChoice = available;
+            choiceLimitHint = hint;
+            return this;
+        }
+
+        public boolean isChoiceEnabled(String option) {
+            return onlyChoice == null || onlyChoice.equals(option);
+        }
+
+        public boolean hasChoiceLimit() { return onlyChoice != null; }
+        public String choiceLimitHint() { return choiceLimitHint; }
+
         /** 外部 UI 直写 CHOICE；没有直写实现时沿用循环动作。 */
         public void setChoice(String selected) {
-            if (isLocked()) return;
+            if (isLocked() || !isChoiceEnabled(selected)) return;
             if (choiceSetter != null) {
                 try {
                     choiceSetter.accept(selected);
@@ -354,7 +370,7 @@ public final class HudSettingsModel {
          * 一次点击失败不该把设置界面整个带崩。</p>
          */
         public void activate() {
-            if (isLocked() || action == null) return;
+            if (isLocked() || action == null || onlyChoice != null) return;
             try {
                 action.run();
             } catch (RuntimeException ignored) {

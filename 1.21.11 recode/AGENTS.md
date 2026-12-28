@@ -59,4 +59,4 @@
 
 两端通过 Window.handle() 获取 GLFW 窗口，主 RenderTarget.blitToScreen()V TAIL 走延迟合成。保留 GGTU 自有目标以及 Window.close()V HEAD 释放。独立界面只处理 2D 图层，NeoForge 的验证纹理解包和 Fabric 的 GL 借用仍留在世界路径。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

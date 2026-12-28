@@ -72,4 +72,4 @@ Forge 47.4.0 从主包清单 `MixinConfigs` 登记两份 Forge 专属配置。`m
 
 两端通过 Window.getWindow() 取 GLFW 窗口。Fabric 在主 RenderTarget.blitToScreen(II)V TAIL 或 GGTU 真实帧回调执行 finishImmediateFrame，在 Window.close()V HEAD 释放。Forge 47.4.0 入口登记 usePreBlitDxPresentation，在游戏事件总线 RenderTickEvent.END、主目标解绑与 blit 前交接，原 FBO 留给兼容路径，GameShuttingDownEvent 释放。Forge 专属配置也登记 FramebufferMixin，帧尾只消费运镜叠层，禁止第二次交接。
 
-切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，ABI 4 打包及验证见[原生模块说明](../native/d3d12/README.md)。
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。
