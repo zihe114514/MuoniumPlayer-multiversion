@@ -245,4 +245,17 @@ class VolumeControlTest {
             assertFalse(Float.isNaN(gain), "增益不得为 NaN");
         }
     }
+
+    @Test
+    void wheelMeterRetargetsButDragAndReleaseStayExact() {
+        VolumeControl control = new VolumeControl();
+        assertEquals(.3, control.sampleMeter(.3, 0, false));
+        double middle = control.sampleMeter(.9, 30_000_000, false);
+        assertTrue(middle > .3 && middle < .9);
+        assertEquals(middle, control.sampleMeter(.1, 30_000_000, false));
+        assertTrue(control.sampleMeter(.1, 60_000_000, false) < middle);
+        assertEquals(.82, control.sampleMeter(.82, 80_000_000, true));
+        control.hideVertical();
+        assertEquals(.25, control.sampleMeter(.25, 90_000_000, false));
+    }
 }

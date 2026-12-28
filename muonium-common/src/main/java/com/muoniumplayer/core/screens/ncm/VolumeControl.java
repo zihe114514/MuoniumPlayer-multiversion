@@ -65,6 +65,16 @@ public final class VolumeControl implements SharedRenderingConstants {
     /** 拇指出场进度 0..1：悬停或拖动时长出来，离开后收回去。 */
     private float verticalThumbReveal;
     private float verticalDragLevel;
+    private double meter = -1;
+    private long meterAt;
+
+    /** 滚轮与静音只对显示做短跟随。拖动与释放直接使用实际值，不给输入叠第二层滤波。 */
+    double sampleMeter(double target, long now, boolean direct) {
+        if (direct || meter < 0 || Math.abs(meter - target) < .001) meter = target;
+        else meter += (target - meter) * -Math.expm1(-Math.max(0, now - meterAt) / 38_000_000.0);
+        meterAt = now;
+        return meter;
+    }
 
     // ------------------------------------------------------------------
     // 位置 <-> 增益（纯函数）
@@ -229,6 +239,7 @@ public final class VolumeControl implements SharedRenderingConstants {
         verticalLeftDown = true;
         verticalRightPressed = true;
         verticalThumbReveal = verticalDragLevel = 0f;
+        meter = -1;
     }
 
     /**
@@ -253,6 +264,7 @@ public final class VolumeControl implements SharedRenderingConstants {
         double hitWidth = SPlayerStyle.px(28);
         boolean hovering = isHovered(mouseX, mouseY, trackCenterX - hitWidth * .5, trackTop, hitWidth, trackHeight);
         boolean leftDown = Mouse.isButtonDown(0);
+        boolean wasDragging = verticalDragging;
         boolean start = beginVerticalPress(leftDown, hovering);
         TouchGestures gestures = TouchGestures.get();
         if (blocked || NCMScreen.getInstance().isModalOverlayActive()) {
@@ -284,10 +296,10 @@ public final class VolumeControl implements SharedRenderingConstants {
         boolean engaged = hovering || verticalDragging;
         verticalDragLevel = SPlayerStyle.approach(verticalDragLevel, verticalDragging ? 1 : 0);
         verticalThumbReveal = SPlayerStyle.approach(verticalThumbReveal, engaged ? 1f : 0f);
-        // 填充始终画「已经生效的音量」（含松手沿补写的最终值）；拖动中拇指是平滑值，松手后即到位。
-        double position = displayPosition();
+        double position = sampleMeter(displayPosition(), SPlayerStyle.frameNanos(), wasDragging || verticalDragging);
         double thumbPosition = verticalDragging ? clamp01(verticalThumbPosition) : position;
 
+        trackWidth += SPlayerStyle.px(1.4) * verticalDragLevel;
         double trackX0 = trackCenterX - trackWidth * .5;
         SPlayerStyle.fill(trackX0, trackTop, trackWidth, trackHeight, trackWidth * .5,
                 SPlayerStyle.a(SPlayerStyle.onSurface(), .12, alpha));
@@ -299,6 +311,15 @@ public final class VolumeControl implements SharedRenderingConstants {
                     SPlayerStyle.a(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), 1.0, alpha));
         }
         if (verticalThumbReveal > .01f) {
+            for (int tick = 1; tick < 4; tick++) {
+                double y = trackTop + tick * trackHeight * .25;
+                double distance = Math.abs(y - (trackTop + trackHeight * (1 - thumbPosition)));
+                double light = Math.max(0, 1 - distance / SPlayerStyle.px(14));
+                double dx = SPlayerStyle.px(7);
+                SPlayerStyle.line(trackCenterX + dx, y, trackCenterX + dx + SPlayerStyle.px(3 + 3 * light), y,
+                        SPlayerStyle.px(1.5), SPlayerStyle.a(SPlayerStyle.primary(),
+                                (.24 + .62 * light) * verticalThumbReveal, alpha));
+            }
             double shownThumb = thumbSize * (.55 + .45 * verticalThumbReveal);
             double thumbY = trackTop + trackHeight * (1.0 - thumbPosition);
             // 贴近两端时把拇指夹在轨道范围内（SSlider 的 clamp），不让它探出浮层。
@@ -309,8 +330,10 @@ public final class VolumeControl implements SharedRenderingConstants {
                         SPlayerStyle.a(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                                 .20 * verticalDragLevel * verticalThumbReveal, alpha));
             }
-            SPlayerStyle.circle(trackCenterX, thumbY, shownThumb * .5,
+            SPlayerStyle.circle(trackCenterX, thumbY, shownThumb * (.5 + .06 * verticalDragLevel),
                     SPlayerStyle.a(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), verticalThumbReveal, alpha));
+            if (verticalDragLevel > 0) SPlayerStyle.circle(trackCenterX, thumbY, shownThumb * .22 * verticalDragLevel,
+                    SPlayerStyle.a(SPlayerStyle.onPrimary(), verticalDragLevel * verticalThumbReveal, alpha));
         }
 
         if (engaged) {

@@ -55,4 +55,47 @@ class PlaybackBarFrameTest {
         assertFalse(mirror.continues(press));
         assertNull(mirror.expectedSession());
     }
+
+    @Test void rapidSelectionKeepsTheVisibleTitleAndLateArtGetsItsOwnFade() {
+        var bar = new PlaybackBarMotion();
+        bar.sample("A", true, true, 0, 3);
+        bar.title.update("A");
+        bar.detail.update("artist A");
+        assertFalse(bar.active());
+        assertTrue(bar.sample("B", false, false, 10_000_000, 3));
+        bar.title.update("B");
+        bar.detail.update("artist B");
+        assertEquals(0, bar.artwork(false));
+        assertTrue(bar.sample("C", false, false, 40_000_000, 3));
+        assertEquals(0, bar.artwork(false));
+        bar.title.update("C");
+        bar.detail.update("artist C");
+        assertEquals("A", bar.title.previous);
+        bar.sample("C", false, false, 120_000_000, 3);
+        assertTrue(bar.title.incoming() > bar.detail.incoming());
+        for (int i = 2; i <= 9; i++) bar.sample("C", true, true, i * 80_000_000L, 3);
+        assertNull(bar.title.previous);
+        assertFalse(bar.active());
+        assertEquals(0, bar.artwork(true));
+        bar.sample("C", true, true, 800_000_000, 3);
+        assertTrue(bar.artwork(true) > 0 && bar.artwork(true) < 1);
+        bar.sample("C", true, true, 1_600_000_000, 3);
+        assertEquals(1, bar.artwork(true));
+    }
+
+    @Test void playbackFeedbackFollowsTheAudibleStateWithoutRestartingTheSong() {
+        var bar = new PlaybackBarMotion();
+        bar.sample("A", true, false, 0, 3);
+        bar.title.update("A");
+        assertFalse(bar.sample("A", true, true, 10_000_000, 3));
+        assertEquals(0, bar.playWave());
+        bar.sample("A", true, true, 70_000_000, 3);
+        assertTrue(bar.playWave() > 0);
+        assertFalse(bar.active());
+        assertEquals(1, bar.title.incoming());
+        assertEquals(1, bar.coverScale());
+        bar.sample("A", true, false, 90_000_000, 3);
+        assertEquals(0, bar.playWave());
+        assertEquals(0, bar.outgoing());
+    }
 }

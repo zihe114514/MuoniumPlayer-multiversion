@@ -312,6 +312,12 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
             child.setAlpha(alpha);
         }
 
+        float heading = PlaybackBarMotion.smooth(animation.value(), .04, .80);
+        float caption = PlaybackBarMotion.smooth(animation.value(), .16, .96);
+        title.setAlpha(alpha * heading);
+        count.setAlpha(alpha * caption);
+        emptyIcon.setAlpha(alpha * heading);
+        emptyLabel.setAlpha(alpha * caption);
         double width = Math.min(POPOVER_WIDTH, Math.max(80.0, this.getWidth() - COLLISION_PADDING * 2.0));
         // 右缘贴触发按钮；没收到锚点就退回贴内容区右缘。
         // 锚点是绝对坐标，这里的 x 是相对本面板的：减掉自己的原点才是面板坐标系里的位置。
@@ -358,8 +364,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
                 width - LIST_PAD_X * 2.0);
 
         this.surface.setBounds(width, height).setPosition(x, y).setAlpha(alpha);
-        this.title.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP);
-        this.count.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP);
+        this.title.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP + SPlayerStyle.px(4) * (1 - heading));
+        this.count.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP
+                + SPlayerStyle.px(5) * (1 - caption));
         this.count.setMaxWidth(width - HEADER_PAD_X * 2);
 
         // 按钮垂直方向对齐标题那一行，而不是整块表头的中心：SPlayer 是 items-start。
@@ -370,6 +377,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.clear.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
         buttonX -= HEADER_BUTTON + HEADER_BUTTON_GAP;
         this.locate.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
+        close.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), 0, .68));
+        clear.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), .07, .79));
+        locate.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), .14, .90));
         boolean showUndo = this.content.canUndo();
         undoReveal = (float) undoMotion.update(showUndo ? 1 : 0, SPlayerStyle.frameNanos());
         this.undo.setHidden(undoReveal <= .005f && !showUndo);

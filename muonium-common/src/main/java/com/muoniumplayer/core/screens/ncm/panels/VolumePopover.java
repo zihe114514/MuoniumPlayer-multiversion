@@ -3,6 +3,8 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
+import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
@@ -26,6 +28,7 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
     private final DoubleSupplier availableWidth;
     private final BooleanSupplier blocked;
     private final VolumeControl control = new VolumeControl();
+    private final ReversibleProgress opening = new ReversibleProgress(480, 360, 48);
     private float reveal;
     private int displayed = -1;
     private String percent = "";
@@ -92,9 +95,10 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
         if (hovering) this.lastHoverNanos = now;
         boolean open = !modal && (hovering || this.engaged
                 || (this.lastHoverNanos != 0 && now - this.lastHoverNanos < CLOSE_DELAY_NANOS));
-        this.reveal = SPlayerStyle.approach(this.reveal, open ? 1f : 0f);
+        double phase = opening.update(open, now, SheetClock.speed());
+        this.reveal = PlaybackBarMotion.smooth(phase, 0, 1);
         if (this.reveal <= .01f) {
-            this.cancelPress();
+            if (!open) this.cancelPress();
             return;
         }
         float alpha = this.getAlpha() * this.reveal;
@@ -127,11 +131,12 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
             percent = next + "%";
         }
         adjustment.update(engaged, engaged, now);
-        double size = 1 + .07 * adjustment.press() + .04 * adjustment.rebound();
+        float caption = PlaybackBarMotion.smooth(phase, .18, 1);
+        double size = .92 + .08 * caption + .07 * adjustment.press() + .04 * adjustment.rebound();
         int ink = SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), adjustment.press());
         SPlayerStyle.textScaled(font, percent, trackCenterX - font.getStringWidthD(percent) * size * .5,
-                trackTop + SLIDER_HEIGHT + SPlayerStyle.px(16), width,
-                SPlayerStyle.a(ink, 1, alpha), size);
+                trackTop + SLIDER_HEIGHT + SPlayerStyle.px(16 + 3 * (1 - caption)), width,
+                SPlayerStyle.a(ink, caption, alpha), size);
     }
 
 }

@@ -25,6 +25,8 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.TextureManager;
+import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -61,6 +63,9 @@ public class ControlsBar extends NCMPanel {
     private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
     private PlaybackBarFrame playback = PlaybackBarFrame.EMPTY;
     private final TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
+    private final PlaybackBarMotion motion = new PlaybackBarMotion();
+    private Location artwork, lastArtwork, outgoingArtwork;
+    private double pointerX;
     private final ControlsFace face = new ControlsFace();
     /** 主界面稳定后分帧预热全屏歌词页，避免点击瞬间同步量整首歌词。 */
     private int lyricPrewarmStableFrames;
@@ -355,6 +360,7 @@ public class ControlsBar extends NCMPanel {
     @Override
     public void renderWidget(double mouseX, double mouseY, int dWheel) {
         // 与宿主用同一帧的可见范围判断归属，避免展开跨过阈值时和底下的歌单各滚一次。
+        pointerX = mouseX;
         if (dWheel != 0) onDWheelReceived(mouseX, mouseY, dWheel);
         super.renderWidget(mouseX, mouseY, 0);
     }
@@ -399,6 +405,14 @@ public class ControlsBar extends NCMPanel {
     private void samplePlayback() {
         presentation = CloudMusic.playbackPresentation();
         playback = PlaybackBarFrame.sample(presentation);
+        Music displayed = presentation.displayTrack;
+        artwork = displayed == null ? null : CloudMusic.preferredCoverLocation(displayed, displayed.getSmallCoverLocation());
+        if (motion.sample(presentation.displayKey(), !presentation.preparing, playback.audible(),
+                SPlayerStyle.frameNanos(), SheetClock.speed())) {
+            outgoingArtwork = lastArtwork;
+            lastArtwork = null;
+        }
+        if (motion.outgoing() == 0 || CoverHeroTransition.isRunning()) outgoingArtwork = null;
         selectionMotion.update(presentation.displayKey(), presentation.requestNanos,
                 presentation.preparing, SPlayerStyle.frameNanos(), SheetClock.speed());
     }
@@ -455,12 +469,15 @@ public class ControlsBar extends NCMPanel {
         if (CloudMusic.currentlyPlaying == null) return;
         // 起点必须在造面板之前交出去：面板构造函数会兜底启动转场时钟，那之后再报
         // 起点就晚了一帧，封面会从上一次的位置起飞。
-        CoverHeroTransition.open(cover.getX(), cover.getY(), cover.getWidth(), cover.getRadius());
+        double scale = coverScale();
+        double inset = cover.getWidth() * (1 - scale) * .5;
+        CoverHeroTransition.open(cover.getX() + inset, cover.getY() + inset + selectionMotion.offset() * .3,
+                cover.getWidth() * scale, cover.getRadius() * scale);
         NCMScreen.getInstance().musicLyricsPanel = MusicLyricsPanel.takePrewarmed(CloudMusic.currentlyPlaying);
     }
 
     private double coverScale() {
-        return .94 + .06 * selectionMotion.reveal();
+        return motion.coverScale();
     }
 
     private static String playModeIcon(CloudMusic.PlayMode mode) {
@@ -525,6 +542,13 @@ public class ControlsBar extends NCMPanel {
         RectWidget bg = new RectWidget() {
             @Override public void onRender(double mouseX, double mouseY) {
                 super.onRender(mouseX, mouseY);
+                float wave = motion.playWave();
+                if (wave > 0 && wave < 1) {
+                    double r = PLAY_SIZE * .5 + SPlayerStyle.px(9) * (playback.audible() ? wave : 1 - wave);
+                    SPlayerStyle.stroke(getX() + getWidth() * .5 - r, getY() + getHeight() * .5 - r,
+                            r * 2, r * 2, r, SPlayerStyle.px(1.6),
+                            SPlayerStyle.a(SPlayerStyle.primary(), .38 * Math.sin(wave * Math.PI), getAlpha()));
+                }
                 // After the bar background, before any labels/buttons; inherits player clip and motion.
                 com.muoniumplayer.core.rendering.MusicSpectrumRenderer.renderPlayer(
                         getX(), getY(), getWidth(), getHeight(), getAlpha());
@@ -538,11 +562,9 @@ public class ControlsBar extends NCMPanel {
     }
 
     private RoundedImageWidget buildCover() {
-        RoundedImageWidget playingCover = new RoundedImageWidget(() -> {
-            Music displayed = presentation.displayTrack;
-            return displayed == null ? null : CloudMusic.preferredCoverLocation(displayed,
-                    displayed.getSmallCoverLocation());
-        }, 0, 0, 0, 0) {
+        RoundedImageWidget playingCover = new RoundedImageWidget(() -> artwork, 0, 0, 0, 0) {
+            private final RoundedImageWidget departing = new RoundedImageWidget(
+                    () -> outgoingArtwork, 0, 0, 0, 0).setLinearFilter(true);
             private float hover;
 
             @Override public void onRender(double mouseX, double mouseY) {
@@ -555,7 +577,32 @@ public class ControlsBar extends NCMPanel {
                             getX() + getWidth() * .5 - 5 + dot * 4, getY() + getHeight() * .5 - 1,
                             2, 2, 1, reAlpha(accent, (float) (getAlpha() * (.4 + .6 * selectionMotion.pulse(dot)))));
                 }
-                super.onRender(mouseX, mouseY);
+                boolean available = artwork != null && TextureManager.getInstance().getTexture(artwork) != null;
+                float reveal = motion.artwork(available);
+                if (outgoingArtwork != null) {
+                    float exit = motion.outgoing();
+                    double side = getWidth() * (.88 + .12 * exit) / coverScale();
+                    double inset = (getWidth() - side) * .5;
+                    departing.setBounds(getX() + inset, getY() + inset - SPlayerStyle.px(5) * (1 - exit),
+                            side, side).setRadius(getRadius()).setAlpha(getAlpha() * exit);
+                    departing.onRender(mouseX, mouseY);
+                }
+                if (available) {
+                    if (reveal >= .5f) lastArtwork = artwork;
+                    if (reveal == 1) super.onRender(mouseX, mouseY);
+                    else if (reveal > 0) {
+                        float base = getWidgetAlpha();
+                        setAlpha(base * reveal);
+                        try {
+                            super.onRender(mouseX, mouseY);
+                        } finally {
+                            setAlpha(base);
+                        }
+                    }
+                } else if (!presentation.preparing && presentation.displayTrack != null) {
+                    SPlayerIcons.draw(SPlayerIcons.MUSIC, getX() + getWidth() * .5, getY() + getHeight() * .5,
+                            getWidth() * .42, SPlayerStyle.a(accent, .55 * (1 - motion.outgoing()), getAlpha()));
+                }
                 // Exactly one cooperative preparation slice per idle frame. Hover can start
                 // it sooner, but never adds a second slice or competes with the player entrance.
                 if (!presentation.preparing && presentation.displayTrack != null
@@ -682,12 +729,14 @@ public class ControlsBar extends NCMPanel {
                     && java.util.Objects.equals(last.title, presentation.title)
                     && java.util.Objects.equals(last.artists, presentation.artists)
                     && last.album.equals(presentation.album)
+                    && last.preparing == presentation.preparing
+                    && last.waitingForResume == presentation.waitingForResume
                     && lastQuality == CloudMusic.quality && lastQueued == queued && likeHidden == like.isHidden();
             last = presentation;
             lastQuality = CloudMusic.quality;
             lastQueued = queued;
             likeHidden = like.isHidden();
-            if (countChange.moving() || !same || presentation.preparing || selectionMotion.reveal() < 1 || isQualityMenuVisible()
+            if (motion.active() || countChange.moving() || !same || presentation.preparing || selectionMotion.reveal() < 1 || isQualityMenuVisible()
                     || menuOpen()) return false;
             if (!quality.isHidden()) part.watch(quality, quality.feedback.hover() > 0 || quality.feedback.press() > 0);
             for (AbstractWidget<?> child : getChildren()) {
@@ -802,7 +851,7 @@ public class ControlsBar extends NCMPanel {
                 : RelayAccess.available() ? "一起听" : "一起听（安装 Muonium IRC 模组后可使用好友房间）");
     }
 
-    private record TrackActions(TrackText text, SPlayerButton like) {}
+    private record TrackActions(SPlayerButton like) {}
 
     private TrackActions buildTrackActions(RoundedImageWidget playingCover) {
         // ── 曲目信息（歌名 + 喜欢 / 歌手） ───────────────────────────────────────
@@ -844,7 +893,7 @@ public class ControlsBar extends NCMPanel {
         face.addChild(trackMore);
         this.trackMenu = new DropdownMenu();
         this.addChild(this.trackMenu);
-        return new TrackActions(trackText, like);
+        return new TrackActions(like);
     }
 
     private record Toolbar(TimeChip time, SpeedChip speed, QualityChip quality, SPlayerButton effects,
@@ -956,6 +1005,7 @@ public class ControlsBar extends NCMPanel {
     private static final class QueueBadge extends AbstractWidget<QueueBadge> {
         private final ActionFeedback change;
         private int count = -1;
+        private long emptiedAt;
         private String label = "";
 
         QueueBadge(ControlsFace face) {
@@ -969,20 +1019,21 @@ public class ControlsBar extends NCMPanel {
             if (current != count) {
                 if (count >= 0) change.click();
                 count = current;
+                if (current == 0) emptiedAt = SPlayerStyle.frameNanos();
                 if (current > 0) label = current > 99 ? "99+" : String.valueOf(current);
             }
             change.update(false);
             if (label.isEmpty()) return;
             float alpha = getAlpha();
-            if (count == 0) {
-                if (!change.moving()) {
-                    label = "";
-                    return;
-                }
-                alpha *= change.press();
+            float visible = count == 0 ? 1 - PlaybackBarMotion.smooth(
+                    (SPlayerStyle.frameNanos() - emptiedAt) / 1e6, 0, 145) : 1;
+            if (visible <= 0) {
+                label = "";
+                return;
             }
+            alpha *= visible;
             CFontRenderer font = FontManager.pf10bold;
-            double scale = 1 + .17 * change.press() + .035 * change.rebound();
+            double scale = count == 0 ? .62 + .38 * visible : 1 + .17 * change.press() + .035 * change.rebound();
             double h = SPlayerStyle.px(14) * scale;
             double textWidth = font.getStringWidthD(label) * scale;
             double w = Math.max(h, textWidth + SPlayerStyle.px(6));
@@ -999,7 +1050,6 @@ public class ControlsBar extends NCMPanel {
     private void bindBarLayout(Transport cluster, TrackActions track, Toolbar toolbar) {
         SPlayerButton[] transport = cluster.buttons;
         SPlayerButton playPause = cluster.playPause;
-        TrackText trackText = track.text;
         SPlayerButton like = track.like;
         // 播放栏自己的每帧回调：按 SPlayer 的 grid [1fr auto 1fr] 排三段。
         // 左段贴左、右段贴右、中段居中；面板窄到右段压进中段时，右段从「时间」开始逐个让位。
@@ -1025,11 +1075,7 @@ public class ControlsBar extends NCMPanel {
             layoutToolbar(toolbar, width, centerY);
 
             // 喜欢按钮紧跟在歌名后面（TrackInfo 的 title-trailing）。
-            double likeSize = SPlayerStyle.px(28);
             like.setHidden(!barCanLike());
-            like.setBounds(trackText.titleRight() + SPlayerStyle.px(2),
-                    trackText.titleCenterY() - likeSize * .5, likeSize, likeSize);
-            like.setAlpha(selectionMotion.contentAlpha());
             // 「⋮」已经固定在右段最右（上面的 tools 循环），这里只跟显隐与淡入：
             // 没有歌在播时整颗不画——菜单里的动作都要落在当前这首歌上，不留一个点了没反应的入口。
             trackMore.setHidden(presentation.displayTrack == null);
@@ -1094,6 +1140,7 @@ public class ControlsBar extends NCMPanel {
      */
     private final class TrackText extends AbstractWidget<TrackText> {
         private final RoundedImageWidget cover;
+        private final double likeSize = SPlayerStyle.px(28);
         private double titleRight;
         private double titleCenterY;
 
@@ -1117,7 +1164,6 @@ public class ControlsBar extends NCMPanel {
             double limit = Math.max(0.0, bar.transportLeft - SPlayerStyle.px(24) - left);
             this.setBounds(left, 0, limit, bar.getHeight());
             float alpha = this.getAlpha() * selectionMotion.contentAlpha();
-            double offset = selectionMotion.offset();
             double centerY = bar.getHeight() * .5;
             CFontRenderer titleFont = SPlayerStyle.textBase(true);
             CFontRenderer subFont = SPlayerStyle.textSm(false);
@@ -1134,14 +1180,31 @@ public class ControlsBar extends NCMPanel {
             // 歌名右侧给喜欢键让位（支持时）。「⋮」已挪到右段工具条，不再占歌名旁边的宽度。
             double likeReserve = barCanLike() ? SPlayerStyle.px(32) : 0;
             double titleWidth = Math.min(titleFont.getStringWidthD(title), Math.max(0.0, limit - likeReserve));
+            motion.title.update(title);
+            motion.detail.update(sub);
+            double offset = SPlayerStyle.px(8) * motion.title.lift();
             this.titleCenterY = centerY - SPlayerStyle.px(10) + offset;
             this.titleRight = left + titleWidth;
-            double x = this.getX();
-            SPlayerStyle.text(titleFont, title, x, this.getY() + this.titleCenterY, titleWidth + .5,
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
-            SPlayerStyle.text(subFont, sub, x, this.getY() + centerY + SPlayerStyle.px(11) + offset, limit,
-                    presentation.preparing ? SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha)
-                            : SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+            // 歌名先测量，本帧的喜欢键随同一条基线移动。
+            face.like.setBounds(titleRight() + SPlayerStyle.px(2), titleCenterY() - likeSize * .5, likeSize, likeSize);
+            face.like.setAlpha(selectionMotion.contentAlpha() * motion.title.incoming());
+            double base = getY() + centerY;
+            drawLine(motion.title, titleFont, title, base - SPlayerStyle.px(10), limit - likeReserve,
+                    SPlayerStyle.onSurface(), alpha);
+            drawLine(motion.detail, subFont, sub, base + SPlayerStyle.px(11), limit,
+                    presentation.preparing ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(), alpha);
+        }
+
+        private void drawLine(PlaybackBarMotion.Line line, CFontRenderer font, String value, double y,
+                              double budget, int ink, float alpha) {
+            if (budget <= 0) return;
+            float old = line.outgoing();
+            if (old > 0 && line.previous != null) {
+                SPlayerStyle.text(font, line.previous, getX(), y - SPlayerStyle.px(7) * (1 - old), budget,
+                        SPlayerStyle.a(ink, old, getAlpha()));
+            }
+            SPlayerStyle.text(font, value, getX(), y + SPlayerStyle.px(8) * line.lift(), budget,
+                    SPlayerStyle.a(ink, line.incoming(), alpha));
         }
     }
 
@@ -1163,7 +1226,10 @@ public class ControlsBar extends NCMPanel {
         private void updateLabel() {
             live = playback.live();
             int duration = presentation.preparing ? -2 : live ? -1 : Math.max(0, (int) (playback.durationMs() / 1000));
-            int second = live || duration > 0 ? (int) (playback.positionMs() / 1000) : 0;
+            boolean dragging = progressStrip != null && progressStrip.pressed && playback.continues(progressStrip.pressFrame);
+            double pointer = dragging ? playback.fractionAt(pointerX - ControlsBar.this.getX(), ControlsBar.this.getWidth()) : 0;
+            int second = dragging ? (int) (pointer * playback.durationMs() / 1000)
+                    : live || duration > 0 ? (int) (playback.positionMs() / 1000) : 0;
             if (duration != lastDuration || second != lastSecond) {
                 lastDuration = duration;
                 lastSecond = second;
@@ -1188,7 +1254,7 @@ public class ControlsBar extends NCMPanel {
             }
             SPlayerStyle.text(SPlayerStyle.textXs(false), label, getX() + SPlayerStyle.px(6),
                     getY() + getHeight() * .5, 0,
-                    SPlayerStyle.a(live ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
+                    SPlayerStyle.a(live || progressStrip.pressed ? SPlayerStyle.primary() : SPlayerStyle.onSurfaceVariant(), 1.0, alpha));
         }
     }
 
@@ -1269,6 +1335,10 @@ public class ControlsBar extends NCMPanel {
         private boolean pressed;
         private PlaybackBarFrame pressFrame;
         private float dragLevel;
+        private long committedAt;
+        private double committedFraction;
+        private double dragStart;
+        private boolean confirming;
         /**
          * 上一帧左键是否处于按下态：初值置 {@code true}，仅在松开后的新按下沿（{@code leftDown && !prevLeftDown}）
          * 才允许起拖，避免点遮罩关闭模态浮层或从外部按住滑入进度条时把残留左键误吃成 seek。
@@ -1301,6 +1371,7 @@ public class ControlsBar extends NCMPanel {
             pressFrame = null;
             prevLeftDown = true;
             hover = dragLevel = 0f;
+            confirming = false;
             previewTrack = null;
         }
 
@@ -1351,6 +1422,8 @@ public class ControlsBar extends NCMPanel {
                 if (!this.pressed && pressEdge && hovered && seekable) {
                     this.pressed = true;
                     pressFrame = playback;
+                    confirming = false;
+                    dragStart = Math.max(0, Math.min(1, playback.positionMs() / (double) total));
                 }
                 if (this.pressed) this.dragFraction = pointer;
             } else if (this.pressed) {
@@ -1359,16 +1432,25 @@ public class ControlsBar extends NCMPanel {
                 // 统一走 CloudMusic.seekToMillis()：里面既有一起听房间的拦截，
                 // 也负责 seek 后按真实音频时钟对齐歌词与进度。
                 releasedPreview = CloudMusic.seekToMillis((float) (this.dragFraction * total), pressFrame.expectedSession());
+                if (releasedPreview) {
+                    confirming = true;
+                    committedAt = SPlayerStyle.frameNanos();
+                    committedFraction = dragFraction;
+                    previewFraction = dragFraction;
+                }
                 pressFrame = null;
             }
 
-            if (previewTrack != presentation.displayTrack) this.hover = 0f;
+            if (previewTrack != presentation.displayTrack) {
+                this.hover = 0f;
+                confirming = false;
+            }
             previewTrack = presentation.displayTrack;
             boolean preview = !blocked && seekable && (hovered || this.pressed);
             if (preview) this.previewFraction = pointer;
             this.hover = SPlayerStyle.approach(this.hover, preview ? 1f : 0f);
             dragLevel = SPlayerStyle.approach(dragLevel, pressed ? 1 : 0);
-            track += SPlayerStyle.px(2) * this.hover;
+            track += SPlayerStyle.px(2 * hover + 1.6 * dragLevel);
             // 显示不过音频时钟闸：恢复态（上次会话的快照）没有可操作的时钟，但冻结的进度照样要画出来；
             // 只有「能不能拖」才问时钟。
             double position = total > 0f ? playback.positionMs() / total : 0.0;
@@ -1393,7 +1475,33 @@ public class ControlsBar extends NCMPanel {
             drawAutomixCue(x, lineY - track * .5, width, track,
                     seekable ? position : -1.0);
 
+            drawPreview(x, lineY, width, track, fraction, pointer, total, preview, seekable, animated, primary, onSurface, alpha);
+        }
+
+        private void drawPreview(double x, double lineY, double width, double track, double fraction,
+                                 double pointer, float total, boolean preview, boolean seekable, boolean animated,
+                                 int primary, int onSurface, float alpha) {
+            if (confirming) {
+                float release = PlaybackBarMotion.smooth((SPlayerStyle.frameNanos() - committedAt) / 1e6, 0, 320);
+                double radius = SPlayerStyle.px(6 + 10 * release);
+                SPlayerStyle.stroke(x + width * committedFraction - radius, lineY - radius,
+                        radius * 2, radius * 2, radius, SPlayerStyle.px(1.7 - release),
+                        SPlayerStyle.a(primary, .65 * (1 - release), alpha));
+                if (release == 1) confirming = false;
+            }
             if (this.hover > 0f && seekable) {
+                if (pressed) {
+                    // 保留起拖位置作为参照，拖动不改写时钟。
+                    double start = x + width * dragStart;
+                    SPlayerStyle.circle(start, lineY, SPlayerStyle.px(4), SPlayerStyle.a(primary, dragLevel, alpha));
+                    SPlayerStyle.circle(start, lineY, SPlayerStyle.px(2), SPlayerStyle.a(SPlayerStyle.bright(), dragLevel, alpha));
+                } else if (preview && Math.abs(pointer - fraction) * width > SPlayerStyle.px(10)) {
+                    double markerX = x + width * pointer;
+                    int interval = pointer > fraction ? primary : SPlayerStyle.onPrimary();
+                    SPlayerStyle.fill(x + width * Math.min(fraction, pointer), lineY - track * .5,
+                            width * Math.abs(pointer - fraction), track, 0, SPlayerStyle.a(interval, .26 * hover, alpha));
+                    SPlayerStyle.circle(markerX, lineY, SPlayerStyle.px(3.5), SPlayerStyle.a(primary, .72 * hover, alpha));
+                }
                 double thumb = SPlayerStyle.px(12) * (.6 + .4 * this.hover);
                 double thumbX = x + width * fraction;
                 if (!animated) {
@@ -1403,30 +1511,37 @@ public class ControlsBar extends NCMPanel {
                     }
                     SPlayerStyle.circle(thumbX, lineY, thumb * (.5 + .09 * dragLevel),
                             SPlayerStyle.a(primary, this.hover, alpha));
+                    if (dragLevel > 0) SPlayerStyle.circle(thumbX, lineY, thumb * .24 * dragLevel,
+                            SPlayerStyle.a(SPlayerStyle.onPrimary(), dragLevel * hover, alpha));
                 }
-                // 时间气泡：bg-surface-bright rounded-lg text-xs，跟着指针（拖动时跟着拇指）。
-                double bubbleFraction = this.previewFraction;
-                float previewMs = (float) (bubbleFraction * total);
-                int second = (int) (previewMs / 1000);
-                if (second != this.previewSecond) {
-                    this.previewSecond = second;
-                    this.previewLabel = PlaybackBarFrame.formatSeconds(second);
-                }
-                String label = this.previewLabel;
-                CFontRenderer font = SPlayerStyle.textXs(true);
-                double bubbleWidth = font.getStringWidthD(label) + SPlayerStyle.px(16);
-                double bubbleHeight = SPlayerStyle.px(22);
-                double bubbleX = Math.max(x, Math.min(x + width - bubbleWidth, x + width * bubbleFraction - bubbleWidth * .5));
-                double bubbleY = lineY - SPlayerStyle.px(7 + 3 * this.hover + 4 * dragLevel) - bubbleHeight;
-                SPlayerStyle.fill(bubbleX, bubbleY, bubbleWidth, bubbleHeight, SPlayerStyle.RADIUS_LG,
-                        SPlayerStyle.a(SPlayerStyle.bright(), this.hover, alpha));
-                if (dragLevel > 0) {
-                    SPlayerStyle.stroke(bubbleX, bubbleY, bubbleWidth, bubbleHeight, SPlayerStyle.RADIUS_LG,
-                            SPlayerStyle.px(1), SPlayerStyle.a(primary, .65 * dragLevel * hover, alpha));
-                }
-                SPlayerStyle.text(font, label, bubbleX + SPlayerStyle.px(8), bubbleY + bubbleHeight * .5, 0,
-                        SPlayerStyle.a(onSurface, this.hover, alpha));
+                drawBubble(lineY, x, width, total, primary, onSurface, alpha);
             }
+        }
+
+        private void drawBubble(double lineY, double x, double width, float total, int primary, int onSurface, float alpha) {
+            double bubbleFraction = this.previewFraction;
+            float previewMs = (float) (bubbleFraction * total);
+            int second = (int) (previewMs / 1000);
+            if (second != this.previewSecond) {
+                this.previewSecond = second;
+                this.previewLabel = PlaybackBarFrame.formatSeconds(second);
+            }
+            String label = this.previewLabel;
+            CFontRenderer font = SPlayerStyle.textXs(true);
+            double bubbleWidth = font.getStringWidthD(label) + SPlayerStyle.px(16);
+            double bubbleHeight = SPlayerStyle.px(22 + 3 * dragLevel);
+            double bubbleX = Math.max(x, Math.min(x + width - bubbleWidth, x + width * bubbleFraction - bubbleWidth * .5));
+            double bubbleY = lineY - SPlayerStyle.px(7 + 3 * this.hover + 4 * dragLevel) - bubbleHeight;
+            SPlayerStyle.fill(bubbleX, bubbleY + SPlayerStyle.px(2), bubbleWidth, bubbleHeight,
+                    SPlayerStyle.RADIUS_LG, SPlayerStyle.a(0, .13 * hover, alpha));
+            SPlayerStyle.fill(bubbleX, bubbleY, bubbleWidth, bubbleHeight, SPlayerStyle.RADIUS_LG,
+                    SPlayerStyle.a(SPlayerStyle.bright(), this.hover, alpha));
+            if (dragLevel > 0) {
+                SPlayerStyle.stroke(bubbleX, bubbleY, bubbleWidth, bubbleHeight, SPlayerStyle.RADIUS_LG,
+                        SPlayerStyle.px(1), SPlayerStyle.a(primary, .65 * dragLevel * hover, alpha));
+            }
+            SPlayerStyle.text(font, label, bubbleX + SPlayerStyle.px(8), bubbleY + bubbleHeight * .5, 0,
+                    SPlayerStyle.a(onSurface, this.hover, alpha));
         }
     }
 
