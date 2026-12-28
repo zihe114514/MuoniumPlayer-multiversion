@@ -721,6 +721,104 @@ class EffectsWorkbenchRenderTest {
     }
 
     @Test
+    void presetSelectionDoesNotFlashUnrelatedButtons() throws Exception {
+        EffectsWorkbench sheet = fixture(928, 473, "PRESETS");
+        try {
+            var hits = (List<?>) field(EffectsWorkbench.class, "hits").get(sheet);
+            render(sheet, 928, 473, null);
+            Box other = hitBox(findHit(hits, "preset.use.夜间聆听"));
+            Box master = hitBox(findHit(hits, "rail.master"));
+            assertTrue(hitBox(findHit(hits, "preset.body.人声与钢琴")).right()
+                    <= hitBox(findHit(hits, "preset.use.人声与钢琴")).x());
+            long[] signature = new long[1];
+            Consumer<Bitmap> sample = pixels -> {
+                long result = 0;
+                for (int y = (int) other.y(); y < other.bottom(); y++)
+                    for (int x = (int) other.x(); x < other.right(); x++) result = result * 31 + pixels.getColor(x, y);
+                for (int y = (int) master.y(); y < master.bottom(); y++)
+                    for (int x = (int) master.x(); x < master.right(); x++) result = result * 31 + pixels.getColor(x, y);
+                signature[0] = result;
+            };
+            render(sheet, 928, 473, null, sample);
+            long before = signature[0];
+            Field clock = field(EffectsWorkbench.class, "now");
+            field(EffectsWorkbench.class, "pendingPreset").set(sheet, "人声与钢琴");
+            field(EffectsWorkbench.class, "pendingSince").setLong(sheet, FRAME_TIME);
+            field(EffectsWorkbench.class, "busy").setBoolean(sheet, true);
+            clock.setLong(sheet, FRAME_TIME + 180_000_000L);
+            render(sheet, 928, 473, null);
+            clock.setLong(sheet, FRAME_TIME + 340_000_000L);
+            render(sheet, 928, 473, output("plan-pending"), sample);
+            assertEquals(before, signature[0]);
+            assertEquals("自然低音 · 温暖声场", field(EffectsWorkbench.class, "active").get(sheet));
+            field(EffectsWorkbench.class, "pendingPreset").set(sheet, null);
+            field(EffectsWorkbench.class, "busy").setBoolean(sheet, false);
+            field(EffectsWorkbench.class, "active").set(sheet, "人声与钢琴");
+            render(sheet, 928, 473, null);
+            clock.setLong(sheet, FRAME_TIME + 470_000_000L);
+            Frame changing = render(sheet, 928, 473, output("plan-changing"), sample);
+            assertEquals(before, signature[0]);
+            settle(sheet);
+            Frame done = render(sheet, 928, 473, output("plan-applied"), sample);
+            assertNotEquals(changing.pixels, done.pixels);
+            assertEquals(before, signature[0]);
+            assertEquals(other, hitBox(findHit(hits, "preset.use.夜间聆听")));
+            assertNotNull(findHit(hits, "preset.use.自然低音 · 温暖声场"));
+        } finally { sheet.onHostClosed(); }
+    }
+
+    @Test
+    void presetGraphRetargetsAcrossDifferentBandCounts() {
+        PresetMotion motion = new PresetMotion();
+        double[] endpoints = {20, 20000};
+        motion.sample(endpoints, new double[]{0, 0}, 0, 1);
+        motion.sample(new double[]{20, 1000, 20000}, new double[]{8, 8, 8}, 0, 1);
+        assertEquals(0, motion.gain(24), .001);
+        motion.sample(endpoints, new double[]{8, 8}, 90_000_000L, 1);
+        double mid = motion.gain(24);
+        assertTrue(mid > 0 && mid < 8);
+        motion.sample(endpoints, new double[]{-6, -6}, 90_000_000L, 1);
+        assertEquals(mid, motion.gain(24), .001);
+        motion.sample(endpoints, new double[]{-6, -6}, 95_000_000L, 0);
+        assertEquals(-6, motion.gain(24), .001);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    void acousticCompletionsIgnoreStaleWritesAndReplayMatchingSuccessTips() throws Exception {
+        EffectsWorkbench sheet = fixture(700, 445, "ACOUSTICS");
+        try {
+            Class<?> type = Arrays.stream(EffectsWorkbench.class.getDeclaredClasses())
+                    .filter(c -> c.getSimpleName().equals("AcousticSwitch")).findFirst().orElseThrow();
+            Object water = Enum.valueOf((Class<Enum>) type, "WATER");
+            Map<Object, Long> pending = (Map<Object, Long>) field(EffectsWorkbench.class, "pendingAcoustics").get(sheet);
+            Method finish = EffectsWorkbench.class.getDeclaredMethod("finishAcousticSwitch", type, long.class, boolean.class, Exception.class);
+            finish.setAccessible(true);
+            pending.put(water, 2L);
+            finish.invoke(sheet, water, 1L, false, null);
+            assertTrue(field(EffectsWorkbench.class, "submersion").getBoolean(sheet));
+            assertEquals(2L, pending.get(water));
+            finish.invoke(sheet, water, 2L, true, null);
+            render(sheet, 700, 445, null);
+            settle(sheet);
+            render(sheet, 700, 445, output("scene-saved"));
+            pending.put(water, 3L);
+            finish.invoke(sheet, water, 3L, true, null);
+            render(sheet, 700, 445, null);
+            assertEquals(field(EffectsWorkbench.class, "now").getLong(sheet), field(EffectsWorkbench.class, "feedbackAt").getLong(sheet));
+            clickPage(sheet, "EFFECTS");
+            settle(sheet);
+            render(sheet, 700, 445, null);
+            assertEquals("参数修改后自动保存", field(EffectsWorkbench.class, "shownStatus").get(sheet));
+            pending.put(water, 4L);
+            finish.invoke(sheet, water, 4L, false, new IllegalStateException("测试失败"));
+            assertFalse(field(EffectsWorkbench.class, "submersion").getBoolean(sheet));
+            assertTrue(field(EffectsWorkbench.class, "rainfall").getBoolean(sheet));
+            assertTrue(pending.isEmpty());
+        } finally { sheet.onHostClosed(); }
+    }
+
+    @Test
     void changingTheEffectAgainInMidFlightDoesNotReplaceTheVisibleWave() throws Exception {
         EffectsWorkbench sheet = fixture(700, 445, "EFFECTS");
         try {

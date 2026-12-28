@@ -103,7 +103,7 @@ public class EffectsWorkbench extends NcmSheet {
     private int BACKGROUND, SURFACE, CONTAINER, HIGH, OUTLINE, TEXT, MUTED, PRIMARY, PRIMARY_CONTAINER, ON_PRIMARY, GREEN, AMBER, ERROR;
     private EffectsLayout layout;
 
-    private enum NoticeTone { INFO, SUCCESS, WARNING, ERROR }
+    private enum NoticeTone { INFO, SUCCESS, WARNING, ERROR, WORKING }
 
     public EffectsWorkbench() { applyPalette(palette); }
 
@@ -167,6 +167,9 @@ public class EffectsWorkbench extends NcmSheet {
     private List<String> presets = List.of(), kernels = List.of(), ddc = List.of();
     private boolean enabled;
     private String active;
+    private final PresetMotion presetMotion = new PresetMotion();
+    private String pendingPreset;
+    private long pendingSince;
     private boolean acoustics, submersion, enclosure, rainfall, ambient, loudnessEnabled;
     private AcousticRayDebug.Report lastRayReport;
     private boolean speakerDetails;
@@ -177,8 +180,13 @@ public class EffectsWorkbench extends NcmSheet {
     private String rayTiming, firstRayStats, secondRayStats;
     private int strength = 100, stableMs = 15_000;
     private String notice = "正在读取音效配置…";
-    private final EffectsMotion statusReveal = new EffectsMotion(1);
-    private String shownStatus;
+    private final EffectsMotion statusReveal = EffectsMotion.fade(1);
+    private String shownStatus, priorStatus;
+    private NoticeTone shownTone, priorTone;
+    private long noticeSequence, shownSequence, feedbackAt;
+    private Page noticePage;
+    private final java.util.EnumMap<AcousticSwitch, Long> pendingAcoustics = new java.util.EnumMap<>(AcousticSwitch.class);
+    private long acousticSequence, acousticStarted;
     private NoticeTone noticeTone = NoticeTone.INFO;
     private boolean loading = true, busy, importing;
     private volatile boolean hostAlive = true;
@@ -276,6 +284,7 @@ public class EffectsWorkbench extends NcmSheet {
             endPointerInteraction();
             search.setFocused(false);
             hits.clear();
+            presetMotion.clear();
             heading.clear();
             clearEffectTransitions();
             viewport = next;
@@ -422,6 +431,7 @@ public class EffectsWorkbench extends NcmSheet {
         clearEffectTransitions();
         resultProgress.snap(1);
         if (before.page != page) {
+            presetMotion.clear();
             heading.change(now, spatialTime());
             browserScroll.reset();
             visibleGroup = -1;
@@ -521,6 +531,7 @@ public class EffectsWorkbench extends NcmSheet {
         reducedMotion = !reducedMotion;
         pressedTarget = null;
         if (reducedMotion) {
+            presetMotion.clear();
             heading.clear();
             navigationIndicator.snap(current.ordinal());
             pageOffset.snap(0);
@@ -680,33 +691,88 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawStatus(Canvas canvas) {
         Box status = layout.status;
         painter.line(canvas, status.x(), status.y(), status.right(), status.y(), 1, alpha(TEXT, .09));
-        int color = edits.error() != null ? ERROR : switch (noticeTone) {
+        NoticeTone tone = noticeTone;
+        String text = notice;
+        if (noticePage != null && noticePage != current && tone != NoticeTone.ERROR) {
+            text = switch (current) {
+                case PRESETS -> "选用方案后自动保存";
+                case EFFECTS, EQ -> "参数修改后自动保存";
+                case ACOUSTICS -> "场景声学设置自动保存";
+                case AMBIENT -> "环境选曲设置自动保存";
+                case LOUDNESS -> loudnessEnabled ? "响度均衡已开启" : "响度均衡已关闭";
+                case TRACKS -> tracks.detail();
+            };
+            tone = NoticeTone.INFO;
+        }
+        if (current == Page.TRACKS && tone != NoticeTone.ERROR) {
+            text = PortablePlatform.SUPPORTED ? tracks.detail() : "当前平台不支持随身多音轨";
+            tone = NoticeTone.INFO;
+        }
+        if (edits.error() != null) {
+            text = "保存失败：" + edits.error();
+            tone = NoticeTone.ERROR;
+        } else if (loading || edits.saving() || busy && now - pendingSince > 110_000_000L
+                || current == Page.ACOUSTICS && !pendingAcoustics.isEmpty() && now - acousticStarted > 110_000_000L) {
+            tone = NoticeTone.WORKING;
+            text = loading ? "正在读取音效配置…" : pendingPreset != null ? (pendingPreset.isEmpty() ? "正在解除当前选择…" : "正在选用「" + pendingPreset + "」") :
+                    edits.saving() || !pendingAcoustics.isEmpty() ? "正在保存…" : "正在应用设置…";
+        }
+        if (!text.equals(shownStatus) || tone != shownTone || shownSequence != noticeSequence) {
+            boolean repeat = text.equals(shownStatus) && tone == shownTone;
+            priorStatus = repeat ? null : shownStatus;
+            priorTone = shownTone;
+            if (priorStatus != null) {
+                statusReveal.snap(0);
+                statusReveal.retarget(1, now, reducedMotion ? 90 : motionMs(225));
+            } else statusReveal.snap(1);
+            shownStatus = text;
+            shownTone = tone;
+            shownSequence = noticeSequence;
+            feedbackAt = now;
+        }
+        double reveal = statusReveal.value(now);
+        double width = Math.max(1, status.width() - (edits.error() == null ? 38 : 94));
+        int color = tipColor(tone);
+        double cx = status.x() + 12, cy = status.centerY();
+        double age = Math.min(1, (now - feedbackAt) / (motionMs(360) * 1_000_000));
+        double grow = reducedMotion ? 1 : EffectsMotion.smooth(age * 1.55);
+        double pulse = reducedMotion ? 0 : Math.sin(Math.PI * age);
+        painter.circle(canvas, cx, cy, 10 + pulse * 2, alpha(color, .1 + .075 * pulse));
+        if (tone == NoticeTone.WORKING) drawLevels(canvas, cx, cy, color);
+        else if (tone == NoticeTone.SUCCESS) drawCheck(canvas, cx, cy, grow, color);
+        else painter.icon(canvas, tone == NoticeTone.ERROR ? Icon.CLOSE : Icon.INFO,
+                    new Box(cx - 8, cy - 8, 16, 16).inset(2 * (1 - grow)), alpha(color, .5 + .5 * grow));
+        if (priorStatus != null && reveal < 1) {
+            painter.text(canvas, EffectsTypography.caption(), priorStatus, cx + 18, cy - (reducedMotion ? 0 : 7 * reveal),
+                    width, alpha(tipColor(priorTone), (1 - reveal) * (1 - reveal)));
+        } else priorStatus = null;
+        painter.text(canvas, EffectsTypography.caption(), text, cx + 18, cy + (reducedMotion ? 0 : 6 * (1 - reveal)),
+                width, alpha(color, reveal * reveal));
+        if (edits.error() != null) button(canvas, "save.retry", new Box(status.right() - 56, status.y() + 5, 56, 27), "重试", null,
+                this::commitEditor, !busy && !edits.saving(), false, status);
+    }
+
+    private int tipColor(NoticeTone tone) {
+        return switch (tone) {
             case INFO -> MUTED;
+            case WORKING -> PRIMARY;
             case SUCCESS -> GREEN;
             case WARNING -> AMBER;
             case ERROR -> ERROR;
         };
-        String text = edits.error() != null ? "保存失败：" + edits.error() : edits.saving() ? "正在保存并应用…" : notice;
-        if (current == Page.TRACKS && edits.error() == null && !edits.saving()) {
-            text = PortablePlatform.SUPPORTED ? tracks.detail() : "当前平台不支持随身多音轨";
-            color = MUTED;
+    }
+
+    private void drawLevels(Canvas canvas, double x, double y, int color) {
+        for (int i = -1; i <= 1; i++) {
+            double r = reducedMotion ? 5 - 2 * Math.abs(i) : 3.6 + 2.1 * Math.sin(now / 105_000_000.0 - i * 1.5);
+            painter.line(canvas, x + i * 4, y - r, x + i * 4, y + r, 2, color);
         }
-        if (!text.equals(shownStatus)) {
-            if (shownStatus != null && (current != Page.TRACKS || edits.error() != null)) {
-                statusReveal.snap(.42);
-                statusReveal.retarget(1, now, reducedMotion ? 90 : motionMs(180));
-            }
-            shownStatus = text;
-        }
-        double reveal = statusReveal.value(now);
-        if (loading || edits.saving() || busy) {
-            painter.icon(canvas, Icon.REFRESH, new Box(status.x(), status.centerY() - 7, 14, 14), color,
-                    reducedMotion ? 0 : (now / 2_500_000.0) % 360);
-        } else painter.circle(canvas, status.x() + 6, status.centerY(), 2.5 + (reducedMotion ? 0 : 3 * (1 - reveal)), color);
-        painter.text(canvas, EffectsTypography.caption(), text, status.x() + 20, status.centerY() + (reducedMotion ? 0 : (1 - reveal) * 4),
-                Math.max(1, status.width() - (edits.error() == null ? 24 : 80)), alpha(color, reveal));
-        if (edits.error() != null) button(canvas, "save.retry", new Box(status.right() - 56, status.y() + 5, 56, 27), "重试", null,
-                this::commitEditor, !busy && !edits.saving(), false, status);
+    }
+
+    private void drawCheck(Canvas canvas, double x, double y, double progress, int color) {
+        double a = Math.min(1, progress * 3), b = Math.max(0, (progress * 3 - 1) / 2);
+        if (a > 0) painter.line(canvas, x - 5.5, y, x - 5.5 + 4 * a, y + 4 * a, 2, color);
+        if (b > 0) painter.line(canvas, x - 1.5, y + 4, x - 1.5 + 8 * b, y + 4 - 8 * b, 2, color);
     }
 
     private double hover(String id, Box box, boolean available) {
@@ -816,7 +882,8 @@ public class EffectsWorkbench extends NcmSheet {
         Box face = box.inset(p * 1.25);
         int base = primary ? TEXT : controlColor(), ink = primary ? BACKGROUND : TEXT;
         int fill = EffectsPaint.mix(base, primary ? palette.primaryHover() : PRIMARY_CONTAINER, h * .72 + p * .45);
-        boolean enabledInk = available || drawingEditor && !paintingLive;
+        boolean enabledInk = available || drawingEditor && !paintingLive
+                || pendingPreset != null && (id.startsWith("preset.") || id.equals("import.quick"));
         painter.round(canvas, face, 10 + h - p * 2, alpha(fill, enabledInk ? 1 : .48));
         painter.buttonLabel(canvas, EffectsTypography.label(), label, icon, face, alpha(ink, enabledInk ? 1 : .52),
                 iconAngle(id, icon, h, p));
@@ -829,7 +896,8 @@ public class EffectsWorkbench extends NcmSheet {
         Box face = box.inset(p);
         painter.round(canvas, face, 9, alpha(danger ? ERROR : TEXT, h * .075 + p * .1));
         int color = danger ? ERROR : EffectsPaint.mix(MUTED, TEXT, h + p);
-        painter.icon(canvas, icon, face.inset(7 - h), alpha(color, available || drawingEditor && !paintingLive ? 1 : .35), iconAngle(id, icon, h, p));
+        painter.icon(canvas, icon, face.inset(7 - h), alpha(color, available || drawingEditor && !paintingLive || pendingPreset != null && (id.startsWith("preset.menu.")
+                || id.equals("undo") && edits.canUndo() || id.equals("redo") && edits.canRedo()) ? 1 : .35), iconAngle(id, icon, h, p));
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
@@ -852,16 +920,18 @@ public class EffectsWorkbench extends NcmSheet {
         double position = shape(key, on);
         double h = hover(id, box, available), p = Math.max(0, press(id, available));
         boolean label = box.width() >= 98;
+        boolean enabledInk = available || drawingEditor && !paintingLive
+                || pendingPreset != null && (id.equals("rail.master") || id.equals("viper.master"));
         Box control = label ? new Box(box.right() - 53, box.y(), 53, box.height()) : box;
         if (label) {
             Box text = new Box(box.x(), box.y(), box.width() - 56, box.height());
             int ink = EffectsPaint.mix(MUTED, TEXT, state + h * .6);
             if (state < 1) painter.centered(canvas, EffectsTypography.caption(), "已关闭",
-                    text.offset(0, reducedMotion ? 0 : -4 * state), alpha(ink, (1 - state) * (available ? 1 : .65)));
+                    text.offset(0, reducedMotion ? 0 : -4 * state), alpha(ink, (1 - state) * (enabledInk ? 1 : .65)));
             if (state > 0) painter.centered(canvas, EffectsTypography.caption(), "已开启",
-                    text.offset(0, reducedMotion ? 0 : 4 * (1 - state)), alpha(ink, state * (available ? 1 : .65)));
+                    text.offset(0, reducedMotion ? 0 : 4 * (1 - state)), alpha(ink, state * (enabledInk ? 1 : .65)));
         }
-        painter.audioSwitch(canvas, control, label, state, position, h, p, available || drawingEditor && !paintingLive);
+        painter.audioSwitch(canvas, control, label, state, position, h, p, enabledInk);
         addHit(id, box, clip, action, null, false, false, null, available);
     }
 
@@ -950,8 +1020,12 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawPlanSummary(Canvas canvas, View view, double top, double width, boolean live) {
         Box card = new Box(layout.viewport.x(), top, width, 88);
         double powered = selected("plan.master", enabled && active != null);
-        painter.round(canvas, card, 14, CONTAINER);
-        painter.emblem(canvas, Icon.PRESETS, new Box(card.x() + 16, top + 22, 44, 44), powered, HIGH, TEXT);
+        String title = active == null ? "还没有选用方案" : active;
+        if (live) presetMotion.select(title, now, spatialTime());
+        double pulse = live ? presetMotion.pulse(now, spatialTime()) : 0;
+        painter.round(canvas, card, 14, EffectsPaint.mix(CONTAINER, PRIMARY, pulse * .08));
+        painter.emblem(canvas, Icon.PRESETS, new Box(card.x() + 16, top + 22 - 3 * pulse, 44, 44),
+                powered, EffectsPaint.mix(HIGH, PRIMARY, pulse * .25), TEXT);
         double titleWidth = width - 128;
         if (width >= 590) {
             double graphWidth = Math.min(260, width * .31);
@@ -959,7 +1033,9 @@ public class EffectsWorkbench extends NcmSheet {
             try {
                 ViperEqualizerModel eq = new ViperEqualizerModel(view.editor);
                 painter.line(canvas, chart.x(), chart.centerY(), chart.right(), chart.centerY(), 1, alpha(MUTED, .15));
-                painter.equalizerCurve(canvas, eq.frequencies(), eq.gains(), chart, EffectsPaint.mix(MUTED, PRIMARY, powered));
+                int ink = EffectsPaint.mix(MUTED, PRIMARY, powered);
+                if (live) presetMotion.curve(canvas, painter, eq, chart, ink, now, spatialTime());
+                else painter.equalizerCurve(canvas, eq.frequencies(), eq.gains(), chart, ink);
                 titleWidth -= graphWidth + 16;
             } catch (IllegalArgumentException invalid) {
                 // 导入文件的段数可能无效，仍要允许进入均衡器恢复。
@@ -967,11 +1043,11 @@ public class EffectsWorkbench extends NcmSheet {
                 titleWidth -= 40;
             }
         }
-        String title = active == null ? "还没有选用方案" : active;
         painter.text(canvas, EffectsTypography.caption(), active == null ? "新建或导入一份方案" :
                 enabled ? "当前方案 · 调音已开启" : "当前方案 · 开启调音后生效",
                 card.x() + 74, top + 29, titleWidth, EffectsPaint.mix(MUTED, PRIMARY, powered));
-        painter.text(canvas, EffectsTypography.heading(), title, card.x() + 74, top + 55, titleWidth, TEXT);
+        if (live) presetMotion.title(canvas, painter, new Box(card.x() + 74, top + 41, titleWidth, 28), TEXT, now, spatialTime());
+        else painter.text(canvas, EffectsTypography.heading(), title, card.x() + 74, top + 55, titleWidth, TEXT);
         iconButton(canvas, "preset.active.eq", new Box(card.right() - 50, top + 26, 36, 36), Icon.EQ,
                 () -> navigate(Page.EQ, -1), live, false, pageClip);
     }
@@ -979,12 +1055,20 @@ public class EffectsWorkbench extends NcmSheet {
     private void drawPlan(Canvas canvas, String name, Box card, boolean live) {
         boolean picked = name.equals(active);
         String use = "preset.use." + name, options = "preset.menu." + name;
-        double state = selected("preset." + name, picked);
+        double state = planFade("preset." + name, picked, live, 265);
+        boolean pending = name.equals(pendingPreset);
+        double wait = planFade("pending." + name, pending && now - pendingSince > 110_000_000L, live, picked ? 265 : 110);
+        double push = Math.max(0, press(use, live));
+        double pulse = picked && live ? presetMotion.pulse(now, spatialTime()) : 0;
         boolean small = card.width() < 335;
         Box choose = new Box(card.right() - 127, card.centerY() - 15, 82, 30);
         Box more = new Box(card.right() - 39, card.centerY() - 15, 30, 30);
-        double glow = hover("plan.glow." + name, new Box(choose.x(), choose.y(), 104, 30), live && !busy);
-        painter.round(canvas, card, 12, EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state * .64 + glow * .3));
+        Box body = new Box(card.x(), card.y(), choose.x() - card.x(), card.height());
+        double glow = hover("plan.glow." + name, new Box(card.x(), card.y(), more.x() - card.x(), card.height()), live && !picked);
+        if (!picked) addHit("preset.body." + name, body, pageClip, () -> selectPreset(name), null, false, false, null, live && !busy);
+        int base = EffectsPaint.mix(CONTAINER, PRIMARY_CONTAINER, state * .64 + glow * .3);
+        painter.round(canvas, card, 12, EffectsPaint.mix(base, PRIMARY, .09 * pulse + .08 * wait));
+        painter.outline(canvas, card.inset(.75), 11.25, 1.4, alpha(PRIMARY, .36 * state + .38 * pulse + .28 * wait));
         double left = card.x() + 15;
         if (!small) {
             painter.symbol(canvas, Icon.PRESETS, new Box(left, card.centerY() - 10, 20, 20),
@@ -997,11 +1081,30 @@ public class EffectsWorkbench extends NcmSheet {
             painter.text(canvas, EffectsTypography.label(), lines[0], left, card.centerY() - 10, textWidth, TEXT);
             painter.text(canvas, EffectsTypography.label(), name.substring(lines[0].length()), left, card.centerY() + 10, textWidth, TEXT);
         } else painter.text(canvas, EffectsTypography.label(), name, left, card.centerY(), textWidth, TEXT);
-        if (picked) {
-            painter.buttonLabel(canvas, EffectsTypography.captionStrong(), "已选用", Icon.CHECK, choose,
-                    EffectsPaint.mix(TEXT, PRIMARY, state));
-        } else button(canvas, use, choose, "选用", null, () -> selectPreset(name), live && !busy, false, pageClip);
+        // 命中盒固定，只有按钮表面、文字和勾选笔画参与交接。
+        double h = hover(use, choose, live && !picked);
+        // 慢加载完成时让电平条直接过渡到勾选，不能在两者之间闪回“选用”。
+        double normal = Math.max(0, 1 - state - wait);
+        Box face = choose.inset(1.6 * push);
+        painter.round(canvas, face, 10 + 4 * state, alpha(EffectsPaint.mix(controlColor(), PRIMARY_CONTAINER, h), normal));
+        if (normal > .001) painter.centered(canvas, EffectsTypography.label(), "选用",
+                face.offset(0, reducedMotion ? 0 : -5 * (1 - normal)), alpha(TEXT, normal * normal));
+        if (wait > .001) drawLevels(canvas, choose.centerX(), choose.centerY(), alpha(PRIMARY, wait * (1 - state)));
+        if (state > .001) {
+            double cy = choose.centerY() + (reducedMotion ? 0 : (1 - state) * 5);
+            int tint = alpha(PRIMARY, state);
+            drawCheck(canvas, choose.centerX() - 25, cy, reducedMotion ? 1 : state, tint);
+            painter.text(canvas, EffectsTypography.captionStrong(), "已选用", choose.centerX() - 12, cy, 50, alpha(PRIMARY, state * state));
+        }
+        addHit(use, choose, pageClip, () -> selectPreset(name), null, false, false, null, live && !busy && !picked);
         iconButton(canvas, options, more, Icon.MORE, () -> openPresetMenu(name, card), live && !busy, false, pageClip);
+    }
+
+    private double planFade(String key, boolean on, boolean live, int duration) {
+        if (!live) return on ? 1 : 0;
+        EffectsMotion fade = selection.computeIfAbsent(key, ignored -> EffectsMotion.fade(on ? 1 : 0));
+        fade.retarget(on ? 1 : 0, now, reducedMotion ? 90 : motionMs(duration));
+        return fade.value(now);
     }
 
     private void newPreset() {
@@ -2690,11 +2793,11 @@ public class EffectsWorkbench extends NcmSheet {
         double top = contentTop(view), width = layout.viewport.width();
         top = environmentIntro(canvas, top, true);
         top = environmentRow(canvas, "acoustics.water", "水面之下", "浸入水中时让音乐变得低沉、朦胧", Icon.WATER,
-                new Box(layout.viewport.x(), top, width, 76), submersion, () -> flipAcousticsPart("submersion"), interactive) + 10;
+                new Box(layout.viewport.x(), top, width, 76), submersion, () -> flipAcousticsPart(AcousticSwitch.WATER), interactive) + 10;
         top = environmentRow(canvas, "acoustics.enclosure", "封闭空间", "根据墙面距离、材质和开口调整回声与余音", Icon.ROOM,
-                new Box(layout.viewport.x(), top, width, 76), enclosure, () -> flipAcousticsPart("enclosure"), interactive) + 10;
+                new Box(layout.viewport.x(), top, width, 76), enclosure, () -> flipAcousticsPart(AcousticSwitch.ROOM), interactive) + 10;
         top = environmentRow(canvas, "acoustics.rain", "降水天气", "雨雪与雷暴时降低音乐存在感，给环境声留空间", Icon.RAIN,
-                new Box(layout.viewport.x(), top, width, 76), rainfall, () -> flipAcousticsPart("rainfall"), interactive) + 18;
+                new Box(layout.viewport.x(), top, width, 76), rainfall, () -> flipAcousticsPart(AcousticSwitch.RAIN), interactive) + 18;
         top = environmentSlider(canvas, top, true, interactive) + 14;
         top = drawSpeakers(canvas, top, width, interactive && !busy);
         boolean tracing = AcousticRayDebug.enabled();
@@ -2703,8 +2806,20 @@ public class EffectsWorkbench extends NcmSheet {
                 : "蓝线为随身或左箱，红线为右箱，黄点标记反射，绿线返回耳边，橙线穿过开口。仅本次启动有效。";
         top = environmentRow(canvas, "acoustics.rays", "声音射线 · Debug", hint, Icon.EFFECTS,
                 new Box(layout.viewport.x(), top, width, 76), tracing,
-                () -> AcousticRayDebug.setEnabled(!AcousticRayDebug.enabled()), interactive);
-        if (tracing && acoustics && enclosure) top = drawRayReport(canvas, top + 10, width, interactive);
+                () -> {
+                    boolean next = !AcousticRayDebug.enabled();
+                    AcousticRayDebug.setEnabled(next);
+                    message(next ? "声音射线已开启 · 仅本次启动有效" : "声音射线已关闭", NoticeTone.INFO);
+                }, interactive);
+        double reveal = selected("acoustics.report", tracing && acoustics && enclosure);
+        if (reveal >= 1) top = drawRayReport(canvas, top + 10, width, interactive && tracing && acoustics && enclosure);
+        else if (reveal > .002) {
+            int saved = canvas.saveLayerAlpha(EffectsPaint.rect(pageClip), (int) (255 * reveal));
+            try {
+                double bottom = drawRayReport(canvas, top + 10, width, false);
+                top += (bottom - top) * reveal;
+            } finally { canvas.restoreToCount(saved); }
+        }
         contentBounds(canvas, top + 12 - contentTop(view), interactive);
     }
 
@@ -3053,8 +3168,10 @@ public class EffectsWorkbench extends NcmSheet {
         Box control = new Box(actual.right() - 61, actual.centerY() - 15, 46, 30);
         double enabled = selected(id + ".emblem", on);
         double h = hover(id + ".row", control, interactive && !busy);
-        painter.round(canvas, actual, 13, EffectsPaint.mix(CONTAINER, HIGH, h * .55));
-        painter.emblem(canvas, icon, new Box(actual.x() + 14, actual.centerY() - 17, 34, 34), enabled,
+        double pulse = reducedMotion ? 0 : 4 * enabled * (1 - enabled);
+        int rowColor = EffectsPaint.mix(CONTAINER, HIGH, h * .55);
+        painter.round(canvas, actual, 13, EffectsPaint.mix(rowColor, PRIMARY, .085 * pulse));
+        painter.emblem(canvas, icon, new Box(actual.x() + 14, actual.centerY() - 17, 34, 34).inset(1.6 * pulse), enabled,
                 EffectsPaint.mix(controlColor(), PRIMARY_CONTAINER, enabled), EffectsPaint.mix(MUTED, TEXT, enabled));
         double y = actual.centerY() - (titleHeight + 4 + descriptionHeight) * .5;
         painter.paragraph(canvas, EffectsTypography.label(), title, actual.x() + 60, y, textWidth, TEXT);
@@ -3063,13 +3180,70 @@ public class EffectsWorkbench extends NcmSheet {
         return actual.bottom();
     }
 
-    private void flipAcousticsPart(String field) {
-        boolean next = switch (field) { case "submersion" -> !submersion; case "enclosure" -> !enclosure; default -> !rainfall; };
-        stateJob(() -> {
-            switch (field) { case "submersion" -> AcousticsSettings.setSubmersion(next); case "enclosure" -> AcousticsSettings.setEnclosure(next); default -> AcousticsSettings.setRainfall(next); }
-            AcousticsSettings.verifyPresetPersistence();
-            return next;
-        }, value -> { switch (field) { case "submersion" -> submersion = value; case "enclosure" -> enclosure = value; default -> rainfall = value; } }, "场景响应项已保存");
+    private enum AcousticSwitch {
+        MASTER("场景声学", AcousticsSettings::isEnabled, AcousticsSettings::setEnabled),
+        WATER("水面之下", AcousticsSettings::isSubmersion, AcousticsSettings::setSubmersion),
+        ROOM("封闭空间", AcousticsSettings::isEnclosure, AcousticsSettings::setEnclosure),
+        RAIN("降水天气", AcousticsSettings::isRainfall, AcousticsSettings::setRainfall);
+
+        final String title;
+        final java.util.function.BooleanSupplier read;
+        final Consumer<Boolean> write;
+
+        AcousticSwitch(String title, java.util.function.BooleanSupplier read, Consumer<Boolean> write) {
+            this.title = title;
+            this.read = read;
+            this.write = write;
+        }
+    }
+
+    private void setAcousticSwitch(AcousticSwitch part, boolean value) {
+        switch (part) {
+            case MASTER -> acoustics = value;
+            case WATER -> submersion = value;
+            case ROOM -> enclosure = value;
+            case RAIN -> rainfall = value;
+        }
+    }
+
+    private void flipAcousticsPart(AcousticSwitch part) {
+        boolean next = switch (part) {
+            case MASTER -> !acoustics;
+            case WATER -> !submersion;
+            case ROOM -> !enclosure;
+            case RAIN -> !rainfall;
+        };
+        long ticket = ++acousticSequence;
+        if (pendingAcoustics.isEmpty()) acousticStarted = now;
+        pendingAcoustics.put(part, ticket);
+        setAcousticSwitch(part, next);
+        IO.execute(() -> {
+            boolean before = part.read.getAsBoolean();
+            try {
+                part.write.accept(next);
+                AcousticsSettings.verifyPresetPersistence();
+                MultiThreadingUtil.runOnMainThread(() -> finishAcousticSwitch(part, ticket, next, null));
+            } catch (Exception failure) {
+                // 设置层先更新运行值再写盘。失败时恢复该项，不覆盖其他分项。
+                try {
+                    part.write.accept(before);
+                    AcousticsSettings.verifyPresetPersistence();
+                } catch (Exception rollback) { failure.addSuppressed(rollback); }
+                boolean actual = part.read.getAsBoolean();
+                MultiThreadingUtil.runOnMainThread(() -> finishAcousticSwitch(part, ticket, actual, failure));
+            }
+        });
+    }
+
+    private void finishAcousticSwitch(AcousticSwitch part, long ticket, boolean value, Exception failure) {
+        if (!hostAlive || !pendingAcoustics.remove(part, ticket)) return;
+        setAcousticSwitch(part, value);
+        if (failure != null) {
+            String detail = failure.getSuppressed().length == 0 ? errorMessage(failure) : "恢复原设置时写入失败";
+            message(part.title + "保存失败：" + detail, NoticeTone.ERROR);
+        } else if (current == Page.ACOUSTICS) {
+            message(part.title + (value ? "已开启" : "已关闭") + " · 已保存", NoticeTone.SUCCESS);
+        }
     }
 
     private void drawAmbient(Canvas canvas, View view, boolean interactive) {
@@ -3097,6 +3271,8 @@ public class EffectsWorkbench extends NcmSheet {
     private void message(String text, NoticeTone tone) {
         notice = text;
         noticeTone = tone;
+        noticeSequence++;
+        noticePage = current;
     }
 
     private void requestLoad() {
@@ -3147,10 +3323,10 @@ public class EffectsWorkbench extends NcmSheet {
         ddc = List.copyOf(loaded.ddc);
         enabled = loaded.enabled;
         active = loaded.active;
-        acoustics = loaded.acoustics;
-        submersion = loaded.submersion;
-        enclosure = loaded.enclosure;
-        rainfall = loaded.rainfall;
+        if (!pendingAcoustics.containsKey(AcousticSwitch.MASTER)) acoustics = loaded.acoustics;
+        if (!pendingAcoustics.containsKey(AcousticSwitch.WATER)) submersion = loaded.submersion;
+        if (!pendingAcoustics.containsKey(AcousticSwitch.ROOM)) enclosure = loaded.enclosure;
+        if (!pendingAcoustics.containsKey(AcousticSwitch.RAIN)) rainfall = loaded.rainfall;
         strength = loaded.strength;
         ambient = loaded.ambient;
         stableMs = loaded.stableMs;
@@ -3169,6 +3345,8 @@ public class EffectsWorkbench extends NcmSheet {
         finishDrag(true);
         if (edits.saving()) { message("正在保存上一项修改，请稍候…", NoticeTone.INFO); return; }
         long ticket = ++operation;
+        Page source = current;
+        pendingSince = now;
         busy = true;
         IO.execute(() -> {
             try {
@@ -3177,7 +3355,7 @@ public class EffectsWorkbench extends NcmSheet {
                     if (!hostAlive || ticket != operation) return;
                     busy = false;
                     accept.accept(result);
-                    message(success, NoticeTone.SUCCESS);
+                    if (source == current) message(success, NoticeTone.SUCCESS);
                 });
             } catch (Exception failure) { postFailure(ticket, failure); }
         });
@@ -3187,6 +3365,7 @@ public class EffectsWorkbench extends NcmSheet {
         MultiThreadingUtil.runOnMainThread(() -> {
             if (!hostAlive || ticket != operation) return;
             busy = loading = importing = false;
+            pendingPreset = null;
             message("操作失败：" + errorMessage(failure), NoticeTone.ERROR);
         });
     }
@@ -3258,12 +3437,19 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void selectPreset(String name) {
         closeMenu();
+        if (busy || loading || java.util.Objects.equals(active, name)) return;
         final boolean on = enabled;
         stateJob(() -> {
             if (name != null && ViperRuntime.exportPresetJson(name) == null) throw new IllegalArgumentException("方案不可读取：" + name);
             ViperRuntime.applyState(on, name);
             return load();
-        }, value -> applyLoaded(value, true), name == null ? "已解除当前选择" : "已选用「" + name + "」" + (on ? " · 已应用" : " · 开启调音后生效"));
+        }, value -> {
+            pendingPreset = null;
+            applyLoaded(value, true);
+        }, name == null ? "已解除当前选择" : "已选用「" + name + "」" + (on ? " · 已应用" : " · 开启调音后生效"));
+        if (busy) {
+            pendingPreset = name == null ? "" : name;
+        }
     }
 
     private void flipEnvironment(Page page) {
@@ -3272,9 +3458,7 @@ public class EffectsWorkbench extends NcmSheet {
             return;
         }
         if (page == Page.ACOUSTICS) {
-            final boolean next = !acoustics;
-            stateJob(() -> { AcousticsSettings.setEnabled(next); AcousticsSettings.verifyPresetPersistence(); return AcousticsSettings.isEnabled(); },
-                    value -> acoustics = value, next ? "场景声学已开启" : "场景声学已关闭");
+            flipAcousticsPart(AcousticSwitch.MASTER);
         } else if (page == Page.AMBIENT) {
             final boolean next = !ambient;
             stateJob(() -> { AmbientSettings.setEnabled(next); verifyAmbientPersistence(); return AmbientSettings.isEnabled(); },
@@ -3305,7 +3489,7 @@ public class EffectsWorkbench extends NcmSheet {
             try {
                 if (page == Page.ACOUSTICS) { AcousticsSettings.setStrengthPercent(value); AcousticsSettings.verifyPresetPersistence(); }
                 else { AmbientSettings.setStableMs(value); verifyAmbientPersistence(); }
-                MultiThreadingUtil.runOnMainThread(() -> { if (hostAlive) message("设置已更新 · 环境采样按新参数响应", NoticeTone.SUCCESS); });
+                MultiThreadingUtil.runOnMainThread(() -> { if (hostAlive && current == page) message("设置已更新 · 环境采样按新参数响应", NoticeTone.SUCCESS); });
             } catch (Exception failure) {
                 MultiThreadingUtil.runOnMainThread(() -> { if (hostAlive) message("设置保存失败：" + errorMessage(failure), NoticeTone.ERROR); });
             }
@@ -3684,8 +3868,8 @@ public class EffectsWorkbench extends NcmSheet {
         if (button == 1 && dialogTitle == null && menu == null) {
             for (int i = hits.size() - 1; i >= 0; i--) {
                 Hit hit = hits.get(i);
-                if (hit.contains(mouseX, mouseY) && hit.id.startsWith("preset.use.")) {
-                    openPresetMenu(hit.id.substring("preset.use.".length()), hit.box);
+                if (hit.contains(mouseX, mouseY) && (hit.id.startsWith("preset.use.") || hit.id.startsWith("preset.body."))) {
+                    openPresetMenu(hit.id.substring(hit.id.indexOf('.', 7) + 1), hit.box);
                     return true;
                 }
             }
@@ -3943,6 +4127,9 @@ public class EffectsWorkbench extends NcmSheet {
         if (!hostAlive) return;
         endPointerInteraction();
         hostAlive = false;
+        pendingAcoustics.clear();
+        pendingPreset = null;
+        presetMotion.clear();
         heading.clear();
         operation++;
         search.setFocused(false);
