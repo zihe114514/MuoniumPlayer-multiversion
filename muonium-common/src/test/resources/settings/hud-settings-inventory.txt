@@ -54,6 +54,7 @@
 1 × CHOICE | 保存到 | setting=- | 重启后迁移。自定义与默认共享目录适用于所有实例
 1 × CHOICE | 信息卡背景 | setting=- | 选择歌卡的底色和材质
 1 × CHOICE | 全宽频谱柱数 | setting=- | 柱数越多越密，选「自定义」可细调
+1 × CHOICE | 全局配色 | setting=- | 跟随封面取色，切歌时自动更新
 1 × CHOICE | 全屏播放器频谱 | setting=- | 铺满底部，或分列在左右两侧
 1 × CHOICE | 关键字染色 | setting=- | 在「绘光」里为指定歌词单独上色
 1 × CHOICE | 出现位置 | setting=- | 显示在视线中央、四角或随机位置
@@ -74,7 +75,7 @@
 1 × CHOICE | 封面代表色 | setting=- | 从封面取色，或手动指定色板
 1 × CHOICE | 展开方式 | setting=- | 在聊天栏里如何打开音乐卡
 1 × CHOICE | 挂机多久启动 | setting=- | 停止操作多久后自动运镜
-1 × CHOICE | 播放器主题 | setting=- | 切换播放器的整体配色
+1 × CHOICE | 播放器主题 | setting=- | 选择基础主题和玻璃效果
 1 × CHOICE | 播放态来源 | setting=- | 系统镜像只同步 Windows 的歌曲、进度和歌词，不在游戏内出声
 1 × CHOICE | 显示翻译 | setting=- | 在原文下方显示译文或罗马音
 1 × CHOICE | 最短镜头 | setting=- | 限制切镜速度，默认每镜至少 3 秒

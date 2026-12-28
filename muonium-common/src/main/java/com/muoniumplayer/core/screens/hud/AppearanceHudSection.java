@@ -2,6 +2,7 @@ package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
+import com.muoniumplayer.core.screens.ncm.ThemeColorSource;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 
@@ -14,7 +15,7 @@ final class AppearanceHudSection {
     private AppearanceHudSection() {}
 
     static Category create() {
-        Entry themeChoice = choice("播放器主题", "切换播放器的整体配色",
+        Entry themeChoice = choice("播放器主题", "选择基础主题和玻璃效果",
                 () -> NCMTheme.getCurrentName(), () -> applyTheme(NCMTheme.next()), themeChoices(), HudSettingsModel::setThemeChoice);
 
         return new Category("外观设置", "播放器主题、真玻璃材质与布局", 0xFFE59AC8, HudSettingsIcons.PALETTE,
@@ -26,6 +27,9 @@ final class AppearanceHudSection {
     private static Group theme(Entry themeChoice) {
         return new Group("主题与颜色", HudSettingsIcons.PALETTE,
             themeChoice,
+            choice("全局配色", "跟随封面取色，切歌时自动更新",
+                    () -> ThemeColorSource.current().getDisplayName(), ThemeColorSource::next,
+                    ThemeColorSource.names(), ThemeColorSource::select),
             themeGrid());
     }
 

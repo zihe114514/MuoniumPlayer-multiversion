@@ -21,7 +21,8 @@ final class SPlayerThemeGallery {
     private static final double TILE = 89, GAP = 9, LEAD = 30;
     private final List<Sample> samples = new ArrayList<>();
     private final Tween hintOpacity = new Tween(1, 95, SettingsMotion.EASE_OUT);
-    private int hintIndex = -1;
+    private static final int PRESET = -1, COVER = -2, WAITING = -3;
+    private int hintIndex = PRESET;
 
     SPlayerThemeGallery(SPlayerSettingsFonts fonts, HudSettingsModel.Entry entry) {
         this.fonts = fonts;
@@ -64,18 +65,27 @@ final class SPlayerThemeGallery {
         int hovered = hit((mx - x) / unit, (my - y) / unit, w / unit);
         text(fonts.get(14 * unit, true), entry.getLabel(), x, y + unit * 10, w * .4,
                 a(palette.onSurface(), 1, alpha));
-        // 连续扫过多张卡片时只揭示最后停留的名字，不排队播放经过的每个名字。
-        double amount = hintOpacity.update(hintIndex == hovered ? 1 : 0, now);
-        if (hintIndex != hovered && amount <= .001) {
-            hintIndex = hovered;
+        // 共用悬停提示的淡入淡出，封面加载完成时也从当前进度接续。
+        int target = hovered;
+        if (hovered < 0 && ThemeColorSource.current() == ThemeColorSource.COVER) {
+            target = NCMTheme.hasCoverColors() ? COVER : WAITING;
+        }
+        double amount = hintOpacity.update(hintIndex == target ? 1 : 0, now);
+        if (hintIndex != target && amount <= .001) {
+            hintIndex = target;
             hintOpacity.update(1, now);
         }
-        String hint = hintIndex < 0 ? entry.description : samples.get(hintIndex).preset.getDisplayName();
+        String hint = switch (hintIndex) {
+            case PRESET -> entry.description;
+            case COVER -> "预设决定明暗和玻璃效果";
+            case WAITING -> "暂无封面色，先用当前主题";
+            default -> samples.get(hintIndex).preset.getDisplayName();
+        };
         var font = fonts.get(12.5 * unit, false);
         double hintWidth = font.getStringWidthD(hint) + unit * 2;
-        double shift = (hintIndex == hovered ? 1 : -1) * 2 * (1 - amount);
+        double shift = (hintIndex == target ? 1 : -1) * 2 * (1 - amount);
         text(font, hint, x + w - hintWidth, y + unit * (10 + shift), hintWidth,
-                a(hintIndex < 0 ? palette.onSurfaceVariant() : palette.primary(), amount, alpha));
+                a(hintIndex == PRESET || hintIndex == WAITING ? palette.onSurfaceVariant() : palette.primary(), amount, alpha));
         for (int i = 0; i < samples.size(); i++) {
             Sample sample = samples.get(i);
             sample.draw(x + i % COLUMNS * stride, y + unit * (LEAD + i / COLUMNS * (TILE + GAP)),
@@ -95,6 +105,11 @@ final class SPlayerThemeGallery {
             tint = new Tween(active ? 1 : 0, 200, SettingsMotion.CSS_EASE);
         }
 
+        private int previewColor(NCMScreen.ColorType role, double active) {
+            int base = preset.getColor(role);
+            return active <= .001 ? base : mix(base, NCMTheme.getColor(role), active);
+        }
+
         void draw(double left, double y, double width, double u, boolean selected, boolean hot,
                   long now, SettingsPalette p, float alpha) {
             hover.retarget(hot ? 1 : 0, now, .93);
@@ -102,15 +117,15 @@ final class SPlayerThemeGallery {
             double active = tint.update(selected ? 1 : 0, now);
             double x = left + 1.5 * down * u, w = width - 3 * down * u;
             y += u * (2.3 * down - 2.5 * lift);
-            int base = preset.getColor(GENERIC_BACKGROUND);
-            int ink = preset.getColor(PRIMARY_TEXT);
-            int accent = preset.getColor(ACCENT);
+            // 选中的卡片跟随播放器的实际过渡帧，其余卡片仍展示各自的基础配色。
+            int base = previewColor(GENERIC_BACKGROUND, active);
+            int ink = previewColor(PRIMARY_TEXT, active);
+            int accent = previewColor(ACCENT, active);
             double h = TILE * u;
             fill(x, y, w, h, 10 * u, a(mix(p.field(), p.primary(), .14 * active), 1, alpha));
             double sx = x + u * 4, sy = y + u * 4, sw = w - u * 8;
             SkijaShapes.roundedRectGradient(sx, sy, sw, 57 * u, u * 7,
                     a(mix(base, accent, preset.isLiquidGlass() ? .34 : .13), 1, alpha), a(base, 1, alpha), true);
-            // 唱片、两行曲目信息和波形都取这套主题自己的色值。
             double cx = sx + 21 * u, cy = sy + 22 * u;
             circle(cx, cy, 13 * u, a(accent, .88, alpha));
             circle(cx, cy, 10 * u, a(base, .44, alpha));

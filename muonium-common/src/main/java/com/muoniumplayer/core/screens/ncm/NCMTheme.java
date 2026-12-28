@@ -141,7 +141,7 @@ public final class NCMTheme {
             return current; // 手机档：真玻璃主题选不了（UI 已置灰，这里是最后一道闸）。
         }
         beginTransitionLocked();
-        current = preset;
+        switchPresetLocked(preset);
         save();
         return current;
     }
@@ -391,7 +391,7 @@ public final class NCMTheme {
                     if (colors.isEmpty()) CUSTOM_BY_THEME.remove(target.getId());
                     else CUSTOM_BY_THEME.put(target.getId(), colors);
                 }
-                current = target;
+                switchPresetLocked(target);
                 persistPresetTheme();
             }
         }
@@ -445,6 +445,20 @@ public final class NCMTheme {
         HudConfig.savePresetState();
     }
 
+    /** 调用方已捕获过渡起点。同一张封面换到另一种明暗时也要重新生成色板。 */
+    private static void switchPresetLocked(ThemePreset preset) {
+        boolean light = isLightPreset();
+        current = preset;
+        if (light != isLightPreset()) {
+            dynamicThemeVersion = -1;
+            syncDynamicThemeLocked(false);
+        }
+    }
+
+    static synchronized boolean hasCoverColors() {
+        return ThemeColorSource.current() == ThemeColorSource.COVER && dynamicThemeColors != null;
+    }
+
     private static void syncDynamicThemeLocked(boolean captureTransition) {
         if (ThemeColorSource.current() != ThemeColorSource.COVER) {
             dynamicThemeColors = null;
@@ -455,11 +469,8 @@ public final class NCMTheme {
         int version = CoverThemePalette.version();
         if (version == dynamicThemeVersion) return;
         int[] palette = CoverThemePalette.snapshot();
-        if (palette.length < 2) return;
-        int[] generated = CoverThemeGenerator.generate(palette, isLightPreset());
-        if (generated == null) return;
-
-        if (captureTransition) beginTransitionLocked();
+        int[] generated = palette.length < 2 ? null : CoverThemeGenerator.generate(palette, isLightPreset());
+        if (captureTransition && (generated != null || dynamicThemeColors != null)) beginTransitionLocked();
         dynamicThemeColors = generated;
         dynamicThemeVersion = version;
     }

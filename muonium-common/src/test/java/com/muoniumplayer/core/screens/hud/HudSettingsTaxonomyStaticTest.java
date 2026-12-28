@@ -50,9 +50,9 @@ class HudSettingsTaxonomyStaticTest {
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 42, 31, 5, 10, 17, 5, 23, 5, 41, 5, 3);
+            8, 26, 32, 42, 31, 5, 10, 18, 5, 23, 5, 41, 5, 3);
 
-    private static final int TOTAL = 253;
+    private static final int TOTAL = 254;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -168,6 +168,22 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
+    void globalColorSourceLivesBetweenThemeAndSwatches() {
+        var appearance = Arrays.stream(HudSettingsModel.categories())
+                .filter(c -> "外观设置".equals(c.title)).findFirst().orElseThrow();
+        var group = appearance.groups[0];
+        assertEquals("主题与颜色", group.title);
+        assertEquals("播放器主题", group.entries[0].getLabel());
+        var source = group.entries[1];
+        assertEquals("全局配色", source.getLabel());
+        assertEquals(HudSettingsModel.Kind.CHOICE, source.kind);
+        assertArrayEquals(new String[]{"当前主题", "跟随封面"}, source.getChoices());
+        assertTrue(source.isVisible());
+        assertFalse(source.isLocked());
+        assertEquals(HudSettingsModel.Kind.THEME_GRID, group.entries[2].kind);
+    }
+
+    @Test
     @DisplayName("全宽频谱柱数提供多档预设，并仅在自定义时展示精细滑块")
     void spectrumBarCountPresetsExposeConditionalCustomSlider() {
         HudSettingsModel.Entry preset = null;
@@ -232,7 +248,7 @@ class HudSettingsTaxonomyStaticTest {
      */
     private static final Set<String> MASTER_SWITCH_LABELS = new HashSet<String>(Arrays.asList(
             "桌面歌词", "歌曲信息栏", "灵动岛", "音乐频谱", "3D 歌词", "场景声学",
-            "桌面歌词样式", "灵动岛样式", "信息卡背景", "动效风格", "播放器主题", "频谱配色", "进阶模式"));
+            "桌面歌词样式", "灵动岛样式", "信息卡背景", "动效风格", "播放器主题", "全局配色", "频谱配色", "进阶模式"));
 
     @Test
     @DisplayName("「哪一面用真玻璃」的四个开关不借用功能总开关的名字")

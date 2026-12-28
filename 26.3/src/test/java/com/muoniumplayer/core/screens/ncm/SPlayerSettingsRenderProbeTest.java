@@ -10,6 +10,7 @@ import com.muoniumplayer.api.interfaces.render.RenderUtil;
 import com.muoniumplayer.api.interfaces.render.ShaderUtil;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.ncm.music.cover.CoverThemePalette;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
@@ -447,6 +448,72 @@ class SPlayerSettingsRenderProbeTest {
                     java.util.Arrays.toString(firstFrame), java.util.Arrays.toString(settled));
         } finally {
             SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void globalColorTracksArtworkAndKeepsTheUnderlyingPreset() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        var original = NCMTheme.capturePresetState();
+        Field colors = CoverThemePalette.class.getDeclaredField("colors");
+        Field version = CoverThemePalette.class.getDeclaredField("version");
+        colors.setAccessible(true);
+        version.setAccessible(true);
+        Object previousColors = colors.get(null);
+        int previousVersion = CoverThemePalette.version();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            var accent = NCMScreen.ColorType.ACCENT;
+            var background = NCMScreen.ColorType.GENERIC_BACKGROUND;
+            NCMTheme.setColorSource(ThemeColorSource.PRESET.ordinal());
+            NCMTheme.setCurrent(NCMTheme.ThemePreset.VELVET_ROSE);
+            NCMTheme.setCustomColor(accent, 0xA04AFF, false);
+            CoverThemePalette.set(new int[]{0x181818});
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            selectCategory(sheet, 7);
+            Canvas canvas = surface.getCanvas();
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 480);
+            var body = (ScrollPanel) field(sheet, "body");
+            var row = settingWidget(body, "全局配色");
+            var source = (HudSettingsModel.Entry) field(row, "entry");
+            var control = (AbstractWidget<?>) field(row, "control");
+            assertTrue((boolean) field(control, "segmented"));
+            assertTrue(control.onMouseClicked(control.getWidth() * .75, control.getHeight() / 2, 0));
+            assertEquals(ThemeColorSource.COVER, ThemeColorSource.current());
+            assertEquals(0xA04AFF, NCMTheme.getTargetColor(accent), "无有效封面时保留自定义色");
+            assertFalse(NCMTheme.hasCoverColors());
+            int[] red = {0xEC3B35, 0x19181A};
+            int[] blue = {0x4587FF, 0x21232A};
+            CoverThemePalette.set(red);
+            assertEquals(CoverThemeGenerator.generate(red, false)[accent.ordinal()], NCMTheme.getTargetColor(accent));
+            CoverThemePalette.set(blue);
+            assertEquals(CoverThemeGenerator.generate(blue, false)[accent.ordinal()], NCMTheme.getTargetColor(accent));
+            var dark = NCMTheme.presetView();
+            assertEquals(ThemeColorSource.COVER.ordinal(), dark.get("colorSource").getAsInt());
+            NCMTheme.setCurrent(NCMTheme.ThemePreset.PEARL_LIGHT);
+            assertEquals(CoverThemeGenerator.generate(blue, true)[background.ordinal()], NCMTheme.getTargetColor(background));
+            assertNull(NCMTheme.applyPresetView(dark));
+            assertEquals(CoverThemeGenerator.generate(blue, false)[background.ordinal()], NCMTheme.getTargetColor(background));
+            ThemeColorSource.previous();
+            assertEquals("当前主题", source.getValueText());
+            assertEquals(0xA04AFF, NCMTheme.getTargetColor(accent));
+            ThemeColorSource.next();
+            assertEquals("跟随封面", source.getValueText());
+            assertTrue(control.onMouseClicked(control.getWidth() * .25, control.getHeight() / 2, 0));
+            assertEquals(ThemeColorSource.PRESET, ThemeColorSource.current());
+            assertEquals(0xA04AFF, NCMTheme.getTargetColor(accent));
+        } finally {
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+            colors.set(null, previousColors);
+            version.setInt(null, previousVersion);
+            NCMTheme.restorePresetState(original);
         }
     }
 
