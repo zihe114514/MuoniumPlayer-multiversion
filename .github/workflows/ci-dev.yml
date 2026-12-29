@@ -24,8 +24,25 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+      # vulkan.cpp loads vulkan-1.dll at runtime. Only the Khronos headers are needed here.
+      - name: Check out Vulkan-Headers 1.4.363
+        uses: actions/checkout@v4
+        with:
+          repository: KhronosGroup/Vulkan-Headers
+          ref: 6802bb4733b63ed5efd3adb308a6c885ef180ea1
+          path: .ci-deps/vulkan-headers
+          sparse-checkout: include
+          persist-credentials: false
       - name: Configure Win64 JNI bridge
-        run: cmake -S native/d3d12 -B native/d3d12/build -A x64 -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
+        shell: pwsh
+        run: |
+          $headers = Join-Path $env:GITHUB_WORKSPACE '.ci-deps/vulkan-headers/include'
+          foreach ($file in 'vulkan/vulkan_core.h', 'vulkan/vulkan_win32.h', 'vulkan/vk_platform.h') {
+            if (-not (Test-Path -LiteralPath (Join-Path $headers $file) -PathType Leaf)) {
+              throw "Incomplete Vulkan-Headers checkout. Missing $file"
+            }
+          }
+          cmake -S native/d3d12 -B native/d3d12/build -A x64 "-DVULKAN_HEADERS:PATH=$headers" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
       - name: Compile DX12 bridge
         run: cmake --build native/d3d12/build --config Release
       - uses: actions/upload-artifact@v4
