@@ -11,17 +11,11 @@ import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
-import net.minecraft.locale.Language;
-import net.minecraft.network.chat.FormattedText;
-import net.minecraft.util.FormattedCharSequence;
 import repackage.processing.sound.Engine;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.function.BiFunction;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -38,10 +32,6 @@ public final class RuntimePlayer {
     private static boolean initialized, callbacks, active, closed, broken, irc;
     private static Method ircTick, ircStop, ircOpen;
     private static Screen previous, ircPrompt;
-    private static Localized language;
-    private static BiFunction<Language,Map<String,String>,Localized> makeLanguage;
-    private static String locale;
-    private static Map<String,String> strings=Map.of();
     private static CompletableFuture<String> firstFrame;
     private static long generation;
     private static int frames;
@@ -56,67 +46,26 @@ public final class RuntimePlayer {
         if(!mc.equals(MuoniumPlayerClient.MC_VERSION) || !mc.equals(RuntimeHost.version()))return "wrong_version";
         Minecraft instance=Minecraft.getInstance();
         if(instance==null||!RuntimeHost.ready(instance))return "not_ready";
+        com.muoniumplayer.core.update.GameRestart.disableForLiveSession();
         return com.muoniumplayer.live.WindowEvents.register(vm,cache,platform,game);
     }
 
-    /** Keep vanilla, user resource packs and every other mod's strings intact. */
-    public static class Localized extends Language {
-        protected final Language base;
-        protected final Map<String,String> extra;
-        private volatile boolean enabled=true;
-        public Localized(Language base,Map<String,String> extra){this.base=base;this.extra=extra;}
-        @Override public String getOrDefault(String key,String fallback) {
-            if(enabled && extra.containsKey(key) && !base.has(key)) return extra.get(key);
-            return base.getOrDefault(key,fallback);
-        }
-        @Override public boolean has(String key){return base.has(key) || (enabled && extra.containsKey(key));}
-        @Override public boolean isDefaultRightToLeft(){return base.isDefaultRightToLeft();}
-        @Override public FormattedCharSequence getVisualOrder(FormattedText text){return base.getVisualOrder(text);}
-    }
-    private static void language(Minecraft mc){
-        var actual=Language.getInstance();
-        String selected=mc.getLanguageManager().getSelected();
-        if(actual==language && selected.equals(locale))return;
-        if(language!=null){
-            language.enabled=false;
-            if(actual==language)actual=language.base;
-        }
-        if(!selected.equals(locale)){
-            var entries=new HashMap<String,String>();
-            load(entries,"en_us");
-            if(!selected.equals("en_us") && selected.matches("[a-z0-9_]{2,24}"))load(entries,selected);
-            strings=Map.copyOf(entries);
-            locale=selected;
-        }
-        language=makeLanguage.apply(actual,strings);
-        Language.inject(language);
-    }
-    private static void load(Map<String,String> entries,String locale){
-        for(String namespace:new String[]{"muonium","muonium_irc"}){
-            try(var input=RuntimePlayer.class.getResourceAsStream("/assets/"+namespace+"/lang/"+locale+".json")){
-                if(input!=null)Language.loadFromJson(input,(key,value)->{
-                    if(key.startsWith("muonium.") || key.startsWith("key.muonium.") ||
-                            key.startsWith("key.category.muonium") || key.startsWith("atomchat.")) entries.put(key,value);
-                });
-            }catch(java.io.IOException e){LOG.log(System.Logger.Level.WARNING,"Cannot load "+namespace+" language",e);}
-        }
-    }
-    private static void restoreLanguage(){
-        if(language==null)return;
-        language.enabled=false;
-        if(Language.getInstance()==language) Language.inject(language.base);
-        language=null;
-    }
-
     public static CompletableFuture<String> control(String command, String loader, String version,
-            Path config, Predicate<String> mods, BiFunction<Language,Map<String,String>,Localized> factory, Runnable attach) {
+            Path config, Predicate<String> mods, Runnable attach) {
         var result = new CompletableFuture<String>();
         Minecraft mc = Minecraft.getInstance();
         if (mc == null) return CompletableFuture.completedFuture("not_ready");
         mc.execute(() -> {
             try {
-                if (closed || broken) { result.complete("failed"); return; }
-                if ("stop".equals(command)) { stop(mc); result.complete("stopped"); return; }
+                if (closed) { result.complete("stopped"); return; }
+                if (RuntimeAssets.busy()) { result.complete("starting"); return; }
+                if ("stop".equals(command)) {
+                    stop(mc);
+                    RuntimeAssets.reload(mc,false).whenComplete((unused,issue)->
+                            result.complete(issue==null?"stopped":"stop_reload_failed"));
+                    return;
+                }
+                if (broken) { result.complete("failed"); return; }
                 if ("status".equals(command)) {
                     result.complete(active ? frames > 0 ? "active" : "starting" : "stopped");
                     return;
@@ -125,34 +74,42 @@ public final class RuntimePlayer {
                     result.complete("not_ready"); return;
                 }
                 if (firstFrame != null) { result.complete("starting"); return; }
-                makeLanguage=factory;
-                language(mc);
-                if (!initialized) {
-                    if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
-                    MuoniumPlayerClient.setLoaderId(loader);
-                    // The same OpenAPI, settings, player modules, fonts, audio and catalogs as the installed mod.
-                    MuoniumPlayerClient.getInstance().init();
-                    initialized = true;
-                }
-                if (!callbacks) { attach.run(); callbacks = true; }
-                if (!active) {
-                    if (Engine.isCreated() && !Engine.isOutputRunning()) Engine.restartSynthIfStopped();
-                    startIrc(mc,config,mods,loader,version);
-                    for (int i=0;i<KEYS.length;i++) pressed[i]=Keyboard.isKeyDown(KEYS[i]);
-                    active = true;
-                }
-                var screen = RuntimeHost.screen(mc);
-                if (!ours(screen)) previous = screen;
-                firstFrame = result;
-                long expected = ++generation;
-                if (!MusicKeybindDispatch.isPlayerUi(screen)) OnboardingManager.openPlayerEntry();
-                // Acknowledge only after submission through the main player's renderer.
-                CompletableFuture.delayedExecutor(25, TimeUnit.SECONDS).execute(() -> mc.execute(() -> {
-                    if (generation==expected && firstFrame==result) fail(mc,new IllegalStateException("No player frame submitted"));
-                }));
+                RuntimeAssets.reload(mc,true).whenCompleteAsync((unused,issue)->{
+                    if (issue!=null) { result.complete("reload_failed"); return; }
+                    if (closed || broken) { result.complete("failed"); return; }
+                    try { open(mc,result,loader,version,config,mods,attach); }
+                    catch(Throwable failed){fail(mc,failed);result.complete("failed");}
+                },mc::execute);
             } catch (Throwable e) { fail(mc,e); result.complete("failed"); }
         });
         return result;
+    }
+
+    private static void open(Minecraft mc, CompletableFuture<String> result, String loader, String version,
+                             Path config, Predicate<String> mods, Runnable attach) {
+        if (!initialized) {
+            if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
+            MuoniumPlayerClient.setLoaderId(loader);
+            // The same OpenAPI, settings, player modules, fonts, audio and catalogs as the installed mod.
+            MuoniumPlayerClient.getInstance().init();
+            initialized = true;
+        }
+        if (!callbacks) { attach.run(); callbacks = true; }
+        if (!active) {
+            if (Engine.isCreated() && !Engine.isOutputRunning()) Engine.restartSynthIfStopped();
+            startIrc(mc,config,mods,loader,version);
+            for (int i=0;i<KEYS.length;i++) pressed[i]=Keyboard.isKeyDown(KEYS[i]);
+            active = true;
+        }
+        var screen = RuntimeHost.screen(mc);
+        if (!ours(screen)) previous = screen;
+        firstFrame = result;
+        long expected = ++generation;
+        if (!MusicKeybindDispatch.isPlayerUi(screen)) OnboardingManager.openPlayerEntry();
+        // Acknowledge only after submission through the main player's renderer.
+        CompletableFuture.delayedExecutor(25, TimeUnit.SECONDS).execute(() -> mc.execute(() -> {
+            if (generation==expected && firstFrame==result) fail(mc,new IllegalStateException("No player frame submitted"));
+        }));
     }
 
     private static void startIrc(Minecraft mc, Path config, Predicate<String> mods, String loader, String version) {
@@ -185,7 +142,6 @@ public final class RuntimePlayer {
     public static void tick(Minecraft mc) {
         if (!active) return;
         try {
-            language(mc);
             var open=RuntimeHost.screen(mc);
             if (open!=ircPrompt) ircPrompt=null;
             boolean accept=mc.isWindowActive() && !MusicKeybindDispatch.suppressesHotkeys(open);
@@ -276,7 +232,6 @@ public final class RuntimePlayer {
             previous=null;
             ircPrompt=null;
             stopIrc();
-            restoreLanguage();
             try {
                 if(initialized){
                     com.muoniumplayer.core.ncm.music.SmtcPublisher.shutdown();
@@ -294,7 +249,10 @@ public final class RuntimePlayer {
         LOG.log(System.Logger.Level.ERROR,"Runtime playback stopped",failure);
         broken=true;
         if(firstFrame!=null){firstFrame.complete("failed");firstFrame=null;}
-        try{stop(mc);}catch(Throwable cleanup){LOG.log(System.Logger.Level.WARNING,"Cleanup failed",cleanup);}
+        try{
+            stop(mc);
+            if(!closed && !RuntimeAssets.busy())RuntimeAssets.reload(mc,false);
+        }catch(Throwable cleanup){LOG.log(System.Logger.Level.WARNING,"Cleanup failed",cleanup);}
     }
     public static void shutdown(Minecraft mc){
         if(closed)return;
@@ -302,7 +260,7 @@ public final class RuntimePlayer {
         try { stop(mc); }
         finally {
             try { if (initialized) CloudMusic.shutdownPlayback(); }
-            finally { closing(); }
+            finally { try{closing();}finally{RuntimeAssets.shutdown();} }
         }
     }
 }

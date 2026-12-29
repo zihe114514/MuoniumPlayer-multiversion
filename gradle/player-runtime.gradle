@@ -73,7 +73,8 @@ subprojects { host ->
                     'Can-Retransform-Classes': 'true',
                     'Muonium-Minecraft': rootProject.minecraft_version,
                     'Muonium-Loader': host.name,
-                    'Muonium-Runtime': '1')
+                    'Muonium-Runtime': '1',
+                    'Muonium-Resource-API': '1')
             dependsOn catalog
             from(generated) { include 'META-INF/muonium/runtime-resources.json' }
         }

@@ -2,6 +2,8 @@ package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimeHost;
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.RuntimeAssets;
+import net.minecraft.server.packs.repository.PackRepository;
 import java.io.IOException;
 import java.lang.instrument.ClassFileTransformer;
 import java.lang.instrument.Instrumentation;
@@ -31,7 +33,10 @@ public final class WindowEvents {
 
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
-        private static volatile MethodHandle gl,vk,presented,blit,closing;
+        private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        public static List<?> resources(List<?> selected,Object repository) throws Throwable {
+            return packs==null?selected:(List<?>)packs.invokeExact(selected,repository);
+        }
         public static void glPresent() throws Throwable { if(gl!=null)gl.invokeExact(); }
         public static void vkBlit(Object device,Object encoder,Object view) throws Throwable {
             if(vk!=null)vk.invokeExact(device,encoder,view);
@@ -41,18 +46,21 @@ public final class WindowEvents {
         }
         public static void afterPresent() throws Throwable { if(presented!=null)presented.invokeExact(); }
         public static void closing() throws Throwable { if(closing!=null)closing.invokeExact(); }
-        public static void bind(MethodHandle g,MethodHandle v,MethodHandle p,MethodHandle b,MethodHandle c){
-            gl=g;vk=v;presented=p;blit=b;closing=c;
+        public static void bind(MethodHandle g,MethodHandle v,MethodHandle p,MethodHandle b,MethodHandle c,MethodHandle r){
+            gl=g;vk=v;presented=p;blit=b;closing=c;packs=r;
         }
     }
 
-    private enum Stage { GL,VULKAN,BLIT,WINDOW }
+    private enum Stage { GL,VULKAN,BLIT,WINDOW,RESOURCES }
     public static final class Site {
         final Class<?> target;
         final Stage stage;
         final String name,descriptor,device,field;
         private Site(Class<?> target,Stage stage,String name,String descriptor,String device,String field){
             this.target=target;this.stage=stage;this.name=name;this.descriptor=descriptor;this.device=device;this.field=field;
+        }
+        public static Site resources(String method){
+            return new Site(PackRepository.class,Stage.RESOURCES,method,"()Ljava/util/List;",null,null);
         }
         public static Site gl(Class<?> surface){return new Site(surface,Stage.GL,"present","()V",null,null);}
         public static Site vulkan(Class<?> surface,Class<?> device,String field,Class<?> encoder,Class<?> view){
@@ -65,24 +73,35 @@ public final class WindowEvents {
         public static Site window(Class<?> window){return new Site(window,Stage.WINDOW,"close","()V",null,null);}
     }
 
-    private static Class<?> relay(ClassLoader game,Class<?> platform,Path cache)throws Exception{
-        if(platform==null)return Class.forName(DISPATCH,true,game);
+    private static Class<?> relay(Instrumentation vm,ClassLoader game,Class<?> platform,Path cache)throws Exception{
+        if(platform==null){
+            try { return Class.forName(DISPATCH,true,game); }
+            catch(ClassNotFoundException isolated){
+                // Legacy ModLauncher uses the platform class loader as its parent.
+                // Its instrumented game classes only need the JDK-only event relay.
+            }
+        }
         Path path=Files.createTempFile(cache,"window-",".jar");
         path.toFile().deleteOnExit();
         try(var out=new JarOutputStream(Files.newOutputStream(path));var source=WindowEvents.class.getResourceAsStream("/"+BRIDGE+".class")){
             if(source==null)throw new IOException("Missing player window callback");
             out.putNextEntry(new JarEntry(BRIDGE+".class"));source.transferTo(out);out.closeEntry();
         }
-        return (Class<?>)platform.getMethod("registerWindowEvents",Path.class).invoke(null,path);
+        if(platform!=null)return (Class<?>)platform.getMethod("registerWindowEvents",Path.class).invoke(null,path);
+        try(var callbacks=new java.util.jar.JarFile(path.toFile())){
+            vm.appendToBootstrapClassLoaderSearch(callbacks);
+        }
+        return Class.forName(DISPATCH,true,game);
     }
 
     public static String register(Instrumentation vm,Path cache,Class<?> platform,Class<?> gameType)throws Exception{
         if(!vm.isRetransformClassesSupported())return "unsupported_renderer";
-        List<Site> sites=RuntimeHost.sites();
+        var sites=new ArrayList<>(RuntimeHost.sites());
         if(sites.isEmpty())return "unsupported_renderer";
+        sites.add(Site.resources(RuntimeHost.packMethod()));
         var game=gameType.getClassLoader();
         for(Site site:sites)if(site.target.getClassLoader()!=game || !vm.isModifiableClass(site.target))return "unsupported_renderer";
-        Class<?> bridge=relay(game,platform,cache);
+        Class<?> bridge=relay(vm,game,platform,cache);
         if(Class.forName(DISPATCH,false,game)!=bridge)throw new IllegalStateException("Incompatible window loader");
         var lookup=MethodHandles.publicLookup();
         var empty=MethodType.methodType(void.class);
@@ -90,12 +109,13 @@ public final class WindowEvents {
         var vk=sites.stream().anyMatch(s->s.stage==Stage.VULKAN);
         var target=sites.stream().anyMatch(s->s.stage==Stage.BLIT);
         var handle=MethodHandle.class;
-        bridge.getMethod("bind",handle,handle,handle,handle,handle).invoke(null,
+        bridge.getMethod("bind",handle,handle,handle,handle,handle,handle).invoke(null,
             gl?lookup.findStatic(RuntimeHost.class,"glPresent",empty):null,
             vk?lookup.findStatic(RuntimeHost.class,"vkBlit",MethodType.methodType(void.class,Object.class,Object.class,Object.class)):null,
             gl||vk?lookup.findStatic(RuntimeHost.class,"afterPresent",empty):null,
             target?lookup.findStatic(RuntimeHost.class,"afterBlit",MethodType.methodType(void.class,Object.class,int.class,int.class)):null,
-            lookup.findStatic(RuntimePlayer.class,"closing",empty));
+            lookup.findStatic(RuntimePlayer.class,"closing",empty),
+            lookup.findStatic(RuntimeAssets.class,"include",MethodType.methodType(List.class,List.class,Object.class)));
         var matched=new HashSet<Class<?>>();
         var listener=new ClassFileTransformer(){
             @Override public byte[] transform(ClassLoader loader,String name,Class<?> type,ProtectionDomain domain,byte[] bytes){
@@ -158,6 +178,11 @@ public final class WindowEvents {
                         }
                     }
                     @Override public void visitInsn(int opcode){
+                        if(own&&site.stage==Stage.RESOURCES&&opcode==ARETURN){
+                            visitVarInsn(ALOAD,0);
+                            invoke("resources","(Ljava/util/List;Ljava/lang/Object;)Ljava/util/List;");
+                            count[0]++;
+                        }
                         if(opcode==RETURN){
                             if(present){invoke("afterPresent","()V");count[1]++;}
                             if(own&&site.stage==Stage.BLIT){
@@ -173,7 +198,7 @@ public final class WindowEvents {
             }
         },0);
         if((site.stage!=Stage.WINDOW&&count[0]==0)||(surface&&count[1]==0)
-                ||(site.stage!=Stage.BLIT&&count[2]!=1)||(site.stage==Stage.VULKAN&&count[3]!=1))
+                ||((surface||site.stage==Stage.WINDOW)&&count[2]!=1)||(site.stage==Stage.VULKAN&&count[3]!=1))
             throw new IllegalStateException("Missing "+owner+" callback "+Arrays.toString(count));
         return output.toByteArray();
     }

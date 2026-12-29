@@ -24,10 +24,7 @@ public final class NeoForgeLivePlayer {
         var mods=ModList.get();
         String version=mods.getModContainerById("neoforge").orElseThrow().getModInfo().getVersion().toString();
         return RuntimePlayer.control(command,"neoforge",version,FMLPaths.CONFIGDIR.get(),mods::isLoaded,
-                (base,strings)->new RuntimePlayer.Localized(base,strings) {
-                    @Override public java.util.Map<String,String> getLanguageData(){return base.getLanguageData();}
-                    @Override public net.minecraft.network.chat.Component getComponent(String key){return base.getComponent(key);}
-                },()->{
+                ()->{
             var bus=NeoForge.EVENT_BUS;
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
             bus.addListener(ClientStoppingEvent.class,e->RuntimePlayer.shutdown(Minecraft.getInstance()));

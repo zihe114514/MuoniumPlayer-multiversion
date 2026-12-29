@@ -19,7 +19,8 @@ public final class PlayerAgent {
             "types-0.2.0.jar","core-3.5.3.jar","rhino-relocated-1.7.15.jar");
     private static PlayerLoader player;
     private static Class<?> entry;
-    private static String activeBuild;
+    private static String activeBuild,assetBuild,activeGame,activeLane;
+    private static Path codeArchive;
     private PlayerAgent(){}
 
     public static synchronized void agentmain(String args,Instrumentation vm) {
@@ -36,7 +37,7 @@ public final class PlayerAgent {
         System.setProperty(RESULT,parts[0]+"|"+status);
     }
     private static String control(Instrumentation vm,String action,String lane,String hash)throws Exception{
-        if(activeBuild!=null && !activeBuild.equals(hash))return "restart_required";
+        if(activeLane!=null && !activeLane.equals(lane))return "wrong_version";
         if(player==null && !action.equals("open"))return "stopped";
         Class<?> mc=null;
         for(Class<?> c:vm.getAllLoadedClasses()){
@@ -51,7 +52,7 @@ public final class PlayerAgent {
                 if(c.getName().equals("com.muoniumplayer.MuoniumPlayerClient") && c.getClassLoader()==host)return "installed";
             boolean fabric=lane.equals("fabric");
             Path archive=Path.of(PlayerAgent.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            if(!verified(archive,hash))return "restart_required";
+            if(!verified(archive,hash))return "unsupported_build";
             String platform=switch(lane){
                 case "fabric" -> "com.muoniumplayer.live.FabricLivePlayer";
                 case "forge" -> "com.muoniumplayer.live.ForgeLivePlayer";
@@ -94,14 +95,45 @@ public final class PlayerAgent {
                     throw e;
                 }
                 if(!"ready".equals(result))return result;
+                stage(candidate,archive,libs.resolve("MuoniumIRC.jar"),hash);
                 entry=adapter;
                 player=candidate;
                 activeBuild=hash;
+                codeArchive=archive;
+                activeGame=mcVersion;
+                activeLane=lane;
                 System.setProperty("muonium.loader.activeBuild",hash);
             }finally{if(player==null)candidate.close();}
         }
+        if(action.equals("open") && !hash.equals(assetBuild)){
+            // An already loaded player remains the only code owner in this JVM.
+            // Only open the signed replacement as a resource view for the same game/loader.
+            Path next=codeArchive.resolveSibling(hash+".jar");
+            if(!verified(next,hash))return "unsupported_build";
+            try(var zip=new JarFile(next.toFile())){
+                var header=zip.getManifest().getMainAttributes();
+                if(!activeGame.equals(header.getValue("Muonium-Minecraft"))
+                        || !lane.equals(header.getValue("Muonium-Loader"))
+                        || !"1".equals(header.getValue("Muonium-Resource-API")))return "assets_incompatible";
+                Path libs=Path.of(System.getenv("LOCALAPPDATA"),"MuoniumPlayer","runtime","player",hash);
+                Files.createDirectories(libs);
+                if(!libs.isAbsolute()||!libs.normalize().equals(libs.toRealPath()))throw new IOException("Invalid library path");
+                Path irc=libs.resolve("MuoniumIRC.jar");
+                String item=(lane.equals("fabric")?"META-INF/jars/":"META-INF/jarjar/")+"MuoniumIRC.jar";
+                if(zip.getEntry(item)!=null)library(zip,item,irc);else irc=null;
+                stage(player,next,irc,hash);
+            }
+        }
         var task=(CompletableFuture<?>)entry.getMethod("control",String.class).invoke(null,action);
-        return (String)task.get(40,TimeUnit.SECONDS);
+        String result=(String)task.get(150,TimeUnit.SECONDS);
+        return action.equals("open") && "opened".equals(result) && !hash.equals(activeBuild)?"assets_updated":result;
+    }
+
+    private static void stage(PlayerLoader loader,Path archive,Path irc,String digest)throws Exception{
+        loader.loadClass("com.muoniumplayer.compat.mc.RuntimeAssets")
+                .getMethod("stage",Path.class,Path.class,String.class)
+                .invoke(null,archive,irc!=null && Files.isRegularFile(irc,LinkOption.NOFOLLOW_LINKS)?irc:null,digest);
+        assetBuild=digest;
     }
 
     private static URL library(ZipFile zip,String key,Path file)throws Exception{

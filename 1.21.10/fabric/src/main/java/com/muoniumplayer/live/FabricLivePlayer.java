@@ -32,7 +32,7 @@ public final class FabricLivePlayer {
         var loader=FabricLoader.getInstance();
         String version=loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion().getFriendlyString();
         return RuntimePlayer.control(command,"fabric",version,loader.getConfigDir(),loader::isModLoaded,
-                RuntimePlayer.Localized::new,()->{
+                ()->{
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
