@@ -29,6 +29,13 @@ public final class ForgeLivePlayer {
         com.muoniumplayer.compat.mc.RuntimeAssets.onPipelineChange(enabled->{
             if(!enabled)com.muoniumplayer.compat.mc.WorldBillboard.setSonnetShader(null);
         });
+        CameraEvents.cameraAngles(net.minecraftforge.client.event.ViewportEvent.ComputeCameraAngles.class);
+        com.muoniumplayer.compat.mc.RuntimeCamera.registerLevelRotation((value,pose)->{
+            var event=(net.minecraftforge.client.event.ViewportEvent.ComputeCameraAngles)value;
+            event.setYaw(pose.yawDeg());
+            event.setPitch(pose.pitchDeg());
+            event.setRoll(-pose.rollDeg());
+        });
         String shaderName="reloadShaders";
         try {
             net.minecraft.client.renderer.GameRenderer.class.getDeclaredMethod(shaderName,

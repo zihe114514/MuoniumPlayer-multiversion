@@ -17,6 +17,18 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 1.21.1. Only the main target's (II)V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.CameraEvents cameraEvents() {
+        return new com.muoniumplayer.live.CameraEvents(net.minecraft.world.level.BlockGetter.class,true,
+                net.minecraft.client.gui.Gui.class,net.minecraft.client.gui.GuiGraphics.class,
+                net.minecraft.client.DeltaTracker.class,null,null);
+    }
+    static net.minecraft.world.entity.Entity viewEntity(net.minecraft.client.Camera camera){return camera.getEntity();}
+    static net.minecraft.world.phys.Vec3 eye(net.minecraft.client.Camera camera){return camera.getPosition();}
+    static double feet(net.minecraft.client.player.LocalPlayer player,float partial){
+        return net.minecraft.util.Mth.lerp((double)partial,player.yo,player.getY());
+    }
+    static void deferCinematic(Runnable overlay){SkijaHost.deferPostCompositeCineOverlay(overlay);}
+
     public static com.muoniumplayer.live.ControlEvents controls() {
         return new com.muoniumplayer.live.ControlEvents(
                 net.minecraft.client.gui.screens.options.controls.KeyBindsScreen.class,

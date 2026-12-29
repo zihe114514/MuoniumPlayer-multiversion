@@ -19,6 +19,7 @@ public final class NeoForgeLivePlayer {
     public static String prepare(java.lang.instrument.Instrumentation vm,java.nio.file.Path cache,
                                  Class<?> game,String mc)throws Exception {
         if(ModList.get().isLoaded("muonium"))return "installed";
+        RuntimeHost.hudManager(net.neoforged.neoforge.client.gui.GuiLayerManager.class);
         return RuntimePlayer.prepare(vm,cache,game,mc,null,RuntimeHost.worldEvents(false));
     }
 
@@ -34,7 +35,9 @@ public final class NeoForgeLivePlayer {
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
             bus.addListener(ClientStoppingEvent.class,e->RuntimePlayer.shutdown(Minecraft.getInstance()));
             bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));
-            bus.addListener(RenderGuiEvent.Post.class,e->RuntimePlayer.hud());
+            bus.addListener(RenderGuiEvent.Post.class,e->{
+                if(RuntimePlayer.active())com.muoniumplayer.MuoniumPlayerClient.getInstance().onRenderLayerNotice(e.getGuiGraphics(),false);
+            });
         });
     }
 }

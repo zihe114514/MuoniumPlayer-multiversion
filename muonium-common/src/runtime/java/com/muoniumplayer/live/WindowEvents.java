@@ -34,6 +34,33 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static volatile MethodHandle[] camera;
+        private static volatile Runnable cinematic,playerHud;
+        private static volatile java.util.function.Consumer<Boolean> gate;
+        public static void bindCamera(MethodHandle[] view,Runnable overlay,java.util.function.Consumer<Boolean> layers,
+                                      Runnable hud){
+            camera=view;cinematic=overlay;gate=layers;playerHud=hud;
+        }
+        public static void eyeHeight(Object view,float delta,MethodHandle set)throws Throwable{
+            if(camera!=null)camera[0].invokeExact(view,delta,set);
+        }
+        public static void cinePose(Object view,float delta,MethodHandle set,MethodHandle turn)throws Throwable{
+            if(camera!=null)camera[1].invokeExact(view,delta,set,turn);
+        }
+        public static float cineRoll(float value,Object view,boolean degrees)throws Throwable{
+            return camera==null?value:(float)camera[2].invokeExact(value,view,degrees);
+        }
+        public static float cineFov(float value,float delta,boolean world)throws Throwable{
+            return camera==null?value:(float)camera[3].invokeExact(value,delta,world);
+        }
+        public static double wideFov(double value,float delta,boolean world)throws Throwable{
+            return camera==null?value:(double)camera[4].invokeExact(value,delta,world);
+        }
+        public static void clearCamera()throws Throwable { if(camera!=null)camera[5].invokeExact(); }
+        public static void cineLevel(Object value)throws Throwable{ if(camera!=null)camera[6].invokeExact(value); }
+        public static void hudGate(boolean canceled){if(gate!=null)gate.accept(canceled);}
+        public static void playerHud(){if(playerHud!=null)playerHud.run();}
+        public static void cineOverlay(){if(cinematic!=null)cinematic.run();}
         private static volatile MethodHandle musicKey,card,scroll,scrollEnd,motion,duck,bindings;
         public static void bindControls(MethodHandle k,MethodHandle c,MethodHandle wheel,MethodHandle wheelEnd,
                                         MethodHandle m,MethodHandle d,MethodHandle keys) {
@@ -145,6 +172,9 @@ public final class WindowEvents {
         if(world!=null)for(Class<?> target:world.targets())bindings.put(target,bytes->world.wire(target,bytes));
         var controls=RuntimeHost.controls();
         for(Class<?> target:controls.targets())bindings.put(target,bytes->controls.wire(target,bytes));
+        var camera=RuntimeHost.cameraEvents();
+        for(Class<?> target:camera.targets())bindings.merge(target,bytes->camera.wire(target,bytes),
+                (first,next)->bytes->next.apply(first.apply(bytes)));
         for(Class<?> target:bindings.keySet())
             if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
         Class<?> bridge=relay(vm,game,platform,cache);
@@ -185,6 +215,7 @@ public final class WindowEvents {
         if(matched.size()!=bindings.size())return "unsupported_renderer";
         if(world!=null)world.bind(bridge);
         controls.bind(bridge);
+        camera.bind(bridge);
         return "ready";
     }
 

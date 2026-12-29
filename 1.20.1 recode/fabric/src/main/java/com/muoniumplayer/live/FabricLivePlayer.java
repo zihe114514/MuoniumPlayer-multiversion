@@ -38,6 +38,9 @@ public final class FabricLivePlayer {
         if(loader.isModLoaded("muonium"))return "installed";
         if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
                 !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
+        com.muoniumplayer.compat.mc.RuntimeCamera.registerLevelRotation((view,pose)->
+                ((com.mojang.blaze3d.vertex.PoseStack)view).mulPose(
+                        com.mojang.math.Axis.ZP.rotationDegrees(-pose.rollDeg())));
         RuntimeAssets.onPipelineChange(FabricLivePlayer::onReload);
         boolean intermediary=net.minecraft.client.renderer.LevelRenderer.class.getName().equals("net.minecraft.class_761");
         String args=java.lang.invoke.MethodType.methodType(void.class,

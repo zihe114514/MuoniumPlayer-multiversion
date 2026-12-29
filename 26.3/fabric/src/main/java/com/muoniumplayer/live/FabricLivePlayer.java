@@ -45,8 +45,10 @@ public final class FabricLivePlayer {
                 if(RuntimePlayer.active()) ScreenEvents.afterExtract(screen).register(
                         (current,graphics,x,y,delta)->RuntimePlayer.screen(current));
             });
-            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("muonium","runtime_hud"),
-                    (graphics,delta)->RuntimePlayer.hud());
+            // The player's HUD follows Gui.extractRenderState, including cached-vanilla frames.
+            HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("muonium","runtime_hud"),(graphics,delta)->{
+                if(RuntimePlayer.active())com.muoniumplayer.MuoniumPlayerClient.getInstance().onRenderLayerNotice(graphics,false);
+            });
         });
     }
 }

@@ -42,6 +42,18 @@ public final class RuntimeHost {
         SpeakerRenderBridge.collect(collector);
     }
 
+    public static com.muoniumplayer.live.CameraEvents cameraEvents() {
+        return new com.muoniumplayer.live.CameraEvents(null,false,
+                net.minecraft.client.gui.Hud.class,net.minecraft.client.gui.GuiGraphicsExtractor.class,
+                null,null,null);
+    }
+    static net.minecraft.world.entity.Entity viewEntity(net.minecraft.client.Camera camera){return camera.entity();}
+    static net.minecraft.world.phys.Vec3 eye(net.minecraft.client.Camera camera){return camera.position();}
+    static double feet(net.minecraft.client.player.LocalPlayer player,float partial){
+        return player.getY();
+    }
+    static void deferCinematic(Runnable overlay){SkijaHost.deferPostCompositeCineOverlay(overlay);}
+
     public static com.muoniumplayer.live.ControlEvents controls() {
         return new com.muoniumplayer.live.ControlEvents(
                 net.minecraft.client.gui.screens.options.controls.KeyBindsScreen.class,
