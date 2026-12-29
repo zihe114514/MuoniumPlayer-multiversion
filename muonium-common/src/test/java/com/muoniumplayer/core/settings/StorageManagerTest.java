@@ -87,18 +87,34 @@ class StorageManagerTest {
 
     @Test void storageChoiceIsScopedToGameAndDoesNotContainCredentials() throws Exception {
         Path home = tmp.toRealPath();
-        Path first = StoragePreferences.file(home, home.resolve("game1"));
-        Path second = StoragePreferences.file(home, home.resolve("game2"));
-        assertNotEquals(first, second);
+        var first = StoragePreferences.file(home, home.resolve("game1"));
+        var second = StoragePreferences.file(home, home.resolve("game2"));
+        assertNotEquals(first.path(), second.path());
         assertEquals(StoragePreferences.DEFAULT, StoragePreferences.read(first));
         var choice = new StoragePreferences.Selection("isolated", home.toString(), "");
         StoragePreferences.write(first, choice);
         assertEquals(choice, StoragePreferences.read(first));
         assertEquals(StoragePreferences.DEFAULT, StoragePreferences.read(second));
         assertEquals(Set.of("mode", "runtimeParent", "modelsParent"),
-                com.google.gson.JsonParser.parseString(Files.readString(first)).getAsJsonObject().keySet());
-        Files.writeString(first, "{");
+                com.google.gson.JsonParser.parseString(Files.readString(first.path())).getAsJsonObject().keySet());
+        Files.writeString(first.path(), "{");
         assertThrows(java.io.IOException.class, () -> StoragePreferences.read(first));
-        assertEquals("{", Files.readString(first));
+        assertEquals("{", Files.readString(first.path()));
+    }
+
+    @Test void instanceModeIsNotImportedIntoDesktopPreferences() throws Exception {
+        Path game = Files.createDirectory(tmp.resolve("game"));
+        var local = StoragePreferences.file(null, game);
+        var desktop = StoragePreferences.file(tmp.resolve("desktop"), game);
+        StoragePreferences.write(local, new StoragePreferences.Selection("portable", "ignored", "ignored"));
+        assertEquals(new StoragePreferences.Selection("portable", "", ""), StoragePreferences.read(local));
+        assertEquals(StoragePreferences.DEFAULT, StoragePreferences.read(desktop));
+        assertFalse(Files.exists(desktop.path()));
+    }
+
+    @Test void instanceStorageNeverReplacesConflictingFiles() throws Exception {
+        Path conflict = Files.writeString(tmp.resolve("config"), "keep");
+        assertThrows(java.io.IOException.class, () -> StoragePreferences.file(null, tmp));
+        assertEquals("keep", Files.readString(conflict));
     }
 }
