@@ -530,12 +530,16 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            if (!DEBUG_DRAW_DIRECT && DxSession.finish() && DxSession.immediate(false, savedFbo, offscreen)) return;
+            if (!DEBUG_DRAW_DIRECT && DxSession.finish() && DxSession.immediate(false, savedFbo, offscreen)) {
+                playerFrame = true;
+                return;
+            }
             if (DEBUG_DRAW_DIRECT) {
                 context.flushAndSubmit(directSurface);
             } else {
                 composite();
             }
+            playerFrame = true;
         } catch (Throwable t) {
             fail("endFrame 失败", t);
         } finally {
@@ -1408,6 +1412,24 @@ public final class SkijaHost {
 
     public static boolean inFrame() {
         return inFrame;
+    }
+
+    // This tree draws directly into the active target during endFrame.
+    private static boolean playerFrame;
+    public static boolean hasPlayerFrame() {
+        boolean displayed = playerFrame;
+        playerFrame = false;
+        return !disabled && displayed;
+    }
+
+    public static void suspendSession() {
+        playerFrame = false;
+        postCompositeCineOverlay = null;
+        GgtuFrame.useWindow();
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        closeDirect();
+        closeOffscreen();
     }
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */

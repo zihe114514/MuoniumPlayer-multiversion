@@ -1,5 +1,9 @@
 # 1.21.1 车道补充规范
 
+## 运行期加载约定
+
+Fabric API 0.116.15+1.21.1 的 HudRenderCallback 接收 DeltaTracker。NeoForge 21.1.249 使用 ClientTickEvent.Post 和 RenderGuiEvent.Post，窗口关闭时结束运行期会话。主界面在 endFrame 已绘制，主目标 blitToScreen(II)V 的 Fabric 正式名是 method_1237。仅处理主目标的运镜和 DX 提交。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 在 `WorldLyricsBridge` 的世界绘制范围内借用 `RenderSystem.getProjectionMatrix()` 和主目标的 `getColorTextureId()`。纹理页取 `AbstractTexture.getId()`。根姿态已带相机旋转，恢复视图栈前完成合批。光影包的 HUD 直画仍走原入口。

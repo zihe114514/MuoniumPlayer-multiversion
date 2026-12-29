@@ -1,0 +1,33 @@
+package com.muoniumplayer.live;
+
+import com.muoniumplayer.compat.mc.RuntimePlayer;
+import net.minecraft.client.Minecraft;
+import net.neoforged.fml.ModList;
+import net.neoforged.fml.loading.FMLPaths;
+import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.ScreenEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import java.util.concurrent.CompletableFuture;
+
+/** Uses the running client event bus only. Does not replay mod construction events. */
+public final class NeoForgeLivePlayer {
+    private NeoForgeLivePlayer() {}
+    public static String prepare(java.lang.instrument.Instrumentation vm,java.nio.file.Path cache,
+                                 Class<?> game,String mc)throws Exception {
+        if(ModList.get().isLoaded("muonium"))return "installed";
+        return RuntimePlayer.prepare(vm,cache,game,mc,null);
+    }
+
+    public static CompletableFuture<String> control(String command){
+        var mods=ModList.get();
+        String version=mods.getModContainerById("neoforge").orElseThrow().getModInfo().getVersion().toString();
+        return RuntimePlayer.control(command,"neoforge",version,FMLPaths.CONFIGDIR.get(),mods::isLoaded,
+                ()->{
+            var bus=NeoForge.EVENT_BUS;
+            bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
+            bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));
+            bus.addListener(RenderGuiEvent.Post.class,e->RuntimePlayer.hud());
+        });
+    }
+}
