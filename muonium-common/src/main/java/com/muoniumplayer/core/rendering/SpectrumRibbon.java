@@ -12,6 +12,7 @@ import io.github.humbleui.types.Rect;
 /** One batched path / two bounded draws. Paint and gradient live for the ribbon's lifetime. */
 final class SpectrumRibbon implements AutoCloseable {
     private Paint paint;
+    private PathBuilder builder;
     private Shader shader;
     private int cachedA,cachedB;
     private float cachedX,cachedWidth;
@@ -32,7 +33,10 @@ final class SpectrumRibbon implements AutoCloseable {
         float step=width/count;
         float stroke=Math.max(.8f,Math.min(2.8f,step*.43f));
         canvas.save();
-        try (PathBuilder builder=new PathBuilder()) {
+        try {
+            if (builder == null) builder = new PathBuilder();
+            else builder.reset();
+            builder.incReserve(count * 2);
             canvas.clipRect(Rect.makeXYWH(x-1f,baseline-maxHeight-2f,width+2f,maxHeight+4f));
             for(int bar=0;bar<count;bar++) {
                 int from=first+bar*length/count, to=first+(bar+1)*length/count;
@@ -58,6 +62,7 @@ final class SpectrumRibbon implements AutoCloseable {
         } finally { canvas.restore(); }
     }
     @Override public void close() {
+        if (builder != null) { builder.close(); builder = null; }
         if(paint!=null) {paint.setShader(null);paint.close();paint=null;}
         if(shader!=null) {shader.close();shader=null;}
     }

@@ -24,8 +24,26 @@ final class GlLyricState {
     private int rowLength, skipPixels, skipRows, alignment;
     private boolean blend, unpack;
     private int units;
+    private boolean world;
+    private static final int SCISSOR_BIT = 1 << (FLAGS.length - 1);
+
+    // Only bloom changes viewport, mask and blend factors later. It never touches the seven
+    // disabled capabilities. Restore only the flags we actually toggled on the world path.
+    void beginWorld(int width, int height, int[] box) {
+        world = true;
+        for (int i = 0; i < FLAGS.length - 1; i++) if ((flags & (1 << i)) != 0) glDisable(FLAGS[i]);
+        if ((flags & SCISSOR_BIT) == 0) glEnable(GL_SCISSOR_TEST);
+        glScissor(box[0], box[1], box[2] - box[0], box[3] - box[1]);
+        if (viewport[0] != 0 || viewport[1] != 0 || viewport[2] != width || viewport[3] != height)
+            glViewport(0, 0, width, height);
+        if (!blend) glEnablei(GL_BLEND, 0);
+        glColorMaski(0, true, true, true, false);
+        if (rgbEquation != GL_FUNC_ADD || alphaEquation != GL_FUNC_ADD) equation(GL_FUNC_ADD, GL_FUNC_ADD);
+        factors(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    }
 
     void take(boolean uploads, int textureUnits) {
+        world = false;
         unpack = uploads;
         units = textureUnits;
         fbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING);
@@ -90,7 +108,9 @@ final class GlLyricState {
         glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
         glScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
         for (int i = 0; i < FLAGS.length; i++) {
-            if ((flags & 1 << i) != 0) glEnable(FLAGS[i]);
+            int bit = 1 << i;
+            if (world && ((flags ^ SCISSOR_BIT) & bit) == 0) continue;
+            if ((flags & bit) != 0) glEnable(FLAGS[i]);
             else glDisable(FLAGS[i]);
         }
         if (blend) glEnablei(GL_BLEND, 0);

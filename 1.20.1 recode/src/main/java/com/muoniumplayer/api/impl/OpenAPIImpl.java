@@ -3,6 +3,7 @@ package com.muoniumplayer.api.impl;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.api.features.ExtensionModule;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.api.features.ExtensionWidget;
@@ -17,7 +18,7 @@ import java.util.Collections;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.List;
 
-public class OpenAPIImpl extends OpenAPI {
+public class OpenAPIImpl extends OpenAPI implements HudRenderDemand.Hooks {
 
     // 用 CopyOnWriteArrayList 而不是 ArrayList：
     // 实测 1.20.1 上首次 tick 会在遍历 eventHandlers 的过程中触发 RenderSystem 等类的静态初始化，
@@ -28,6 +29,10 @@ public class OpenAPIImpl extends OpenAPI {
     private final List<EventHandler> eventHandlers = new CopyOnWriteArrayList<>();
     private final List<ExtensionModule> modules = new CopyOnWriteArrayList<>();
     private final List<ExtensionWidget> widgets = new CopyOnWriteArrayList<>();
+
+    private final List<EventHandler> handlerView = Collections.unmodifiableList(eventHandlers);
+    private final List<ExtensionModule> moduleView = Collections.unmodifiableList(modules);
+    private final List<ExtensionWidget> widgetView = Collections.unmodifiableList(widgets);
 
     private final GLStateManager glStateManager = new GLStateManagerImpl();
     private final ValueManager valueManager = new ValueManagerImpl();
@@ -102,15 +107,18 @@ public class OpenAPIImpl extends OpenAPI {
 
     // ---- Forge 事件处理器在 S4/S5 会使用以下访问器 ----
 
+    @Override
     public List<EventHandler> getEventHandlers() {
-        return Collections.unmodifiableList(eventHandlers);
+        return handlerView;
     }
 
+    @Override
     public List<ExtensionModule> getModules() {
-        return Collections.unmodifiableList(modules);
+        return moduleView;
     }
 
+    @Override
     public List<ExtensionWidget> getWidgets() {
-        return Collections.unmodifiableList(widgets);
+        return widgetView;
     }
 }

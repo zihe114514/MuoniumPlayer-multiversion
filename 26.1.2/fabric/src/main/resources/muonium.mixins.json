@@ -12,6 +12,7 @@
     "GgtuPresentMixin",
     "DxWindowMixin",
     "GameRendererRenderLevelMixin",
+    "SectionDrawMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",
     "ProjectionMatrixBufferMixin",

@@ -49,6 +49,28 @@ public final class SkijaHudCache {
             this.live = live;
         }
     }
+    /** A proven empty built-in HUD only needs a maintenance pulse. Any change wakes it immediately. */
+    public static final class EmptyHud {
+        private boolean empty;
+        private long lastMaintenance;
+
+        public boolean skip(boolean confirmedEmpty, long now) {
+            if (!confirmedEmpty || !isEnabled()) {
+                if (empty) markDirty();
+                empty = false;
+                return false;
+            }
+            if (!empty) {
+                empty = true;
+                markDirty();
+            } else if (valid && !dirty && now >= lastMaintenance && now - lastMaintenance < IDLE_INTERVAL_NANOS) {
+                return true;
+            }
+            lastMaintenance = now;
+            return false;
+        }
+    }
+
     private static int cachedWidth;
     private static int cachedHeight;
     private static boolean valid;

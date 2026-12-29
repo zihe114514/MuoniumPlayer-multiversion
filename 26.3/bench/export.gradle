@@ -1,0 +1,32 @@
+// Apply with -I from 26.3. Only resolves and exports the actual development launcher.
+gradle.projectsEvaluated {
+    def fabric = gradle.rootProject.project(':fabric')
+    fabric.tasks.register('exportBench') {
+        dependsOn fabric.tasks.named('classes'), fabric.tasks.named('configureClientLaunch')
+        doLast {
+            def launch = fabric.tasks.named('runClient').get()
+            def meta = new File(gradle.rootProject.projectDir, '../build/fps263/meta')
+            meta.mkdirs()
+            new File(meta, 'runtime-path.txt').text = launch.classpath.asPath
+            new File(meta, 'compile-path.txt').text = fabric.sourceSets.main.compileClasspath.asPath
+            new File(meta, 'launch.json').text = groovy.json.JsonOutput.toJson([
+                    main: launch.mainClass.get(), jvm: launch.allJvmArgs, args: launch.args])
+        }
+    }
+    def neo = gradle.rootProject.project(':neoforge')
+    neo.tasks.register('exportNeo') {
+        dependsOn neo.tasks.named('classes'), neo.tasks.named('prepareClientRun')
+        doLast {
+            def launch = neo.tasks.named('runClient').get()
+            def meta = new File(gradle.rootProject.projectDir, '../build/fps263/meta')
+            meta.mkdirs()
+            new File(meta, 'neo-runtime.txt').text = launch.classpathProvider.asPath
+            new File(meta, 'neo-compile.txt').text = neo.sourceSets.main.compileClasspath.asPath
+            new File(meta, 'neo-launch.json').text = groovy.json.JsonOutput.toJson([
+                    main: launch.mainClass.get(), jvm: launch.allJvmArgs, args: launch.args,
+                    classes: neo.sourceSets.main.output.classesDirs.singleFile.absolutePath,
+                    resources: neo.sourceSets.main.output.resourcesDir.absolutePath,
+                    mods: launch.environmentProperty.get().findAll { key, value -> key == "MOD_CLASSES" }])
+        }
+    }
+}

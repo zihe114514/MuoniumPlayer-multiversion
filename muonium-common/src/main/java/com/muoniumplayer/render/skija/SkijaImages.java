@@ -270,6 +270,7 @@ public final class SkijaImages {
         if (portableRecording && (PENDING.containsKey(glId) || RASTER.containsKey(glId))) {
             return raster(glId);
         }
+        if (portableRecording) com.muoniumplayer.compat.d3d12.IslandReplay.borrowedTexture();
         if (portableRecording && external != null) return external.sample(glId, width, height);
         DirectContext context = SkijaHost.context();
         if (context == null) {

@@ -329,10 +329,11 @@ final class LyricPresentRenderer {
         compactSegments(batch, mvp, gpu.width, gpu.height);
         mvp.get(clipMatrix);
         TextureManager textures = Minecraft.getInstance().getTextureManager();
-        if (!gpu.drawLyrics(batch.floats, clipMatrix, segCount, segQuadStart, segQuadCount, segAdditive, i -> {
+        if (!gpu.drawWindowLyrics(batch.floats, clipMatrix, segCount, segQuadStart, segQuadCount, segAdditive, i -> {
             var texture = textures.getTexture((net.minecraft.resources.Identifier) segTextures[i]);
             if (texture == null || !(texture.getTexture() instanceof com.mojang.renderpearl.backend.opengl.GlTexture gl)) return null;
-            return gpu.texture(gl.glId(), gl.getWidth(0), gl.getHeight(0));
+            return gpu.glyphPage(gl.glId(), gl.getWidth(0), gl.getHeight(0),
+                    LyricGlyphAtlasBridge.dxVersion(texture));
         })) return false;
         noteConsumed(batch.quadCount);
         return true;

@@ -1,5 +1,6 @@
 package com.muoniumplayer.compat.d3d12;
 
+import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
 import com.muoniumplayer.render.d3d12.D3DDevice;
 import com.muoniumplayer.render.d3d12.FrameRing;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
@@ -32,7 +33,7 @@ public final class DxGpu implements AutoCloseable {
     private boolean closed;
     private final Map<Integer, Image> sampled = new HashMap<>();
     private Surface main, hud, top;
-    private FrameRing.Slot panelSlot;
+    private FrameRing.Slot panelSlot, windowSlot;
     private Paint behind;
     private Surface lyrics;
     private DxLyrics renderer;
@@ -91,14 +92,83 @@ public final class DxGpu implements AutoCloseable {
         boolean glow = false;
         for (int i = 0; i < count; i++) glow |= additive[i];
         Canvas canvas = beginLyrics(glow);
-        if (canvas == null) return false;
+        if (canvas == null || !segments(canvas, vertices, matrix, count, starts, sizes, additive, resolve)) return false;
+        commitLyrics();
+        return true;
+    }
+
+    /**
+     * Synchronous GL bridge only. Reserve the actual output while the game still owns its
+     * clean framebuffer. PLUS then blends against the exact base, including saturation and
+     * subsequent dark ink. No intermediate backdrop snapshot or full-screen lyric layer.
+     */
+    public boolean drawWindowLyrics(float[] vertices, float[] matrix, int count, int[] starts, int[] sizes,
+                                    boolean[] additive, java.util.function.IntFunction<Image> resolve) {
+        if (independent) return drawLyrics(vertices, matrix, count, starts, sizes, additive, resolve);
+        if (windowSlot != null) throw new IllegalStateException("Unconsumed window lyrics");
+        if (renderer == null) renderer = new DxLyrics();
+        boolean glow = false;
+        for (int i = 0; i < count; ++i) glow |= additive[i];
+        FrameRing.Slot slot = frames.acquire(device.returned(), device.written());
+        if (slot == null) return drawLyrics(vertices, matrix, count, starts, sizes, additive, resolve);
+        if (glow) device.acquireWindow(slot, gl.copyWindow(slot));
+        else device.acquire(slot);
+        windowSlot = slot;
+        Canvas canvas = targets.surface(slot.index()).getCanvas();
+        boolean complete = false;
+        int save = canvas.save();
+        try {
+            if (!glow) canvas.clear(0);
+            canvas.translate(0, height);
+            canvas.scale(1, -1);
+            complete = glow && count > 1
+                    ? renderer.opaque(canvas, vertices, matrix, width, height, count, starts, sizes, additive, resolve)
+                    : segments(canvas, vertices, matrix, count, starts, sizes, additive, resolve);
+            return complete;
+        } finally {
+            canvas.restoreToCount(save);
+            if (!complete) discardWindow();
+        }
+    }
+
+    private boolean segments(Canvas canvas, float[] vertices, float[] matrix, int count, int[] starts,
+                             int[] sizes, boolean[] additive, java.util.function.IntFunction<Image> resolve) {
         for (int i = 0; i < count; i++) {
             Image page = resolve.apply(i);
             if (page == null || !renderer.segment(canvas, page, matrix, width, height,
                     vertices, starts[i], sizes[i], additive[i])) return false;
         }
-        commitLyrics();
         return true;
+    }
+
+    public boolean hasWindowLyrics() { return windowSlot != null; }
+
+    private void discardWindow() {
+        FrameRing.Slot slot = windowSlot;
+        windowSlot = null;
+        Surface output = targets.surface(slot.index());
+        output.getCanvas().clear(0);
+        submit(output);
+        frames.discard(slot, device.signal(slot));
+    }
+
+    /** Complete the same slot after drawing the HUD and any top layer. */
+    public boolean presentWindow(Consumer<Canvas> overlays) {
+        if (windowSlot == null) return draw(overlays);
+        FrameRing.Slot slot = windowSlot;
+        Surface output = targets.surface(slot.index());
+        Canvas canvas = output.getCanvas();
+        int save = canvas.save();
+        try {
+            canvas.translate(0, height);
+            canvas.scale(1, -1);
+            overlays.accept(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+        windowSlot = null;
+        publish(slot, output);
+        return gl.present(revision, gl.sceneFbo) == revision;
     }
 
     public DxLyrics lyrics() { return renderer; }
@@ -120,7 +190,65 @@ public final class DxGpu implements AutoCloseable {
         return top;
     }
 
-    public boolean hasSamples() { return !sampled.isEmpty(); }
+    /** Render-thread identity detached from the MC texture. Never attach the page or GL name to a worker. */
+    public static final class PageVersion {
+        private long generation;
+
+        public void changed() { ++generation; }
+    }
+
+    private static final class CachedPage {
+        final Image copy;
+        final PageVersion owner;
+        final long generation;
+        final int id;
+        boolean used = true;
+
+        CachedPage(Image copy, PageVersion owner, int id) {
+            this.copy = copy;
+            this.owner = owner;
+            this.generation = owner.generation;
+            this.id = id;
+        }
+    }
+
+    // One private DX copy per resident 1024² atlas page, including the two handoff pages.
+    private final CachedPage[] pages = new CachedPage[LyricGlyphAtlas.MAX_PAGES + 2];
+    private int pageCount;
+    private boolean sampledPage;
+
+    public boolean hasSamples() { return sampledPage || !sampled.isEmpty(); }
+
+    /** A fixed-size atlas page has an explicit mutation counter. Every other texture is frame-local. */
+    public Image glyphPage(int id, int w, int h, PageVersion version) {
+        if (version == null || w != LyricGlyphAtlas.PAGE_SIZE || h != LyricGlyphAtlas.PAGE_SIZE)
+            return texture(id, w, h);
+        for (int i = 0; i < pageCount; ++i) {
+            CachedPage page = pages[i];
+            if (page.owner != version && page.id != id) continue;
+            if (page.id == id && page.owner == version && page.generation == version.generation) {
+                sampledPage = page.used = true;
+                return page.copy;
+            }
+            dropPage(i);
+            break;
+        }
+        if (pageCount == pages.length) return texture(id, w, h);
+        Image copy = sample(id, w, h);
+        if (copy != null) {
+            pages[pageCount++] = new CachedPage(copy, version, id);
+            sampledPage = true;
+        }
+        return copy;
+    }
+
+    private void dropPage(int i) {
+        CachedPage page = pages[i];
+        pages[i] = pages[--pageCount];
+        pages[pageCount] = null;
+        if (renderer != null) renderer.forget(page.copy);
+        page.copy.close();
+    }
 
     public Image texture(int id, int w, int h) {
         Image image = sampled.get(id);
@@ -132,6 +260,7 @@ public final class DxGpu implements AutoCloseable {
     }
 
     public void endFrame() {
+        if (windowSlot != null && !closed) discardWindow();
         if (panelSlot != null && !closed) {
             // An explicit host FBO or a cancelled frame can consume the panel without
             // publishing the reserved output. It must still retire behind the producer fence.
@@ -142,7 +271,16 @@ public final class DxGpu implements AutoCloseable {
             panelSlot = null;
         }
         hasLyrics = false;
-        for (Image image : sampled.values()) image.close();
+        sampledPage = false;
+        for (int i = pageCount - 1; i >= 0; --i) {
+            CachedPage page = pages[i];
+            if (closed || !page.used || page.generation != page.owner.generation) dropPage(i);
+            else page.used = false;
+        }
+        for (Image image : sampled.values()) {
+            if (renderer != null) renderer.forget(image);
+            image.close();
+        }
         sampled.clear();
     }
 

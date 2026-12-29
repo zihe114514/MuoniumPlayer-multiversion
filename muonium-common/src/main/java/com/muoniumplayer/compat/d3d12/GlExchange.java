@@ -149,15 +149,21 @@ final class GlExchange implements AutoCloseable {
 
     // FBO 0 has its origin at the bottom. Uploaded texture row zero is already at the top.
     long copy(int slot, long prior, int source, int w, int h) {
-        return transfer(slot, prior, source, textures[slot], 0, 0, w, h);
+        return transfer(slot, prior, source, textures[slot], 0, 0, w, h, source == 0);
     }
 
     long store(int slot, long written, int texture, int x, int y, int w, int h) {
         if (texture == 0) throw new IllegalArgumentException("Missing destination page");
-        return transfer(slot, written, textures[slot], texture, x, y, w, h);
+        return transfer(slot, written, textures[slot], texture, x, y, w, h, false);
     }
 
-    private long transfer(int slot, long prior, int source, int destination, int x, int y, int w, int h) {
+    /** Final slots already have the GL orientation. The D3D canvas will flip the overlays once. */
+    long copyWindow(FrameRing.Slot slot) {
+        int index = slot.index();
+        return transfer(index, slot.readyValue(), 0, textures[index], 0, 0, width, height, false);
+    }
+
+    private long transfer(int slot, long prior, int source, int destination, int x, int y, int w, int h, boolean flip) {
         int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int previousRead = -1;
@@ -183,8 +189,8 @@ final class GlExchange implements AutoCloseable {
             }
             outputAttached = true;
             attach(GL30.GL_DRAW_FRAMEBUFFER, inputFbo, destination);
-            GL30.glBlitFramebuffer(0, source == 0 ? height : 0, source == 0 ? width : w,
-                    source == 0 ? 0 : h, x, y, x + w, y + h, GL11.GL_COLOR_BUFFER_BIT,
+            GL30.glBlitFramebuffer(0, flip ? height : 0, source == 0 ? width : w,
+                    flip ? 0 : source == 0 ? height : h, x, y, x + w, y + h, GL11.GL_COLOR_BUFFER_BIT,
                     source == 0 ? GL11.GL_LINEAR : GL11.GL_NEAREST);
             if (source == 0) {
                 GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, mask);

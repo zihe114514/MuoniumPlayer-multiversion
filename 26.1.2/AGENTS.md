@@ -1,5 +1,11 @@
 # 26.1.2 车道补充规范
 
+## 区块绘制与歌词设备（2026-12-29）
+
+已分别核对本树 Fabric Loader 0.19.3 与 API 0.155.3+26.1.2、NeoForge 26.1.2.126 的实际编译依赖。LevelRenderer.prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender; 在一次提取中只读同一形参，循环内 Matrix4f(Matrix4fc) 生成的快照只交给 DynamicUniforms.ChunkSectionInfo。DynamicUniformStorage.writeUniforms 通过 CommandEncoder 映射当前缓冲，在返回前调用 ChunkSectionInfo.write。Std140Builder.putMat4f 只读矩阵写入 ByteBuffer。@Share 将副本限制在本次调用，禁止借给后一次相机或阴影提取。只复用第二个 ChunkSectionLayer.values() 只读循环的枚举数组。draw 在原始槽位 19，缺失时原版跳至同一循环末尾，保留自定义分发器的 getRenderSectionSlice 查询。
+
+两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 `WorldLyricsHudDraw` 使用 `Minecraft.getMainRenderTarget()` 提供的 Blaze3D 目标，`getColorTexture()` 必须指向可用的 `GlTexture`。世界收集与绘制分离，沿用本树 `GameRendererRenderLevelMixin` 在关卡绘制之后的时机，离开当前帧前清掉待提交数据。

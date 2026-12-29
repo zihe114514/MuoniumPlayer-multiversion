@@ -125,14 +125,14 @@ public final class WorldLyricsBridge {
         LyricDevice.INSTANCE.heartbeat();
         if (!HudConfig.worldLyricsEnabled) {
             WorldLyricsHudDraw.beginWorldFrame();
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
         }
         if (broken || !HudConfig.worldLyricsEnabled) return;
         if (collector == null) return;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
             if (mc.gameRenderer == null) return;
@@ -200,7 +200,7 @@ public final class WorldLyricsBridge {
             WorldLyricsRenderer.preparePlaybackWorkers();
             if (settings.styleModern && settings.huiguang && !settings.sonnet
                     && com.muoniumplayer.render.skija.GlGlyphWorker.available()) WorldBillboard.prepareEffects();
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;
                 System.out.println("[WorldLyrics/trace] 开关已开、世界正常，但当前没有已加载的歌词"

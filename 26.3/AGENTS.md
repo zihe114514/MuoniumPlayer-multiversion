@@ -12,6 +12,21 @@
 - 查不到准确依据时明确“未确认”，不得猜替代 API、用空实现假装支持或通过升级依赖掩盖问题。执行根规范「API 与版本事实」的证据要求。
 - 分别记录两组合的核实、编译及实测结果；未验证不得写成通过，一侧成功不得称“双加载器已兼容”。
 
+## 区块绘制与世界歌词（2026-12-29）
+
+- 26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的 LevelRenderer 字节码分别核对过。两端的 `extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I` 在分发器加锁后逐区块读取 SectionMesh。原版循环从位置 94 开始调用 ChunkSectionLayer.values()，位置 13 的局部变量是唯一的 SectionMesh。两端的 `DynamicGpuData.ChunkSectionInfo(int,int,int,float)` 和 `DynamicGpuData.IndexedDraw(int,int,int,int,int)` 是只含标量的不可变记录。
+- SectionDrawMixin 只在上述提取方法内筛选空层、复用完全相同的记录。两个组合的 `SectionMesh.SectionDraw` 位于局部槽 20，调用 `SectionRenderDispatcher.getRenderSectionSlice(SectionMesh, ChunkSectionLayer)` 位于偏移 140。每个组的新 `ArrayList()` 分别在 Fabric 的 471 和 NeoForge 的 468 创建。只传递上一轮的容量提示，新旧列表相互独立。
+- SectionMeshMixin 仅在原版 CompiledSectionMesh 自身保留其层掩码和弱引用。两端的 CompileTask 都会构造新网格，ResortTransparencyTask 只重排 TRANSLUCENT。仅 SOLID 与 CUTOUT 的非自定义索引、已上传且未关闭的切片可命中。分发器变更、回收、setVertexBufferUploaded(ChunkSectionLayer)、setIndexBufferUploaded(ChunkSectionLayer) 或 close() 都会使缓存失效。透明层、特殊网格和分发器子类继续从原处查询。两端均检查 `GpuBuffer.isClosed()Z`。不得跨网格持有设备资源。
+- 更换加载器、映射或渲染器后须重新核对注入点。可用 `-Dmuonium.performance.sectionCache=false` 关闭运行优化。用 `-Dmuonium.performance.verifySections=true` 在移动视角诊断中逐次与原版查询的缓冲身份和偏移比较。此类检查不参与性能计分。
+- 26.3 的 `PoseStack.isEmpty()Z` 表示回到根位，复用姿态栈前必须满足这个条件。图集页局部写入和 `DynamicTexture.upload()V`、`close()V` 会通知 DX12 副本失效。两个加载器的 `muonium.mixins.json` 和运行时导出的 LevelRenderer 都须核对。探针源码位于 [bench](bench/README.md)，不得进入交付包。
+
+### Vulkan 的 HUD 重绘与呈现
+
+- 26.3 Fabric 0.19.5 与 NeoForge 26.3.0.16-beta 分端核对过 Minecraft.renderFrame 中的 blitFromTexture、CommandEncoder.submit、GpuSurface.present 顺序，位置分别为 606/686/716 和 619/699/729。VulkanCommandEncoder.submit()V 关闭 VulkanQueue.Submission，由 vkQueueSubmit2KHR 向同一图形队列提交。VulkanGpuSurface.present()V 的 RETURN 之后才能将已排队的备用图层标为可写。
+- 普通 HUD 可复用另一个已交给 Skia 的图层。两张纹理归窗口所有，额外一张最多 32 MiB。重用上一张时不交换。主界面、实时底图、生成帧路径和同帧重复写保持原来的显式提交。窗口重建先排空队列再释放借用的表面和纹理。可用 -Dmuonium.performance.rotateVulkanHud=false 对照。
+- 窗口诊断只在 Minecraft.isGameLoadFinished()Z 为真后运行。两端的 onResourceLoadFinished(GameLoadCookie) 都更新 gameLoadFinished，避免探针自动退出时资源线程仍在创建管线。游戏内正常绘制不受这个诊断闸门影响。
+- 两端都完成Vulkan 窗口探针的 120 次逐帧颜色回读、120 次呈现、118 次图层轮换和一次窗口尺寸变化。此处验证的是游戏 Vulkan 的窗口层，Windows 独立 HUD 的提交另计。
+
 ## 配置快照
 
 | 项目 | 当前值/来源 |

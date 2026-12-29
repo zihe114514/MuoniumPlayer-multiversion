@@ -188,6 +188,8 @@ public final class GlassLook {
             // The topmost Screen capture is already a downscaled, linear-filtered snapshot.
             // Do not rebuild the full-screen blur cache while alternating base and island passes.
             float sigma = topmost ? 0f : blurSigma(surface);
+            if (topmost && amount > .004f && com.muoniumplayer.compat.d3d12.IslandReplay.deferLens(
+                    x, y, width, height, radius, opacityScale)) return true;
             return SkijaEffects.liquidBackdrop(x, y, width, height, radius, sigma, amount);
         } finally {
             if (topmost) {

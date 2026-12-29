@@ -972,11 +972,20 @@ public final class WorldLyricsState {
         /** 黑色也是有效的封面色，是否覆盖单独存储。 */
         public int rgbOverride;
         boolean gradient;
+        int colorSlot;
 
         private void setColorPosition(float left, float width, int[] lut) {
-            position = layoutPosition(left, width);
+            setColorPosition(layoutPosition(left, width), lut);
+        }
+
+        private void setColorPosition(float normalized, int[] lut) {
+            position = normalized;
             gradient = lut != null;
-            if (gradient) rgbOverride = lutSample(lut, position);
+            if (gradient) {
+                int index = lutIndex(lut, position);
+                rgbOverride = lut[index] & 0xffffff;
+                colorSlot = index + 1;
+            }
         }
 
         int ink(int baseRgb) {
@@ -1024,6 +1033,7 @@ public final class WorldLyricsState {
             position = -1f;
             rgbOverride = 0;
             gradient = false;
+            colorSlot = 0;
             rot = dx = dy = scale = 0f;
             tokenRgb = 0;
             cadenzaGlow = 0f;
@@ -2110,10 +2120,10 @@ public final class WorldLyricsState {
     }
 
     /** 渐变 LUT 采样：position∈[0,1] → 0xRRGGBB。 */
-    private static int lutSample(int[] lut, float position) {
+    private static int lutIndex(int[] lut, float position) {
         float p = Math.max(0f, Math.min(1f, position));
         int idx = (int) (p * (lut.length - 1));
-        return lut[Math.min(idx, lut.length - 1)] & 0xFFFFFF;
+        return Math.min(idx, lut.length - 1);
     }
 
     /** 预热与上屏共用折行、绘光落点和采样公式。重复字在不同位置可能需要不同的格子。 */
@@ -2151,7 +2161,7 @@ public final class WorldLyricsState {
                     }
                     if (lut != null) {
                         float left = layout == null ? x : layout[visible * 4];
-                        rgb = lutSample(lut, layoutPosition(left, w));
+                        rgb = lut[lutIndex(lut, layoutPosition(left, w))] & 0xffffff;
                     }
                     colors[visible++] = rgb & 0xFFFFFF;
                     chars.append(ch);
@@ -2844,7 +2854,7 @@ public final class WorldLyricsState {
         }
 
         if (!cadenza && !sonnet && f.translationLines != null) {
-            appendTranslation(out, f, elapsedMs, alphaMul, wordPop, huiguang, pixelWidthOf, gradientLut, k, y);
+            appendTranslation(out, f, elapsedMs, alphaMul, wordPop, huiguang, pixelWidthOf, gradientLut, k, y, geometry);
         }
 
         // ---- 出场级联：行 alpha 已经是统一淡出系数（alphaMul），
@@ -3048,10 +3058,7 @@ public final class WorldLyricsState {
 
     private static void appendTranslation(LyricGlyphs out, SpawnedLine f, long elapsedMs, float alphaMul,
                                           boolean wordPop, boolean huiguang, PixelWidthOf pixelWidthOf,
-                                          int[] gradientLut, int k, float y) {
-        int transKaraokeIdx = 0;
-        int seed = out.seed;
-        boolean transKaraoke = f.transKaraokeMode;
+                                          int[] gradientLut, int k, float y, LineGeometry geometry) {
         // 整行淡入档的淡入曲线：用主行真实演唱进度 —— 有逐字轴时以主轴末字
         // 时刻为准（revealMs 是 chars×55ms 的估算，与真实演唱进度无关，
         // 有轴歌在 33% 进度就全亮）；无轴歌维持 revealMs 口径。
@@ -3064,70 +3071,81 @@ public final class WorldLyricsState {
             secFadeBase = (float) clamp01((double) elapsedMs / f.revealMs);
         }
         float secAlphaMul = alphaMul * 0.95f * (0.5f + 0.5f * secFadeBase);
-        if (secAlphaMul > 0.02f) {
-            float ty = y + LINE_H * TRANSLATION_GAP_LINES;   // y 已停在主块最后一行基线之后
-            for (String tLine : f.translationLines) {
-                float tw = pixelWidthOf.widthOf(tLine);
-                float tx = -tw / 2f;
-                for (int i = 0; i < tLine.length(); i++) {
-                    char c = tLine.charAt(i);
-                    if (Character.isWhitespace(c)) {
-                        tx += pixelWidthOf.charWidth(c);
-                        continue;
-                    }
-                    // k 用独立负相位键 —— 确定性抖动/出场级联的相位空间与主字隔离
-                    int key = TRANSLATION_KEY_BASE + k;
-                    if (transKaraoke) {
-                        // ---- 逐字点亮档：与主行同款入场曲线（落位上浮 + smoothstep
-                        //      淡入）+ 唱到弹一下（word pop 同式回弹，幅度按副行
-                        //      字号收敛到 0.35），点亮进度走主行同一条 lit 曲线口径
-                        //      （翻译轴相邻字时刻差 < LIGHT_UP_MS 时补到下限）。
-                        int ti = Math.min(transKaraokeIdx, f.translationCharTimes.length - 1);
-                        float tAt = f.translationCharTimes[ti];
-                        float tEnter = (elapsedMs - tAt) / ENTER_MS;
-                        float litWin = HuiguangMotion.LIGHT_UP_MS;
-                        if (ti + 1 < f.translationCharTimes.length) {
-                            litWin = Math.max(HuiguangMotion.LIGHT_UP_MS,
-                                    f.translationCharTimes[ti + 1] - tAt);
-                        }
-                        float tLit = HuiguangMotion.smooth01((elapsedMs - tAt) / litWin);
-                        if (tEnter > 0f && tLit > 0.001f) {
-                            float landed = (float) clamp01(tEnter);
-                            float back = easeOutBack(landed);
-                            float fadeT = (float) clamp01(tEnter / 0.6f);
-                            float fade = fadeT * fadeT * (3f - 2f * fadeT);
-                            float gy = ty + (1f - back) * (CHAR_LIFT_PX * 0.5f);
-                            float pop = 0.72f;
-                            if (wordPop) {
-                                float popT = (elapsedMs - tAt) / 160f;
-                                float back01 = (float) clamp01(1f - popT);
-                                pop *= 1f + 0.35f * back01 * back01;
-                            }
-                            float a = alphaMul * 0.95f * fade;
-                            if (a > 0.02f) {
-                                LyricGlyph g = out.addGlyph(c, tx, gy, a, key, pop);
-                                g.setColorPosition(tx, tw, gradientLut);
-                                g.huiguangLit = tLit;
-                                out.addAppearAt(tAt);
-                                if (huiguang) {
-                                    if (f.transEffects) g.huiguangFlash = HuiguangMotion.flashEnvelope(elapsedMs - tAt);
-                                    out.addTranslationFlight(f.transEffects, key, seed,
-                                            tx, ty - LYRIC_SIZE * 0.6f, tx, gy);
-                                }
-                            }
-                        }
-                        transKaraokeIdx++;
-                    } else {
-                        LyricGlyph g = out.addGlyph(c, tx, ty, secAlphaMul, key, 0.72f);
-                        g.setColorPosition(tx, tw, gradientLut);
-                        out.addAppearAt(0f);
-                        if (huiguang) out.huiguangFlights.add(null);
-                    }
-                    tx += pixelWidthOf.charWidth(c);
-                    k++;
+        if (!(secAlphaMul > .02f)) return;
+        float ty = y + LINE_H * TRANSLATION_GAP_LINES;
+        int key = TRANSLATION_KEY_BASE + k;
+        if (geometry != null) {
+            TranslationLayout layout = geometry.translation;
+            if (layout == null) geometry.translation = layout = new TranslationLayout(f, pixelWidthOf);
+            int index = 0;
+            for (int end : layout.ends) {
+                for (; index < end; index++) {
+                    if (layout.ordered && elapsedMs <= layout.start[index]) return;
+                    appendTranslatedGlyph(out, f, elapsedMs, alphaMul, secAlphaMul, wordPop, huiguang, gradientLut,
+                            key + index, layout.chars[index], layout.left[index], ty, layout.position[index],
+                            layout.start[index], layout.window[index]);
                 }
                 ty += LINE_H;
             }
+            return;
+        }
+        // The pixel font has no generation counter. Continue measuring its live advances.
+        int index = 0;
+        for (String text : f.translationLines) {
+            float width = pixelWidthOf.widthOf(text), tx = -width / 2f;
+            for (int i = 0; i < text.length(); i++) {
+                char ch = text.charAt(i);
+                if (!Character.isWhitespace(ch)) {
+                    int ti = f.transKaraokeMode ? Math.min(index, f.translationCharTimes.length - 1) : -1;
+                    float start = ti < 0 ? 0 : f.translationCharTimes[ti];
+                    appendTranslatedGlyph(out, f, elapsedMs, alphaMul, secAlphaMul, wordPop, huiguang, gradientLut,
+                            key + index, ch, tx, ty, layoutPosition(tx, width), start, lightWindow(f, ti, start));
+                    index++;
+                }
+                tx += pixelWidthOf.charWidth(ch);
+            }
+            ty += LINE_H;
+        }
+    }
+
+    private static float lightWindow(SpawnedLine f, int ti, float start) {
+        return ti >= 0 && ti + 1 < f.translationCharTimes.length
+                ? Math.max(HuiguangMotion.LIGHT_UP_MS, f.translationCharTimes[ti + 1] - start)
+                : HuiguangMotion.LIGHT_UP_MS;
+    }
+
+    private static void appendTranslatedGlyph(LyricGlyphs out, SpawnedLine line, long elapsed, float alpha,
+                                               float rowAlpha, boolean wordPop, boolean huiguang, int[] lut,
+                                               int key, char ch, float x, float y, float position, float start,
+                                               float window) {
+        if (!line.transKaraokeMode) {
+            out.addGlyph(ch, x, y, rowAlpha, key, .72f).setColorPosition(position, lut);
+            out.addAppearAt(0f);
+            if (huiguang) out.huiguangFlights.add(null);
+            return;
+        }
+        float age = elapsed - start;
+        if (age <= 0f) return;
+        float lit = age >= window ? 1f : HuiguangMotion.smooth01(age / window);
+        if (lit <= .001f) return;
+        float gy = y, pop = .72f, opacity = alpha * .95f;
+        if (age < ENTER_MS) {
+            float enter = age / ENTER_MS;
+            gy += (1f - easeOutBack(enter)) * (CHAR_LIFT_PX * .5f);
+            opacity *= HuiguangMotion.smooth01(enter / .6f);
+            if (wordPop && age < 160f) {
+                float back = 1f - age / 160f;
+                pop *= 1f + .35f * back * back;
+            }
+        }
+        if (opacity <= .02f) return;
+        LyricGlyph glyph = out.addGlyph(ch, x, gy, opacity, key, pop);
+        glyph.setColorPosition(position, lut);
+        glyph.huiguangLit = lit;
+        out.addAppearAt(start);
+        if (huiguang) {
+            if (line.transEffects) glyph.huiguangFlash = HuiguangMotion.flashEnvelope(age);
+            out.addTranslationFlight(line.transEffects, key, out.seed, x, y - LYRIC_SIZE * .6f, x, gy);
         }
     }
 
@@ -3238,8 +3256,50 @@ public final class WorldLyricsState {
         return time + seededJitter(k, 0L, 7, seed) * 20f;
     }
 
+    /** Measured once for the wrapped subtitle and font generation. Time can move in either direction. */
+    private static final class TranslationLayout {
+        final char[] chars;
+        final float[] left, position, start, window;
+        final int[] ends;
+        final boolean ordered;
+
+        TranslationLayout(SpawnedLine line, PixelWidthOf metrics) {
+            int capacity = textLength(line.translationLines);
+            chars = new char[capacity];
+            left = new float[capacity];
+            position = new float[capacity];
+            start = new float[capacity];
+            window = new float[capacity];
+            ends = new int[line.translationLines.size()];
+            boolean sorted = line.transKaraokeMode;
+            int index = 0, row = 0;
+            for (String text : line.translationLines) {
+                float width = metrics.widthOf(text), x = -width / 2f;
+                for (int i = 0; i < text.length(); i++) {
+                    char c = text.charAt(i);
+                    if (!Character.isWhitespace(c)) {
+                        chars[index] = c;
+                        left[index] = x;
+                        position[index] = layoutPosition(x, width);
+                        if (line.transKaraokeMode) {
+                            int ti = Math.min(index, line.translationCharTimes.length - 1);
+                            start[index] = line.translationCharTimes[ti];
+                            window[index] = lightWindow(line, ti, start[index]);
+                            if (index != 0 && start[index] < start[index - 1]) sorted = false;
+                        }
+                        index++;
+                    }
+                    x += metrics.charWidth(c);
+                }
+                ends[row++] = index;
+            }
+            ordered = sorted;
+        }
+    }
+
     /** 随句身的字体度量一起失效。k 包括空白，逐字时间轴仅按非空白字符推进。 */
     private static final class LineGeometry {
+        private TranslationLayout translation;
         final int seed;
         final float totalWidth;
         final float[] widths, advances, appearAt;

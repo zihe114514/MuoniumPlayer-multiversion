@@ -1,5 +1,11 @@
 # 26.4 客户端移植
 
+## 区块绘制与歌词设备（2026-12-29）
+
+已分别核对本树 Fabric Loader 0.20.1 与 API 0.169.4+26.4、NeoForge 26.4.0.34-beta 的实际编译依赖。LevelRenderer.extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I 在 SectionRenderDispatcher 锁内按层生成 DynamicGpuData.ChunkSectionInfo(IIIFII)，两个末尾偏移是 bufferStartOffset 和 bakedBufferOffset。相同位置也必须逐层复核这两个偏移。IndexedDraw(IIIII) 仍逐项核对。两个加载器的原始 sectionMesh 与 draw 局部变量分别在槽位 14 和 20，以类型和序号捕获。只在原版不可变网格的 SOLID 和 CUTOUT 上借用弱切片，上传、关闭、分发器更换或缓冲关闭时失效。保留透明排序和当帧可见性。
+
+两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。跟随 Vulkan 的 LyricDevice 只在最多四槽的普通墨迹与平面管线上启用 LYRIC_FOUR_PAGES，其余模式保留完整采样器布局。独立 Windows HUD 使用各自的录制与回放路径。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 Vulkan 的 `LyricDevice` 通过 `LyricTexture.layout` 选择当前附件格式，创建渲染通道之后才能使用 `activeSubpass()` 取得已编译管线。全屏三角形取 `core/screentriangle`。测试实例要核对实际后端日志，缺少版本号的 options 会经数据迁移还原默认图形后端。

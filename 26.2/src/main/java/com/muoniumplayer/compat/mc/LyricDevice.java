@@ -67,6 +67,9 @@ public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBuffe
                 .uploadGpu(vertices, 4, GpuBuffer.USAGE_VERTEX);
     }
 
+    // Blaze3D uses the same page count for the sampler layout and bindings below.
+    @Override protected boolean compactInk() { return true; }
+
     @Override protected RenderPipeline pipeline(Pass mode) {
         var images = BindGroupLayout.builder();
         for (int i = 0; i < mode.units(); i++) images.withSampler(NAMES[i]);
@@ -84,6 +87,7 @@ public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBuffe
             builder.withVertexShader(shader).withFragmentShader(shader)
                     .withVertexBinding(0, format).withPrimitiveTopology(PrimitiveTopology.QUADS);
             if (mode.plane()) builder.withShaderDefine("PLANE");
+            if (mode == Pass.INK4 || mode == Pass.PLANE4) builder.withShaderDefine("LYRIC_FOUR_PAGES");
             if (mode == Pass.LINEAR) builder.withShaderDefine("LINEAR_LIGHT");
         } else {
             builder.withVertexShader("core/screenquad")

@@ -166,6 +166,16 @@ public final class WorldLyricsSettings implements WorldLyricsState.Params {
     public boolean hudDraw;
     /** 绘光关键字表（folia wordColors）：格式「词:RRGGBB,词:RRGGBB,…」；空 = 无关键字。 */
     public String keywordColors = "";
+    private String parsedSpec;
+    private LyricKeywordTable parsedKeywords;
+
+    LyricKeywordTable keywords() {
+        if (parsedKeywords == null || parsedSpec != keywordColors) {
+            parsedSpec = keywordColors;
+            parsedKeywords = LyricKeywordTable.of(keywordColors);
+        }
+        return parsedKeywords;
+    }
 
     /** 帧头快照（WorldLyricsBridge 调）。 */
     public static WorldLyricsSettings snapshot() {

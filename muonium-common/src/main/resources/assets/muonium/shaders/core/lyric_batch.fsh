@@ -5,6 +5,7 @@ uniform sampler2D Page0;
 uniform sampler2D Page1;
 uniform sampler2D Page2;
 uniform sampler2D Page3;
+#ifndef LYRIC_FOUR_PAGES
 uniform sampler2D Page4;
 uniform sampler2D Page5;
 uniform sampler2D Page6;
@@ -12,6 +13,7 @@ uniform sampler2D Page7;
 uniform sampler2D Page8;
 uniform sampler2D Page9;
 uniform sampler2D Page10;
+#endif
 
 layout(location = 0) in vec2 st;
 layout(location = 1) in vec4 color;
@@ -25,6 +27,9 @@ vec4 glyph() {
         case 0: return texture(Page0, st);
         case 1: return texture(Page1, st);
         case 2: return texture(Page2, st);
+#ifdef LYRIC_FOUR_PAGES
+        default: return texture(Page3, st);
+#else
         case 3: return texture(Page3, st);
         case 4: return texture(Page4, st);
         case 5: return texture(Page5, st);
@@ -33,6 +38,7 @@ vec4 glyph() {
         case 8: return texture(Page8, st);
         case 9: return texture(Page9, st);
         default: return texture(Page10, st);
+#endif
     }
 }
 

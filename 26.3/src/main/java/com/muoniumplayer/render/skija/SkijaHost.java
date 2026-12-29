@@ -104,6 +104,9 @@ public final class SkijaHost {
     // in the same present is throttled. The low bit distinguishes HUD with/without the island.
     private static long hudGeneration;
     private static final HudFrameClock hudClock = new HudFrameClock();
+    private static final HudFrameClock.Cadence islandContent = new HudFrameClock.Cadence();
+    private static com.muoniumplayer.compat.d3d12.IslandReplay islandReplay;
+    private static boolean islandReplayFailed;
     private static boolean islandDue;
     private static boolean timedHud;
     private static final HudRegions hudRegions = new HudRegions();
@@ -1102,6 +1105,7 @@ public final class SkijaHost {
         boolean deltaOverridden = false;
         Throwable hudFailure = null;
         int clearedGeneration = 0;
+        Surface liveHud = null;
         long reads = GlassBackdrop.sampleRequests();
         try {
             if (!vulkan) {
@@ -1138,6 +1142,10 @@ public final class SkijaHost {
                 clearedGeneration = hudOffscreen.getGenerationId();
                 if (!bypassThrottle) track(hudRegions, hudOffscreen, clearedGeneration);
                 else hudRegions.abort();
+            } else if (DxSession.liveUi()) {
+                // A maintenance-only callback on the live DX surface must not publish a blank layer.
+                liveHud = DxSession.borrowedSurface(canvas, null);
+                if (liveHud != null) clearedGeneration = liveHud.getGenerationId();
             }
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
@@ -1183,8 +1191,9 @@ public final class SkijaHost {
                     }
                     if (hudFailure == null && hudOffscreen != null) {
                         hudRegions.finish();
-                        hudHasPixels = recorded || clearedGeneration == 0
-                                || clearedGeneration != hudOffscreen.getGenerationId();
+                        hudHasPixels = clearedGeneration == 0 || (liveHud == null
+                                ? recorded || clearedGeneration != hudOffscreen.getGenerationId()
+                                : clearedGeneration != liveHud.getGenerationId());
                         hudSamplesBackdrop = reads != GlassBackdrop.sampleRequests();
                         if (!vulkan && !recorded && hudHasPixels) context.flushAndSubmit(hudOffscreen);
                         hudGuiWidth = guiWidth;
@@ -1320,12 +1329,44 @@ public final class SkijaHost {
         double previous = RenderSystem.getFrameDeltaTime();
         hudClock.enter();
         try {
+            if (!islandReplayFailed && !vulkan && !DEBUG_DRAW_DIRECT && GlassBackdrop.realtime()
+                    && com.muoniumplayer.core.rendering.DownloadDynamicIsland.canRecordAmbientIsland()
+                    && GlassLiquidSurface.available()) {
+                // The lens is evaluated against the current topmost image even on a content hit.
+                Canvas out = SkijaGfx.canvas();
+                int w = hudOffscreenWidth, h = hudOffscreenHeight;
+                int style = com.muoniumplayer.core.settings.HudConfig.dynamicIslandStyle;
+                int cap = SkijaHudCache.fpsCap();
+                if (out != null && w > 0 && h > 0 && cap > 0) {
+                    try {
+                        if (islandReplay == null) islandReplay = new com.muoniumplayer.compat.d3d12.IslandReplay();
+                        boolean refresh = hudRedrewThisFrame || !islandReplay.matches(w, h, frameGuiScale, style);
+                        if (islandContent.due(hudClock.time(), 1_000_000_000L / cap, refresh)) {
+                            RenderSystem.setFrameDeltaTime(hudClock.islandDelta(previous));
+                            islandReplay.update(out, w, h, frameGuiScale, style, draw);
+                        } else {
+                            islandReplay.replay(out);
+                        }
+                    } catch (RuntimeException | LinkageError failure) {
+                        // A partial draw cannot be blended twice. Resume ordinary drawing on the next frame.
+                        islandReplayFailed = true;
+                        clearIslandContent();
+                        throw failure;
+                    }
+                    return;
+                }
+            }
+            clearIslandContent();
             RenderSystem.setFrameDeltaTime(hudClock.islandDelta(previous));
             draw.run();
         } finally {
             RenderSystem.setFrameDeltaTime(previous);
             hudClock.leave();
         }
+    }
+
+    public static void clearIslandContent() {
+        if (islandReplay != null) islandReplay.clear();
     }
 
     private static void renderPostCompositeOverlay(Runnable overlay, int targetFbo) {
@@ -2032,6 +2073,10 @@ public final class SkijaHost {
     }
 
     private static void closeHudOffscreen() {
+        if (islandReplay != null) {
+            islandReplay.close();
+            islandReplay = null;
+        }
         hudRegions.abort();
         islandRegions.abort();
         composedRegions.abort();

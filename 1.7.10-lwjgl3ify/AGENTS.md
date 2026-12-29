@@ -68,3 +68,8 @@ $env:MUONIUM_IRC_ROOT = "E:/Mu/chat/IRC"  # 按本机仓库位置调整
 ```
 
 上述开发构建产物输出到仓库根目录 `dist/MuoniumPlayer-1.7.10-lwjgl3ify-<mod_version>.jar`。
+
+
+## 2026-12-29 直接 GL 歌词批次
+
+本树的 GlLyricBatch 也使用分段上传。编译依赖 lwjgl-opengl 3.4.3 的 GL15.glBufferData(int,long,int) 和 GL15.glBufferSubData(int,long,ByteBuffer) 均为静态 void。保持 RawGl 的 LyricCalls 句柄和同描述符重载，客户端字节码处理会按 GlLyric 前缀重路由。验收须核对处理后的实际调用和两个方法描述符。

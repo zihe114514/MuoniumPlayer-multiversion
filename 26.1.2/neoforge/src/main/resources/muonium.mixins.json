@@ -11,6 +11,7 @@
     "RenderTargetPresentMixin",
     "DxWindowMixin",
     "GameRendererRenderLevelMixin",
+    "SectionDrawMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",
     "ProjectionMatrixBufferMixin",

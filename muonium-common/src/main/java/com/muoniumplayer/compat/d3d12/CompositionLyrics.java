@@ -1,6 +1,5 @@
 package com.muoniumplayer.compat.d3d12;
 
-import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Paint;
@@ -41,24 +40,75 @@ public final class CompositionLyrics {
         return position < end && position + 1500 >= start && CompositionPlayback.available();
     }
 
-    /** Execute both ink producers now. A scene never owns a Runnable or a mutable lyric line. */
+    /** Only adjacent words at the same transform may share one split. Flush before any other paint. */
+    public static Words words(double position) {
+        CompositionCanvas target = CompositionPlayback.target();
+        if (target == null) return null;
+        var clock = target.lyricClock(position);
+        return clock.advancing(clock.sampled()) ? new Words(target, clock) : null;
+    }
+
+    public static final class Words implements AutoCloseable {
+        private final CompositionCanvas target;
+        private final CompositionPlayback.Clock clock;
+        private final double horizon;
+        private final java.util.ArrayList<Word> words = new java.util.ArrayList<>(6);
+
+        Words(CompositionCanvas target, CompositionPlayback.Clock clock) {
+            this.target = target;
+            this.clock = clock;
+            horizon = clock.at(clock.sampled() + CompositionPlayback.HOLD_NANOS);
+        }
+
+        public boolean near(double start, double end) {
+            return clock.position() < end && start <= horizon && start <= clock.position() + 1500
+                    && target.supported();
+        }
+
+        /** Both producers run on the recording thread. Only the sealed pictures leave it. */
+        public boolean add(Span span, Rect bounds, double left, double width, double centerY,
+                           double feather, double pulse, Runnable base, Runnable active) {
+            if (span.at(horizon) <= left || span.at(clock.position()) >= left + width) return false;
+            Picture dark = target.recordInk(bounds, base);
+            Picture lit = null;
+            try {
+                lit = target.recordInk(bounds, active);
+                words.add(new Word(clock, span, bounds, left, width, centerY, feather, pulse, dark, lit));
+            } catch (RuntimeException | Error failure) {
+                dark.close();
+                if (lit != null) lit.close();
+                throw failure;
+            }
+            return true;
+        }
+
+        public void flush() {
+            if (words.isEmpty()) return;
+            CompositionCanvas.Motion sealed = words.size() == 1 ? words.get(0) : new Run(words.toArray(Word[]::new));
+            words.clear();
+            target.insert(sealed);
+        }
+
+        @Override public void close() { flush(); }
+    }
+
+    private record Run(Word[] words) implements CompositionCanvas.Motion {
+        @Override public boolean draw(Canvas out, Paint paint, long now) {
+            boolean animate = false;
+            for (Word word : words) animate |= word.draw(out, paint, now);
+            return animate;
+        }
+        @Override public void close() {
+            for (Word word : words) word.close();
+        }
+    }
+
+    /** Single-word API for callers that interleave their own drawing. */
     public static boolean word(double position, Span span, Rect bounds, double left, double width,
                                double centerY, double feather, double pulse, Runnable base, Runnable active) {
-        CompositionCanvas target = CompositionPlayback.target();
-        if (target == null) return false;
-        var clock = target.lyricClock(position);
-        if (!clock.advancing(clock.sampled()) || span.at(clock.at(clock.sampled()
-                + CompositionPlayback.HOLD_NANOS)) <= left || span.at(position) >= left + width) return false;
-        Picture dark = SkijaGfx.recordLocal(bounds, base);
-        Picture lit;
-        try {
-            lit = SkijaGfx.recordLocal(bounds, active);
-        } catch (RuntimeException | Error failure) {
-            dark.close();
-            throw failure;
+        try (Words words = words(position)) {
+            return words != null && words.add(span, bounds, left, width, centerY, feather, pulse, base, active);
         }
-        target.insert(new Word(clock, span, bounds, left, width, centerY, feather, pulse, dark, lit));
-        return true;
     }
 
     /** Blossom uses SRC_IN over white ink. QPlayer uses DST_IN over its original shaded glyphs. */
@@ -70,7 +120,7 @@ public final class CompositionLyrics {
         if (!clock.advancing(clock.sampled()) || clock.at(clock.sampled()
                 + CompositionPlayback.HOLD_NANOS) < spans.get(0).start) return false;
         target.insert(new Row(clock, List.copyOf(spans), bounds, before, after, feather, shift,
-                lit, dark, tint, SkijaGfx.recordLocal(bounds, ink)));
+                lit, dark, tint, target.recordInk(bounds, ink)));
         return true;
     }
 
@@ -101,16 +151,22 @@ public final class CompositionLyrics {
             double ms = clock.at(now);
             double front = Math.max(0, Math.min(width, span.at(ms) - left));
             double k = front / width;
-            if (pulse > 0 && k > 0 && k < 1) {
-                float scale = (float)(1 + pulse * Math.sin(Math.PI * k * k * (3 - 2 * k)));
-                float cx = (float)(left + width * .5), cy = (float)centerY;
-                out.translate(cx, cy).scale(scale, scale).translate(-cx, -cy);
-            }
-            if (front >= width - .02) out.drawPicture(active);
-            else {
-                out.drawPicture(base);
-                if (front > .02) masked(out, paint, bounds, active, left + Math.max(0, front - feather),
-                        left + front, 0xffffffff, 0x00ffffff, BlendMode.DST_IN);
+            boolean scaled = pulse > 0 && k > 0 && k < 1;
+            int save = scaled ? out.save() : 0;
+            try {
+                if (scaled) {
+                    float scale = (float)(1 + pulse * Math.sin(Math.PI * k * k * (3 - 2 * k)));
+                    float cx = (float)(left + width * .5), cy = (float)centerY;
+                    out.translate(cx, cy).scale(scale, scale).translate(-cx, -cy);
+                }
+                if (front >= width - .02) out.drawPicture(active);
+                else {
+                    out.drawPicture(base);
+                    if (front > .02) masked(out, paint, bounds, active, left + Math.max(0, front - feather),
+                            left + front, 0xffffffff, 0x00ffffff, BlendMode.DST_IN);
+                }
+            } finally {
+                if (scaled) out.restoreToCount(save);
             }
             return clock.advancing(now) && ms < span.end && front < width;
         }

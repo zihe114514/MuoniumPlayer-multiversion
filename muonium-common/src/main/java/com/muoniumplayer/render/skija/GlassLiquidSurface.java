@@ -103,6 +103,47 @@ public final class GlassLiquidSurface {
     private static boolean unavailable;
     private static Shader cachedSource;
     private static Image cachedImage;
+    private static final LensPaint LIVE = new LensPaint();
+
+    /**
+     * On GL the same borrowed view is updated in place. The lens program can keep sampling
+     * that view while all 80 uniform bytes match. Snapshots must release their views before
+     * the next write to the capture surface, otherwise Skia has to copy it on write.
+     */
+    static final class LensPaint implements AutoCloseable {
+        final ByteBuffer bytes = ByteBuffer.allocate(80).order(ByteOrder.nativeOrder());
+        private final byte[] previous = new byte[80];
+        private final Shader[] child = new Shader[1];
+        private Paint paint;
+
+        Paint bind(RuntimeEffect effect, Shader source) {
+            if (paint == null) paint = new Paint().setBlendMode(BlendMode.SRC_OVER).setAntiAlias(true);
+            if (child[0] == source && java.util.Arrays.equals(bytes.array(), previous)) return paint;
+            child[0] = source;
+            try (Data data = Data.makeFromBytes(bytes.array());
+                 Shader lens = effect.makeShader(data, child)) {
+                paint.setShader(lens);
+                System.arraycopy(bytes.array(), 0, previous, 0, previous.length);
+            } catch (RuntimeException | Error failure) {
+                detach();
+                throw failure;
+            }
+            return paint;
+        }
+
+        void detach() {
+            if (child[0] != null) {
+                child[0] = null;
+                paint.setShader(null);
+            }
+        }
+
+        @Override public void close() {
+            child[0] = null;
+            if (paint != null) paint.close();
+            paint = null;
+        }
+    }
 
     private GlassLiquidSurface() { }
 
@@ -145,7 +186,7 @@ public final class GlassLiquidSurface {
                         SamplingMode.LINEAR, null);
                 cachedImage = backdrop;
             }
-            drawOn(canvas, cachedSource, (float)x, (float)y, (float)width, (float)height,
+            drawOn(LIVE, canvas, cachedSource, (float)x, (float)y, (float)width, (float)height,
                     (float)radius, map.scaleX, map.scaleY, map.offsetX, map.offsetY,
                     strength, opacity, 0f, 1f, 0.006f,
                     directionalGain(), 0.06f);
@@ -161,26 +202,32 @@ public final class GlassLiquidSurface {
     static void drawOn(Canvas canvas, Shader source, float x, float y, float width, float height,
                        float radius, float sx, float sy, float tx, float ty, float strength,
                        float opacity, float superellipse, float power, float noise, float glow, float edge) {
+        try (LensPaint binding = new LensPaint()) {
+            drawOn(binding, canvas, source, x, y, width, height, radius, sx, sy, tx, ty, strength,
+                    opacity, superellipse, power, noise, glow, edge);
+        }
+    }
+
+    static void drawOn(LensPaint binding, Canvas canvas, Shader source, float x, float y, float width, float height,
+                       float radius, float sx, float sy, float tx, float ty, float strength,
+                       float opacity, float superellipse, float power, float noise, float glow, float edge) {
         if (!validRect(x, y, width, height, radius) || !Float.isFinite(opacity)
                 || !Float.isFinite(strength) || opacity <= 0.002f) return;
         RuntimeEffect program = effect();
         if (program == null) throw new IllegalStateException("Liquid lens effect unavailable");
-        ByteBuffer bytes = ByteBuffer.allocate(program.getUniformSize()).order(ByteOrder.nativeOrder());
+        ByteBuffer bytes = binding.bytes.clear();
         bytes.putFloat(x).putFloat(y).putFloat(width).putFloat(height);
         bytes.putFloat(radius).putFloat(superellipse).putFloat(clamp01(strength)).putFloat(clamp01(opacity));
         bytes.putFloat(0.7f).putFloat(2.3f).putFloat(5.2f).putFloat(6.9f);
         bytes.putFloat(power).putFloat(noise).putFloat(glow).putFloat(edge);
         bytes.putFloat(tx).putFloat(ty).putFloat(sx).putFloat(sy);
-        try (Data data = Data.makeFromBytes(bytes.array());
-             Shader lens = program.makeShader(data, new Shader[]{source});
-             Paint paint = new Paint().setShader(lens).setBlendMode(BlendMode.SRC_OVER).setAntiAlias(true)) {
-            int save = canvas.save();
-            try {
-                if (superellipse <= 0f) canvas.clipRRect(RRect.makeXYWH(x, y, width, height, radius), true);
-                canvas.drawRect(Rect.makeXYWH(x, y, width, height), paint);
-            } finally {
-                canvas.restoreToCount(save);
-            }
+        Paint paint = binding.bind(program, source);
+        int save = canvas.save();
+        try {
+            if (superellipse <= 0f) canvas.clipRRect(RRect.makeXYWH(x, y, width, height, radius), true);
+            canvas.drawRect(Rect.makeXYWH(x, y, width, height), paint);
+        } finally {
+            canvas.restoreToCount(save);
         }
     }
 
@@ -199,11 +246,17 @@ public final class GlassLiquidSurface {
     /** Called before the captured images / GL context are destroyed. Effect survives context reload. */
     public static void release() {
         closeSource();
+        LIVE.close();
         unavailable = false;
+    }
+
+    static void discardSnapshot(Image snapshot) {
+        if (snapshot != null && cachedImage == snapshot) closeSource();
     }
 
     private static void closeSource() {
         try {
+            LIVE.detach();
             if (cachedSource != null) cachedSource.close();
         } catch (Throwable failure) {
             System.err.println(TAG + "Old source view released after context loss: " + failure);

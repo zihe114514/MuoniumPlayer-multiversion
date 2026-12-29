@@ -127,11 +127,20 @@ class LyricGlyphAtlasBloomFieldTest {
             assertTrue(inks >= 3);
             assertTrue(glows >= 3);
             var row = WorldLyricsState.gradientLine("AAAA", lut, false, s -> s.length() * 5f);
+            var batch = new LyricGlyphAtlas.DrawCells();
             for (int rgb : row.colors()) {
                 LyricGlyphAtlas.beginFrame();
                 assertNotNull(LyricGlyphAtlas.getInkCell('A', rgb));
                 int light = WorldLyricsRenderer.resolveGlowColor(settings, rgb, 0, rgb);
                 assertNotNull(LyricGlyphAtlas.getGlowCell('A', .5f, 1f, light, rgb, TextGlow.GLOW_TIER_ULTRA));
+                batch.resolve('A', rgb, .5f, 1f, light, TextGlow.GLOW_TIER_ULTRA);
+                assertSame(LyricGlyphAtlas.getInkCell('A', rgb), batch.ink);
+                assertSame(LyricGlyphAtlas.getGlowCell('A', .5f, 1f, light, rgb, TextGlow.GLOW_TIER_ULTRA), batch.light);
+                batch.resolve('A', rgb, 0, 1f, light, TextGlow.GLOW_TIER_ULTRA);
+                assertNull(batch.light);
+                assertNotNull(batch.ink);
+                batch.clear();
+                assertNull(batch.ink);
             }
             assertEquals(inks, host.pixels.size());
             assertEquals(glows, host.gpuJobs);

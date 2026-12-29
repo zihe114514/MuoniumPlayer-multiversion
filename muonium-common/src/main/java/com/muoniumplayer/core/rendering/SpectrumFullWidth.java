@@ -8,12 +8,14 @@ import io.github.humbleui.skija.Path;
 import io.github.humbleui.skija.PathBuilder;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.Rect;
-import io.github.humbleui.types.RRect;
+import io.github.humbleui.skija.PathDirection;
 
 /** Continuous bottom spectrum, bounded to 256 columns. One batched path draw; no per-column shaders or full-screen blur. */
 final class SpectrumFullWidth implements AutoCloseable {
     private Paint paint;
+    private PathBuilder builder;
     private Shader shader;
+    private final float[] radius = new float[1];
     private int cachedA,cachedB;
     private float cachedX,cachedWidth,cachedBottom,cachedHeight;
 
@@ -41,14 +43,22 @@ final class SpectrumFullWidth implements AutoCloseable {
         float barWidth=SpectrumVisualMath.fullBarWidth(width,count);
         canvas.save();
         // Pack every rounded bar into one path so a dense spectrum still costs one draw call.
-        try(PathBuilder builder=new PathBuilder()) {
+        try {
+            if (builder == null) builder = new PathBuilder();
+            else builder.reset();
+            builder.incReserve(count * 12);
             canvas.clipRect(Rect.makeXYWH(x,bottom-maxHeight,width,maxHeight));
             for(int index=0;index<count;index++) {
                 float value=SpectrumVisualMath.fullLevel(bands,index,count);
                 if(value<.001f) continue;
                 float h=Math.max(1f,value*maxHeight);
                 float barX=x+index*(barWidth+1.5f);
-                builder.addRRect(RRect.makeXYWH(barX,bottom-h,barWidth,h,Math.min(1.6f,Math.min(h,barWidth)*.25f)));
+                // Same coordinates, winding and one-radius layout as addRRect(makeXYWH(...)).
+                // The native path copies the radius, so the next bar can reuse this array.
+                radius[0] = Math.min(1.6f, Math.min(h,barWidth)*.25f);
+                float top = bottom - h;
+                PathBuilder._nAddRRect(builder._ptr, barX, top, barX + barWidth, top + h, radius,
+                        PathDirection.COUNTER_CLOCKWISE.ordinal(), 0);
             }
             try(Path path=builder.snapshot()) {
                 paint.setShader(shader);
@@ -59,6 +69,7 @@ final class SpectrumFullWidth implements AutoCloseable {
         } finally {canvas.restore();}
     }
     @Override public void close() {
+        if (builder != null) { builder.close(); builder = null; }
         if(paint!=null) {paint.setShader(null);paint.close();paint=null;}
         if(shader!=null) {shader.close();shader=null;}
     }

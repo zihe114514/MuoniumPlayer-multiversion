@@ -37,7 +37,7 @@ public final class CompositionPlayback {
     }
 
     static CompositionCanvas target() {
-        if (!(SkijaGfx.canvas() instanceof CompositionCanvas out) || !out.supported()
+        if (!(SkijaGfx.canvas() instanceof CompositionCanvas out) || !out.allowsMotion() || !out.supported()
                 || SkijaClip.recording()) return null;
         return out;
     }

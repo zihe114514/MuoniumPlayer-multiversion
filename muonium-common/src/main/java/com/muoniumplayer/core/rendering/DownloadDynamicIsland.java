@@ -102,10 +102,10 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         }
 
         /** 已移除的 1/3/4/5 和未知 ID 统一迁移到默认的紧凑状态。 */
+        private static final DynamicIslandStyle[] STYLES = values();
+
         public static DynamicIslandStyle fromId(int id) {
-            for (DynamicIslandStyle style : values()) {
-                if (style.id == id) return style;
-            }
+            for (DynamicIslandStyle style : STYLES) if (style.id == id) return style;
             return COMPACT;
         }
     }
@@ -511,6 +511,16 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
 
     public static boolean hudOverlayDeferred() {
         return hudOverlayDeferred;
+    }
+
+    /** Notices, handoffs, downloads and interactive cards need live layout for their whole transition. */
+    public static boolean canRecordAmbientIsland() {
+        return HudConfig.dynamicIslandEnabled && HudConfig.dynamicIslandAlwaysOn
+                && noticeType == IslandNoticeType.NONE && !isDownloadActive() && !playerSurfaceTransition
+                && !LANDING.active() && !musicCardOwnsSurface && !INSTANCE.musicCardInteraction.animationActive()
+                && !AutomixTransitionAnimation.hasStandaloneOverlay() && AutomixTransitionAnimation.islandFrame() == null
+                && !musicCardClaimsSurface() && NCMTheme.getTrueGlassAmount() >= .999f
+                && getStyle() != DynamicIslandStyle.BOUNCE;
     }
 
     /** Renders the in-game island and transition ring inside a post-composite pass. */
@@ -2418,7 +2428,7 @@ public final class DownloadDynamicIsland implements SharedConstants, SharedRende
         // trails can extend outside the current pill. Their writes force a full composite.
         if (!preview && !cardTransitionActive && !completionBubble && !bounce && !musicCapsule
                 && mixFrame == null && !motionBlurEligible && !LANDING.active()) {
-            HudRegions.item(x - 48, y - 36, width + 96, height + 72, 8);
+            com.muoniumplayer.compat.d3d12.IslandReplay.bounds(x - 48, y - 36, width + 96, height + 72, 8);
         }
         float shadowAlpha = alpha * (liquidGlass ? .15f : .19f);
         if (!bounce) {

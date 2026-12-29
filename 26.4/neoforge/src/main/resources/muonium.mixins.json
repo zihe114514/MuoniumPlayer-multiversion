@@ -14,6 +14,8 @@
     "GlSurfaceMixin",
     "VulkanSurfaceMixin",
     "GameRendererRenderLevelMixin",
+    "SectionDrawMixin",
+    "SectionMeshMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",
     "ProjectionMatrixBufferMixin",

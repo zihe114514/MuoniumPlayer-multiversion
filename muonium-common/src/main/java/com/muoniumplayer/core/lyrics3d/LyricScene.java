@@ -15,12 +15,28 @@ public final class LyricScene implements WorldLyricsRenderer.Host, WorldLyricsRe
     }
 
     public static final int SHEET_WIDTH = 512, SHEET_HEIGHT = 256;
-    private static final float PAGE = LyricGlyphAtlas.PAGE_SIZE;
     private final float[] root = new float[16];
     private final LyricDrawList list = new LyricDrawList();
+    private final boolean localInk;
+
+    /** GL uses one stable world-space vertex format even at the start and end of a handoff. */
+    public LyricScene() { this(false); }
+
+    /** The device encoder may project a single ordinary row in its vertex pipeline. */
+    public LyricScene(boolean localInk) { this.localInk = localInk; }
+
+    void singleBillboard() {
+        if (localInk) list.localPlanes();
+    }
+
+    private final LyricGlyphAtlas.DrawCells cells = new LyricGlyphAtlas.DrawCells();
     private final HuiguangRibbon.Brush brush = new HuiguangRibbon.Brush();
-    private final HuiguangRibbon.Vertex trail = (x, y, u, v, color) ->
+    private final HuiguangRibbon.Vertex trail = new HuiguangRibbon.Vertex() {
+        @Override public void put(float x, float y, float u, float v, int color) {
             list.put(x, y, (384.5f + u * 127f) / SHEET_WIDTH, (128 + v * 128f) / SHEET_HEIGHT, color);
+        }
+        @Override public boolean repeatEdge() { return list.repeatEdge(); }
+    };
     private WorldLyricsRenderer.Host host;
     private WorldLyricsSettings settings;
     private Pages pages;
@@ -59,6 +75,7 @@ public final class LyricScene implements WorldLyricsRenderer.Host, WorldLyricsRe
         host = null;
         settings = null;
         pages = null;
+        cells.clear();
         sheet = 0;
         list.clear();
     }
@@ -99,11 +116,8 @@ public final class LyricScene implements WorldLyricsRenderer.Host, WorldLyricsRe
     @Override public float pixelWidth(String text) { return host.pixelWidth(text); }
     @Override public float pixelCharWidth(char c) { return host.pixelCharWidth(c); }
     @Override public float smoothCharWidth(char c, float px) { return host.smoothCharWidth(c, px); }
-    @Override public float worldLightLevel() {
-        float light = host.worldLightLevel();
-        ambient = WorldLyricsRenderer.ambientGlow(Math.round((1f - Math.max(0f, Math.min(1f, light))) * 4f) / 4f);
-        return light;
-    }
+    @Override public float worldLightLevel() { return host.worldLightLevel(); }
+    void ambient(float value) { ambient = value; }
 
     public float bloomPower() { return settings.glowStrength * ambient; }
     @Override public void drawPixelText(String text, float x, float y, int argb, boolean shadow) {
@@ -119,19 +133,18 @@ public final class LyricScene implements WorldLyricsRenderer.Host, WorldLyricsRe
                                           float multiplier, boolean glow, int glowRgb, int inkRgb) {
         int a = (int) (alpha * 255f) & 255;
         if (a == 0) return;
-        LyricGlyphAtlas.GlyphCell ink = LyricGlyphAtlas.getInkCell(c, rgb & 0xffffff);
-        if (ink == null) {
-            if (!LyricGlyphAtlas.isFunctional()) drawPixelText(String.valueOf(c), x, y, a << 24 | rgb & 0xffffff, true);
-            return;
-        }
         float requested = settings.glowStrength * multiplier;
         int lightAlpha = glow && requested > .004f ? settings.glowVertexAlpha(alpha, requested) : 0;
-        int lightColor = settings.glowBakeColor(glowRgb, requested);
-        LyricGlyphAtlas.GlyphCell light = lightAlpha > 0
-                ? LyricGlyphAtlas.getGlowCell(c, settings.glowBakeStrength(requested), settings.glowSpread,
-                        lightColor, rgb & 0xffffff, settings.glowTier) : null;
-        float inv = 1f / ink.scale;
-        float cx = x + ink.advance * inv * .5f, cy = y + ink.inkHeight * inv * .5f;
+        int lightColor = lightAlpha == 0 ? 0 : settings.glowBakeColor(glowRgb, requested);
+        cells.resolve(c, rgb & 0xffffff, lightAlpha > 0 ? settings.glowBakeStrength(requested) : 0,
+                settings.glowSpread, lightColor, settings.glowTier);
+        LyricGlyphAtlas.GlyphCell ink = cells.ink, light = cells.light;
+        if (ink == null) {
+            if (!LyricGlyphAtlas.isFunctional())
+                drawPixelText(WorldLyricsRenderer.pixelText(c), x, y, a << 24 | rgb & 0xffffff, true);
+            return;
+        }
+        float cx = x + ink.halfAdvance, cy = y + ink.halfHeight;
         float cos = degrees == 0 ? 1 : (float) Math.cos(Math.toRadians(degrees));
         float sin = degrees == 0 ? 0 : (float) Math.sin(Math.toRadians(degrees));
         int texture = pages.texture(ink.page);
@@ -148,12 +161,10 @@ public final class LyricScene implements WorldLyricsRenderer.Host, WorldLyricsRe
 
     private void cell(LyricGlyphAtlas.GlyphCell cell, int texture, int mode, float x, float y, float cx,
                       float cy, float cos, float sin, float scale, int argb) {
-        float inv = 1f / cell.scale;
-        float left = x - cell.inkX * inv, top = y - cell.inkY * inv;
+        float left = x - cell.padX, top = y - cell.padY;
         list.material(texture, mode);
-        list.quad(left, top, left + cell.w * inv, top + cell.h * inv, cx, cy, cos, sin, scale, argb,
-                (cell.x + .5f) / PAGE, (cell.y + .5f) / PAGE,
-                (cell.x + cell.w - .5f) / PAGE, (cell.y + cell.h - .5f) / PAGE);
+        list.packedQuad(left, top, left + cell.designWidth, top + cell.designHeight,
+                cx, cy, cos, sin, scale, argb, cell.uvStart, cell.uvEnd);
     }
 
     @Override public void ribbon(float[] xs, float[] ys, float dx, float dy, int rgb, float alpha) {

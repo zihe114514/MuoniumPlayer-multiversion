@@ -114,7 +114,7 @@ public final class WorldLyricsBridge {
     public static void worldRenderEnd() {
         // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
         com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) {
             hudCameraValid = false;
             return;
@@ -271,7 +271,7 @@ public final class WorldLyricsBridge {
      * 矩阵；模型视图照常推单位矩阵。GUI 正交投影先备份后还原。</p>
      */
     public static void hudPhaseDraw() {
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) return;
         if (!hudCameraValid || !hudProjectionValid) return;
         hudCameraValid = false; // 每帧只画一次；世界阶段下一帧会重新置位
@@ -282,7 +282,7 @@ public final class WorldLyricsBridge {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
 
@@ -453,7 +453,7 @@ public final class WorldLyricsBridge {
                                                 CameraAccess cameraAccess,
                                                 WorldLyricsSettings settings) {
         if (!WorldLyricsState.hasLyrics()) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;
                 System.out.println("[WorldLyrics/trace] 开关已开、世界正常，但当前没有已加载的歌词"

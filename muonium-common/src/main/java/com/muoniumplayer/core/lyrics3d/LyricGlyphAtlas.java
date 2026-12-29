@@ -350,6 +350,9 @@ public final class LyricGlyphAtlas {
          * 世界侧 quad 尺寸按各自 scale 折算 —— 晕/墨两格域不同，绝不能共用一个除数。 */
         public final int scale;
 
+        // Fixed for this atlas slot. Shared by shadow, light and foreground submissions.
+        final float padX, padY, designWidth, designHeight, halfAdvance, halfHeight;
+        final int uvStart, uvEnd;
         private final Page owner;
         private CellKey key;
         private long lastUse;
@@ -373,6 +376,15 @@ public final class LyricGlyphAtlas {
             this.advance = advance;
             this.inkHeight = inkHeight;
             this.scale = scale;
+            float inv = 1f / scale;
+            padX = inkX * inv;
+            padY = inkY * inv;
+            designWidth = w * inv;
+            designHeight = h * inv;
+            halfAdvance = advance * inv * .5f;
+            halfHeight = inkHeight * inv * .5f;
+            uvStart = LyricDrawList.coords((x + .5f) / PAGE_SIZE, (y + .5f) / PAGE_SIZE);
+            uvEnd = LyricDrawList.coords((x + w - .5f) / PAGE_SIZE, (y + h - .5f) / PAGE_SIZE);
         }
     }
 
@@ -473,39 +485,64 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
-            inkRgb = bakedInkRgb(h, ch, inkRgb) & 0xFFFFFF;
-            int slot = (ch * 31 + inkRgb) & (HOT_INK.length - 1);
-            GlyphCell cell = HOT_INK[slot];
-            if (cell != null && cell.key instanceof Ink ink && ink.ch == ch && ink.rgb == inkRgb) {
-                cell.touch();
-                return cell;
-            }
-            CellKey key = inkKey(ch, inkRgb);
-            cell = CELLS.get(key);
-            if (cell != null) {
-                HOT_INK[slot] = cell;
-                cell.touch();
-                return cell;
-            }
-
-            // ---- 帧内烘焙预算（墨格用独立宽额度，并受总毫秒闸硬约束）----
-            if (inkBakesThisFrame >= INK_BAKES_PER_FRAME_BUDGET
-                    || inkBakeNanosThisFrame >= INK_BAKE_NANOS_BUDGET
-                    || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
-                return borrowPreviousLocked(key);
-            }
-            inkBakesThisFrame++;
-            long inkBakeStart = System.nanoTime();
-
-            GlyphCell made = bakeInkLocked(h, font, ch, inkRgb);
-            inkBakeNanosThisFrame += System.nanoTime() - inkBakeStart;
-            if (made == null) return null;
-            made.key = key;
-            made.owner.characters.set(ch);
-            CELLS.put(key, made);
-            HOT_INK[slot] = made;
-            return made;
+            return inkLocked(h, font, ch, inkRgb);
         }
+    }
+
+    /** One lookup scope for the two atlas entries of a modern glyph. Never shared between scenes. */
+    static final class DrawCells {
+        GlyphCell ink, light;
+
+        void resolve(char ch, int rgb, float strength, float spread, int color, int tier) {
+            clear();
+            synchronized (LOCK) {
+                Host h = host;
+                if (h == null) return;
+                ensureBakeFontLocked();
+                CFontRenderer font = bakeFont;
+                if (font == null || font.fontHeight <= 0) return;
+                ink = inkLocked(h, font, ch, rgb);
+                if (ink != null && strength > .004f)
+                    light = glowLocked(h, font, ch, strength, spread, color, rgb, tier);
+            }
+        }
+
+        void clear() { ink = light = null; }
+    }
+
+    private static GlyphCell inkLocked(Host h, CFontRenderer font, char ch, int inkRgb) {
+        inkRgb = bakedInkRgb(h, ch, inkRgb) & 0xFFFFFF;
+        int slot = (ch * 31 + inkRgb) & (HOT_INK.length - 1);
+        GlyphCell cell = HOT_INK[slot];
+        if (cell != null && cell.key instanceof Ink ink && ink.ch == ch && ink.rgb == inkRgb) {
+            cell.touch();
+            return cell;
+        }
+        CellKey key = inkKey(ch, inkRgb);
+        cell = CELLS.get(key);
+        if (cell != null) {
+            HOT_INK[slot] = cell;
+            cell.touch();
+            return cell;
+        }
+
+        // ---- 帧内烘焙预算（墨格用独立宽额度，并受总毫秒闸硬约束）----
+        if (inkBakesThisFrame >= INK_BAKES_PER_FRAME_BUDGET
+                || inkBakeNanosThisFrame >= INK_BAKE_NANOS_BUDGET
+                || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
+            return borrowPreviousLocked(key);
+        }
+        inkBakesThisFrame++;
+        long inkBakeStart = System.nanoTime();
+
+        GlyphCell made = bakeInkLocked(h, font, ch, inkRgb);
+        inkBakeNanosThisFrame += System.nanoTime() - inkBakeStart;
+        if (made == null) return null;
+        made.key = key;
+        made.owner.characters.set(ch);
+        CELLS.put(key, made);
+        HOT_INK[slot] = made;
+        return made;
     }
 
     /** 仅描边的遮罩，内部透明，绘制时由顶点着色。 */
@@ -576,47 +613,52 @@ public final class LyricGlyphAtlas {
             CFontRenderer font = bakeFont;
             if (font == null || font.fontHeight <= 0) return null;
 
-            int strength = strengthKey(glowStrength), spread = spreadKey(glowSpread);
-            int light = TextGlow.bloomKeyColor(glowColorRgb), ink = glowInk(inkRgb, tier);
-            int slot = ((ch * 31 + strength) * 31 + light) & (HOT_GLOW.length - 1);
-            GlyphCell cell = HOT_GLOW[slot];
-            if (cell != null && cell.key instanceof Glow glow && glow.ch == ch && glow.strength == strength
-                    && glow.spread == spread && glow.glowRgb == light && glow.inkRgb == ink && glow.tier == tier) {
-                cell.touch();
-                return cell;
-            }
-            CellKey key = new Glow(ch, strength, spread, light, ink, tier, TextGlow.BLOOM_PIPELINE_VERSION, fontGeneration);
-            cell = CELLS.get(key);
-            if (cell != null) {
-                HOT_GLOW[slot] = cell;
-                cell.touch();
-                return cell;
-            }
-
-            // ---- 帧内烘焙预算（与墨格共享总毫秒闸，帧边界由 beginFrame 给）----
-            if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET
-                    || bakeNanosThisFrame >= BAKE_NANOS_BUDGET
-                    || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
-                return borrowPreviousLocked(key);
-            }
-            bakesThisFrame++;
-            long bakeStart = System.nanoTime();
-
-            GlGlyphWorker.Ticket ticket = upcoming == null ? null : upcoming.ticket;
-            int before = ticket == null ? 0 : ticket.copies();
-            GlyphCell made = bakeGlowLocked(h, font, ch, glowStrength, glowSpread,
-                    glowColorRgb, inkRgb, tier);
-            bakeNanosThisFrame += System.nanoTime() - bakeStart;
-            // At most one job (three finished copies) is available per step. Only an actual
-            // copy frees a synchronous bake slot. Its elapsed time stays in both budgets.
-            if (ticket != null && ticket.copies() != before) bakesThisFrame--;
-            if (made == null) return null;
-            made.key = key;
-            made.owner.characters.set(ch);
-            CELLS.put(key, made);
-            HOT_GLOW[slot] = made;
-            return made;
+            return glowLocked(h, font, ch, glowStrength, glowSpread, glowColorRgb, inkRgb, tier);
         }
+    }
+
+    private static GlyphCell glowLocked(Host h, CFontRenderer font, char ch, float glowStrength,
+                                        float glowSpread, int glowColorRgb, int inkRgb, int tier) {
+        int strength = strengthKey(glowStrength), spread = spreadKey(glowSpread);
+        int light = TextGlow.bloomKeyColor(glowColorRgb), ink = glowInk(inkRgb, tier);
+        int slot = ((ch * 31 + strength) * 31 + light) & (HOT_GLOW.length - 1);
+        GlyphCell cell = HOT_GLOW[slot];
+        if (cell != null && cell.key instanceof Glow glow && glow.ch == ch && glow.strength == strength
+                && glow.spread == spread && glow.glowRgb == light && glow.inkRgb == ink && glow.tier == tier) {
+            cell.touch();
+            return cell;
+        }
+        CellKey key = new Glow(ch, strength, spread, light, ink, tier, TextGlow.BLOOM_PIPELINE_VERSION, fontGeneration);
+        cell = CELLS.get(key);
+        if (cell != null) {
+            HOT_GLOW[slot] = cell;
+            cell.touch();
+            return cell;
+        }
+
+        // ---- 帧内烘焙预算（与墨格共享总毫秒闸，帧边界由 beginFrame 给）----
+        if (bakesThisFrame >= BAKES_PER_FRAME_BUDGET
+                || bakeNanosThisFrame >= BAKE_NANOS_BUDGET
+                || totalBakeNanosThisFrameLocked() >= TOTAL_BAKE_NANOS_BUDGET) {
+            return borrowPreviousLocked(key);
+        }
+        bakesThisFrame++;
+        long bakeStart = System.nanoTime();
+
+        GlGlyphWorker.Ticket ticket = upcoming == null ? null : upcoming.ticket;
+        int before = ticket == null ? 0 : ticket.copies();
+        GlyphCell made = bakeGlowLocked(h, font, ch, glowStrength, glowSpread,
+                glowColorRgb, inkRgb, tier);
+        bakeNanosThisFrame += System.nanoTime() - bakeStart;
+        // At most one job (three finished copies) is available per step. Only an actual
+        // copy frees a synchronous bake slot. Its elapsed time stays in both budgets.
+        if (ticket != null && ticket.copies() != before) bakesThisFrame--;
+        if (made == null) return null;
+        made.key = key;
+        made.owner.characters.set(ch);
+        CELLS.put(key, made);
+        HOT_GLOW[slot] = made;
+        return made;
     }
 
     /**
@@ -1231,7 +1273,7 @@ public final class LyricGlyphAtlas {
 
             long[] times = source == null ? null : WorldLyricsState.charTimesOf(source, endMs);
             var line = WorldLyricsState.planLine(text, lut, huiguang, PREWARM_METRICS, ink, cadenza ? times : null);
-            int[] matches = WorldLyricsRenderer.matchKeywords(line.characters(), keywords);
+            int[] matches = keywords == null ? null : settings.keywords().match(line.characters());
             int mainCount = line.characters().length();
             // 副行按自己的折行宽度横排取色，不套用主行的词级缩放、关键词和飞行下标。
             var translation = secondary == null ? null
@@ -1623,7 +1665,7 @@ public final class LyricGlyphAtlas {
     }
 
     /** No speculative ink uploads on the current line. The normal draw still handles any live miss. */
-    static boolean finishVisible(LyricLine current, long end, WorldLyricsSettings settings, int ink, float night, int[] lut) {
+    static boolean finishVisible(LyricLine current, long end, WorldLyricsSettings settings, RenderContext frame) {
         String text = current.lyric;
         if (text == null || text.isEmpty() || text.length() > 512) return false;
         synchronized (LOCK) {
@@ -1631,9 +1673,9 @@ public final class LyricGlyphAtlas {
             if (!continuing && bakesThisFrame == 0 && inkBakesThisFrame == 0) return false;
             if (host == null || !host.supportsGpuGlow()) return false;
             Upcoming plan = upcomingLocked(text);
-            plan.configureCells(ink, true, settings.glowStrength * WorldLyricsRenderer.ambientGlow(night),
-                    settings.glowSpread, WorldLyricsRenderer.resolveGlowColor(settings, ink, 0, 0),
-                    settings.glowTier, lut, settings, night, current, end);
+            plan.configureCells(frame.inkRgb, true, settings.glowStrength * frame.ambient,
+                    settings.glowSpread, frame.baseGlow, settings.glowTier, frame.coverLut,
+                    settings, frame.night, current, end);
             if (!plan.prepareVariants(settings)) return true;
             if (plan.variantStride == 0 || plan.glowIndex == plan.variants.length) return false;
             return advanceWorkerLocked(plan, true, true);
@@ -1641,13 +1683,13 @@ public final class LyricGlyphAtlas {
     }
 
     /** Drain an in-flight result before this line's first visible draws, even after a short intro. */
-    static void acceptVisible(LyricLine current, long end, WorldLyricsSettings settings, int ink, float night, int[] lut) {
+    static void acceptVisible(LyricLine current, long end, WorldLyricsSettings settings, RenderContext frame) {
         synchronized (LOCK) {
             Upcoming plan = upcoming;
             if (plan == null || plan.source != current || plan.ticket == null || !plan.ticket.ready()) return;
-            plan.configureCells(ink, true, settings.glowStrength * WorldLyricsRenderer.ambientGlow(night),
-                    settings.glowSpread, WorldLyricsRenderer.resolveGlowColor(settings, ink, 0, 0),
-                    settings.glowTier, lut, settings, night, current, end);
+            plan.configureCells(frame.inkRgb, true, settings.glowStrength * frame.ambient,
+                    settings.glowSpread, frame.baseGlow, settings.glowTier, frame.coverLut,
+                    settings, frame.night, current, end);
             if (plan.ticket != null) acceptLocked(plan);
         }
     }

@@ -140,6 +140,12 @@ public final class D3DDevice implements AutoCloseable {
     }
     public long returned() { return completed(sharedHandle(), true); }
     public void acquire(FrameRing.Slot slot) { begin(sharedHandle(), slot.index(), slot.returnValue()); }
+
+    /** GL just wrote the opaque base into this free output. Queue ownership after that write. */
+    public void acquireWindow(FrameRing.Slot slot, long copied) {
+        if (copied <= slot.returnValue()) throw new IllegalArgumentException("Missing scene copy fence");
+        begin(sharedHandle(), slot.index(), copied);
+    }
     public long signal(FrameRing.Slot slot) { return end(sharedHandle(), slot.index()); }
     public record Input(int slot, long resource, long shared) {}
     public Input createInput(int index, int w, int h) {

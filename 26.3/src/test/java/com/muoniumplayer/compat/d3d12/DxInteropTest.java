@@ -64,6 +64,7 @@ class DxInteropTest {
                      DxWorker.Targets buffers = new DxWorker.Targets()) {
                     assertThrows(IllegalStateException.class, device::exports);
                     buffers.create(device, context, width, 160);
+                    checkHudPrefix(context, buffers.surface(0).getImageInfo());
                     try {
                         int used = 0;
                         for (int i = 0; i < 12; i++) {
@@ -124,6 +125,7 @@ class DxInteropTest {
              Paint paint = new Paint();
              var pixels = new io.github.humbleui.skija.Bitmap()) {
             input.create(display, source, 320, 160, vk);
+            checkHudPrefix(source, input.surface(0).getImageInfo());
             assertNotEquals(0L, vk.adapter());
             assertEquals(vk.adapter(), display.compositionAdapter());
             assertFalse(display.compositionGpu().isBlank());
@@ -176,6 +178,53 @@ class DxInteropTest {
         }
     }
 
+    /** Compare real device pixels including translucent overlap, a moving bar and a foreground occluder. */
+    private static void checkHudPrefix(DirectContext context, io.github.humbleui.skija.ImageInfo info) {
+        int w = info.getWidth(), h = info.getHeight();
+        try (DxCapture capture = new DxCapture(true);
+             var direct = io.github.humbleui.skija.Surface.makeRenderTarget(context, false, info);
+             var cached = io.github.humbleui.skija.Surface.makeRenderTarget(context, false, info);
+             var backing = new CompositionCanvas.Backing(context, direct);
+             var before = new io.github.humbleui.skija.Bitmap();
+             var after = new io.github.humbleui.skija.Bitmap();
+             Paint brush = new Paint()) {
+            assertTrue(before.allocN32Pixels(w, h));
+            assertTrue(after.allocN32Pixels(w, h));
+            for (int round = 0; round < 2; ++round) {
+                var hud = (CompositionCanvas) capture.begin(direct.getCanvas(), w, h, true, true);
+                for (int i = 0; i < 18; ++i) {
+                    hud.drawRect(Rect.makeXYWH(8 * i + round, 14, 19, 30),
+                            brush.reset().setColor(round == 0 ? 0x807755ee : 0xaaff3300));
+                }
+                hud.save();
+                hud.translate(5, 4);
+                hud.clipRect(Rect.makeXYWH(0, 0, 196, 54));
+                var clock = new CompositionPlayback.Clock(0, 0, 500, 1);
+                hud.insert(new CompositionPlayback.Bar(clock, 10, 20, 240, 12, 0, -1, 0, 0, 0, 0, false));
+                hud.drawRect(Rect.makeXYWH(20, 16, 12, 8), brush.reset().setColor(0xff00bb00));
+                hud.restore();
+                assertTrue(capture.finish());
+                try (var frame = capture.acquire(DxCapture.HUD, DxCapture.HUD)) {
+                    for (int i = 0; i < 4; ++i) {
+                        long now = (20 + i * 160) * 1_000_000L;
+                        direct.getCanvas().clear(0);
+                        cached.getCanvas().clear(0);
+                        boolean animated = frame.draw(direct.getCanvas(), brush, now);
+                        assertEquals(animated, frame.drawHud(cached.getCanvas(), brush, now, backing));
+                        assertEquals(i != 0, backing.active());
+                        context.flushAndSubmit(true);
+                        assertTrue(direct.readPixels(before, 0, 0));
+                        assertTrue(cached.readPixels(after, 0, 0));
+                        assertArrayEquals(before.readPixels(before.getImageInfo(), w * 4, 0, 0),
+                                after.readPixels(after.getImageInfo(), w * 4, 0, 0));
+                    }
+                }
+                backing.reset(round == 1);
+                assertFalse(backing.active());
+            }
+        }
+    }
+
     private static void verifyIndependentTransition(long hwnd, boolean vulkan) throws InterruptedException {
         assertFalse(CompositionWorker.PROBE, "This must exercise the normal animation clock");
         int previous = RenderMode.fps();
@@ -205,6 +254,9 @@ class DxInteropTest {
             try (DxCapture capture = new DxCapture(true);
                  var scratch = io.github.humbleui.skija.Surface.makeRasterN32Premul(320, 160)) {
                 var hud = (CompositionCanvas) capture.begin(scratch.getCanvas(), 320, 160, true, true);
+                try (Paint ink = new Paint().setColor(0x80004488)) {
+                    for (int i = 0; i < 16; ++i) hud.drawRect(Rect.makeXYWH(7 * i, 12, 10, 24), ink);
+                }
                 var clock = new CompositionPlayback.Clock(System.nanoTime(), 0, 500, 1);
                 hud.insert(new CompositionPlayback.Bar(clock, 10, 20, 300, 8, 0, -1, 0, 0, 0, 0, false));
                 assertTrue(capture.finish());
@@ -277,6 +329,8 @@ class DxInteropTest {
                     gpu.endFrame();
                 }
                 checkLyrics(gpu, pixel);
+                checkPageUpdates(gpu, pixel);
+                checkMixedPages(gpu);
                 // More distinct sizes than shared input slots. Reclaim only completed transfers.
                 for (int i = 1; i <= 24; i++) {
                     try (Image image = gpu.sample(0, 32 + i, 32)) {
@@ -378,6 +432,59 @@ class DxInteropTest {
         return gpu.publishPanel(gpu.hud(), top);
     }
 
+    private static void checkPageUpdates(DxGpu gpu, ByteBuffer pixel) {
+        int id = glGenTextures();
+        int size = com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas.PAGE_SIZE;
+        try {
+            var version = new DxGpu.PageVersion();
+            var rgba = ByteBuffer.allocateDirect(4 * size * size);
+            Image previous = null;
+            for (int i = 0; i < 4; ++i) {
+                if (i != 1) {
+                    rgba.clear();
+                    int color = i == 0 ? 0xff0000ff : i == 2 ? 0x00ff00ff : 0x0000ffff;
+                    while (rgba.hasRemaining()) rgba.putInt(color);
+                    glBindTexture(GL_TEXTURE_2D, id);
+                    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.flip());
+                    glBindTexture(GL_TEXTURE_2D, 0);
+                    if (i == 2) version.changed();
+                    if (i == 3) version = new DxGpu.PageVersion();
+                }
+                Image image = gpu.glyphPage(id, size, size, version);
+                assertNotNull(image);
+                if (i == 1) assertSame(previous, image);
+                else assertNotSame(previous, image);
+                assertSame(image, gpu.glyphPage(id, size, size, version));
+                assertTrue(gpu.draw(out -> out.drawImage(image, 0, 0)));
+                check(pixel, 12, 80, i < 2 ? 255 : 0, i == 2 ? 255 : 0, i == 3 ? 255 : 0);
+                // Reuse a page, replace its pixels, and recycle its GL ID. Both perspective
+                // transforms must sample this generation, including the first frame after replacement.
+                float[] white = quad();
+                for (int v = 0; v < white.length; v += 9) white[v + 4] = white[v + 5] = 1;
+                for (float tilt : new float[]{.19f, -.31f}) {
+                    clear(0, 0, 0);
+                    var layer = gpu.beginLyrics(false);
+                    assertTrue(gpu.lyrics().segment(layer, image, projection(tilt), 320, 160, white, 0, 1, false));
+                    gpu.commitLyrics();
+                    try (Image result = gpu.world().makeImageSnapshot()) {
+                        assertTrue(gpu.draw(out -> out.drawImage(result, 0, 0)));
+                    }
+                    check(pixel, 160, 80, i < 2 ? 255 : 0, i == 2 ? 255 : 0, i == 3 ? 255 : 0);
+                    check(pixel, 12, 80, 0, 0, 0);
+                }
+                previous = image;
+                gpu.endFrame();
+            }
+            // An empty frame drops unused snapshots, including on atlas retirement.
+            gpu.endFrame();
+            assertNotSame(previous, gpu.glyphPage(id, size, size, version));
+            gpu.endFrame();
+        } finally {
+            glDeleteTextures(id);
+        }
+    }
+
     private static void checkLyrics(DxGpu gpu, ByteBuffer pixel) {
         int texture = glGenTextures();
         try {
@@ -405,6 +512,7 @@ class DxInteropTest {
                     assertNull(gpu.world());
                 }
             }
+            checkWindowLyrics(gpu, texture, pixel);
             try (PictureRecorder recorder = new PictureRecorder(); Paint paint = new Paint()) {
                 var drawing = recorder.beginRecording(Rect.makeWH(2, 2));
                 drawing.drawRect(Rect.makeXYWH(0, 0, 2, 1), paint.setColor(0x80ff0000));
@@ -432,6 +540,113 @@ class DxInteropTest {
             gpu.endFrame();
         } finally {
             glDeleteTextures(texture);
+        }
+    }
+    private static void checkMixedPages(DxGpu gpu) {
+        int[] textures = new int[5];
+        ByteBuffer reference = ByteBuffer.allocateDirect(320 * 160 * 4);
+        ByteBuffer actual = ByteBuffer.allocateDirect(reference.capacity());
+        try {
+            for (int t = 0; t < textures.length; ++t) {
+                glBindTexture(GL_TEXTURE_2D, textures[t] = glGenTextures());
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+                var data = ByteBuffer.allocateDirect(64);
+                for (int i = 0; i < 16; ++i) {
+                    data.put((byte)(70 + 29*t)).put((byte)(20 + 8*i)).put((byte)(255 - t*47))
+                            .put((byte)(42 + (t*21+i*11) % 200));
+                }
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, data.flip());
+            }
+            glBindTexture(GL_TEXTURE_2D, 0);
+            for (int n : new int[]{4, 9, 151, 193}) {
+                float[] vertices = new float[n * 36];
+                int[] first = new int[n], sizes = new int[n];
+                boolean[] light = new boolean[n];
+                for (int i = 0; i < n; ++i) {
+                    first[i] = i;
+                    sizes[i] = 1;
+                    light[i] = i % 3 != 2;
+                    System.arraycopy(quad(), 0, vertices, i*36, 36);
+                    for (int j = i * 36; j < (i+1) * 36; j += 9) {
+                        vertices[j] = vertices[j] * .65f + (i % 7 - 3) * .15f;
+                        vertices[j + 1] += (i % 5 - 2) * .11f;
+                        vertices[j + 4] = .6f;
+                        vertices[j + 5] = .4f;
+                        vertices[j + 6] = .35f + .13f * (i % 5);
+                    }
+                }
+                int pageCount = n == 9 ? 5 : n == 193 ? 2 : 4;
+                java.util.function.IntFunction<Image> resolve = i -> gpu.texture(textures[i % pageCount], 4, 4);
+                float[] mvp = projection(n == 4 ? .18f : 0);
+                if (n == 9) {
+                    // A warped quad in a packed run must retain its two individual perspective mappings.
+                    mvp[11] = .28f;
+                    vertices[2*36 + 2] = .22f;
+                }
+                clear(.9f, .22f, .7f);
+                assertTrue(gpu.drawLyrics(vertices, mvp, n, first, sizes, light, resolve));
+                try (Image image = gpu.world().makeImageSnapshot()) {
+                    assertTrue(gpu.draw(out -> out.drawImage(image, 0, 0)));
+                }
+                glReadPixels(0, 0, 320, 160, GL_RGBA, GL_UNSIGNED_BYTE, reference);
+                gpu.endFrame();
+                clear(.9f, .22f, .7f);
+                assertTrue(gpu.drawWindowLyrics(vertices, mvp, n, first, sizes, light, resolve));
+                assertTrue(gpu.hasWindowLyrics());
+                assertTrue(gpu.presentWindow(out -> {}));
+                glReadPixels(0, 0, 320, 160, GL_RGBA, GL_UNSIGNED_BYTE, actual);
+                gpu.endFrame();
+                int worst = 0;
+                for (int j = 0; j < reference.capacity(); ++j) {
+                    int d = Math.abs((reference.get(j) & 255) - (actual.get(j) & 255));
+                    worst = Math.max(worst, d);
+                }
+                assertTrue(worst <= 1, "Mixed pages " + n + " max error " + worst);
+                assertEquals(GL_NO_ERROR, glGetError());
+            }
+        } finally {
+            for (int id : textures) if (id != 0) glDeleteTextures(id);
+        }
+    }
+
+    private static void checkWindowLyrics(DxGpu gpu, int texture, ByteBuffer pixel) {
+        var first = new int[]{0};
+        var counts = new int[]{1};
+        var additive = new boolean[]{true};
+        var vertices = quad();
+        var tilted = projection(.25f);
+        try (Paint paint = new Paint().setColor(0xff00ff00)) {
+            for (int i = 0; i < 36; ++i) {
+                clear(0, 0, .25f);
+                glEnable(GL_SCISSOR_TEST);
+                glScissor(0, 0, 320, 28);
+                clear(0, 1, 0);
+                glDisable(GL_SCISSOR_TEST);
+                additive[0] = (i & 1) == 0;
+                if (i % 7 == 0) {
+                    // A clipped frame must return the reservation and leave the GL target untouched.
+                    assertFalse(gpu.drawWindowLyrics(vertices, projection(2), 1, first, counts, additive,
+                            unused -> gpu.texture(texture, 4, 4)));
+                    assertFalse(gpu.hasWindowLyrics());
+                    check(pixel, 130, 80, 0, 0, 64);
+                    gpu.endFrame();
+                }
+                assertTrue(gpu.drawWindowLyrics(vertices, tilted, 1, first, counts, additive,
+                        unused -> gpu.texture(texture, 4, 4)));
+                assertTrue(gpu.hasWindowLyrics());
+                if (i % 9 != 0) {
+                    assertTrue(gpu.presentWindow(canvas ->
+                            canvas.drawRect(Rect.makeXYWH(16, 0, 20, 16), paint)));
+                    check(pixel, 130, 80, 128, 0, additive[0] ? 64 : 32);
+                    check(pixel, 190, 80, 128, 0, additive[0] ? 64 : 32);
+                    check(pixel, 22, 156, 0, 255, 0);
+                    check(pixel, 12, 150, 0, 0, 64);
+                    check(pixel, 12, 5, 0, 255, 0);
+                }
+                gpu.endFrame();
+                assertFalse(gpu.hasWindowLyrics());
+                assertEquals(GL_NO_ERROR, glGetError());
+            }
         }
     }
 }

@@ -68,6 +68,9 @@ public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBuffe
                 .uploadGpu(vertices, 4, GpuBuffer.USAGE_VERTEX);
     }
 
+    // The per-format layout still belongs to the active RenderPearl subpass.
+    @Override protected boolean compactInk() { return true; }
+
     @Override protected RenderPipeline pipeline(Pass mode) {
         var images = BindGroupLayout.builder();
         for (int i = 0; i < mode.units(); i++) images.withUniform(NAMES[i], UniformType.COMBINED_IMAGE_SAMPLER);
@@ -85,6 +88,7 @@ public final class LyricDevice extends DeviceLyricBatch<GpuTextureView, GpuBuffe
             builder.withVertexShader(shader).withFragmentShader(shader)
                     .withVertexBinding(0, format).withPrimitiveTopology(PrimitiveTopology.QUADS);
             if (mode.plane()) builder.withShaderDefine("PLANE");
+            if (mode == Pass.INK4 || mode == Pass.PLANE4) builder.withShaderDefine("LYRIC_FOUR_PAGES");
             if (mode == Pass.LINEAR) builder.withShaderDefine("LINEAR_LIGHT");
         } else {
             builder.withVertexShader("core/screentriangle")

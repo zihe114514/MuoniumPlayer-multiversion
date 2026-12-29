@@ -1,6 +1,8 @@
 package com.muoniumplayer.compat.d3d12;
 
+import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
+import io.github.humbleui.skija.DirectContext;
 import io.github.humbleui.skija.ClipMode;
 import io.github.humbleui.skija.Matrix44;
 import io.github.humbleui.skija.Paint;
@@ -9,12 +11,12 @@ import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.skija.Region;
 import io.github.humbleui.skija.SaveLayerRec;
+import io.github.humbleui.skija.Surface;
 import io.github.humbleui.skija.impl.Native;
 import io.github.humbleui.types.RRect;
 import io.github.humbleui.types.Rect;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -36,9 +38,13 @@ final class CompositionCanvas extends Canvas {
         }
     }
 
-    private record Step(Picture before, List<Clip> clips, Matrix44 matrix, Motion motion) {
+    private record Step(Picture before, Clip[] clips, Matrix44 matrix, Motion motion) {
         boolean draw(Canvas out, Paint brush, long now) {
             out.drawPicture(before);
+            return moving(out, brush, now);
+        }
+
+        boolean moving(Canvas out, Paint brush, long now) {
             int save = out.save();
             try {
                 for (Clip clip : clips) clip.apply(out);
@@ -59,11 +65,11 @@ final class CompositionCanvas extends Canvas {
     static final class Frame implements AutoCloseable {
         private final AtomicInteger owners = new AtomicInteger(1);
         private final Frame previous;
-        private final List<Step> steps;
+        private final Step[] steps;
         private final Picture tail;
         private final boolean empty;
 
-        Frame(Frame previous, List<Step> steps, Picture tail, boolean empty) {
+        Frame(Frame previous, Step[] steps, Picture tail, boolean empty) {
             this.previous = previous;
             this.steps = steps;
             this.tail = tail;
@@ -84,6 +90,17 @@ final class CompositionCanvas extends Canvas {
             return animate;
         }
 
+        // The HUD is the first layer over transparent black. It has no previous main frame.
+        boolean drawHud(Canvas out, Paint brush, long now, Backing backing) {
+            if (previous != null || steps.length == 0 || !backing.blit(steps[0].before, out, brush)) {
+                return draw(out, brush, now);
+            }
+            boolean animate = steps[0].moving(out, brush, now);
+            for (int i = 1; i < steps.length; i++) animate |= steps[i].draw(out, brush, now);
+            out.drawPicture(tail);
+            return animate;
+        }
+
         void replay(Canvas out) {
             try (Paint paint = new Paint()) {
                 draw(out, paint, System.nanoTime());
@@ -98,6 +115,65 @@ final class CompositionCanvas extends Canvas {
         }
     }
 
+    /**
+     * Owned by one composition thread and one device. Only flatten the commands preceding
+     * the very first moving draw. Later pictures may overlap it and must stay in painter order.
+     * The first presentation is always direct. At ordinary HUD cadence there is no extra pass.
+     */
+    static final class Backing implements AutoCloseable {
+        private final DirectContext context;
+        private final Surface reference;
+        private Surface layer;
+        private Picture last;
+        private boolean ready, unavailable;
+
+        Backing(DirectContext context, Surface reference) {
+            this.context = context;
+            this.reference = reference;
+        }
+
+        void reset(boolean release) {
+            last = null;
+            ready = false;
+            if (release && layer != null) {
+                layer.close();
+                layer = null;
+            }
+        }
+
+        private boolean blit(Picture base, Canvas out, Paint brush) {
+            if (unavailable) return false;
+            if (base != last) {
+                ready = false;
+                last = base;
+                return false;
+            }
+            if (!ready) {
+                if (base.getApproximateOpCount() < 8) return false;
+                if (layer == null) {
+                    try {
+                        layer = Surface.makeRenderTarget(context, false, reference.getImageInfo());
+                        if (layer == null) throw new IllegalStateException("Empty HUD target");
+                    } catch (RuntimeException | LinkageError failure) {
+                        unavailable = true;
+                        System.err.println("[Muonium/DComp] Keeping direct HUD replay: " + failure);
+                        return false;
+                    }
+                }
+                Canvas dst = layer.getCanvas();
+                dst.clear(0);
+                dst.drawPicture(base);
+                ready = true;
+            }
+            layer.draw(out, 0, 0, brush.reset().setBlendMode(BlendMode.SRC));
+            brush.reset();
+            return true;
+        }
+
+        boolean active() { return ready; }
+        @Override public void close() { reset(true); }
+    }
+
     private final PictureRecorder recorder;
     private final Rect bounds;
     private final ArrayList<Clip> clips = new ArrayList<>();
@@ -107,9 +183,24 @@ final class CompositionCanvas extends Canvas {
     private float rootScale;
     private CompositionPlayback.Clock lyricClock;
 
-    CompositionCanvas(PictureRecorder recorder, Canvas first, Rect bounds) {
+    private final com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink;
+    private final boolean replayMotion;
+
+    boolean allowsMotion() { return replayMotion; }
+
+    Picture recordInk(Rect area, Runnable draw) {
+        // The independent Vulkan path uses one recorder per sealed picture. Never
+        // retain a recording canvas or the producer on the presentation thread.
+        return ink == null ? com.muoniumplayer.render.skija.SkijaGfx.recordLocal(area, draw)
+                : ink.record(area, draw);
+    }
+
+    CompositionCanvas(PictureRecorder recorder, Canvas first, Rect bounds,
+                      com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink) {
         super(Native.getPtr(first), false, recorder);
         this.recorder = recorder;
+        replayMotion = ink != null;
+        this.ink = com.muoniumplayer.render.d3d12.RenderMode.vulkan() ? null : ink;
         this.bounds = bounds;
     }
 
@@ -237,7 +328,7 @@ final class CompositionCanvas extends Canvas {
         invalidate();
         Picture before = recorder.finishRecordingAsPicture();
         try {
-            steps.add(new Step(before, List.copyOf(clips), matrices[depth - 1], motion));
+            steps.add(new Step(before, clips.toArray(Clip[]::new), matrices[depth - 1], motion));
         } catch (RuntimeException | Error failure) {
             before.close();
             throw failure;
@@ -258,7 +349,7 @@ final class CompositionCanvas extends Canvas {
         try {
             boolean empty = (previous == null || previous.empty) && steps.isEmpty()
                     && emptyHud.matches(tail, bounds, rootScale);
-            return new Frame(previous, List.copyOf(steps), tail, empty);
+            return new Frame(previous, steps.toArray(Step[]::new), tail, empty);
         } catch (RuntimeException | Error failure) {
             tail.close();
             throw failure;

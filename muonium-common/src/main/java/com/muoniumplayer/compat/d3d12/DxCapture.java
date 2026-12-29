@@ -15,6 +15,8 @@ public final class DxCapture implements AutoCloseable {
     public static final int HUD = 1, MAIN = 2;
     private final PictureRecorder recorder = new PictureRecorder();
     private final boolean composition;
+    private final com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink =
+            new com.muoniumplayer.render.skija.SkijaGfx.InkRecorder();
     private final CompositionCanvas.EmptyHud emptyHud;
     private CompositionCanvas timed;
     private CompositionCanvas.Frame timedHud, timedMain;
@@ -68,7 +70,7 @@ public final class DxCapture implements AutoCloseable {
         pinned = false;
         original = destination;
         SkijaImages.recordPortable(true);
-        if (composition) return timed = new CompositionCanvas(recorder, canvas, bounds);
+        if (composition) return timed = new CompositionCanvas(recorder, canvas, bounds, ink);
         return canvas;
     }
 
@@ -204,6 +206,7 @@ public final class DxCapture implements AutoCloseable {
         timed = null;
         endPresent();
         clearHud();
+        ink.close();
         recorder.close();
     }
 }

@@ -567,9 +567,10 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             }
         }
         boolean fresh = frame != null && frame.capturedAt > 0L && now - frame.capturedAt < 250_000_000L;
+        float gain = (float) (1.0 - Math.exp(-rowFrameDeltaMillis * .014));
         for (int i = 0; i < BAR_LEVELS.length; i++) {
             float target = fresh ? frame.band(BAR_BANDS[i]) : 0f;
-            BAR_LEVELS[i] += (target - BAR_LEVELS[i]) * (float) (1.0 - Math.exp(-rowFrameDeltaMillis * .014));
+            BAR_LEVELS[i] += (target - BAR_LEVELS[i]) * gain;
         }
     }
 

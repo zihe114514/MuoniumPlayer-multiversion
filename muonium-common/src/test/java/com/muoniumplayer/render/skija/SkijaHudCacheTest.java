@@ -15,6 +15,30 @@ class SkijaHudCacheTest {
     }
 
     @Test
+    void invisibleHudMustClearOnceAndWakeOnResizeDirtinessOrFirstVisibleFrame() {
+        var empty = new SkijaHudCache.EmptyHud();
+        long t0 = 2_000_000_000L;
+        SkijaHudCache.beginDrawAt(1920, 1080, 1, t0);
+        SkijaHudCache.markValid();
+        assertFalse(empty.skip(true, t0 + 1));
+        assertTrue(SkijaHudCache.shouldRedrawAt(false, 1920, 1080, true, t0 + 1));
+        SkijaHudCache.beginDrawAt(1920, 1080, 1, t0 + 1);
+        SkijaHudCache.markValid();
+        assertTrue(empty.skip(true, t0 + 2));
+        assertFalse(empty.skip(true, t0 + 110_000_000L));
+        assertTrue(empty.skip(true, t0 + 111_000_000L));
+        SkijaHudCache.markDirty();
+        assertFalse(empty.skip(true, t0 + 111_000_001L));
+        SkijaHudCache.invalidate();
+        assertFalse(empty.skip(true, t0 + 111_000_002L));
+        SkijaHudCache.beginDrawAt(1280, 720, 1, t0 + 112_000_000L);
+        SkijaHudCache.markValid();
+        assertTrue(empty.skip(true, t0 + 112_000_001L));
+        assertFalse(empty.skip(false, t0 + 112_000_002L));
+        assertTrue(SkijaHudCache.shouldRedrawAt(false, 1280, 720, true, t0 + 112_000_002L));
+    }
+
+    @Test
     void playerListEdgesWakeIdleHudAndHoldingStillAllowsIdle() {
         long now = 1_000_000_000L;
         for (boolean pressed : new boolean[]{true, false}) {

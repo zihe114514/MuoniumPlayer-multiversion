@@ -480,7 +480,8 @@ public final class DxSession {
             if (output == null) backdrop(GgtuFrame.destination(), live.width, live.height, screen);
             if (lyricsPass != null) lyricsPass.accept(live);
             Surface lyrics = live.world(), a = hud ? live.hud() : null, b = main ? live.main() : null;
-            int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (lyrics != null ? 8 : 0);
+            boolean hasWorld = lyrics != null || live.hasWindowLyrics();
+            int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (hasWorld ? 8 : 0);
             if (layers == 0) {
                 live.hide();
                 displayed = 0;
@@ -527,10 +528,10 @@ public final class DxSession {
                 var layer = live.drawLayer(pass);
                 output.sendLayer(layer);
                 if (layer != null) displayed = layers;
-            } else if (live.draw(pass)) {
+            } else if (live.presentWindow(pass)) {
                 if (displayed != layers) System.out.println("[Muonium/DX12] Live layers=" + layers);
                 displayed = layers;
-            } else if (lyrics == null && displayed == layers) live.repeat();
+            } else if (!hasWorld && displayed == layers) live.repeat();
         } catch (RuntimeException | LinkageError failure) {
             if (output == null) fail(failure);
             else {

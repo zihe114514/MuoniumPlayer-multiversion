@@ -19,12 +19,19 @@ public final class SkijaGlBlit {
 
     private static final String VERTEX_SHADER = """
             #version 150
+            uniform vec4 uRegion[4];
             out vec2 vUv;
             void main() {
-                vec2 pos = gl_VertexID == 0 ? vec2(-1.0, -1.0)
-                         : gl_VertexID == 1 ? vec2(3.0, -1.0) : vec2(-1.0, 3.0);
-                vUv = pos * 0.5 + 0.5;
-                gl_Position = vec4(pos, 0.0, 1.0);
+                if (gl_VertexID >= 24) {
+                    vUv = gl_VertexID == 24 ? vec2(0.0) :
+                          gl_VertexID == 25 ? vec2(2.0, 0.0) : vec2(0.0, 2.0);
+                } else {
+                    vec4 box = uRegion[gl_VertexID / 6];
+                    int v = gl_VertexID % 6;
+                    vUv = vec2(v == 1 || v == 2 || v == 4 ? box.z : box.x,
+                               v == 2 || v == 4 || v == 5 ? box.w : box.y);
+                }
+                gl_Position = vec4(vUv * 2.0 - 1.0, 0.0, 1.0);
             }
             """;
 
@@ -47,7 +54,8 @@ public final class SkijaGlBlit {
     private static boolean samplersSupported;
     private static final int[] PREV_COLOR_MASK = new int[4];
     private static final int[] PREV_VIEWPORT = new int[4];
-    private static final int[] PREV_SCISSOR = new int[4];
+    private static final float[] BOXES = new float[16];
+    private static int regionLocation, uploadedCount;
 
     private SkijaGlBlit() {
     }
@@ -99,7 +107,7 @@ public final class SkijaGlBlit {
         boolean prevDepthMask = GL11.glGetBoolean(GL11.GL_DEPTH_WRITEMASK);
         boolean prevScissor = GL11.glIsEnabled(GL11.GL_SCISSOR_TEST);
         int rectangles = regions == null ? 0 : regions.size(width, height);
-        if (rectangles != 0) GL11.glGetIntegerv(GL11.GL_SCISSOR_BOX, PREV_SCISSOR);
+        if (rectangles > BOXES.length / 4) rectangles = 0;
         boolean prevCull = GL11.glIsEnabled(GL11.GL_CULL_FACE);
 
         int[] prevColorMask = PREV_COLOR_MASK;
@@ -116,8 +124,7 @@ public final class SkijaGlBlit {
             ensureResources();
             if (prevDrawFbo != targetFbo) GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, targetFbo);
             if (changeViewport) GL11.glViewport(0, 0, width, height);
-            if (rectangles == 0) GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            else GL11.glEnable(GL11.GL_SCISSOR_TEST);
+            if (prevScissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
             if (prevDepthTest) GL11.glDisable(GL11.GL_DEPTH_TEST);
             if (prevDepthMask) GL11.glDepthMask(false);
             if (prevCull) GL11.glDisable(GL11.GL_CULL_FACE);
@@ -134,12 +141,10 @@ public final class SkijaGlBlit {
             }
             GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureId);
             if (rectangles == 0) {
-                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 24, 3);
             } else {
-                for (int i = 0; i < rectangles; i++) {
-                    GL11.glScissor(regions.x(i), regions.bottomUpY(i), regions.width(i), regions.height(i));
-                    GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 3);
-                }
+                bindRegions(regions, rectangles, width, height);
+                GL11.glDrawArrays(GL11.GL_TRIANGLES, 0, 6 * rectangles);
             }
             return true;
         } catch (Throwable t) {
@@ -163,14 +168,7 @@ public final class SkijaGlBlit {
             if (prevDepthTest) GL11.glEnable(GL11.GL_DEPTH_TEST);
             if (prevDepthMask) GL11.glDepthMask(prevDepthMask);
 
-            if (rectangles != 0) {
-                GL11.glScissor(PREV_SCISSOR[0], PREV_SCISSOR[1], PREV_SCISSOR[2], PREV_SCISSOR[3]);
-            }
-            if (prevScissor) {
-                GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            } else {
-                GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            }
+            if (prevScissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
             if (prevCull) GL11.glEnable(GL11.GL_CULL_FACE);
             if (changeMask) GL30.glColorMaski(0,
                     prevColorMask[0] != 0, prevColorMask[1] != 0,
@@ -180,6 +178,25 @@ public final class SkijaGlBlit {
             GL20.glUseProgram(prevProgram);
             GL30.glBindVertexArray(prevVao);
             if (prevDrawFbo != targetFbo) GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, prevDrawFbo);
+        }
+    }
+
+    // HudRegions has merged overlapping boxes. Submitting all of them at once must never blend a pixel twice.
+    private static void bindRegions(HudRegions regions, int count, int width, int height) {
+        boolean changed = count != uploadedCount;
+        for (int i = 0; i < count; ++i) {
+            int j = i * 4;
+            int x = regions.x(i), y = regions.bottomUpY(i);
+            float l = (float)x / width, b = (float)y / height;
+            float r = (float)(x + regions.width(i)) / width, t = (float)(y + regions.height(i)) / height;
+            if (BOXES[j] != l || BOXES[j+1] != b || BOXES[j+2] != r || BOXES[j+3] != t) {
+                changed = true;
+                BOXES[j] = l; BOXES[j+1] = b; BOXES[j+2] = r; BOXES[j+3] = t;
+            }
+        }
+        if (changed) {
+            GL20.glUniform4fv(regionLocation, BOXES);
+            uploadedCount = count;
         }
     }
 
@@ -204,6 +221,9 @@ public final class SkijaGlBlit {
             // Resource creation is inside blit's GL state guard; initialize only for this link.
             GL20.glUseProgram(program);
             GL20.glUniform1i(GL20.glGetUniformLocation(program, "uTex"), 0);
+            regionLocation = GL20.glGetUniformLocation(program, "uRegion[0]");
+            if (regionLocation < 0) throw new IllegalStateException("Missing HUD region uniform");
+            uploadedCount = 0;
             vao = GL30.glGenVertexArrays();
         } finally {
             GL20.glDeleteShader(vert);

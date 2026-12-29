@@ -736,25 +736,29 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         double lineStride = getFontRenderer().getHeight() + PRIMARY_LINE_SPACING;
         double featherLimit = fallback ? Math.min(Math.max(1.5, HudConfig.osdKaraokeTransitionWidth),
                 Math.max(1.5, getFontRenderer().getFontHeight() * .42)) : 0;
-        for (KaraokeLayoutBuilder.Segment segment : layout.segments) {
-            double x = karaokeLineLeft[segment.lineIndex] + segment.offsetX;
-            double top = y + segment.lineIndex * lineStride;
-            double progress = segment.word.getProgress(songProgress);
-            double front = segment.front(progress);
-            double timeline = progress * segment.totalCharacterCount;
-            if (segment.width > .05 && CompositionLyrics.near(songProgress, segment.word.timestamp,
-                    segment.word.timestamp + segment.word.duration)
-                    && deferWord(segment, x, top, songProgress, baseColor, highlightColor, style)) continue;
-            if (fallback) {
-                renderFallbackSegment(segment, x, top, front, timeline, Math.min(featherLimit, front),
-                        baseColor, highlightColor, style);
-            } else {
-                renderKaraokeSegment(segment, x, top, front, timeline, baseColor, highlightColor, style);
+        try (var words = CompositionLyrics.words(songProgress)) {
+            for (KaraokeLayoutBuilder.Segment segment : layout.segments) {
+                double x = karaokeLineLeft[segment.lineIndex] + segment.offsetX;
+                double top = y + segment.lineIndex * lineStride;
+                if (words != null) {
+                    if (segment.width > .05 && words.near(segment.word.timestamp, segment.word.timestamp + segment.word.duration)
+                            && deferWord(words, segment, x, top, baseColor, highlightColor, style)) continue;
+                    words.flush();
+                }
+                double progress = segment.word.getProgress(songProgress);
+                double front = segment.front(progress);
+                double timeline = progress * segment.totalCharacterCount;
+                if (fallback) {
+                    renderFallbackSegment(segment, x, top, front, timeline, Math.min(featherLimit, front),
+                            baseColor, highlightColor, style);
+                } else {
+                    renderKaraokeSegment(segment, x, top, front, timeline, baseColor, highlightColor, style);
+                }
             }
         }
     }
 
-    private boolean deferWord(KaraokeLayoutBuilder.Segment segment, double x, double top, double position,
+    private boolean deferWord(CompositionLyrics.Words words, KaraokeLayoutBuilder.Segment segment, double x, double top,
                               int base, int lit, LyricVisualStyle style) {
         double height = getFontRenderer().getFontHeight();
         double pad = karaokeGlowPadding(style) + 6;
@@ -767,7 +771,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 height, segment.width);
         double pulse = HudConfig.osdKaraokeEmphasisEnabled
                 ? Math.min(.15, Math.max(0, HudConfig.osdKaraokePulseStrength)) : 0;
-        return CompositionLyrics.word(position, span, area, x, segment.width, top + height * .5, feather, pulse,
+        return words.add(span, area, x, segment.width, top + height * .5, feather, pulse,
                 () -> bigFrString(segment.text, x, top, base), () -> {
                     drawKaraokeSegmentGlow(segment.text, x, top, lit, style, 1.0);
                     bigFrString(segment.text, x, top, lit);
@@ -880,7 +884,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             }
         }
         // 墨迹保持整段绘制，不能把逐字光晕的位置当成字形排版。
-        getFontRenderer().drawString(segment.text, originX, originY, highlightColor);
+        getFontRenderer().paintLabel(segment.text, originX, originY, highlightColor, false);
     }
 
     /**
@@ -1143,13 +1147,19 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     }
 
     /** 解析原文和翻译文字共享的当前/普通视觉配置。 */
+    private LyricVisualStyle activeStyle, inactiveStyle;
+
     private LyricVisualStyle getLyricVisualStyle(boolean isCurrent) {
-        if (isCurrent) {
-            return new LyricVisualStyle(getCurrentLineScale(),
-                    HudConfig.currentLyricEffectsEnabled ? HudConfig.currentGlowStrength : 0.0);
-        }
-        return new LyricVisualStyle(HudConfig.normalScale,
-                HudConfig.normalLyricEffectsEnabled ? HudConfig.normalGlowStrength : 0.0);
+        double scale = isCurrent ? getCurrentLineScale() : HudConfig.normalScale;
+        double strength = isCurrent
+                ? (HudConfig.currentLyricEffectsEnabled ? HudConfig.currentGlowStrength : 0.0)
+                : (HudConfig.normalLyricEffectsEnabled ? HudConfig.normalGlowStrength : 0.0);
+        LyricVisualStyle previous = isCurrent ? activeStyle : inactiveStyle;
+        if (previous != null && previous.scale == scale && previous.glowStrength == strength) return previous;
+        LyricVisualStyle updated = new LyricVisualStyle(scale, strength);
+        if (isCurrent) activeStyle = updated;
+        else inactiveStyle = updated;
+        return updated;
     }
 
     /**
@@ -1177,11 +1187,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         api.getGLStateManager().translate(-centerX, -centerY, 0);
         try {
             renderTextGlow(font, text, x, y, color, style.glowStrength);
-            if (this.shadow.getValue()) {
-                font.drawStringWithShadow(text, x, y, color);
-            } else {
-                font.drawString(text, x, y, color);
-            }
+            font.paintLabel(text, x, y, color, this.shadow.getValue());
         } finally {
             api.getGLStateManager().popMatrix();
         }
@@ -1397,10 +1403,6 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     }
 
     private void bigFrString(String text, double x, double y, int color) {
-        if (this.shadow.getValue()) {
-            getFontRenderer().drawStringWithShadow(text, x, y, color);
-        } else {
-            getFontRenderer().drawString(text, x, y, color);
-        }
+        getFontRenderer().paintLabel(text, x, y, color, this.shadow.getValue());
     }
 }

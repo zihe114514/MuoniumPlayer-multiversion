@@ -133,6 +133,10 @@ class SharedLayoutStaticTest {
             //     create(String,RenderSetup) 不同形，无法与上一行共用一份（仅 1.21.10）---
             "com/muoniumplayer/mixin/RenderTypeCreateAccessor.java",
             "com/muoniumplayer/mixin/ProjectionMatrixBufferMixin.java",
+            // 26.1.2 / 26.2 的视图矩阵局部复用，26.3 / 26.4 的区块命令缓存。
+            "com/muoniumplayer/mixin/SectionDrawMixin.java",
+            "com/muoniumplayer/mixin/SectionMeshMixin.java",
+            "com/muoniumplayer/compat/mc/SectionDrawCache.java",
             // --- 通透模式：果冻压缩注入点两代不同形 —— 26.x extract/submit 状态架构，
             //     1.20.1~1.21.11 的 EntityRenderDispatcher.render(...)（暂仅 26.3）---
             "com/muoniumplayer/mixin/TransparentEntityMixin.java",
@@ -185,6 +189,8 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
             "com/muoniumplayer/compat/d3d12/DxInteropTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
+            // 26.3 的按区块记录和 26.4 的按层记录需要分别核对 DynamicGpuData。
+            "com/muoniumplayer/compat/mc/SectionDrawCacheTest.java",
             // 26.3 树内字形图集页的像素/上传守卫：直接构造原版 NativeImage，并钉住 26.x
             // writeToTexture 子矩形重载的调用形态；NativeImage 接口与各树的 Bridge 实现都不同，
             // 只在主开发树运行。2026-12-11 文件已入库但漏登记，守卫一直红；2026-12-12 补登。

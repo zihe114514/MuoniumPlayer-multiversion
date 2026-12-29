@@ -18,6 +18,7 @@ import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -458,7 +459,7 @@ public final class MuoniumPlayerClient {
      * 因此同一帧只更新一次动画。
      */
     /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
-    private boolean lastHudScreenOpen;
+    private final HudRenderDemand hudDemand = new HudRenderDemand();
 
     public void onHudRender() {
         if (this.api == null) {
@@ -471,29 +472,21 @@ public final class MuoniumPlayerClient {
             if (open != null && !(open instanceof NCMScreen)
                     && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                hudDemand.suppress();
                 return;
             }
             boolean noScreen = open == null;
-            boolean screenOpenNow = !noScreen;
-            if (screenOpenNow != lastHudScreenOpen) {
-                lastHudScreenOpen = screenOpenNow;
-                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
-            }
-            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
-            boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible()
-                    && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
-                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            if (!hudDemand.prepare(api, noScreen, noScreen && shortcuts.visible(),
+                    noScreen && com.muoniumplayer.render.skija.GlassBackdrop.wanted())) return;
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            DownloadDynamicIsland.setHudOverlayDeferred(hudDemand.glass());
             try {
-                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                SkijaHost.renderCachedHud(!noScreen, hudDemand.idle(), this::onHudRenderUnguarded,
                         currentDelta, RenderSystem::setFrameDeltaTime);
             } finally {
                 DownloadDynamicIsland.setHudOverlayDeferred(false);
             }
-            if (deferIsland) {
+            if (hudDemand.deferIsland()) {
                 Runnable islandOverlay = () -> {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();

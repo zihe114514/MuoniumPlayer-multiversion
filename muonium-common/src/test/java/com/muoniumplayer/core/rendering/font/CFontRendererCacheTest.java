@@ -85,6 +85,63 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void ordinaryLabelsKeepTheirStringAndFormattedRunsSkipExactlyOneCodeUnit() {
+        String text = new String("云沿着光移动 12:30");
+        assertSame(text, CFontRenderer.stripControlCodes(text));
+        assertEquals("", CFontRenderer.stripControlCodes("§"));
+        assertEquals("red 3", CFontRenderer.stripControlCodes("§cred§r §z3§"));
+        assertEquals("ABC", CFontRenderer.stripControlCodes("A§§B§rC"));
+        String alphabet = "a中9§aX\n\ud83d\ude80";
+        var random = new java.util.Random(13);
+        for (int i = 0; i < 1200; i++) {
+            var input = new StringBuilder();
+            for (int n = random.nextInt(70); n > 0; n--)
+                input.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            var old = new StringBuilder();
+            for (int j = 0; j < input.length(); j++) {
+                if (input.charAt(j) == '§') j++;
+                else old.append(input.charAt(j));
+            }
+            assertEquals(old.toString(), CFontRenderer.stripControlCodes(input.toString()));
+        }
+    }
+
+    @Test void measuredAndPrelaidOutLabelsSharePixelsIncludingShadowAndFormatting() throws Exception {
+        try (var font = new CFontRenderer(latin, 28, cjk);
+             var surface = Surface.makeRasterN32Premul(360, 110);
+             var pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(360, 110));
+            var canvas = surface.getCanvas();
+            SkijaGfx.setBlendMode(BlendMode.SRC_OVER);
+            for (String text : new String[]{"A光B7（音）", "R §aX§r阳光", "two\nlines", "e\u0301", "·   ", "23:59"}) {
+                for (boolean shadow : new boolean[]{false, true}) {
+                    for (int tint : new int[]{0x004080ef, 0x01773f51, 0x739ee040, 0xff2043f7}) {
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                            if (shadow) font.drawString(CFontRenderer.stripControlCodes(text),
+                                    11.25, 12.75, 0f, 0f, 0f, (tint >>> 24) / 255f);
+                            font.drawString(text, 10.25, 11.75, (tint >>> 16 & 255) / 255f,
+                                    (tint >>> 8 & 255) / 255f, (tint & 255) / 255f, (tint >>> 24) / 255f);
+                        }));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        byte[] expected = pixels.readPixels();
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> font.paintLabel(text, 10.25, 11.75, tint, shadow)));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        assertArrayEquals(expected, pixels.readPixels(), text);
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                            if (shadow) assertEquals(font.getStringWidth(text), font.drawStringWithShadow(text, 10.25, 11.75, tint));
+                            else assertEquals((float)font.getStringWidthD(text), font.drawString(text, 10.25, 11.75, tint));
+                        }));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        assertArrayEquals(expected, pixels.readPixels(), "returning overload " + text);
+                    }
+                }
+            }
+        }
+    }
+
     @Test void backgroundAdvancesAndFallbackGlyphsMatchNormalDrawingExactly() throws Exception {
         String text = "A光B7春（音）\u0301";
         for (float size : new float[]{40, 50, 70}) {

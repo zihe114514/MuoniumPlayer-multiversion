@@ -117,13 +117,44 @@ public final class SkijaGfx {
         return SkijaHost.inFrame() && target != SkijaHost.canvas() && drawTo(target, draw);
     }
 
-    /** Capture glyph ink synchronously, retaining neither the producer nor its fonts on the DXGI thread. */
-    public static io.github.humbleui.skija.Picture recordLocal(io.github.humbleui.types.Rect bounds, Runnable draw) {
-        try (var recorder = new io.github.humbleui.skija.PictureRecorder()) {
-            if (!drawTo(recorder.beginRecording(bounds), draw)) {
-                throw new IllegalStateException("Nested local recording");
+    /** The window thread owns this recorder. Only finished Pictures may leave it. */
+    public static final class InkRecorder implements AutoCloseable {
+        private io.github.humbleui.skija.PictureRecorder recorder;
+
+        public io.github.humbleui.skija.Picture record(io.github.humbleui.types.Rect bounds, Runnable draw) {
+            if (CANVAS_OVERRIDE.get() != null) throw new IllegalStateException("Nested local recording");
+            if (recorder == null) recorder = new io.github.humbleui.skija.PictureRecorder();
+            try {
+                if (!drawTo(recorder.beginRecording(bounds), draw)) {
+                    throw new IllegalStateException("Missing local recording target");
+                }
+                return recorder.finishRecordingAsPicture();
+            } catch (RuntimeException | Error failure) {
+                close();
+                throw failure;
             }
-            return recorder.finishRecordingAsPicture();
+        }
+
+        @Override public void close() {
+            if (recorder != null) recorder.close();
+            recorder = null;
+        }
+    }
+
+    public static io.github.humbleui.skija.Picture recordLocal(io.github.humbleui.types.Rect bounds, Runnable draw) {
+        try (InkRecorder recorder = new InkRecorder()) {
+            return recorder.record(bounds, draw);
+        }
+    }
+
+    /** A live DX12 island can already be running on an overridden canvas. Restore that owner on exit. */
+    public static void recordIsland(Canvas target, Runnable draw) {
+        Canvas destination = CANVAS_OVERRIDE.get();
+        if (destination != null) CANVAS_OVERRIDE.remove();
+        try {
+            if (!drawTo(target, draw)) throw new IllegalStateException("No island recording target");
+        } finally {
+            if (destination != null) CANVAS_OVERRIDE.set(destination);
         }
     }
 

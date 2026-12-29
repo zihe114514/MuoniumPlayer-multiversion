@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.compat.d3d12.CompositionLyrics.Span;
 import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.settings.DesktopLyricSetting;
 
 import java.util.Arrays;
 import java.util.BitSet;
@@ -93,6 +95,43 @@ final class BlossomLayout {
         // Only the first and last words can animate letter by letter. These are invalidated
         // with this row on font, lyric or viewport changes, not once per animation frame.
         private LyricWordRun firstWord, lastWord;
+        private double origin, columnWidth;
+        private DesktopLyricSetting.Align alignment;
+        double[] wordX;
+        int[] physicalRow;
+        private java.util.ArrayList<List<Span>> timelines;
+
+        /** Horizontal placement is independent of vertical springs, current lift and sweep progress. */
+        boolean place(double x, double width, DesktopLyricSetting.Align align) {
+            if (wordX != null && origin == x && columnWidth == width && alignment == align) return false;
+            if (wordX == null) {
+                wordX = new double[wordWidths.length];
+                physicalRow = new int[wordWidths.length];
+            }
+            origin = x;
+            columnWidth = width;
+            alignment = align;
+            timelines = null;
+            return true;
+        }
+
+        /** Only visited independent-overlay rows create a timeline. An earlier recording can still own it. */
+        List<Span> timeline(int row, List<LyricLine.Word> words, long lastEnd) {
+            if (timelines == null)
+                timelines = new java.util.ArrayList<>(java.util.Collections.nCopies(mainRows, null));
+            var existing = timelines.get(row);
+            if (existing != null) return existing;
+            int first = rowStart[row], end = rowStart[row + 1];
+            Span[] spans = new Span[end - first];
+            for (int i = first; i < end; ++i) {
+                long start = words.get(i).timestamp;
+                long stop = i + 1 < words.size() ? words.get(i + 1).timestamp : lastEnd;
+                spans[i - first] = new Span(start, Math.max(start + 1, stop), wordX[i], wordX[i] + wordWidths[i]);
+            }
+            var created = List.of(spans);
+            timelines.set(row, created);
+            return created;
+        }
 
         LyricWordRun emphasis(boolean first, String word, ToDoubleFunction<String> widthOf) {
             if (first) {

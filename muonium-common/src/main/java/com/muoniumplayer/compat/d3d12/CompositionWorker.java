@@ -197,7 +197,8 @@ public final class CompositionWorker implements AutoCloseable {
         boolean loggedScene = false;
         boolean animate = false;
         int initialized = 0;
-        try (Paint brush = new Paint()) {
+        try (Paint brush = new Paint();
+             var backing = vk == null ? new CompositionCanvas.Backing(context, targets.surface(0)) : null) {
             while (!stopping) {
                 if (ready && !PROBE && !animate && pending.get() == null) {
                     // Publish intent before rechecking the mailbox so a racing
@@ -227,6 +228,8 @@ public final class CompositionWorker implements AutoCloseable {
                 }
                 Scene update = pending.get() == null ? null : pending.getAndSet(null);
                 if (update != null) {
+                    if (backing != null && (current == null || current.hud != update.hud))
+                        backing.reset(update.hud == null);
                     if (current != null) current.close();
                     current = update;
                 }
@@ -259,7 +262,11 @@ public final class CompositionWorker implements AutoCloseable {
                 } else canvas.clear(0);
                 initialized |= 1 << index;
                 animate = false;
-                if (current != null && current.hud != null) animate |= current.hud.draw(canvas, brush, now);
+                if (current != null && current.hud != null) {
+                    // Vulkan already copies its imported image to DXGI. Avoid a second full-frame copy.
+                    animate |= backing != null ? current.hud.drawHud(canvas, brush, now, backing)
+                            : current.hud.draw(canvas, brush, now);
+                }
                 if (current != null && current.main != null) animate |= current.main.draw(canvas, brush, now);
                 boolean interpolated = update == null && animate;
                 animate |= current != null && current.cine != null && current.cine.advancing(now);

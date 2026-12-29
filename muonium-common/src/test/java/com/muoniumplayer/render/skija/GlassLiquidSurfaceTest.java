@@ -154,6 +154,61 @@ class GlassLiquidSurfaceTest {
     @Test
     @EnabledIfEnvironmentVariable(named="MUONIUM_TEST_GPU", matches="1")
     void realGpuCompilesAndRendersTheLens() throws Exception {
+        // The shared test runs against either window library without putting both on the classpath.
+        Class<?> video;
+        try {
+            video = Class.forName("org.lwjgl.sdl.SDLVideo");
+        } catch (ClassNotFoundException glfwOnly) {
+            verifyWithGlfw();
+            return;
+        }
+        Class<?> init = Class.forName("org.lwjgl.sdl.SDLInit");
+        assertTrue((Boolean) invoke(init, "SDL_Init", init.getField("SDL_INIT_VIDEO").getInt(null)));
+        long window = 0, context = 0;
+        try {
+            assertTrue((Boolean) invoke(video, "SDL_GL_SetAttribute",
+                    video.getField("SDL_GL_CONTEXT_MAJOR_VERSION").getInt(null), 3));
+            assertTrue((Boolean) invoke(video, "SDL_GL_SetAttribute",
+                    video.getField("SDL_GL_CONTEXT_MINOR_VERSION").getInt(null), 3));
+            assertTrue((Boolean) invoke(video, "SDL_GL_SetAttribute",
+                    video.getField("SDL_GL_CONTEXT_PROFILE_MASK").getInt(null),
+                    video.getField("SDL_GL_CONTEXT_PROFILE_CORE").getInt(null)));
+            long flags = video.getField("SDL_WINDOW_OPENGL").getLong(null)
+                    | video.getField("SDL_WINDOW_HIDDEN").getLong(null);
+            window = (Long) invoke(video, "SDL_CreateWindow", "LiquidGlass hidden GPU test", 64, 64, flags);
+            assertNotEquals(0L, window);
+            context = (Long) invoke(video, "SDL_GL_CreateContext", window);
+            assertNotEquals(0L, context);
+            assertTrue((Boolean) invoke(video, "SDL_GL_MakeCurrent", window, context));
+            GL.createCapabilities();
+            verifyGpuLens();
+        } finally {
+            GL.setCapabilities(null);
+            if (context != 0) invoke(video, "SDL_GL_DestroyContext", context);
+            if (window != 0) invoke(video, "SDL_DestroyWindow", window);
+            invoke(init, "SDL_Quit");
+        }
+    }
+
+    private static void verifyGpuLens() throws Exception {
+        System.out.println("LiquidGlass GPU: "+GL11.glGetString(GL11.GL_RENDERER));
+        try (DirectContext context=DirectContext.makeGL();
+             Surface target=Surface.makeRenderTarget(context,false,ImageInfo.makeN32Premul(128,128));
+             Image image=gradient(128);
+             Shader shader=image.makeShader(FilterTileMode.CLAMP,FilterTileMode.CLAMP,SamplingMode.LINEAR,null)) {
+            target.getCanvas().clear(0);
+            GlassLiquidSurface.drawOn(target.getCanvas(),shader,16,16,96,96,18,1,1,0,0,1,1,3,1,0,0,.06f);
+            context.flushAndSubmit(true);
+            byte[] bytes=pixels(target,128,128);
+            assertEquals(255,channel(bytes,128,64,64,3));
+            assertTrue(channel(bytes,128,110,64,2)<212,"GPU must distort the real source");
+            save(target,Path.of("build","liquid-glass-gpu-gradient.png"));
+            verifyExternalTextureRefresh(context);
+            referencePhoto(context);
+        }
+    }
+
+    private static void verifyWithGlfw() throws Exception {
         // No visible window and no interaction with the user's Minecraft instance.
         assertTrue((Boolean)glfw("glfwInit"), "GLFW must initialize for the real GPU acceptance test");
         glfw("glfwDefaultWindowHints");
@@ -165,21 +220,7 @@ class GlassLiquidSurfaceTest {
         assertNotEquals(0,window);
         try {
             glfw("glfwMakeContextCurrent",window); GL.createCapabilities();
-            System.out.println("LiquidGlass GPU: "+GL11.glGetString(GL11.GL_RENDERER));
-            try (DirectContext context=DirectContext.makeGL();
-                 Surface target=Surface.makeRenderTarget(context,false,ImageInfo.makeN32Premul(128,128));
-                 Image image=gradient(128);
-                 Shader shader=image.makeShader(FilterTileMode.CLAMP,FilterTileMode.CLAMP,SamplingMode.LINEAR,null)) {
-                target.getCanvas().clear(0);
-                GlassLiquidSurface.drawOn(target.getCanvas(),shader,16,16,96,96,18,1,1,0,0,1,1,3,1,0,0,.06f);
-                context.flushAndSubmit(true);
-                byte[] bytes=pixels(target,128,128);
-                assertEquals(255,channel(bytes,128,64,64,3));
-                assertTrue(channel(bytes,128,110,64,2)<212,"GPU must distort the real source");
-                save(target,Path.of("build","liquid-glass-gpu-gradient.png"));
-                verifyExternalTextureRefresh(context);
-                referencePhoto(context);
-            }
+            verifyGpuLens();
         } finally {
             glfw("glfwMakeContextCurrent",0L); GL.setCapabilities(null);
             glfw("glfwDestroyWindow",window); glfw("glfwTerminate");
@@ -187,10 +228,14 @@ class GlassLiquidSurfaceTest {
     }
 
     private static Object glfw(String method, Object... args) throws Exception {
+        return invoke(Class.forName("org.lwjgl.glfw.GLFW"), method, args);
+    }
+
+    private static Object invoke(Class<?> api, String method, Object... args) throws Exception {
         Class<?>[] types = new Class<?>[args.length];
         for (int i=0;i<args.length;i++) types[i]=args[i] instanceof Integer ? int.class
                 : args[i] instanceof Long ? long.class : CharSequence.class;
-        return Class.forName("org.lwjgl.glfw.GLFW").getMethod(method,types).invoke(null,args);
+        return api.getMethod(method, types).invoke(null, args);
     }
 
     private static void verifyExternalTextureRefresh(DirectContext context) {
@@ -207,9 +252,10 @@ class GlassLiquidSurfaceTest {
                 new GLTextureInfo(GL11.GL_TEXTURE_2D,texture,GL11.GL_RGBA8));
         try (Image borrowed=Image.borrowTextureFrom(context,backend,SurfaceOrigin.TOP_LEFT,
                     ColorType.RGBA_8888,ColorAlphaType.OPAQUE,ColorSpace.getSRGB(),null);
+             GlassLiquidSurface.LensPaint binding = new GlassLiquidSurface.LensPaint();
              Shader sameShader=borrowed.makeShader(FilterTileMode.CLAMP,FilterTileMode.CLAMP,SamplingMode.LINEAR,null);
              Surface target=Surface.makeRenderTarget(context,false,ImageInfo.makeN32Premul(16,16))) {
-            for(int frame=0;frame<2;frame++) {
+            for(int frame=0;frame<4;frame++) {
                 if(frame==1) {
                     GL11.glBindTexture(GL11.GL_TEXTURE_2D,texture);
                     GL11.glTexSubImage2D(GL11.GL_TEXTURE_2D,0,0,0,16,16,
@@ -217,10 +263,13 @@ class GlassLiquidSurfaceTest {
                     context.resetGLAll();
                 }
                 target.getCanvas().clear(0);
-                GlassLiquidSurface.drawOn(target.getCanvas(),sameShader,0,0,16,16,4,
-                        1,1,0,0,1,1,0,1,0,0,.06f);
+                if (frame == 3) binding.detach();
+                GlassLiquidSurface.drawOn(binding,target.getCanvas(),sameShader,0,0,16,16,4,
+                        1,1,0,0,1,frame == 2 ? .5f : 1f,0,1,0,0,.06f);
                 context.flushAndSubmit(true);
                 byte[] rgb=pixels(target,16,16);
+                assertEquals(frame==2 ? 128 : 255,channel(rgb,16,8,8,3),2);
+                if (frame == 2) continue; // Premultiplied channels below are checked on opaque samples.
                 assertEquals(frame==0 ? 50 : 220,channel(rgb,16,8,8,2),2);
                 assertEquals(frame==0 ? 120 : 20,channel(rgb,16,8,8,1),2);
                 assertEquals(frame==0 ? 200 : 70,channel(rgb,16,8,8,0),2);

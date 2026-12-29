@@ -380,8 +380,8 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
                 int textColor = RGBA.color(255, 255, 255, (int) (alpha * 128));
                 double playbackTimeY = progressBarOffsetY + 9;
-                FontManager.pf14bold.drawString(currentTime, imgX + imgSize + imgSpacing, playbackTimeY, textColor);
-                FontManager.pf14bold.drawString(totalTime, imgX + imgSize + imgSpacing + progressBarWidth - FontManager.pf14bold.getStringWidthD(totalTime), playbackTimeY, textColor);
+                FontManager.pf14bold.paintLabel(currentTime, imgX + imgSize + imgSpacing, playbackTimeY, textColor, false);
+                FontManager.pf14bold.paintLabel(totalTime, imgX + imgSize + imgSpacing + progressBarWidth - FontManager.pf14bold.getStringWidthD(totalTime), playbackTimeY, textColor, false);
 
             }
 

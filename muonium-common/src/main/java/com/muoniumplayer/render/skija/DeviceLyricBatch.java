@@ -25,11 +25,11 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
     private static final int SHEET = 1, SPRITES = 2, MASKS = 3, FIRST_PAGE = 4;
     protected enum ImageKind { COLOR, ALPHA, LAYER, HDR }
     protected enum Pass {
-        INK, LINEAR, PLANE, GROUP, DOWN, UP, HALO, FADE;
-        public boolean mesh() { return this == INK || this == LINEAR || this == PLANE || this == GROUP; }
-        public boolean plane() { return this == PLANE || this == GROUP; }
+        INK, INK4, LINEAR, PLANE, PLANE4, GROUP, DOWN, UP, HALO, FADE;
+        public boolean mesh() { return this == INK || this == INK4 || this == LINEAR || plane(); }
+        public boolean plane() { return this == PLANE || this == PLANE4 || this == GROUP; }
         public boolean hdr() { return this == LINEAR || this == DOWN || this == UP; }
-        public int units() { return mesh() ? LyricDrawList.UNITS : this == HALO ? 2 : 1; }
+        public int units() { return this == INK4 || this == PLANE4 ? 4 : mesh() ? LyricDrawList.UNITS : this == HALO ? 2 : 1; }
     }
 
     protected abstract V create(ImageKind kind, int width, int height);
@@ -38,10 +38,18 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
     protected abstract V viewOf(Object page);
     protected abstract B upload(ByteBuffer vertices);
     protected abstract P pipeline(Pass pass);
+    /** The shader variant and matching layout must both be provided by a verified port. */
+    protected boolean compactInk() { return false; }
     protected abstract void submit(Pass pass, P pipeline, V target, B vertices, int first, int count,
                                    boolean clear, float[] uniforms);
 
     private final EnumMap<Pass, P> pipelines = new EnumMap<>(Pass.class);
+    private P cachedPipeline(Pass mode) {
+        P result = pipelines.get(mode);
+        if (result == null) pipelines.put(mode, result = pipeline(mode));
+        return result;
+    }
+
     private final int[] box = new int[4];
     private final float[] mvp = new float[16], plane = new float[16], local = new float[16], params = new float[16];
     private final Object[] bound = new Object[LyricDrawList.UNITS];
@@ -84,7 +92,7 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
         if (!ENABLED || failed || mode == null || !SkijaImages.usesRasterTextures()
                 || !SkijaTrailRenderer.canReplayPicture() || !LyricGlyphAtlas.isFunctional()) return fallback;
         try {
-            if (scene == null) scene = new LyricScene();
+            if (scene == null) scene = new LyricScene(true);
             idle = Long.MIN_VALUE;
             if (sheet == null) {
                 sheet = create(ImageKind.COLOR, LyricScene.SHEET_WIDTH, LyricScene.SHEET_HEIGHT);
@@ -132,20 +140,22 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
             if (color == null || !list.project(mvp, width, height, box)) return;
             boolean hdr = mode == LyricBatchMode.HDR;
             if (hdr) region(width, height, settings.glowSpread);
-            B vertices = upload(list.vertices());
+            B vertices = upload(list.uploadView());
+            boolean small = compactInk() && list.peakUnits() <= Pass.INK4.units();
+            Pass ink = list.local() ? (small ? Pass.PLANE4 : Pass.PLANE) : (small ? Pass.INK4 : Pass.INK);
             for (int run = 0; run < list.runs(); run++) {
                 int first = list.start(run), count = list.end(run) - first;
                 if (count == 0) continue;
                 boolean group = list.local() && list.opacity(run) < 1;
                 if (group) region(width, height, -1);
-                Pass pass = hdr ? Pass.LINEAR : group ? Pass.GROUP : list.local() ? Pass.PLANE : Pass.INK;
+                Pass pass = hdr ? Pass.LINEAR : group ? Pass.GROUP : ink;
                 if (list.local()) list.matrix(run, mvp, plane);
                 float[] matrix = list.local() ? plane : mvp;
                 if (group || hdr) {
                     crop(matrix, local, width, height, originX, originY, capacityWidth, capacityHeight);
                     matrix = local;
                 }
-                for (int i = 0; i < bound.length; i++) {
+                for (int i = 0; i < pass.units(); i++) {
                     int id = list.texture(run, i);
                     bound[i] = switch (id) {
                         case 0, SHEET -> sheet;
@@ -154,7 +164,7 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
                         default -> viewOf(pages[id - FIRST_PAGE]);
                     };
                 }
-                submit(pass, pipelines.computeIfAbsent(pass, this::pipeline), hdr || group ? level(0) : color,
+                submit(pass, cachedPipeline(pass), hdr || group ? level(0) : color,
                         vertices, first, count, group || hdr && first == 0, matrix);
                 if (group) compose(color, list.opacity(run));
             }
@@ -229,12 +239,12 @@ public abstract class DeviceLyricBatch<V, B, P> implements LyricScene.Pages, Blo
         params[7] = settings.glowColorMode == 1 ? 1 : 0;
         bound[0] = level(0);
         bound[1] = level(1);
-        submit(pass, pipelines.computeIfAbsent(pass, this::pipeline), color, null, 0, 0, false, params);
+        submit(pass, cachedPipeline(pass), color, null, 0, 0, false, params);
     }
 
     private void filter(Pass pass, int from, int to) {
         bound[0] = level(from);
-        submit(pass, pipelines.computeIfAbsent(pass, this::pipeline), level(to), null, 0, 0, pass == Pass.DOWN, params);
+        submit(pass, cachedPipeline(pass), level(to), null, 0, 0, pass == Pass.DOWN, params);
     }
 
     public final void heartbeat() {
