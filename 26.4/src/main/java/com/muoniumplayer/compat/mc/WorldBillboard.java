@@ -120,6 +120,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private WorldBillboard() {
     }
 
+    /** Client thread, between the last submitted frame and unmounting the resource pack. */
+    static void releaseSessionTextures() {
+        WorldLyricsHudDraw.endSession();
+        LyricDevice.INSTANCE.shutdown();
+        releaseVulkanCanvases();
+        releaseWindowTextures();
+        LyricTexture.closeAll();
+        trailCanvasErrSlot = -1;
+    }
+
     // ==================== 光影包适配：渲染类型单点分发 ====================
 
     /**

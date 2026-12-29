@@ -68,6 +68,28 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private WorldBillboard() {
     }
 
+    /** Client thread, between the last submitted frame and unmounting the resource pack. */
+    static void releaseSessionTextures() {
+        var textures = Minecraft.getInstance().getTextureManager();
+        for (var id : trailCanvasRl) if (id != null) textures.release(id);
+        for (var id : new ResourceLocation[] {glowRl, trailRl, ringRl, haloRl, starRl, streakRl}) {
+            if (id != null) textures.release(id);
+        }
+        SHADER_TYPES.clear();
+        ADDITIVE_TYPES.clear();
+        // Shader ownership remains with the mod loader until the next resource reload.
+        sonnetShader = null;
+        SONNET_TYPES.clear();
+        java.util.Arrays.fill(trailCanvasRl, null);
+        java.util.Arrays.fill(trailCanvasTex, null);
+        forceVanillaType = false;
+        glowRl = null;
+        glowTex = null;
+        glowKey = "";
+        trailRl = ringRl = haloRl = starRl = streakRl = null;
+        glowError = trailCanvasError = trailError = ringError = haloError = starError = streakError = false;
+    }
+
     // ==================== 光影包适配：渲染类型单点分发 ====================
 
     /**

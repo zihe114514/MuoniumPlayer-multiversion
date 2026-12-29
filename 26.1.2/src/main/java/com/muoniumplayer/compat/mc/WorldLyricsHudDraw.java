@@ -54,6 +54,17 @@ public final class WorldLyricsHudDraw {
     private static boolean tracedCapture;
     private static int diagFrame;
 
+    /** Drop the previous camera, the pending present and references borrowed from the host. */
+    static void endSession() {
+        awaitingPresent = snapValid = snapBobConjValid = liveProjFresh = batchTarget = false;
+        levelBufferInstance = null;
+        levelBufferSearched = false;
+        presentMisses = 0;
+        bobConjStampNanos = 0;
+        projSrc = "-";
+        LyricPresentRenderer.reset();
+    }
+
     private WorldLyricsHudDraw() {
     }
 
