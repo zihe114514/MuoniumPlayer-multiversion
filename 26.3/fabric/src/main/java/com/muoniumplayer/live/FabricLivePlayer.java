@@ -20,6 +20,15 @@ public final class FabricLivePlayer {
         launcher.addToClassPath(relay,type);
         return Class.forName(type,true,launcher.getTargetClassLoader());
     }
+    public static String prepare(java.lang.instrument.Instrumentation vm,java.nio.file.Path cache,
+                                 Class<?> game,String mc)throws Exception {
+        var loader=FabricLoader.getInstance();
+        if(loader.isModLoaded("muonium"))return "installed";
+        if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
+                !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
+        return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class);
+    }
+
     public static CompletableFuture<String> control(String command){
         var loader=FabricLoader.getInstance();
         String version=loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion().getFriendlyString();
@@ -29,10 +38,10 @@ public final class FabricLivePlayer {
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
                 if(RuntimePlayer.active()) ScreenEvents.afterExtract(screen).register(
-                        (current,graphics,x,y,delta)->RuntimePlayer.screen(current,graphics));
+                        (current,graphics,x,y,delta)->RuntimePlayer.screen(current));
             });
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("muonium","runtime_hud"),
-                    (graphics,delta)->RuntimePlayer.hud(graphics));
+                    (graphics,delta)->RuntimePlayer.hud());
         });
     }
 }

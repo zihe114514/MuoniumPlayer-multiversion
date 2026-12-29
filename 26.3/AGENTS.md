@@ -5,7 +5,7 @@
 
 ## 运行中加载播放器
 
-26.3 的可选运行期入口由 FabricLivePlayer 和 NeoForgeLivePlayer 分别对接本加载器的事件。RuntimePlayer 依赖本树的 Minecraft.gui 屏幕、SDL 按键语义和客户端调度。PlayerAgent 只负责在用户选定的 26.3 客户端启动同一份主 JAR。WindowEvents 在运行期把实际窗口的提交和销毁回调交给既有 SkijaHost、SkijaVulkanLayer 和 DxSession。普通安装沿用原入口与 Mixin。两个入口都复用原播放器、原资源表和原渲染后端，禁止另做一套界面或合成器。验证时应分别检查首次打开、画面提交、按键、音频释放、再次启用和安装版不重复加载。
+本树 RuntimeHost 负责 Minecraft.gui 的屏幕切换、游戏版本与 RenderPearl 窗口提交。Fabric API 0.161.0+26.3 的 afterExtract 使用五个参数，HUD 使用提取器和 DeltaTracker，NeoForge 26.3.0.16-beta 使用 RenderGuiEvent.Post。普通安装沿用原入口与 Mixin。复用原 SkijaHost、SkijaVulkanLayer 和 DxSession，验证规则见仓库根的「主包运行期接入与版本维护」。
 
 ## API 使用与移植约束（强制）
 

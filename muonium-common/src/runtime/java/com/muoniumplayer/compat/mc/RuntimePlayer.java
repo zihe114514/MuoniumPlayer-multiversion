@@ -7,15 +7,8 @@ import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.screens.onboarding.OnboardingManager;
 import com.muoniumplayer.render.skija.SkijaHost;
-import com.muoniumplayer.render.skija.DxSession;
-import com.muoniumplayer.render.skija.GgtuFrame;
-import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
-import com.mojang.renderpearl.backend.vulkan.VulkanDevice;
-import com.mojang.renderpearl.backend.vulkan.VulkanCommandEncoder;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.locale.Language;
@@ -34,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 /**
- * 26.3 runtime entry for an already initialized game. The normal mod entry never
+ * Optional runtime entry for an already initialized game. The normal mod entry never
  * calls this class. One set of host callbacks is reused until the game exits.
  */
 public final class RuntimePlayer {
@@ -52,11 +45,19 @@ public final class RuntimePlayer {
     private static CompletableFuture<String> firstFrame;
     private static long generation;
     private static int frames;
-    private static SkijaVulkanLayer vulkan;
     private static boolean windowClosed;
     private RuntimePlayer() {}
 
     public static boolean active() { return active; }
+
+    public static String prepare(java.lang.instrument.Instrumentation vm,Path cache,Class<?> game,
+                                 String mc,Class<?> platform)throws Exception{
+        if(game!=Minecraft.class)return "wrong_namespace";
+        if(!mc.equals(MuoniumPlayerClient.MC_VERSION) || !mc.equals(RuntimeHost.version()))return "wrong_version";
+        Minecraft instance=Minecraft.getInstance();
+        if(instance==null||!RuntimeHost.ready(instance))return "not_ready";
+        return com.muoniumplayer.live.WindowEvents.register(vm,cache,platform,game);
+    }
 
     /** Keep vanilla, user resource packs and every other mod's strings intact. */
     public static class Localized extends Language {
@@ -120,7 +121,7 @@ public final class RuntimePlayer {
                     result.complete(active ? frames > 0 ? "active" : "starting" : "stopped");
                     return;
                 }
-                if (!"open".equals(command) || !mc.isGameLoadFinished()) {
+                if (!"open".equals(command) || !RuntimeHost.ready(mc)) {
                     result.complete("not_ready"); return;
                 }
                 if (firstFrame != null) { result.complete("starting"); return; }
@@ -129,7 +130,6 @@ public final class RuntimePlayer {
                 if (!initialized) {
                     if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
                     MuoniumPlayerClient.setLoaderId(loader);
-                    MuoniumPlayerClient.setDeferQuickPlay(false);
                     // The same OpenAPI, settings, player modules, fonts, audio and catalogs as the installed mod.
                     MuoniumPlayerClient.getInstance().init();
                     initialized = true;
@@ -141,7 +141,7 @@ public final class RuntimePlayer {
                     for (int i=0;i<KEYS.length;i++) pressed[i]=Keyboard.isKeyDown(KEYS[i]);
                     active = true;
                 }
-                var screen = mc.gui.screen();
+                var screen = RuntimeHost.screen(mc);
                 if (!ours(screen)) previous = screen;
                 firstFrame = result;
                 long expected = ++generation;
@@ -186,7 +186,7 @@ public final class RuntimePlayer {
         if (!active) return;
         try {
             language(mc);
-            var open=mc.gui.screen();
+            var open=RuntimeHost.screen(mc);
             if (open!=ircPrompt) ircPrompt=null;
             boolean accept=mc.isWindowActive() && !MusicKeybindDispatch.suppressesHotkeys(open);
             for (int i=0;i<KEYS.length;i++){
@@ -200,8 +200,8 @@ public final class RuntimePlayer {
                 }
                 if(i==7 && irc && (open==null || open instanceof TitleScreen)){
                     ircOpen.invoke(null);
-                    if(mc.gui.screen()!=open && mc.gui.screen() instanceof net.minecraft.client.gui.screens.ConfirmScreen)
-                        ircPrompt=mc.gui.screen();
+                    if(RuntimeHost.screen(mc)!=open && RuntimeHost.screen(mc) instanceof net.minecraft.client.gui.screens.ConfirmScreen)
+                        ircPrompt=RuntimeHost.screen(mc);
                     continue;
                 }
                 if(open!=null && !MusicKeybindDispatch.isPlayerUi(open)) continue;
@@ -223,48 +223,25 @@ public final class RuntimePlayer {
         } catch (Throwable failure) { fail(mc,failure); }
     }
 
-    public static void screen(Screen screen, GuiGraphicsExtractor graphics) {
+    public static void screen(Screen screen) {
         if (!active) return;
         try {
             if (!screen.getClass().getName().startsWith("com.muoniumplayer.irc."))
                 MuoniumPlayerClient.getInstance().onScreenRendered(screen);
         } catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
-    public static void hud(GuiGraphicsExtractor graphics) {
+    public static void hud() {
         if (!active) return;
         try { MuoniumPlayerClient.getInstance().onHudRender(); }
         catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
-    // Same presentation calls as GlSurfaceMixin and VulkanSurfaceMixin.
-    // SkijaHost and SkijaVulkanLayer remain the sole owners of renderer selection.
-    public static void glPresent(){
-        if(!active || GgtuFrame.handled())return;
-        boolean ready=SkijaHost.hasPlayerFrame();
-        try {
-            SkijaHost.compositeFrame();
-            if(ready)submitted();
-        }catch(Throwable error){fail(Minecraft.getInstance(),error);}
+    static void renderFailed(Throwable cause){
+        fail(Minecraft.getInstance(),cause);
     }
-    public static void vkBlit(Object device,Object encoder,Object color){
-        if(!active || GgtuFrame.handled())return;
-        try{
-            if(vulkan==null)vulkan=new SkijaVulkanLayer((VulkanDevice)device);
-            boolean ready=SkijaHost.hasPlayerFrame();
-            vulkan.renderUi((VulkanCommandEncoder)encoder,(GpuTextureView)color);
-            if(ready)submitted();
-        }catch(Throwable error){fail(Minecraft.getInstance(),error);}
-    }
-    public static void afterPresent(){
-        if(!active)return;
-        try {
-            if(vulkan!=null)vulkan.afterPresent();
-            else DxSession.afterSwap();
-        }catch(Throwable error){fail(Minecraft.getInstance(),error);}
-    }
-    private static void submitted(){
+    static void submitted(){
         if(!SkijaHost.isAvailable())return;
         frames++;
-        var screen=Minecraft.getInstance().gui.screen();
+        var screen=RuntimeHost.screen(Minecraft.getInstance());
         if(firstFrame!=null && ours(screen)){
             var pending=firstFrame;
             firstFrame=null;
@@ -277,10 +254,9 @@ public final class RuntimePlayer {
         if(windowClosed)return;
         windowClosed=true;
         try{
-            if(vulkan!=null)vulkan.close();
-            else if(initialized)SkijaHost.shutdown();
+            if(!closed && initialized)shutdown(Minecraft.getInstance());
+            if(initialized)RuntimeHost.closeWindow();
         }catch(Throwable e){LOG.log(System.Logger.Level.WARNING,"Player window cleanup failed",e);}
-        finally{vulkan=null;}
     }
 
     private static boolean ours(Screen s){
@@ -294,8 +270,8 @@ public final class RuntimePlayer {
         if(firstFrame!=null){firstFrame.complete("stopped");firstFrame=null;}
         Arrays.fill(pressed,false);
         try {
-            if(ours(mc.gui.screen()) || (ircPrompt!=null && mc.gui.screen()==ircPrompt))
-                mc.gui.setScreen(mc.level==null && previous instanceof TitleScreen ? previous : null);
+            if(ours(RuntimeHost.screen(mc)) || (ircPrompt!=null && RuntimeHost.screen(mc)==ircPrompt))
+                RuntimeHost.show(mc,mc.level==null && previous instanceof TitleScreen ? previous : null);
         } finally {
             previous=null;
             ircPrompt=null;

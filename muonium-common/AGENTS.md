@@ -71,6 +71,10 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - `CoverflowOverlay` 与 `CoverflowAlbums` 由共享根提供。封面流和主播放器各自只将 `playerFadeSpeed` 用于整屏转场。屏幕回调、键鼠与绘制仍走版本桥。后台完成分组后在客户端校验本次加载，关屏和重新打开都作废旧结果。
 - `AnimationSpeedStaticTest`、`PlayerFadeSpeedProbeTest` 已收为共享测试。调整职责时同步检查这两组、`SharedLayoutStaticTest` 和相关行为测试。
 
+### 可选运行期入口
+
+`src/runtime/java` 只由现代树通过 `gradle/player-runtime.gradle` 挂载到主包。此目录仍遵守 Java 17、零加载器符号和唯一归属。它负责已启动实例的会话、主包类环境和窗口回调交接。实际事件、映射和不同游戏版本的屏幕调用分别在外壳和 RuntimeHost。验证与移植规则见仓库根的「主包运行期接入与版本维护」。
+
 ## 4. 新文件与归属变更
 
 ### 4.1 日常新增版本中立文件

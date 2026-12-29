@@ -14,20 +14,8 @@ allprojects {
     version = project.mod_version
 }
 
-// The regular mod JAR is also the Java 25 runtime entry. Both modes use the
-// same player, nested IRC and platform dependencies.
-apply from: rootProject.file('gradle/runtime-resources.gradle')
-subprojects {
-    plugins.withId('java') {
-        tasks.named('jar', Jar).configure {
-            manifest.attributes('Agent-Class': 'com.muoniumplayer.live.PlayerAgent',
-                    'Can-Retransform-Classes': 'true',
-                    'Muonium-Minecraft': rootProject.minecraft_version,
-                    'Muonium-Loader': project.name,
-                    'Muonium-Runtime': '1')
-        }
-    }
-}
+// Both installation modes use the regular main player JAR.
+apply from: rootProject.file('../gradle/player-runtime.gradle')
 
 // ==================== 统一产物目录 ====================
 // 五个版本工程是五个独立的 Gradle 构建（各自的 JDK / mappings / 插件都不同，合不成一个

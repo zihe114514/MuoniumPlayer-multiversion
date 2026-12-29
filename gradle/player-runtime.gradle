@@ -61,9 +61,19 @@ def catalog = tasks.register('runtimeResourceCatalog') {
         file.setText(JsonOutput.toJson([schema:1, platform:'windows-x64', files:entries]), 'UTF-8')
     }
 }
-subprojects {
+// Opted into only by the modern version roots. This source set stays outside
+// the 1.7.10 compatibility build and compiles with each host's own mappings.
+subprojects { host ->
     plugins.withId('java') {
+        afterEvaluate {
+            sourceSets.main.java.srcDir(rootProject.file('../muonium-common/src/runtime/java'))
+        }
         tasks.named('jar', Jar).configure {
+            manifest.attributes('Agent-Class': 'com.muoniumplayer.live.PlayerAgent',
+                    'Can-Retransform-Classes': 'true',
+                    'Muonium-Minecraft': rootProject.minecraft_version,
+                    'Muonium-Loader': host.name,
+                    'Muonium-Runtime': '1')
             dependsOn catalog
             from(generated) { include 'META-INF/muonium/runtime-resources.json' }
         }
