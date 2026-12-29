@@ -28,6 +28,19 @@ class ViperBuiltinTest {
     Path temp;
 
     @Test
+    @DisplayName("未成功写入的资源不应产生完成戳，再次请求只补齐缺失项")
+    void retryPartialBundle() throws Exception {
+        Path blocker = Files.writeString(temp.resolve("kernels"), "occupied");
+        int first = ViperBuiltin.provision(temp.toFile(), ViperBuiltin.BUNDLE_VERSION);
+        assertEquals(ViperBuiltin.PRESETS.length, first);
+        assertFalse(Files.exists(temp.resolve(ViperBuiltin.BUNDLE_MARKER)));
+        assertEquals("occupied", Files.readString(blocker));
+        Files.delete(blocker);
+        assertEquals(ViperBuiltin.KERNELS.length, ViperBuiltin.provision(temp.toFile(), ViperBuiltin.BUNDLE_VERSION));
+        assertTrue(Files.isRegularFile(temp.resolve(ViperBuiltin.BUNDLE_MARKER)));
+    }
+
+    @Test
     @DisplayName("首次铺设：内核与预设全部落盘、版本戳就位；同版本重复调用不再复制")
     void provisionOnce() {
         File viperDir = temp.toFile();
