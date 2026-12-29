@@ -34,6 +34,30 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static volatile MethodHandle musicKey,card,scroll,scrollEnd,motion,duck,bindings;
+        public static void bindControls(MethodHandle k,MethodHandle c,MethodHandle wheel,MethodHandle wheelEnd,
+                                        MethodHandle m,MethodHandle d,MethodHandle keys) {
+            musicKey=k;card=c;scroll=wheel;scrollEnd=wheelEnd;motion=m;duck=d;bindings=keys;
+        }
+        public static void musicKey(long window,int key,int scan,int action,Object event)throws Throwable {
+            if(musicKey!=null)musicKey.invokeExact(window,key,scan,action,event);
+        }
+        public static boolean musicCard(long window,int code,Object event,int action)throws Throwable {
+            return card!=null && (boolean)card.invokeExact(window,code,event,action);
+        }
+        public static void musicScroll(long window,double x,double y)throws Throwable {
+            if(scroll!=null)scroll.invokeExact(window,x,y);
+        }
+        public static void endScroll()throws Throwable { if(scrollEnd!=null)scrollEnd.invokeExact(); }
+        public static void cineMove(long window,double x,double y,boolean relative)throws Throwable {
+            if(motion!=null)motion.invokeExact(window,x,y,relative);
+        }
+        public static boolean vanillaMusic(Object sound)throws Throwable {
+            return duck!=null && (boolean)duck.invokeExact(sound);
+        }
+        public static Object musicOptions(Object original)throws Throwable {
+            return bindings==null?original:(Object)bindings.invokeExact(original);
+        }
         private static volatile java.util.function.BiConsumer<Object,Object> projection;
         private static volatile Runnable afterWorld;
         private static volatile java.util.function.Consumer<Object> shaderRegistration;
@@ -119,6 +143,8 @@ public final class WindowEvents {
         var bindings=new LinkedHashMap<Class<?>,java.util.function.UnaryOperator<byte[]>>();
         for(Site site:sites)bindings.put(site.target,bytes->wire(site,bytes));
         if(world!=null)for(Class<?> target:world.targets())bindings.put(target,bytes->world.wire(target,bytes));
+        var controls=RuntimeHost.controls();
+        for(Class<?> target:controls.targets())bindings.put(target,bytes->controls.wire(target,bytes));
         for(Class<?> target:bindings.keySet())
             if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
         Class<?> bridge=relay(vm,game,platform,cache);
@@ -158,6 +184,7 @@ public final class WindowEvents {
         finally{vm.removeTransformer(listener);}
         if(matched.size()!=bindings.size())return "unsupported_renderer";
         if(world!=null)world.bind(bridge);
+        controls.bind(bridge);
         return "ready";
     }
 

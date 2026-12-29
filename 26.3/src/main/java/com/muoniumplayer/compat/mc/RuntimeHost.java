@@ -61,6 +61,35 @@ public final class RuntimeHost {
         }
     }
 
+    public static com.muoniumplayer.live.ControlEvents controls() {
+        return new com.muoniumplayer.live.ControlEvents(
+                net.minecraft.client.gui.screens.options.controls.KeyBindsScreen.class,
+                net.minecraft.client.gui.screens.options.controls.KeyBindsList.class,
+                net.minecraft.client.input.KeyEvent.class,net.minecraft.client.input.MouseButtonInfo.class,true);
+    }
+    static Object chatCategory() {
+        return net.minecraft.client.KeyMapping.Category.register(
+                net.minecraft.resources.Identifier.fromNamespaceAndPath("muonium","irc"));
+    }
+    static boolean typing(Screen screen) {
+        return screen!=null && screen.isInputCaptured();
+    }
+    static int keyCode(int raw,Object event) {
+        return ((net.minecraft.client.input.KeyEvent)event).key();
+    }
+    static String bindingName(int raw,int scan,Object event) {
+        return com.mojang.blaze3d.platform.InputConstants.getKey((net.minecraft.client.input.KeyEvent)event).getName();
+    }
+    static int buttonCode(int raw,Object event) {
+        return event==null?-1:((net.minecraft.client.input.MouseButtonInfo)event).button();
+    }
+    static int mouseButton(int code,int action) {
+        int button=com.muoniumplayer.compat.lwjgl2.Mouse.fromSdlButton(code);
+        com.muoniumplayer.compat.lwjgl2.Mouse.setButtonPressed(button,action==1);
+        return button;
+    }
+    static void resetMouse(){com.muoniumplayer.compat.lwjgl2.Mouse.resetSessionInput();}
+
     public static String packMethod(){
         return "openAllSelected";
     }

@@ -261,7 +261,7 @@ public final class MuoniumPlayerClient {
         // mixin 只入队，这里在 tick 上执行（与旧轮询时机一致，避开 keyPress 之后
         // 同一次按键的 charTyped 打进刚打开的搜索框）。API 未就绪时留在队列里，下一 tick 再试。
         shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
-                keyOpenMusic, mc.options.keyMappings, () -> {
+                keyOpenMusic, com.muoniumplayer.compat.mc.RuntimeControls.shortcuts(mc.options.keyMappings), () -> {
                     KeyMapping.resetMapping();
                     mc.options.save();
                 });

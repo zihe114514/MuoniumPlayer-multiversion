@@ -270,7 +270,7 @@ public final class MuoniumPlayerClient {
         // 改为每 tick 读硬件键态，两个加载器都成立；语义与旧实现一致（按下沿触发一次）。
         // 命中后入队，下一 tick 的 drain 执行换屏类动作（同一次按键的 charTyped 不会落进新输入框）。
         shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
-                keyOpenMusic, mc.options.keyMappings, () -> {
+                keyOpenMusic, com.muoniumplayer.compat.mc.RuntimeControls.shortcuts(mc.options.keyMappings), () -> {
                     KeyMapping.resetMapping();
                     mc.options.save();
                 });

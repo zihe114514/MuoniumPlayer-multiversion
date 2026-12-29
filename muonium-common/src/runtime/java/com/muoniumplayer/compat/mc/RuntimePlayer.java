@@ -1,8 +1,6 @@
 package com.muoniumplayer.compat.mc;
 
 import com.muoniumplayer.MuoniumPlayerClient;
-import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.core.input.MusicKeyActions;
 import com.muoniumplayer.core.input.MusicKeybindDispatch;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.screens.onboarding.OnboardingManager;
@@ -15,7 +13,6 @@ import repackage.processing.sound.Engine;
 
 import java.lang.reflect.Method;
 import java.nio.file.Path;
-import java.util.Arrays;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
@@ -26,9 +23,7 @@ import java.util.function.Predicate;
  */
 public final class RuntimePlayer {
     private static final System.Logger LOG = System.getLogger("MuoniumPlayer/Runtime");
-    private static final int[] KEYS = {Keyboard.KEY_RSHIFT, Keyboard.KEY_PRIOR, Keyboard.KEY_NEXT,
-            Keyboard.KEY_ADD, Keyboard.KEY_SUBTRACT, Keyboard.KEY_MULTIPLY, Keyboard.KEY_F, Keyboard.KEY_RMENU};
-    private static final boolean[] pressed = new boolean[KEYS.length];
+    private static Class<?> ircClient;
     private static boolean initialized, callbacks, closed, broken, irc;
     private static volatile boolean active;
     private static Method ircTick, ircStop, ircOpen;
@@ -95,6 +90,7 @@ public final class RuntimePlayer {
                              Path config, Predicate<String> mods, Runnable attach) {
         if (!initialized) {
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
+            RuntimeHost.resetMouse();
             MuoniumPlayerClient.setLoaderId(loader);
             // The same OpenAPI, settings, player modules, fonts, audio and catalogs as the installed mod.
             MuoniumPlayerClient.getInstance().init();
@@ -102,9 +98,11 @@ public final class RuntimePlayer {
         }
         if (!callbacks) { attach.run(); callbacks = true; }
         if (!active) {
+            frames=0;
             if (Engine.isCreated() && !Engine.isOutputRunning()) Engine.restartSynthIfStopped();
             startIrc(mc,config,mods,loader,version);
-            for (int i=0;i<KEYS.length;i++) pressed[i]=Keyboard.isKeyDown(KEYS[i]);
+            try{RuntimeControls.open(mc,irc?ircClient:null);}
+            catch(ReflectiveOperationException error){throw new IllegalStateException("Cannot register music keys",error);}
             active = true;
         }
         var screen = RuntimeHost.screen(mc);
@@ -130,6 +128,7 @@ public final class RuntimePlayer {
             ircOpen=chat.getMethod("openScreen");
             type.getMethod("initialize",Path.class,Path.class,Predicate.class,String.class,String.class)
                     .invoke(null,config,mc.gameDirectory.toPath(),mods,loader,version);
+            ircClient=type;
             irc=true;
         } catch (ClassNotFoundException missing) {
             LOG.log(System.Logger.Level.INFO,"Optional IRC is absent");
@@ -145,41 +144,28 @@ public final class RuntimePlayer {
         }
     }
 
+    static void openIrcFromTitle(Minecraft mc) {
+        if(!active || !irc || ircOpen==null)return;
+        try{
+            ircOpen.invoke(null);
+            if(RuntimeHost.screen(mc) instanceof net.minecraft.client.gui.screens.ConfirmScreen)
+                ircPrompt=RuntimeHost.screen(mc);
+        }catch(ReflectiveOperationException failure){LOG.log(System.Logger.Level.WARNING,"IRC screen failed",failure);}
+    }
+
     public static void tick(Minecraft mc) {
         if (!active) return;
         try {
             var open=RuntimeHost.screen(mc);
             if (open!=ircPrompt) ircPrompt=null;
-            boolean accept=mc.isWindowActive() && !MusicKeybindDispatch.suppressesHotkeys(open);
-            for (int i=0;i<KEYS.length;i++){
-                boolean down=Keyboard.isKeyDown(KEYS[i]);
-                boolean edge=down && !pressed[i];
-                pressed[i]=down;
-                if(!accept || !edge) continue;
-                if(i==0){
-                    if(!ours(open)){previous=open;OnboardingManager.openPlayerEntry();}
-                    continue;
-                }
-                if(i==7 && irc && (open==null || open instanceof TitleScreen)){
-                    ircOpen.invoke(null);
-                    if(RuntimeHost.screen(mc)!=open && RuntimeHost.screen(mc) instanceof net.minecraft.client.gui.screens.ConfirmScreen)
-                        ircPrompt=RuntimeHost.screen(mc);
-                    continue;
-                }
-                if(open!=null && !MusicKeybindDispatch.isPlayerUi(open)) continue;
-                switch(i){
-                    case 1 -> MusicKeyActions.previousTrack();
-                    case 2 -> MusicKeyActions.nextTrack();
-                    case 3 -> MusicKeyActions.volumeUp();
-                    case 4 -> MusicKeyActions.volumeDown();
-                    case 5 -> MusicKeyActions.togglePause();
-                    case 6 -> {if(open==null)MusicKeyActions.quickSearch(true);}
-                    default -> { }
-                }
-            }
             MuoniumPlayerClient.getInstance().onClientTick(mc);
             if (irc) {
-                try {ircTick.invoke(null,mc);}
+                try {
+                    Screen before=RuntimeHost.screen(mc);
+                    ircTick.invoke(null,mc);
+                    if(before==null && RuntimeHost.screen(mc) instanceof net.minecraft.client.gui.screens.ConfirmScreen)
+                        ircPrompt=RuntimeHost.screen(mc);
+                }
                 catch(ReflectiveOperationException failure){LOG.log(System.Logger.Level.WARNING,"IRC tick failed",failure);stopIrc();}
             }
         } catch (Throwable failure) { fail(mc,failure); }
@@ -243,7 +229,6 @@ public final class RuntimePlayer {
         System.clearProperty("muonium.loader.playerActive");
         generation++;
         if(firstFrame!=null){firstFrame.complete("stopped");firstFrame=null;}
-        Arrays.fill(pressed,false);
         var cleanup=new Cleanup();
         cleanup.run("screen",()->{
             if(ours(RuntimeHost.screen(mc)) || (ircPrompt!=null && RuntimeHost.screen(mc)==ircPrompt))
@@ -261,6 +246,7 @@ public final class RuntimePlayer {
             });
             cleanup.run("room",com.muoniumplayer.party.MpPartyClient::onDisconnect);
         }
+        cleanup.run("keys",RuntimeControls::close);
         cleanup.run("IRC",RuntimePlayer::stopIrc);
         if(initialized){
             cleanup.run("media controls",com.muoniumplayer.core.ncm.music.SmtcPublisher::shutdown);

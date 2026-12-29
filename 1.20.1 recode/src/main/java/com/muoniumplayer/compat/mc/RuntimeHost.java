@@ -17,6 +17,33 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 1.20.1. Only the main target's (II)V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.ControlEvents controls() {
+        return new com.muoniumplayer.live.ControlEvents(
+                net.minecraft.client.gui.screens.controls.KeyBindsScreen.class,
+                net.minecraft.client.gui.screens.controls.KeyBindsList.class,
+                null,null,false);
+    }
+    static Object chatCategory() {
+        return com.muoniumplayer.MuoniumPlayerClient.KEY_CATEGORY;
+    }
+    static boolean typing(Screen screen) {
+        return screen!=null && screen.getFocused() instanceof net.minecraft.client.gui.components.EditBox input
+                && input.canConsumeInput();
+    }
+    static int keyCode(int raw,Object event) {
+        return raw;
+    }
+    static String bindingName(int raw,int scan,Object event) {
+        return com.mojang.blaze3d.platform.InputConstants.getKey(raw,scan).getName();
+    }
+    static int buttonCode(int raw,Object event) {
+        return raw;
+    }
+    static int mouseButton(int code,int action) {
+        return code;
+    }
+    static void resetMouse(){com.muoniumplayer.compat.lwjgl2.Mouse.resetSessionInput();}
+
     public static String packMethod(){
         if(PackRepository.class.getName().equals("net.minecraft.class_3283"))return "method_29211";
         try{
