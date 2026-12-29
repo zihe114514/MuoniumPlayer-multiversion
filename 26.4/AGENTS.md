@@ -1,5 +1,9 @@
 # 26.4 客户端移植
 
+## 运行期加载约定
+
+本树 Fabric API 0.169.4+26.4 的屏幕提取回调接收 Screen 和 GuiGraphicsExtractor，HUD 只收提取器。NeoForge 26.4.0.34-beta 使用 RenderHudEvent.Post。RuntimeHost 接入 RenderPearl 的 GlSurface、VulkanGpuSurface 和 D3D12GpuSurface。后两个窗口分别持有 device 和 vulkanDevice。 两种入口使用同一个主包。适配变更须按仓库根的运行期维护规则分别核对实际接口和游戏启动。
+
 ## 区块绘制与歌词设备（2026-12-29）
 
 已分别核对本树 Fabric Loader 0.20.1 与 API 0.169.4+26.4、NeoForge 26.4.0.34-beta 的实际编译依赖。LevelRenderer.extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I 在 SectionRenderDispatcher 锁内按层生成 DynamicGpuData.ChunkSectionInfo(IIIFII)，两个末尾偏移是 bufferStartOffset 和 bakedBufferOffset。相同位置也必须逐层复核这两个偏移。IndexedDraw(IIIII) 仍逐项核对。两个加载器的原始 sectionMesh 与 draw 局部变量分别在槽位 14 和 20，以类型和序号捕获。只在原版不可变网格的 SOLID 和 CUTOUT 上借用弱切片，上传、关闭、分发器更换或缓冲关闭时失效。保留透明排序和当帧可见性。

@@ -1830,6 +1830,21 @@ public final class SkijaHost {
         return inFrame;
     }
 
+    /** A live player reports success only after submitting its own drawing. */
+    public static boolean hasPlayerFrame() { return !disabled && pendingComposite; }
+
+    /** Release the session's offscreen targets. Window-owned objects stay alive for the next activation. */
+    public static void suspendSession() {
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        postCompositeFromHud = topHudCacheValid = false;
+        postCompositeOverlay = vulkanCine = null;
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        if (vulkan) { discardVulkanFrame(); closeVulkanTop(); }
+        closeOffscreen();
+        GgtuFrame.release();
+    }
+
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
         DxSession.close();
