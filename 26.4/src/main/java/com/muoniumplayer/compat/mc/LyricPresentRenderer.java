@@ -332,8 +332,8 @@ final class LyricPresentRenderer {
         TextureManager textures = Minecraft.getInstance().getTextureManager();
         if (!gpu.drawLyrics(batch.floats, clipMatrix, segCount, segQuadStart, segQuadCount, segAdditive, i -> {
             var texture = textures.getTexture((net.minecraft.resources.Identifier) segTextures[i]);
-            if (texture == null || !(texture.textureView().texture() instanceof com.muoniumplayer.mixin.GlTextureAccessor gl)) return null;
-            return gpu.texture(gl.muonium$glId(), texture.textureView().getWidth(0), texture.textureView().getHeight(0));
+            if (texture == null || !com.muoniumplayer.compat.gl.GL11.isTexture(texture.textureView().texture())) return null;
+            return gpu.texture(com.muoniumplayer.compat.gl.GL11.textureId(texture.textureView().texture()), texture.textureView().getWidth(0), texture.textureView().getHeight(0));
         })) return false;
         noteConsumed(batch.quadCount);
         return true;
@@ -434,7 +434,7 @@ final class LyricPresentRenderer {
                     int glId;
                     try {
                         // 26.3 公开方法（javap 核对）；仅由 OpenGL 窗口调用
-                        glId = ((com.muoniumplayer.mixin.GlTextureAccessor) tex.textureView().texture()).muonium$glId();
+                        glId = com.muoniumplayer.compat.gl.GL11.textureId(tex.textureView().texture());
                     } catch (ClassCastException e) {
                         logFailure(e);
                         return;

@@ -25,6 +25,23 @@ import net.minecraft.server.packs.repository.PackRepository;
 public final class RuntimeHost {
     private static SkijaVulkanLayer vulkan;
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
+        return com.muoniumplayer.live.WorldEvents.submits("()V", "render",
+                "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Z"
+                + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;"
+                + "Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Z)V",
+                net.minecraft.client.renderer.ProjectionMatrixBuffer.class,
+                com.mojang.renderpearl.api.buffers.GpuBufferSlice.class,
+                WorldLyricsHudDraw::noteRuntimeLevelProjection, WorldLyricsHudDraw::worldRenderDraw,
+                fabric ? () -> LyricOnTopSubmitter.submittedThisFrame : null);
+    }
+
+    public static void collect(net.minecraft.client.renderer.SubmitNodeCollector collector) {
+        if (!RuntimePlayer.active()) return;
+        WorldLyricsBridge.collectWorldLyrics(collector);
+        SpeakerRenderBridge.collect(collector);
+    }
+
     public static String packMethod(){
         return "openAllSelected";
     }

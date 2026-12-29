@@ -17,6 +17,24 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 26.1.2. Only the main target's ()V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
+        return com.muoniumplayer.live.WorldEvents.submits("(Lnet/minecraft/client/DeltaTracker;)V", "renderLevel",
+                "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lnet/minecraft/client/DeltaTracker;Z"
+                + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;Lorg/joml/Matrix4fc;"
+                + "Lcom/mojang/blaze3d/buffers/GpuBufferSlice;Lorg/joml/Vector4f;Z"
+                + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;)V",
+                net.minecraft.client.renderer.ProjectionMatrixBuffer.class,
+                com.mojang.blaze3d.buffers.GpuBufferSlice.class,
+                WorldLyricsHudDraw::noteRuntimeLevelProjection, WorldLyricsHudDraw::worldRenderDraw,
+                null);
+    }
+
+    public static void collect(net.minecraft.client.renderer.SubmitNodeCollector collector) {
+        if (!RuntimePlayer.active()) return;
+        WorldLyricsBridge.worldRenderCollect(collector);
+        SpeakerRenderBridge.collect(collector);
+    }
+
     public static String packMethod(){
         return "openAllSelected";
     }

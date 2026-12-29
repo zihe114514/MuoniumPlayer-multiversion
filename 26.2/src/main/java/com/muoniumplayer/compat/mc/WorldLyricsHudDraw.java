@@ -127,6 +127,14 @@ public final class WorldLyricsHudDraw {
     /** level 实例缓存（惰性取一次；取不到 = mixin 环境异常，恒走 crs 兜底）。 */
     private static Object levelBufferInstance;
     private static boolean levelBufferSearched;
+
+    // The live entry captures the receiver at the validated levelProjectionMatrixBuffer
+    // call site. It has the same identity as the startup GameRendererAccessor result.
+    static void noteRuntimeLevelProjection(Object buffer, Object projection) {
+        levelBufferInstance = buffer;
+        levelBufferSearched = true;
+        noteLevelProjection(buffer, (Matrix4f) projection);
+    }
     /** 诊断：最近一帧快照的投影来源。 */
     private static volatile String projSrc = "-";
 

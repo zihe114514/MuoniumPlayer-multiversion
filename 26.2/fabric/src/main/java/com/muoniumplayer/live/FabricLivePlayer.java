@@ -1,6 +1,8 @@
 package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.RuntimeHost;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -26,7 +28,7 @@ public final class FabricLivePlayer {
         if(loader.isModLoaded("muonium"))return "installed";
         if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
                 !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
-        return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class);
+        return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class,RuntimeHost.worldEvents(true));
     }
 
     public static CompletableFuture<String> control(String command){
@@ -34,6 +36,9 @@ public final class FabricLivePlayer {
         String version=loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion().getFriendlyString();
         return RuntimePlayer.control(command,"fabric",version,loader.getConfigDir(),loader::isModLoaded,
                 ()->{
+            WorldLyricsBridge.install();
+            net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(
+                    context -> RuntimeHost.collect(context.submitNodeCollector()));
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{

@@ -24,8 +24,62 @@ public class GL11 extends org.lwjgl.opengl.GL11 {
     /** Resolve on use so a window recreation cannot leave a stale device cache. */
     public static com.mojang.renderpearl.backend.opengl.GlStateManager state() {
         var device = com.mojang.blaze3d.systems.RenderSystem.getDevice();
-        var backend = ((com.muoniumplayer.mixin.FrontendDeviceAccessor) device).muonium$backend();
-        return ((com.muoniumplayer.mixin.GlDeviceAccessor) backend).muonium$stateManager();
+        if (device instanceof com.muoniumplayer.mixin.FrontendDeviceAccessor accessor) {
+            var backend = accessor.muonium$backend();
+            return ((com.muoniumplayer.mixin.GlDeviceAccessor) backend).muonium$stateManager();
+        }
+        return LateGl.state(device);
+    }
+
+    public static boolean isTexture(Object texture) {
+        return texture instanceof com.muoniumplayer.mixin.GlTextureAccessor
+                || (texture != null && texture.getClass().getName().equals(LateGl.TEXTURE));
+    }
+
+    public static int textureId(Object texture) {
+        if (texture instanceof com.muoniumplayer.mixin.GlTextureAccessor gl) return gl.muonium$glId();
+        return LateGl.textureId(texture);
+    }
+
+    // Both RenderPearl implementation classes are package-private in 26.4.
+    // Cache only their access paths. Re-resolve the device and actual texture on every call.
+    private static final class LateGl {
+        private static final String TEXTURE = "com.mojang.renderpearl.backend.opengl.GlTexture";
+        private static final java.lang.invoke.MethodHandle ID;
+        private static final java.lang.invoke.MethodHandle STATE;
+        static {
+            try {
+                var lookup = java.lang.invoke.MethodHandles.lookup();
+                var frontend = com.mojang.renderpearl.frontend.FrontendGpuDevice.class;
+                var owner = frontend.getClassLoader();
+                var backend = frontend.getDeclaredField("backend");
+                var state = Class.forName("com.mojang.renderpearl.backend.opengl.GlDevice", false, owner)
+                        .getDeclaredMethod("stateManager");
+                var id = Class.forName(TEXTURE, false, owner).getDeclaredMethod("glId");
+                if (!backend.trySetAccessible() || !state.trySetAccessible() || !id.trySetAccessible())
+                    throw new IllegalAccessException("RenderPearl OpenGL views are unavailable");
+                ID = lookup.unreflect(id).asType(java.lang.invoke.MethodType.methodType(int.class, Object.class));
+                var device = lookup.unreflectGetter(backend).asType(
+                        java.lang.invoke.MethodType.methodType(state.getDeclaringClass(), Object.class));
+                STATE = java.lang.invoke.MethodHandles.filterReturnValue(device, lookup.unreflect(state));
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+        static com.mojang.renderpearl.backend.opengl.GlStateManager state(Object device) {
+            try {
+                return (com.mojang.renderpearl.backend.opengl.GlStateManager) STATE.invokeExact(device);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Cannot read current OpenGL state", failure);
+            }
+        }
+        static int textureId(Object texture) {
+            try {
+                return (int) ID.invokeExact(texture);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Cannot read lyric texture id", failure);
+            }
+        }
     }
 
     protected GL11() {

@@ -1,6 +1,8 @@
 package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.RuntimeHost;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
@@ -17,7 +19,7 @@ public final class NeoForgeLivePlayer {
     public static String prepare(java.lang.instrument.Instrumentation vm,java.nio.file.Path cache,
                                  Class<?> game,String mc)throws Exception {
         if(ModList.get().isLoaded("muonium"))return "installed";
-        return RuntimePlayer.prepare(vm,cache,game,mc,null);
+        return RuntimePlayer.prepare(vm,cache,game,mc,null,RuntimeHost.worldEvents(false));
     }
 
     public static CompletableFuture<String> control(String command){
@@ -25,7 +27,10 @@ public final class NeoForgeLivePlayer {
         String version=mods.getModContainerById("neoforge").orElseThrow().getModInfo().getVersion().toString();
         return RuntimePlayer.control(command,"neoforge",version,FMLPaths.CONFIGDIR.get(),mods::isLoaded,
                 ()->{
+            WorldLyricsBridge.install();
             var bus=NeoForge.EVENT_BUS;
+            bus.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class,
+                    event -> RuntimeHost.collect(event.getSubmitNodeCollector()));
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
             bus.addListener(ClientStoppingEvent.class,e->RuntimePlayer.shutdown(Minecraft.getInstance()));
             bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));
