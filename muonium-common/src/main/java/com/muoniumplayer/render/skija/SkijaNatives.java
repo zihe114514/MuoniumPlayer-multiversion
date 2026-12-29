@@ -362,6 +362,10 @@ public final class SkijaNatives {
             }
         }
 
+        File prepared = SkijaCompanionDownload.preparedDirectory(mapped);
+        if (prepared != null) sources.add(new Source(mapped, new File(prepared, loadableName), prepared,
+                "已校验的预下载伴生包"));
+
         SkijaNativeCatalog.Scan scan = SkijaNativeCatalog.scan(root, PINNED_SKIJA_VERSION, mapped,
                 loadableName);
         rejectedOnDisk.addAll(scan.rejected());

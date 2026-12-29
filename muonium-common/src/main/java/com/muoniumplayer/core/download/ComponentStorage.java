@@ -86,12 +86,26 @@ public final class ComponentStorage {
         } catch (java.security.NoSuchAlgorithmException missing) { throw new IOException(missing); }
     }
 
+    /** Read-only import from the Windows launcher's content-addressed component cache.
+     * Only pinned, public dependencies live here. The active installation and its locks stay in charge. */
+    public static Path prepared(String sha) {
+        if (sha == null || !sha.matches("[0-9a-f]{64}") || !System.getProperty("os.name", "").startsWith("Windows")) return null;
+        String local = System.getenv("LOCALAPPDATA");
+        if (local == null || local.isBlank()) return null;
+        try {
+            Path root = Path.of(local);
+            return root.isAbsolute() ? root.resolve("MuoniumPlayer/runtime/prepared-v1").resolve(sha) : null;
+        } catch (InvalidPathException unavailable) { return null; }
+    }
+
     /** Must be called by a worker holding the component lock. Never move a user's local copy. */
     public static boolean reuse(File local, File destination, long bytes, String sha) throws IOException {
         Path target = destination.toPath().toAbsolutePath().normalize();
         if (verified(target, bytes, sha)) return true;
         var candidates = new java.util.LinkedHashSet<>(UserStorage.previousComponents(target));
         candidates.add(local.toPath().toAbsolutePath().normalize());
+        Path ready = prepared(sha);
+        if (ready != null) candidates.add(ready);
         candidates.remove(target);
         for (Path source : candidates) {
             if (verified(source, bytes, sha)) {

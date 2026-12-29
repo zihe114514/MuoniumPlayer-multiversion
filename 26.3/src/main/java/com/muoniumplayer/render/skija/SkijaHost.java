@@ -2019,6 +2019,22 @@ public final class SkijaHost {
         return inFrame;
     }
 
+    /** True only when a real player frame is waiting for the window. */
+    public static boolean hasPlayerFrame() { return !disabled && pendingComposite; }
+
+    /** End a playback session while keeping the host context and borrowed font references valid. */
+    public static void suspendSession() {
+        hudClock.reset();
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        timedHud = islandDue = postCompositeFromHud = topHudCacheValid = false;
+        postCompositeOverlay = cineOverlay = null;
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        if (vulkan) { discardVulkanFrame(); closeVulkanTop(); }
+        closeOffscreen();
+        GgtuFrame.release();
+    }
+
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
         hudClock.reset();

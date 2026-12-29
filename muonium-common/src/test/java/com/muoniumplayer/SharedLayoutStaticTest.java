@@ -94,6 +94,10 @@ class SharedLayoutStaticTest {
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
+            // 26.3 Java 25 入口及该版 SDL、RenderPearl 窗口事件。与安装模式共享渲染实现。
+            "com/muoniumplayer/compat/mc/RuntimePlayer.java",
+            "com/muoniumplayer/live/PlayerAgent.java",
+            "com/muoniumplayer/live/WindowEvents.java",
             // 1.20.1 两端保留 MusicKeyPolling，不能同时启用 MusicKeybindMixin。
             "com/muoniumplayer/mixin/MusicKeybindMixin.java",
             "com/muoniumplayer/compat/mc/MusicKeyPolling.java",

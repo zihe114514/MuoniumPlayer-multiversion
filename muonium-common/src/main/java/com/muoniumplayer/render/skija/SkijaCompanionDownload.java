@@ -1,6 +1,7 @@
 package com.muoniumplayer.render.skija;
 
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.download.ComponentStorage;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -210,6 +211,38 @@ final class SkijaCompanionDownload {
             if (pack.platform().equals(mappedPlatform)) {
                 return pack;
             }
+        }
+        return null;
+    }
+
+    /** The same companion can be prepared before startup or loading a running client.
+     * Authenticate the archive and compare every extracted native file before the first JNI call. */
+    static File preparedDirectory(String platform) {
+        if (!"windows/x64".equals(platform)) return null;
+        Pack pack = packFor(platform);
+        if (pack == null) return null;
+        Path archive = ComponentStorage.prepared(pack.sha256());
+        if (archive == null) return null;
+        try {
+            if (!ComponentStorage.verified(archive, pack.bytes(), pack.sha256())) return null;
+            Path dir = archive.resolveSibling(pack.sha256() + ".d").resolve(platform);
+            try (var zip = new java.util.zip.ZipFile(archive.toFile())) {
+                for (String name : List.of("skija.dll", "skija.version", "icudtl.dat")) {
+                    var entry = zip.getEntry(platform + "/" + name);
+                    if (entry == null || entry.getSize() <= 0 || entry.getSize() > 32L * 1024 * 1024) return null;
+                    MessageDigest sha = MessageDigest.getInstance("SHA-256");
+                    try (var input = zip.getInputStream(entry)) {
+                        byte[] buffer = new byte[65536];
+                        for (int n; (n = input.read(buffer)) > 0; ) sha.update(buffer, 0, n);
+                    }
+                    if (!ComponentStorage.verified(dir.resolve(name), entry.getSize(),
+                            java.util.HexFormat.of().formatHex(sha.digest()))) return null;
+                }
+            }
+            if (SkijaNatives.PINNED_SKIJA_VERSION.equals(Files.readString(dir.resolve("skija.version")).trim()))
+                return dir.toFile();
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
+            // Preserve the regular in-game companion discovery and recovery path.
         }
         return null;
     }

@@ -3,6 +3,10 @@
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 26.3 是新功能宿主适配与实测基准，**不是共享层语言/API 基线**。
 
+## 运行中加载播放器
+
+26.3 的可选运行期入口由 FabricLivePlayer 和 NeoForgeLivePlayer 分别对接本加载器的事件。RuntimePlayer 依赖本树的 Minecraft.gui 屏幕、SDL 按键语义和客户端调度。PlayerAgent 只负责在用户选定的 26.3 客户端启动同一份主 JAR。WindowEvents 在运行期把实际窗口的提交和销毁回调交给既有 SkijaHost、SkijaVulkanLayer 和 DxSession。普通安装沿用原入口与 Mixin。两个入口都复用原播放器、原资源表和原渲染后端，禁止另做一套界面或合成器。验证时应分别检查首次打开、画面提交、按键、音频释放、再次启用和安装版不重复加载。
+
 ## API 使用与移植约束（强制）
 
 - 本树分为 **Minecraft 26.3 × Fabric** 与 **Minecraft 26.3 × NeoForge** 两个独立核实组合；分别以当前实际解析的 loader/API 依赖、映射和访问配置为准。主开发树身份不赋予本树 API 跨版本有效性。
