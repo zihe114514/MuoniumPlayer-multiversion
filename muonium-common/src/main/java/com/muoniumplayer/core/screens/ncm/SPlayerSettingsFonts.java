@@ -4,11 +4,11 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 
 /** 弹层在渲染线程借用主字体，只拥有自己派生的半像素字号。换字、热重载或退场时释放。 */
-final class SPlayerSettingsFonts implements AutoCloseable {
+public final class SPlayerSettingsFonts implements AutoCloseable {
     private final Face body = new Face();
     private final Face bold = new Face();
 
-    CFontRenderer get(double size, boolean strong) {
+    public CFontRenderer get(double size, boolean strong) {
         CFontRenderer anchor = strong ? FontManager.pf16bold : FontManager.pf16;
         if (anchor == null) return SPlayerStyle.textBase(strong);
         return (strong ? bold : body).get(anchor, size);

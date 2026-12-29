@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
-import com.muoniumplayer.core.MuoniumPlayerExtension;
+import com.muoniumplayer.core.screens.hud.HudVisibility;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
@@ -94,24 +94,12 @@ public enum HudItem {
      */
     public boolean visible() {
         return switch (this) {
-            case INFO -> moduleEnabled(Module.INFO, HudConfig.musicInfoEnabled);
-            case LYRICS -> moduleEnabled(Module.LYRICS, HudConfig.musicLyricsEnabled);
+            case INFO -> HudVisibility.INFO.enabled();
+            case LYRICS -> HudVisibility.LYRICS.enabled();
             case ISLAND -> HudConfig.dynamicIslandEnabled;
             case SPECTRUM -> HudConfig.spectrumEnabled && HudConfig.spectrumInHud;
             case WORLD_LYRICS -> HudConfig.worldLyricsEnabled;
         };
-    }
-
-    private enum Module { INFO, LYRICS }
-
-    private static boolean moduleEnabled(Module module, boolean fallback) {
-        try {
-            MuoniumPlayerExtension ext = MuoniumPlayerExtension.getInstance();
-            if (ext == null) return fallback;
-            return module == Module.INFO ? ext.musicInfo.isEnabled() : ext.musicLyrics.isEnabled();
-        } catch (RuntimeException | LinkageError ignored) {
-            return fallback;
-        }
     }
 
     /**
@@ -125,31 +113,14 @@ public enum HudItem {
      */
     public void setVisible(boolean visible) {
         switch (this) {
-            case INFO -> {
-                setModuleEnabled(Module.INFO, visible);
-                HudConfig.musicInfoEnabled = visible;
-            }
-            case LYRICS -> {
-                setModuleEnabled(Module.LYRICS, visible);
-                HudConfig.musicLyricsEnabled = visible;
-            }
+            case INFO -> HudVisibility.INFO.set(visible);
+            case LYRICS -> HudVisibility.LYRICS.set(visible);
             case ISLAND -> HudConfig.dynamicIslandEnabled = visible;
             case SPECTRUM -> {
                 HudConfig.spectrumEnabled = visible;
                 if (visible) HudConfig.spectrumInHud = true;
             }
             case WORLD_LYRICS -> HudConfig.worldLyricsEnabled = visible;
-        }
-    }
-
-    private static void setModuleEnabled(Module module, boolean enabled) {
-        try {
-            MuoniumPlayerExtension ext = MuoniumPlayerExtension.getInstance();
-            if (ext == null) return;
-            if (module == Module.INFO) ext.musicInfo.setEnabled(enabled);
-            else ext.musicLyrics.setEnabled(enabled);
-        } catch (RuntimeException | LinkageError ignored) {
-            // 模块系统没加载（单测）：HudConfig 已经写好。
         }
     }
 
@@ -245,6 +216,16 @@ public enum HudItem {
     }
 
     /** 灵动岛的挂高（像素，即 {@code dynamicIslandY}）。 */
+    void restorePosition(float x, float y) {
+        if (this == INFO) {
+            HudConfig.infoX = x;
+            HudConfig.infoY = y;
+        } else if (this == LYRICS) {
+            HudConfig.lyricX = x;
+            HudConfig.lyricY = y;
+        }
+    }
+
     public float islandOffset() {
         return HudConfig.dynamicIslandY;
     }

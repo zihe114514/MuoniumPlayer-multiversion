@@ -33,6 +33,14 @@ final class StudioText {
         double lineWidth = 0;
         for (int i = 0; i < text.length(); ) {
             int next = i + Character.charCount(text.codePointAt(i));
+            // 能放下的英文词、数字和标点与前一字保持在一起，避免在窄栏里切断 Blossom 等名称。
+            if (isWord(text.charAt(i))) {
+                int end = next;
+                while (end < text.length() && isWord(text.charAt(end))) end++;
+                if (measure.applyAsDouble(text.substring(i, end)) <= maxWidth) next = end;
+            }
+            while (next < text.length() && "，。、：；！？」）".indexOf(text.charAt(next)) >= 0
+                    && measure.applyAsDouble(text.substring(i, next + 1)) <= maxWidth) next++;
             String glyph = text.substring(i, next);
             double glyphWidth = measure.applyAsDouble(glyph);
             if (lineWidth + glyphWidth > maxWidth && line.length() > 0) {
@@ -49,6 +57,22 @@ final class StudioText {
             i = next;
         }
         if (line.length() > 0 && !line.toString().isBlank()) lines.add(line.toString().trim());
+        if (lines.size() > 1) {
+            int last = lines.size() - 1;
+            String tail = lines.get(last), prior = lines.get(last - 1);
+            if (tail.length() == 1 && prior.length() >= 4) {
+                int split = prior.offsetByCodePoints(prior.length(), -1);
+                String joined = prior.substring(split) + tail;
+                if (!isWord(prior.charAt(split)) && measure.applyAsDouble(joined) <= maxWidth) {
+                    lines.set(last - 1, prior.substring(0, split));
+                    lines.set(last, joined);
+                }
+            }
+        }
         return lines;
+    }
+
+    private static boolean isWord(char ch) {
+        return ch < 128 && (Character.isLetterOrDigit(ch) || ch == '-' || ch == '%');
     }
 }

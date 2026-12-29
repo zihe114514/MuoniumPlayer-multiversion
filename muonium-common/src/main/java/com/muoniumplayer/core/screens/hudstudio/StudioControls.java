@@ -28,7 +28,7 @@ final class StudioControls {
         Entry entry = row.entry;
         float a = row.interactive ? alpha : alpha * .5f;
         switch (entry.kind) {
-            case TOGGLE -> toggle(entry, row.control, tweens, a, now);
+            case TOGGLE -> toggle(entry, row.control, tweens, hovered, a, now);
             case SLIDER -> slider(row, tweens, edit, mouseX, hovered, a, now);
             case COLOR -> color(entry, row.control, edit, a);
             case CHOICE -> {
@@ -44,12 +44,13 @@ final class StudioControls {
     // ──────────────── 开关：40×22 胶囊 ────────────────
 
     /** {@code SSwitch}：关态 on-surface/20，开态 primary/80；滑块位移 cubic-bezier(0.4,0,0.2,1) 210ms。 */
-    private static void toggle(Entry entry, Rect area, StudioTweens tweens, float alpha, long now) {
+    private static void toggle(Entry entry, Rect area, StudioTweens tweens, boolean over, float alpha, long now) {
         ToggleMotion motion = tweens.toggle(entry);
         motion.update(entry.isOn(), now);
-        double w = StudioSkin.u(SettingsMetrics.SWITCH_W), h = StudioSkin.u(StudioSkin.SWITCH_H);
-        SettingsControlPaint.toggle(StudioSkin.colors(), StudioSkin.unit(), alpha,
-                area.right() - w, area.y + (area.height - h) * .5, w, h, motion, 0, 0);
+        double w = StudioSkin.u(SettingsMetrics.SWITCH_W);
+        double hover = tweens.hover(entry).update(over ? 1 : 0, now);
+        tweens.workbench().toggle(area.right() - w / 2, area.y + area.height / 2, StudioSkin.unit(), alpha,
+                false, motion.tint(), motion.position(), hover, tweens.pulse(entry, now));
     }
 
     // ──────────────── 滑条 + 数值框 ────────────────
@@ -60,20 +61,26 @@ final class StudioControls {
         Entry entry = row.entry;
         if (entry.setting == null) return;
         Rect track = row.track;
-        double ratio = SettingSlider.ratio(entry.setting);
+        double ratio = tweens.ratio(entry, SettingSlider.ratio(entry.setting), edit.draggingSlider(entry), now);
         double midY = track.y + track.height * .5;
 
         boolean overThumb = hovered && Math.abs(mouseX - (track.x + track.width * ratio)) <= StudioSkin.u(10);
-        double hover = tweens.sliderHover(entry).update(edit.draggingSlider(entry) || overThumb ? 1 : 0, now);
+        boolean aiming = hovered && mouseX >= track.x && mouseX <= track.right()
+                && !edit.draggingSlider(entry) && !overThumb;
+        double hover = tweens.sliderHover(entry).update(edit.draggingSlider(entry) || overThumb || aiming ? 1 : 0, now);
 
         SettingsControlPaint.track(StudioSkin.colors(), StudioSkin.unit(), alpha,
                 track.x, midY, track.width, ratio, hover);
         // 悬停滑块时在上方弹出的读数气泡。
         if (hover > .003) {
-            String text = HudSettingsModel.formatValue(entry.setting, entry.setting.getValue());
+            double position = aiming ? mouseX : track.x + track.width * ratio;
+            if (aiming) StudioDraw.circle(position, midY, StudioSkin.u(4),
+                    StudioSkin.a(StudioSkin.colors().primary(), hover, alpha));
+            String text = HudSettingsModel.formatValue(entry.setting, aiming ?
+                    SettingSlider.valueAt(entry.setting, mouseX, track.x, track.width) : entry.setting.getValue());
             CFontRenderer font = StudioSkin.font(SettingsMetrics.TINY, false);
             double w = StudioSkin.width(font, text) + StudioSkin.u(16), h = StudioSkin.u(22);
-            double bx = track.x + track.width * ratio - w * .5;
+            double bx = position - w * .5;
             bx = Math.max(track.x, Math.min(bx, track.right() - w));
             double by = track.y - StudioSkin.u(8) - h + StudioSkin.u(4) * (1 - hover);
             SettingsControlPaint.bubble(StudioSkin.colors(), StudioSkin.unit(), alpha, bx, by, w, h, hover);
@@ -130,9 +137,10 @@ final class StudioControls {
         SettingsControlPaint.dropdown(StudioSkin.colors(), StudioSkin.unit(), alpha,
                 area.x, area.y, area.width, area.height, hov, ring);
         CFontRenderer font = StudioSkin.font(SettingsMetrics.SMALL, false);
-        StudioDraw.text(font, entry.getValueText(), area.x + StudioSkin.u(12),
-                area.y + area.height * .5, area.width - StudioSkin.u(36),
-                StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
+        var caption = tweens.caption(entry, now);
+        StudioDraw.text(font, caption.text(), area.x + StudioSkin.u(12),
+                area.y + area.height * .5 + StudioSkin.u(caption.offset()), area.width - StudioSkin.u(36),
+                StudioSkin.a(StudioSkin.colors().onSurface(), caption.opacity(), alpha));
         // 箭头：跟着同一个补间转 180°（打开时朝上）。
         double cx = area.right() - StudioSkin.u(14), cy = area.y + area.height * .5;
         StudioDraw.chevron(cx, cy, StudioSkin.u(7), Math.toRadians(180 * ring),
@@ -159,7 +167,8 @@ final class StudioControls {
     /** {@code h-8 px-2.5 rounded-lg}，{@code bg-primary/16}，悬停 /22。 */
     private static void button(StudioPanel.Row row, StudioTweens tweens, boolean hovered, float alpha, long now) {
         double hov = tweens.hover(row.entry).update(hovered ? 1 : 0, now);
-        Rect box = row.button;
+        double pad = StudioSkin.u(1.6) * tweens.pulse(row.entry, now);
+        Rect box = new Rect(row.button.x + pad, row.button.y + pad, row.button.width - 2 * pad, row.button.height - 2 * pad);
         SettingsControlPaint.button(StudioSkin.colors(), StudioSkin.unit(), alpha,
                 box.x, box.y, box.width, box.height, hov);
         StudioDraw.centered(StudioSkin.font(SettingsMetrics.SMALL, false), StudioPanel.buttonText(row.entry),

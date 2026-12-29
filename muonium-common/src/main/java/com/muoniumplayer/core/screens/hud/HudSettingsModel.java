@@ -1597,38 +1597,18 @@ public final class HudSettingsModel {
         DownloadDynamicIsland.showTheme(preset == null ? NCMTheme.getCurrentName() : preset.getDisplayName());
     }
 
-    static boolean infoEnabled() {
-        try {
-            return MuoniumPlayerExtension.getInstance().musicInfo.isEnabled();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
+    static boolean infoEnabled() { return HudVisibility.INFO.enabled(); }
 
     static void setInfoEnabled(boolean enabled) {
-        try {
-            MuoniumPlayerExtension.getInstance().musicInfo.setEnabled(enabled);
-            HudConfig.musicInfoEnabled = enabled;
-            saveNow();
-        } catch (Throwable ignored) {
-        }
+        HudVisibility.INFO.set(enabled);
+        saveNow();
     }
 
-    static boolean lyricsEnabled() {
-        try {
-            return MuoniumPlayerExtension.getInstance().musicLyrics.isEnabled();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
+    static boolean lyricsEnabled() { return HudVisibility.LYRICS.enabled(); }
 
     static void setLyricsEnabled(boolean enabled) {
-        try {
-            MuoniumPlayerExtension.getInstance().musicLyrics.setEnabled(enabled);
-            HudConfig.musicLyricsEnabled = enabled;
-            saveNow();
-        } catch (Throwable ignored) {
-        }
+        HudVisibility.LYRICS.set(enabled);
+        saveNow();
     }
 
     // ==================== 数值格式化 ====================

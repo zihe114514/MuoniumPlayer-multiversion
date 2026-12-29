@@ -35,9 +35,13 @@ public final class StudioClock {
     /** 是否已经收到过第一帧。不能用 {@code stamp == 0} 当哨兵：{@code nanoTime} 的原点任意，可能是 0 或负数。 */
     private boolean started;
     private boolean closing;
+    private double displayed, from, start;
 
     /** 请求退场。之后 {@link #tick} 往回走。 */
     public void close() {
+        if (closing) return;
+        from = displayed;
+        start = raw();
         closing = true;
     }
 
@@ -48,6 +52,9 @@ public final class StudioClock {
      * 先瞬间归零再淡入，看上去是闪一下；从当前进度折回才是连续的。</p>
      */
     public void reopen() {
+        if (!closing) return;
+        from = displayed;
+        start = raw();
         closing = false;
     }
 
@@ -83,7 +90,12 @@ public final class StudioClock {
         // 退场：同一个行程要在 OUT_MS 内走完，所以每毫秒消耗 IN_MS/OUT_MS 的量（退场比进场快）。
         elapsedMs = closing ? Math.max(0.0, elapsedMs - frameMs * (IN_MS / OUT_MS))
                 : Math.min(IN_MS, elapsedMs + frameMs);
-        return closing ? 1.0 - LEAVE.at(1.0 - raw()) : ENTER.at(raw());
+        if (closing) {
+            displayed = start <= 0 ? 0 : from * (1 - LEAVE.at(1 - raw() / start));
+        } else {
+            displayed = start >= 1 ? 1 : from + (1 - from) * ENTER.at((raw() - start) / (1 - start));
+        }
+        return displayed;
     }
 
     /**

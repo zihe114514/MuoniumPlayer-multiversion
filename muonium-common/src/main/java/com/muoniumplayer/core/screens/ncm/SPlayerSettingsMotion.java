@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 /** 播放器帧时钟适配和设置搜索定位高亮。 */
-final class SPlayerSettingsMotion {
+public final class SPlayerSettingsMotion {
     private SPlayerSettingsMotion() {
     }
 
@@ -27,14 +27,14 @@ final class SPlayerSettingsMotion {
     }
 
     /** 只画一个文本串。快速切换时，淡出途中只更新目标，淡入途中从当前亮度反向。 */
-    static final class Caption {
+    public static final class Caption {
         private String shown, target;
         private double visible = 1;
         private boolean leaving;
         private long start;
         private double from;
 
-        void update(String next, long now) {
+        public void update(String next, long now) {
             if (shown == null) {
                 shown = target = next;
                 return;
@@ -64,26 +64,26 @@ final class SPlayerSettingsMotion {
             visible = 1 - (1 - from) * (1 - t) * (1 - t);
         }
 
-        String text() { return shown; }
-        double offset() { return (leaving ? -3 : 4) * (1 - visible); }
-        double opacity() { return visible; }
+        public String text() { return shown; }
+        public double offset() { return (leaving ? -3 : 4) * (1 - visible); }
+        public double opacity() { return visible; }
     }
 
     /** 快速点按也能看到回弹，再次按下时沿用已经显示的形变量。 */
-    static final class Press {
+    public static final class Press {
         private final com.muoniumplayer.core.screens.ncm.effects.EffectsMotion.Spring spring =
                 new com.muoniumplayer.core.screens.ncm.effects.EffectsMotion.Spring(0,
                         com.muoniumplayer.core.screens.ncm.effects.EffectsMotion.Scheme.FAST_SPATIAL);
         private long started;
         private boolean active;
 
-        void trigger(long now) {
+        public void trigger(long now) {
             started = now;
             active = true;
             spring.retarget(1, now, .63);
         }
 
-        double value(long now) {
+        public double value(long now) {
             if (active && now - started >= 60_000_000L) {
                 active = false;
                 spring.retarget(0, started + 60_000_000L, .82);

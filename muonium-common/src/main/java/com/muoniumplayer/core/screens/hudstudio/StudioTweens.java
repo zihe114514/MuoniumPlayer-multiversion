@@ -6,6 +6,8 @@ import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel.Entry;
 
+import com.muoniumplayer.core.screens.ncm.effects.WorkbenchControls;
+import com.muoniumplayer.core.screens.ncm.SPlayerSettingsMotion.Press;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -16,12 +18,67 @@ import java.util.Map;
  * 键是条目对象本身 —— 条目是模型里的静态常量，同一项设置每次都是同一个对象，身份稳定。</p>
  */
 final class StudioTweens {
-    private final Tween snap = new Tween(0, 125, SettingsMotion.EASE_OUT);
+    private WorkbenchControls workbench;
+    private final Map<Entry, Tween> locks = new HashMap<>();
+    private final Map<Entry, Tween> thumbs = new HashMap<>();
+    private final Map<Entry, com.muoniumplayer.core.screens.ncm.SPlayerSettingsMotion.Caption> captions = new HashMap<>();
+    private final Map<Integer, Tween> options = new HashMap<>();
+    private Entry popup;
+    private long popupAt;
 
-    double snapEmphasis(boolean aligned, long now) {
-        return snap.update(aligned ? 1 : 0, now);
+    double lock(Entry entry, boolean locked, long now) {
+        return locks.computeIfAbsent(entry, e -> new Tween(locked ? 1 : 0, 165, SettingsMotion.EASE_OUT))
+                .update(locked ? 1 : 0, now);
     }
 
+    double ratio(Entry entry, double target, boolean dragging, long now) {
+        Tween value = thumbs.computeIfAbsent(entry, e -> new Tween(target, 190, SettingsMotion.EXPO));
+        if (dragging) value.jump(target);
+        return value.update(target, now);
+    }
+
+    com.muoniumplayer.core.screens.ncm.SPlayerSettingsMotion.Caption caption(Entry entry, long now) {
+        var caption = captions.computeIfAbsent(entry, e -> new com.muoniumplayer.core.screens.ncm.SPlayerSettingsMotion.Caption());
+        caption.update(entry.getValueText(), now);
+        return caption;
+    }
+
+    double popup(Entry target, long now) {
+        if (target != popup) {
+            options.clear();
+            popup = target;
+            popupAt = now;
+        }
+        return SettingsMotion.enter(popupAt, now, 0, 158, SettingsMotion.EASE_OUT);
+    }
+
+    double option(int index, boolean over, long now) {
+        return options.computeIfAbsent(index, i -> new Tween(0, 132, SettingsMotion.EASE_OUT))
+                .update(over ? 1 : 0, now);
+    }
+
+    private final Map<Entry, Press> taps = new HashMap<>();
+
+    WorkbenchControls workbench() {
+        if (workbench == null) workbench = new WorkbenchControls();
+        workbench.palette(StudioSkin.colors());
+        return workbench;
+    }
+
+    void press(Entry entry, long now) {
+        taps.computeIfAbsent(entry, key -> new Press()).trigger(now);
+    }
+
+    double pulse(Entry entry, long now) {
+        Press tap = taps.get(entry);
+        return tap == null ? 0 : tap.value(now);
+    }
+
+    void release() {
+        if (workbench != null) workbench.close();
+        workbench = null;
+        StudioSkin.release();
+    }
 
     private final Map<HudItem, Tween> stageHover = new java.util.EnumMap<>(HudItem.class);
 
@@ -36,6 +93,12 @@ final class StudioTweens {
 
     void beginPage(long now) {
         entered = now;
+        taps.clear();
+        locks.clear();
+        thumbs.clear();
+        captions.clear();
+        popup = null;
+        options.clear();
         cards.clear();
         fields.clear();
         hover.clear();

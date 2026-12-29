@@ -43,8 +43,48 @@ public final class StudioDrag {
     /** 本帧要画的参考线：每条 {@code [x, y, w, h]}，横线 w = 屏宽，竖线 h = 屏高。 */
     private final List<double[]> guides = new ArrayList<>();
     private static final HudItem[] ITEMS = HudItem.values();
-    private final double[] xs = new double[3 + 3 * ITEMS.length];
-    private final double[] ys = new double[xs.length];
+    private final StudioSnap snapX = new StudioSnap(), snapY = new StudioSnap();
+    private final double[] vertical = new double[4], horizontal = new double[4];
+    private boolean free;
+    private HudItem previousSelection;
+    private float originX, originY, originWidth, originHeight;
+
+    boolean lockedX() { return snapX.locked(); }
+    boolean lockedY() { return snapY.locked(); }
+    boolean isPressed() { return pressed; }
+    Rect origin() { return origin; }
+
+    void freeMove(boolean enabled) {
+        free = enabled;
+        if (free) clearSnap();
+    }
+
+    private void clearSnap() {
+        snapX.clear();
+        snapY.clear();
+        guides.clear();
+    }
+
+    /** 只回退本次指针手势，不消耗历史中的上一次编辑。 */
+    boolean cancel() {
+        if (!pressed) return false;
+        if (moved) {
+            if (engaged == HudItem.ISLAND) engaged.place(0, originIslandY, 0, 0, screenW, screenH);
+            else if (engaged == HudItem.INFO || engaged == HudItem.LYRICS) {
+                engaged.setSize(originWidth, originHeight);
+                engaged.restorePosition(originX, originY);
+            }
+            engaged.setScale(originScale);
+        }
+        selected = previousSelection;
+        pressed = moved = dirty = false;
+        engaged = null;
+        bubble = null;
+        zone = StudioGeometry.Zone.MOVE;
+        clearSnap();
+        return true;
+    }
+
     /** 缩放期间跟随的读数（如 {@code 1.20×}）；不缩放时为 null。 */
     private String bubble;
 
@@ -58,8 +98,6 @@ public final class StudioDrag {
     /** 按下那一刻的矩形、缩放与灵动岛挂高：所有增量都从这份快照算，不逐帧累加（逐帧累加会漂移）。 */
     private Rect origin;
     private float originScale, originIslandY;
-    /** 按下那一刻指针相对矩形左上角的偏移，拖动时保持不变。 */
-    private double grabX, grabY;
     /** 自上次松手/滚轮之后是否有值得落盘的改动。 */
     private boolean dirty;
     private double screenW = 1, screenH = 1;
@@ -67,6 +105,33 @@ public final class StudioDrag {
     public void viewport(double width, double height) {
         this.screenW = Math.max(1, width);
         this.screenH = Math.max(1, height);
+    }
+
+    /** 工具条前六个位置依次为左中右、上中下。位置均以屏幕可用空间计算。 */
+    boolean align(int index, Bounds bounds) {
+        if (pressed || selected == null || index < 0 || index >= 6 || !selected.draggable()) return false;
+        Rect r = bounds.of(selected);
+        if (r == null) return false;
+        double fraction = (index % 3) * .5;
+        if (selected == HudItem.ISLAND) {
+            if (index < 3) return false;
+            float before = selected.islandOffset();
+            selected.place(0, before + fraction * (screenH - r.height) - r.y, r.width, r.height, screenW, screenH);
+            return before != selected.islandOffset();
+        }
+        float x = selected.posX(), y = selected.posY();
+        selected.restorePosition(index < 3 ? (float) fraction : x, index < 3 ? y : (float) fraction);
+        return x != selected.posX() || y != selected.posY();
+    }
+
+    boolean nudge(double dx, double dy, Bounds bounds) {
+        if (pressed || selected == null || !selected.draggable()) return false;
+        Rect r = bounds.of(selected);
+        if (r == null) return false;
+        float x = selected.posX(), y = selected.posY(), offset = selected.islandOffset();
+        double top = selected == HudItem.ISLAND ? offset : r.y;
+        selected.place(r.x + dx, top + dy, r.width, r.height, screenW, screenH);
+        return x != selected.posX() || y != selected.posY() || offset != selected.islandOffset();
     }
 
     public HudItem selected() {
@@ -102,7 +167,8 @@ public final class StudioDrag {
         Rect r = bounds.of(selected);
         if (r == null) return StudioGeometry.Zone.MOVE;
         StudioGeometry.Zone z = StudioGeometry.zoneAt(r, x, y);
-        return z == StudioGeometry.Zone.MOVE || canResize(selected) ? z : StudioGeometry.Zone.MOVE;
+        return canResize(selected) || selected.scalable() && StudioGeometry.corner(z)
+                ? z : StudioGeometry.Zone.MOVE;
     }
 
     /** 这一块能不能拖把手改宽高。只有桌面歌词能；其余的把手只用于整体缩放。 */
@@ -144,14 +210,27 @@ public final class StudioDrag {
      * @return 本帧是否「松手/滚轮且有改动」—— 调用方据此 {@code HudConfig.save()} 一次
      */
     public boolean update(boolean lmb, int wheel, double x, double y, Bounds bounds) {
+        return update(lmb, (double) wheel, x, y, bounds);
+    }
+
+    /** 高分辨率滚轮可提交不足一格的增量。 */
+    boolean update(boolean lmb, double wheel, double x, double y, Bounds bounds) {
         guides.clear();
         bubble = null;
         if (!lmb) {
             if (pressed) {
+                // 两个输入事件之间可能没有绘制帧，最后一个位移仍由按下时的组件接收。
+                if (engaged != null && (!moved && engaged.draggable()
+                        && (Math.abs(x - pressX) > SELECT_THRESHOLD || Math.abs(y - pressY) > SELECT_THRESHOLD))) {
+                    moved = true;
+                    selected = engaged;
+                }
+                if (moved && engaged != null) applyPointer(x, y, bounds);
                 // 位移没过阈值就松开 = 点选：选中这一块（再点同一块 = 取消）。
                 if (!moved) {
                     selected = selected == engaged ? null : engaged;
                 }
+                clearSnap();
                 pressed = false;
                 engaged = null;
                 zone = StudioGeometry.Zone.MOVE;
@@ -182,12 +261,18 @@ public final class StudioDrag {
             moved = true;
             selected = engaged;
         }
+        applyPointer(x, y, bounds);
+        return false;
+    }
+
+    private void applyPointer(double x, double y, Bounds bounds) {
         if (zone == StudioGeometry.Zone.MOVE) {
             applyMove(x, y, bounds);
+        } else if (canResize(engaged)) {
+            applyResize(x, y);
         } else {
-            applyResize(x, y, bounds);
+            scaleCorner(x, y);
         }
-        return false;
     }
 
     private void beginPress(HudItem hit, double x, double y, Bounds bounds) {
@@ -201,6 +286,12 @@ public final class StudioDrag {
         // 不能动的（频谱）也允许选中，只是永远不会进入拖动分支。
         pressX = x;
         pressY = y;
+        clearSnap();
+        previousSelection = selected;
+        originX = hit.posX();
+        originY = hit.posY();
+        originWidth = hit.sizeWidth();
+        originHeight = hit.sizeHeight();
         origin = r;
         originScale = hit.scale();
         originIslandY = hit.islandOffset();
@@ -210,60 +301,50 @@ public final class StudioDrag {
     private void applyMove(double x, double y, Bounds bounds) {
         Rect r = bounds.of(engaged);
         if (r == null) return;
-        if (engaged == HudItem.ISLAND) {
-            // 只吃纵向，直接按增量写挂高。
-            engaged.place(0, originIslandY + (y - pressY), r.width, r.height, screenW, screenH);
-            dirty = true;
-            return;
-        }
+        boolean island = engaged == HudItem.ISLAND;
         double left = origin.x + (x - pressX);
         double top = origin.y + (y - pressY);
-        // 吸附候选：水平中心线、屏幕左右沿、其它块的左沿/右沿/中心。
-        double maxX = Math.max(0, screenW - r.width), maxY = Math.max(0, screenH - r.height);
-        xs[0] = maxX * .5;
-        ys[0] = maxY * .5;
-        xs[1] = ys[1] = 0;
-        xs[2] = maxX;
-        ys[2] = maxY;
-        int n = 3;
-        for (HudItem other : ITEMS) {
-            if (other == engaged || !other.onScreen()) continue;
-            Rect o = bounds.of(other);
-            if (o == null) continue;
-            xs[n] = o.x;
-            ys[n++] = o.y;
-            xs[n] = o.right();
-            ys[n++] = o.bottom();
-            xs[n] = o.x + o.width * .5;
-            ys[n++] = o.y + o.height * .5;
+        if (!free) {
+            if (!island) snapX.begin(left, r.width, screenW);
+            snapY.begin(top, r.height, screenH);
+            for (HudItem other : ITEMS) {
+                if (other == engaged || !other.onScreen()) continue;
+                Rect o = bounds.of(other);
+                if (o == null) continue;
+                if (!island) snapX.align(o.x, o.width);
+                snapY.align(o.y, o.height);
+            }
+            if (!island) left = snapX.resolve();
+            top = snapY.resolve();
+            if (island && (originIslandY + top - origin.y < HudItem.ISLAND_Y_MIN
+                    || originIslandY + top - origin.y > HudItem.ISLAND_Y_MAX)) snapY.clear();
+            if (!Double.isNaN(snapX.guide())) {
+                vertical[0] = snapX.guide();
+                vertical[2] = 1;
+                vertical[3] = screenH;
+                guides.add(vertical);
+            }
+            if (!Double.isNaN(snapY.guide())) {
+                horizontal[1] = snapY.guide();
+                horizontal[2] = screenW;
+                horizontal[3] = 1;
+                guides.add(horizontal);
+            }
         }
-        java.util.Arrays.fill(xs, n, xs.length, Double.NaN);
-        java.util.Arrays.fill(ys, n, ys.length, Double.NaN);
-        double[] sx = StudioGeometry.snap(left, xs, SNAP_THRESHOLD, Double.NaN);
-        double[] sy = StudioGeometry.snap(top, ys, SNAP_THRESHOLD, Double.NaN);
-        // 参考线格式：竖线 {x, 0, 线宽, 屏高}，横线 {0, y, 屏宽, 线宽}。线宽由绘制方按 1px 画。
-        if (!Double.isNaN(sx[1])) guides.add(new double[] {sx[1], 0, 1, screenH});
-        if (!Double.isNaN(sy[1])) guides.add(new double[] {0, sy[1], screenW, 1});
-        engaged.place(sx[0], sy[0], r.width, r.height, screenW, screenH);
-        dirty = true;
+        engaged.place(left, island ? originIslandY + top - origin.y : top, r.width, r.height, screenW, screenH);
+        dirty = changed();
     }
 
     /** 拖把手：只改对应轴，对边固定。钳制交给 {@link HudItem#setSize}（走滑条声明，不另写一套数字）。 */
-    private void applyResize(double x, double y, Bounds bounds) {
-        if (!canResize(engaged)) return;
-        float scale = engaged.scale();
-        // 这里全是屏幕像素（已含 scale）；除回未缩放单位再交给 setSize。
+    private void applyResize(double x, double y) {
+        float scale = originScale;
+        // 以实际抓取点的增量拉伸，在把手边缘抓住也不会跳到指针中心。
         double width = origin.width, height = origin.height;
         double left = origin.x, top = origin.y;
-        if (StudioGeometry.stretchesWidth(zone)) {
-            // 向东拖：左沿不动，宽跟着指针。向西拖：右沿不动，左沿跟着指针。
-            width = StudioGeometry.anchorMovesLeft(zone) ? origin.right() - x : x - origin.x;
-            if (StudioGeometry.anchorMovesLeft(zone)) left = origin.right() - width;
-        }
-        if (StudioGeometry.stretchesHeight(zone)) {
-            height = StudioGeometry.anchorMovesTop(zone) ? origin.bottom() - y : y - origin.y;
-            if (StudioGeometry.anchorMovesTop(zone)) top = origin.bottom() - height;
-        }
+        if (StudioGeometry.stretchesWidth(zone))
+            width += (x - pressX) * (StudioGeometry.anchorMovesLeft(zone) ? -1 : 1);
+        if (StudioGeometry.stretchesHeight(zone))
+            height += (y - pressY) * (StudioGeometry.anchorMovesTop(zone) ? -1 : 1);
         engaged.setSize((float) (width / scale), (float) (height / scale));
         // 尺寸可能被钳制：按钳制后的真实尺寸重算对边固定的那个沿，再摆位。
         double realW = engaged.sizeWidth() * scale, realH = engaged.sizeHeight() * scale;
@@ -271,29 +352,61 @@ public final class StudioDrag {
         if (StudioGeometry.anchorMovesTop(zone)) top = origin.bottom() - realH;
         engaged.place(left, top, realW, realH, screenW, screenH);
         bubble = Math.round(engaged.sizeWidth()) + " × " + Math.round(engaged.sizeHeight());
-        dirty = true;
+        dirty = changed();
     }
 
+    /** 投影到按下时的对角线。信息卡固定对角，灵动岛仍按屏幕中线展开。 */
+    private void scaleCorner(double x, double y) {
+        boolean west = StudioGeometry.anchorMovesLeft(zone), north = StudioGeometry.anchorMovesTop(zone);
+        boolean island = engaged == HudItem.ISLAND;
+        double w = origin.width * (island ? .5 : 1);
+        double h = origin.height;
+        double dx = (x - pressX) * (west ? -1 : 1);
+        double dy = (y - pressY) * (north ? -1 : 1);
+        double factor = 1 + (dx * w + dy * h) / Math.max(1, w * w + h * h);
+        engaged.setScale((float) (originScale * factor));
+        double ratio = engaged.scale() / originScale;
+        double width = origin.width * ratio, height = origin.height * ratio;
+        double left = west ? origin.right() - width : origin.x;
+        double top = island ? originIslandY : origin.y;
+        if (north) top += origin.height - height;
+        engaged.place(left, top, width, height, screenW, screenH);
+        bubble = percent(engaged.scale());
+        dirty = changed();
+    }
+
+    private boolean changed() {
+        return engaged.posX() != originX || engaged.posY() != originY || engaged.scale() != originScale
+                || engaged.sizeWidth() != originWidth || engaged.sizeHeight() != originHeight
+                || engaged == HudItem.ISLAND && engaged.islandOffset() != originIslandY;
+    }
+
+    private static String percent(float value) { return Math.round(value * 100) + "%"; }
+
     /** 滚轮缩放，以指针为锚。 */
-    private void applyWheel(int wheel, double x, double y, Bounds bounds) {
+    private void applyWheel(double wheel, double x, double y, Bounds bounds) {
         if (wheel == 0) return;
         HudItem over = hit(x, y, bounds);
         if (over == null || !over.scalable() && !over.wheelAdjustsHeight()) return;
         Rect r = bounds.of(over);
         if (r == null) return;
         float before = over.scale();
-        over.setScale((float) (before + Math.signum(wheel) * WHEEL_STEP));
+        over.setScale((float) (before + wheel * WHEEL_STEP));
         float after = over.scale();
-        if (after == before) return;
-        if (over.wheelAdjustsHeight()) {
-            bubble = String.format(java.util.Locale.ROOT, "%d%%", Math.round(after * 100));
-        } else {
+        selected = over;
+        if (after == before) {
+            bubble = (wheel > 0 ? "已达最大  " : "已达最小  ") + percent(after);
+            return;
+        }
+        bubble = (over.wheelAdjustsHeight() ? "高度 " : "") + percent(after);
+        if (over == HudItem.ISLAND) {
+            // 岛的 top 是额外挂高。不要把测量矩形自带的顶距反复加回配置。
+            over.place(0, over.islandOffset() + (y - r.y) * (1 - after / before), 0, 0, screenW, screenH);
+        } else if (!over.wheelAdjustsHeight()) {
             // 锚在指针：缩放前指针在矩形内的相对位置，缩放后保持不变。
             Rect next = StudioGeometry.scaledAround(r, x, y, after / before);
             over.place(next.x, next.y, next.width, next.height, screenW, screenH);
-            bubble = String.format(java.util.Locale.ROOT, "%.2f×", after);
         }
-        selected = over;
         dirty = true;
     }
 }
