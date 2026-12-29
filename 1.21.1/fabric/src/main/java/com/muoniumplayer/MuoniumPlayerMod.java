@@ -24,13 +24,18 @@ import net.minecraft.client.KeyMapping;
  * </ol>
  */
 public class MuoniumPlayerMod implements ClientModInitializer {
+    public static void registerSonnet(
+            net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback.RegistrationContext context)
+            throws java.io.IOException {
+        context.register(com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
+                com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
+                com.muoniumplayer.compat.mc.WorldBillboard::setSonnetShader);
+    }
+
 
     @Override
     public void onInitializeClient() {
-        net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback.EVENT.register(context ->
-                context.register(com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
-                        com.mojang.blaze3d.vertex.DefaultVertexFormat.POSITION_COLOR_TEX_LIGHTMAP,
-                        com.muoniumplayer.compat.mc.WorldBillboard::setSonnetShader));
+        net.fabricmc.fabric.api.client.rendering.v1.CoreShaderRegistrationCallback.EVENT.register(MuoniumPlayerMod::registerSonnet);
         MuoniumPlayerClient client = MuoniumPlayerClient.getInstance();
 
         // 1. OpenAPI 单例 + 扩展初始化（顺序见 MuoniumPlayerClient 的调用契约）

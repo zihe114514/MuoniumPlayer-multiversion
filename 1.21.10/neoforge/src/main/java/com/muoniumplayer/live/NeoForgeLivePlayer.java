@@ -1,6 +1,9 @@
 package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
+import net.neoforged.neoforge.client.blaze3d.validation.ValidationGpuTexture;
+import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.minecraft.client.Minecraft;
 import net.neoforged.fml.ModList;
 import net.neoforged.fml.loading.FMLPaths;
@@ -25,7 +28,17 @@ public final class NeoForgeLivePlayer {
         String version=mods.getModContainerById("neoforge").orElseThrow().getModInfo().getVersion().toString();
         return RuntimePlayer.control(command,"neoforge",version,FMLPaths.CONFIGDIR.get(),mods::isLoaded,
                 ()->{
+            WorldLyricsBridge.install(texture -> texture instanceof ValidationGpuTexture checked
+                    ? checked.getRealTexture() : texture);
             var bus=NeoForge.EVENT_BUS;
+            bus.addListener(RenderGuiEvent.Pre.class,event->{
+                if(RuntimePlayer.active())WorldLyricsBridge.hudPhaseDraw();
+            });
+            bus.addListener(RenderLevelStageEvent.AfterLevel.class,event->{
+                if(!RuntimePlayer.active())return;
+                WorldLyricsBridge.worldRenderEnd();
+                com.muoniumplayer.compat.mc.SpeakerRenderBridge.render();
+            });
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
             bus.addListener(ClientStoppingEvent.class,e->RuntimePlayer.shutdown(Minecraft.getInstance()));
             bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));

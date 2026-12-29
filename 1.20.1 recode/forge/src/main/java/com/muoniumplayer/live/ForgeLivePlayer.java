@@ -1,6 +1,9 @@
 package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
+import net.minecraftforge.client.event.RenderLevelStageEvent;
+import net.minecraftforge.client.event.RegisterShadersEvent;
 import com.muoniumplayer.render.skija.DxSession;
 import java.lang.instrument.Instrumentation;
 import java.nio.file.Path;
@@ -23,7 +26,19 @@ public final class ForgeLivePlayer {
     public static String prepare(Instrumentation vm, Path cache, Class<?> game, String mc) throws Exception {
         if (FMLEnvironment.dist != Dist.CLIENT) return "wrong_version";
         if (ModList.get().isLoaded("muonium")) return "installed";
-        return RuntimePlayer.prepare(vm, cache, game, mc, null);
+        com.muoniumplayer.compat.mc.RuntimeAssets.onPipelineChange(enabled->{
+            if(!enabled)com.muoniumplayer.compat.mc.WorldBillboard.setSonnetShader(null);
+        });
+        String shaderName="reloadShaders";
+        try {
+            net.minecraft.client.renderer.GameRenderer.class.getDeclaredMethod(shaderName,
+                    net.minecraft.server.packs.resources.ResourceProvider.class);
+        } catch(NoSuchMethodException mapped) {
+            shaderName="m_172767_";
+        }
+        return RuntimePlayer.prepare(vm,cache,game,mc,null,
+                WorldEvents.shaders(shaderName,RegisterShadersEvent.class,
+                        event -> com.muoniumplayer.loader.forge.MuoniumPlayerForge.registerSonnet((RegisterShadersEvent)event)));
     }
 
     public static CompletableFuture<String> control(String command) {
@@ -35,7 +50,16 @@ public final class ForgeLivePlayer {
 
     private static void register() {
         com.muoniumplayer.render.skija.SkijaHost.usePreBlitDxPresentation();
+        WorldLyricsBridge.install();
         var bus = MinecraftForge.EVENT_BUS;
+        bus.addListener(EventPriority.NORMAL, false, RenderGuiEvent.Pre.class, event->{
+            if(RuntimePlayer.active())WorldLyricsBridge.hudPhaseDraw();
+        });
+        bus.addListener(EventPriority.NORMAL, false, RenderLevelStageEvent.class, event->{
+            if(!RuntimePlayer.active() || event.getStage()!=RenderLevelStageEvent.Stage.AFTER_LEVEL)return;
+            WorldLyricsBridge.worldRenderEnd();
+            com.muoniumplayer.compat.mc.SpeakerRenderBridge.render();
+        });
         bus.addListener(EventPriority.NORMAL, false, TickEvent.ClientTickEvent.class, e -> {
             if (e.phase == TickEvent.Phase.END) RuntimePlayer.tick(Minecraft.getInstance());
         });

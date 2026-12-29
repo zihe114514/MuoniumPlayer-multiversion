@@ -99,6 +99,10 @@ public final class MuoniumPlayerForge {
     }
 
     private void onRegisterShaders(net.minecraftforge.client.event.RegisterShadersEvent event) {
+        registerSonnet(event);
+    }
+
+    public static void registerSonnet(net.minecraftforge.client.event.RegisterShadersEvent event) {
         try {
             event.registerShader(new net.minecraft.client.renderer.ShaderInstance(event.getResourceProvider(),
                             com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,

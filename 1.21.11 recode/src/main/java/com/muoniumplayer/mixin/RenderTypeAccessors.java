@@ -17,6 +17,8 @@ public interface RenderTypeAccessors {
 
     @Invoker("create")
     static RenderType muonium$create(String name, RenderSetup setup) {
-        throw new AssertionError();
+        // The installed Mixin generates this invoker. In the isolated player the
+        // interface remains ordinary Java, so call this tree's exact same factory.
+        return RenderType.create(name, setup);
     }
 }

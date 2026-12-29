@@ -1,6 +1,7 @@
 package com.muoniumplayer.live;
 
 import com.muoniumplayer.compat.mc.RuntimePlayer;
+import com.muoniumplayer.compat.mc.WorldLyricsBridge;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.HudRenderCallback;
@@ -25,7 +26,18 @@ public final class FabricLivePlayer {
         if(loader.isModLoaded("muonium"))return "installed";
         if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
                 !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
-        return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class);
+        boolean intermediary=net.minecraft.client.renderer.LevelRenderer.class.getName().equals("net.minecraft.class_761");
+        String args=java.lang.invoke.MethodType.methodType(void.class,
+                com.mojang.blaze3d.resource.GraphicsResourceAllocator.class,net.minecraft.client.DeltaTracker.class,
+                boolean.class,net.minecraft.client.Camera.class,org.joml.Matrix4f.class,org.joml.Matrix4f.class,
+                org.joml.Matrix4f.class,com.mojang.blaze3d.buffers.GpuBufferSlice.class,org.joml.Vector4f.class,
+                boolean.class).toMethodDescriptorString();
+        return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class,
+                WorldEvents.tail(intermediary ? "method_22710" : "renderLevel",args,()->{
+                    WorldLyricsBridge.worldRenderEnd();
+                    com.muoniumplayer.compat.mc.AcousticsRayDebugRenderer.render();
+                    com.muoniumplayer.compat.mc.SpeakerRenderBridge.render();
+                }));
     }
 
     public static CompletableFuture<String> control(String command){
@@ -33,13 +45,17 @@ public final class FabricLivePlayer {
         String version=loader.getModContainer("fabricloader").orElseThrow().getMetadata().getVersion().getFriendlyString();
         return RuntimePlayer.control(command,"fabric",version,loader.getConfigDir(),loader::isModLoaded,
                 ()->{
+            WorldLyricsBridge.install();
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
                 if(RuntimePlayer.active()) ScreenEvents.afterRender(screen).register(
                         (current,graphics,x,y,delta)->RuntimePlayer.screen(current));
             });
-            HudRenderCallback.EVENT.register((graphics,partial)->RuntimePlayer.hud());
+            HudRenderCallback.EVENT.register((graphics,partial)->{
+                if(RuntimePlayer.active())WorldLyricsBridge.hudPhaseDraw();
+                RuntimePlayer.hud();
+            });
         });
     }
 }
