@@ -1,5 +1,9 @@
 # 1.20.1 车道补充规范
 
+## 运行期加载约定
+
+保留游戏 Java 17。Fabric API 0.92.11+1.20.1 的 HudRenderCallback 第二参数为 float。Forge 47.4.0 只在 TickEvent 的 END 阶段驱动 tick 和原有 DX 交接。主目标 blitToScreen(II)V 对应 Fabric 的 method_1237 和 Forge 的 m_83938_。不要把 NeoForge 事件引入本树。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。主目标取 `Minecraft.getMainRenderTarget()` 和 `RenderTarget.getColorTextureId()`。投影取本帧去摇晃后的 `RenderSystem.getProjectionMatrix()`，相机旋转已在根姿态中，恢复投影前完成合批。图集沿用 `AbstractTexture.getId()`。保留两处回调的单帧去重。
