@@ -942,7 +942,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 trailCanvasH[slot] = capH;
             }
             if (picture != null) {
-                int glId = ((com.mojang.blaze3d.opengl.GlTexture) tex.getTexture()).glId();
+                // NeoForge may wrap the GL resource. Keep the owner as the texture cache key.
+                int glId = WorldLyricsBridge.textureId(tex.getTexture());
+                if (glId == 0) return false;
                 boolean rendered = sonnet
                         ? com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
                                 tex.getTexture(), glId, trailCanvasW[slot], trailCanvasH[slot])
