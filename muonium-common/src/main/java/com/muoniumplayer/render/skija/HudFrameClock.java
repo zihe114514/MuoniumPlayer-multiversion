@@ -54,10 +54,19 @@ public final class HudFrameClock {
         return dt;
     }
 
-    void enter() { DRAWING.set(this); }
+    void enter() {
+        HudTextRuns.sweep(now);
+        DRAWING.set(this);
+    }
     void leave() { DRAWING.remove(); }
 
     public static boolean active() { return DRAWING.get() != null; }
+
+    // The native Vulkan HUD already rotates retained surfaces. Keep text replay
+    // separate from that path. Portable Windows recordings have their own device.
+    static boolean reuseText() {
+        return active() && (!SkijaImages.usesRasterTextures() || SkijaImages.recordingPortable());
+    }
 
     public static long nanoTime() {
         HudFrameClock clock = DRAWING.get();

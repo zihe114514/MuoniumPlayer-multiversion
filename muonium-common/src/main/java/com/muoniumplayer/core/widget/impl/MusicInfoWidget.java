@@ -203,16 +203,17 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             // Keep the text overhang and the full device-space bloom kernel. Download
             // labels have no fixed width and therefore keep the unbounded path.
             if (!downloading) HudRegions.item(hudX - 24, hudY - 32, width + 48, height + 64, 52);
-            api.getShaderUtil().drawWithBloom(() -> {
+            boolean transparent = transparentBackdrop();
+            boolean glass = liquidGlassBackdrop();
+            if (!transparent) api.getShaderUtil().drawWithBloom(() -> {
                 api.getGLStateManager().pushMatrix();
 
                 api.getGLStateManager().translate(posInterface.getX() + posInterface.getWidth() * .5, posInterface.getY() + posInterface.getHeight() * .5, 0);
                 api.getGLStateManager().scale(scale, scale, 1);
                 api.getGLStateManager().translate(-(posInterface.getX() + posInterface.getWidth() * .5), -(posInterface.getY() + posInterface.getHeight() * .5), 0);
 
-                if (!transparentBackdrop()) {
-                    this.roundedRect(posInterface.getX(), posInterface.getY(), width, height + downloadProgHeight, bgRound, 1, 0, 0, 0, alpha * 0.7f);
-                }
+                this.roundedRect(posInterface.getX(), posInterface.getY(), width, height + downloadProgHeight,
+                        bgRound, 1, 0, 0, 0, alpha * 0.7f);
 
                 api.getGLStateManager().popMatrix();
             });
@@ -220,7 +221,7 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             // 「液态玻璃」档：与灵动岛 LIQUID_GLASS 款同一套表面（renderLiquidGlassSurface
             // 的移植版）。真玻璃铺得上就直接整面返回；铺不上（主题没开真玻璃/手机档）走
             // 同款多层假玻璃回退，而不是一层均匀的半透明灰底。
-            if (liquidGlassBackdrop()) {
+            if (glass) {
                 renderLiquidGlassCard(posInterface.getX(), posInterface.getY(),
                         width, height + downloadProgHeight, bgRound, alpha);
             }
@@ -232,10 +233,10 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             // 用上面那个已经判过空的局部量，别再读一遍 CloudMusic.currentlyPlaying：
             // 「先判空再取值」这种写法在停播那一帧就会读到 null。
             // 镜像中且外部播放器给了封面时，这张底由那张图现算（CloudMusic 那一处统一分叉）。
-            Location musicCoverBlurred = CloudMusic.preferredBlurredCoverLocation(playingMusic);
-
             TextureManager textureManager = TextureManager.getInstance();
-            ITextureObject texBg = textureManager.getTexture(musicCoverBlurred);
+            boolean drawBlurredBackdrop = !transparent && !glass;
+            ITextureObject texBg = drawBlurredBackdrop
+                    ? textureManager.getTexture(CloudMusic.preferredBlurredCoverLocation(playingMusic)) : null;
 
             // 换歌检测与状态推进无条件执行（不依赖糊图纹理就绪）：prevBg 供封面小图
             // 交叉淡入，musicBgAlpha 同时驱动糊底与封面小图的淡入系数。把这段绑在
@@ -264,7 +265,6 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
 
             // 默认档才画糊底。液态玻璃档的折射底在上面已经铺过，糊图叠上去会把它整个盖死；
             // 完全透明档什么都不垫。
-            boolean drawBlurredBackdrop = !transparentBackdrop() && !liquidGlassBackdrop();
             if (drawBlurredBackdrop && prevBlurredBg != null && musicBgAlpha < 0.99f) {
                 api.getGLStateManager().bindTexture(prevBlurredBg.getGlTextureId());
                 prevBlurredBg.linearFilter();
@@ -278,8 +278,8 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
                 this.roundedRectTextured(posX, posY, width, height + downloadProgHeight, 0, .5 - v * .5, 1, v, bgRound, 1, this.musicBgAlpha * alpha);
             }
 
-            this.roundedRect(posInterface.getX(), posInterface.getY(), width, height + downloadProgHeight,
-                    bgRound, 1, 0, 0, 0, transparentBackdrop() ? 0f : alpha * 0.25f);
+            if (!transparent) this.roundedRect(posInterface.getX(), posInterface.getY(), width, height + downloadProgHeight,
+                    bgRound, 1, 0, 0, 0, alpha * 0.25f);
 
             // 渲染下载面板
 
@@ -336,11 +336,11 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
             String name1 = presentation.title;
 
             double musicNameY = imgY + 3 + selectionMotion.offset() * .5;
-            musicName.render(FontManager.pf25bold, name1, imgX + imgSize + imgSpacing, musicNameY, progressBarWidth, new Color(1f, 1f, 1f, alpha).getRGB());
+            musicName.render(FontManager.pf25bold, name1, imgX + imgSize + imgSpacing, musicNameY, progressBarWidth, white(alpha));
 
             double progressBarOffsetY = y + height - imgSpacing - 3 - FontManager.pf14bold.getFontHeight() - 8;
 
-            artists.render(FontManager.pf20, secondaryText, imgX + imgSize + imgSpacing, musicNameY + FontManager.pf25bold.getFontHeight() + (progressBarOffsetY - (musicNameY + FontManager.pf25bold.getFontHeight())) * .5 - FontManager.pf20.getFontHeight() * .5, progressBarWidth, new Color(1f, 1f, 1f, alpha * 0.8f).getRGB());
+            artists.render(FontManager.pf20, secondaryText, imgX + imgSize + imgSpacing, musicNameY + FontManager.pf25bold.getFontHeight() + (progressBarOffsetY - (musicNameY + FontManager.pf25bold.getFontHeight())) * .5 - FontManager.pf20.getFontHeight() * .5, progressBarWidth, white(alpha * 0.8f));
 
             this.roundedRect(imgX + imgSize + imgSpacing, progressBarOffsetY, progressBarWidth, 5, 1, 1f, 1f, 1f, alpha * 0.3f);
 
@@ -443,6 +443,10 @@ public class MusicInfoWidget extends ExtensionModule implements SharedConstants,
     // 取色一律来自玻璃色而不是主题强调色，玻璃不该跟着封面/主题偏色跑。
     private static final int CARD_GLASS_TINT = 0x8FB4EC;
     private static final int CARD_GLASS_TINT_BRIGHT = 0xCADEFB;
+
+    private static int white(float alpha) {
+        return (Math.round(alpha * 255f) << 24) | 0xffffff;
+    }
 
     private static int clamp255(float value) {
         return Math.max(0, Math.min(255, Math.round(value)));

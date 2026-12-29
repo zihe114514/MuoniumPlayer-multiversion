@@ -185,6 +185,7 @@ final class CompositionCanvas extends Canvas {
 
     private final com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink;
     private final boolean replayMotion;
+    final WordInk wordInk;
 
     boolean allowsMotion() { return replayMotion; }
 
@@ -197,8 +198,14 @@ final class CompositionCanvas extends Canvas {
 
     CompositionCanvas(PictureRecorder recorder, Canvas first, Rect bounds,
                       com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink) {
+        this(recorder, first, bounds, ink, null);
+    }
+
+    CompositionCanvas(PictureRecorder recorder, Canvas first, Rect bounds,
+                      com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink, WordInk wordInk) {
         super(Native.getPtr(first), false, recorder);
         this.recorder = recorder;
+        this.wordInk = wordInk;
         replayMotion = ink != null;
         this.ink = com.muoniumplayer.render.d3d12.RenderMode.vulkan() ? null : ink;
         this.bounds = bounds;

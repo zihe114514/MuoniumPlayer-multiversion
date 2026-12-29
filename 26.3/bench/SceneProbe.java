@@ -160,6 +160,7 @@ public final class SceneProbe {
                         mc.gameRenderer.mainRenderTarget(), 1, msg -> {});
             }
             if (now - phaseAt >= warm) {
+                reportLoad(mc, "before");
                 System.out.println("BENCH-START " + scenes[sceneIndex] + " at=" + System.currentTimeMillis() + " " + RenderMode.current() + " " + RenderMode.device());
                 HudProbe.reset();
                 firstOutput = presented;
@@ -181,6 +182,7 @@ public final class SceneProbe {
             if (now - start >= duration) {
                 recordOutputs = false;
                 report(now);
+                reportLoad(mc, "after");
                 next(mc);
                 return;
             }
@@ -188,6 +190,14 @@ public final class SceneProbe {
         nHud = nQuads = nBatches = dxFrame = 0;
         rendererNanos = 0;
         clock(4000 + (now - phaseAt) / 1_000_000);
+    }
+
+    // Outside the timed interval. Freezing ticks does not seed particles created during startup.
+    private static void reportLoad(Minecraft mc, String when) {
+        System.out.println("BENCH-LOAD " + scenes[sceneIndex] + " " + when
+                + " particles=" + mc.particleEngine.countParticles()
+                + " entities=" + mc.level.getEntityCount()
+                + " sections=" + mc.levelRenderer.visibleSections().size());
     }
 
     private static void clock(long time) {

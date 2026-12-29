@@ -335,13 +335,17 @@ public final class HuiguangMotion {
         if (flashMode && charTimes != null && charTimes.length > 0) {
             int idx = Math.min(n, charTimes.length - 1);
             start = charTimes[idx];
-            long end = n + 1 < charTimes.length ? charTimes[n + 1] : (long) (start + LIT_FALLBACK_MS);
-            window = Math.max(LIGHT_UP_MS, end - start);
+            window = lightWindow(charTimes, n, start);
         } else {
             start = appearAt;
             window = LIGHT_UP_MS;
         }
         return smooth01((elapsedMs - start) / window);
+    }
+
+    static float lightWindow(long[] times, int index, float start) {
+        long end = index + 1 < times.length ? times[index + 1] : (long)(start + LIT_FALLBACK_MS);
+        return Math.max(LIGHT_UP_MS, end - start);
     }
 
     // ==================== 换句交接：世界点 → 公告牌平面 ====================

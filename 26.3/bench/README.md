@@ -28,6 +28,8 @@ py -B 26.3/bench/solo.py optimized --compile
 
 NeoForge 功能检查可用同一树的 :neoforge:exportNeo 和 run.py 的 --stage --neoforge。正式数值以 Fabric 单一车道比较。无需改本机 Minecraft 选项或关闭教程。启动时只在暂存的 ShortcutGuide 副本里隐藏引导，计时过程中检测教程是否绘制。程序会主动关闭隔离实例中的启动公告。
 
+固定镜头测试只在两边的暂存版 MouseButtonStateMixin 拦截 MouseHandler.turnPlayer(D)V，避免桌面鼠标影响视角。正常游戏包不含这段注入。进入测试后仍逐帧检查相机、模拟状态和窗口尺寸。基线也要重新暂存，不能混用旧探针。
+
 ## 运行与复算
 
 ~~~powershell
@@ -39,7 +41,15 @@ py -B build/fps263/reports/full/audit.py
 py -B 26.3/bench/stability.py build/fps263/reports/full
 ~~~
 
-使用 --cases 可以只跑指定组合。gl、vk 为跟随游戏，gl-dx、vk-dx、gl-vk、vk-vk 分别表示游戏窗口与独立界面后端。bridge 单独覆盖 OpenGL 游戏与同步 DX12 互操作。gl-live、vk-live 保留集成服务器模拟。solo-gl、solo-dx、solo-vk 是独立投影渲染探针。A 为优化前，B 为优化后。成对测试串行执行，每次启动新进程。每轮都保留原始数据，失败和重跑分开记录。结果目录中的 audit.py 可仅凭标准库读取 raw.zip 核对逐帧数据，无需游戏和 Java。
+使用 --cases 可以只跑指定组合。gl、vk 为跟随游戏，gl-dx、vk-dx、gl-vk、vk-vk 分别表示游戏窗口与独立界面后端。bridge 单独覆盖 OpenGL 游戏与同步 DX12 互操作。带 -live 的组合保留集成服务器模拟。默认集合包括 gl-live 和 vk-live，另外四种独立组合要显式指定。solo-gl、solo-dx、solo-vk 是独立投影渲染探针。A 为优化前，B 为优化后。成对测试串行执行，每次启动新进程。每轮都保留原始数据，失败和重跑分开记录。结果目录中的 audit.py 可仅凭标准库读取 raw.zip 核对逐帧数据，无需游戏和 Java。
+
+下列命令在持续模拟的世界中覆盖两个游戏后端和两种独立界面设备。第一段是游戏窗口，第二段是 Windows 界面。仅开启世界歌词时没有独立界面提交，仍按游戏窗口计时。
+
+~~~powershell
+py -B 26.3/bench/series.py windows-live baseline optimized --order baab --cases gl-dx-live vk-dx-live gl-vk-live vk-vk-live
+~~~
+
+只复查歌词可以用 --cases lyrics-gl lyrics-vk，依次执行纯 3D 歌词和 HUD 加 3D。使用 active-gl 或 active-vk 会先加一段纯 HUD。每段的预热、画质和计时规则与全套一致。BENCH-LOAD 在测量之外记录粒子、实体和可见区块数量，便于检查启动期间形成的负载差异。
 
 每一组样式顺序固定。以下命令将它们与两种游戏窗口和三种 UI 输出方式交叉。每组包含仅 HUD 和叠加世界歌词两种状态。用 compare.py 时把基础轮和样式轮的名字都列在 --out 前面。各轮标签必须相同。
 

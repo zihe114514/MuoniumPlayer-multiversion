@@ -1029,8 +1029,48 @@ public class CFontRenderer implements Closeable, SharedConstants {
         }
     }
 
+    /**
+     * One owned blob for a row of words that share their paint. Origins come from
+     * the lyric layout: keep kerning inside each word, never kern across words.
+     * Complex shaping and formatting still use their original drawing commands.
+     */
+    public TextBlob buildPositionedLabels(int first, int end, java.util.function.IntFunction<String> word,
+                                          java.util.function.IntToDoubleFunction left) {
+        if (skFonts.length == 0 || first >= end) return null;
+        int length = 0;
+        for (int i = first; i < end; i++) {
+            String text = word.apply(i);
+            if (text == null || text.isEmpty() || text.indexOf('\n') >= 0 || text.indexOf('§') >= 0
+                    || needsUnicodeShaping(text) || (length += text.length()) > 512) return null;
+        }
+        var runs = new RunAccumulator(0, null);
+        try {
+            for (int i = first; i < end; i++) {
+                String text = word.apply(i);
+                float origin = (float) left.applyAsDouble(i);
+                double pen = 0;
+                for (int j = 0; j < text.length(); j++) {
+                    char raw = text.charAt(j);
+                    if (Character.isSurrogate(raw)) return null;
+                    char ch = plainCharacter(raw);
+                    GlyphRef ref = glyphRef(ch);
+                    if (ref.fontIndex >= 0) {
+                        runs.add(ref.fontIndex, ref.glyphId, origin + (float) pen, baselineOffset);
+                        pen += ref.advance;
+                    }
+                    if (fontKerning != null && j + 1 < text.length() && text.charAt(j+1) != '\0')
+                        pen += fontKerning.getKerning(ch, text.charAt(j+1), sizePx);
+                }
+            }
+            return runs.buildBlob();
+        } finally {
+            runs.close();
+        }
+    }
+
     private static void drawBlob(Canvas canvas, TextBlob blob, double x, double y,
                                  int argb, float glowSigma, Shader shader) {
+        if (shader == null && SkijaGfx.drawHudGlyphs(canvas, blob, (float)x, (float)y, argb, glowSigma)) return;
         Paint paint = shader != null ? SkijaGfx.fillShader(shader)
                 : glowSigma > 0.01f ? SkijaGfx.fillBlurred(argb, glowSigma) : SkijaGfx.fill(argb);
         try {
@@ -1055,8 +1095,9 @@ public class CFontRenderer implements Closeable, SharedConstants {
      */
     private final class RunAccumulator {
         private final TextBlobBuilder builder = new TextBlobBuilder();
-        private final List<Short> glyphs = new ArrayList<>();
-        private final List<Float> xs = new ArrayList<>();
+        private short[] glyphs = new short[8];
+        private float[] xs = new float[8];
+        private int used;
         private final float glowSigma;
         /** 非 null 时整串字形改用它填充，颜色码与光晕都让位（见 drawStringShaded）。 */
         private final Shader shader;
@@ -1075,26 +1116,22 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 runFontIndex = fontIndex;
                 runY = y;
             }
-            glyphs.add(glyphId);
-            xs.add(x);
+            if (used == glyphs.length) {
+                glyphs = Arrays.copyOf(glyphs, used * 2);
+                xs = Arrays.copyOf(xs, used * 2);
+            }
+            glyphs[used] = glyphId;
+            xs[used++] = x;
         }
 
         private void flushRun() {
-            if (glyphs.isEmpty() || runFontIndex < 0) {
-                glyphs.clear();
-                xs.clear();
-                return;
+            if (used != 0 && runFontIndex >= 0) {
+                builder.appendRunPosH(skFonts[runFontIndex],
+                        used == glyphs.length ? glyphs : Arrays.copyOf(glyphs, used),
+                        used == xs.length ? xs : Arrays.copyOf(xs, used), runY);
+                hasContent = true;
             }
-            short[] g = new short[glyphs.size()];
-            float[] px = new float[xs.size()];
-            for (int i = 0; i < g.length; i++) {
-                g[i] = glyphs.get(i);
-                px[i] = xs.get(i);
-            }
-            builder.appendRunPosH(skFonts[runFontIndex], g, px, runY);
-            hasContent = true;
-            glyphs.clear();
-            xs.clear();
+            used = 0;
         }
 
         TextBlob buildBlob() {

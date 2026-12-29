@@ -18,6 +18,7 @@ public final class DxCapture implements AutoCloseable {
     private final com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink =
             new com.muoniumplayer.render.skija.SkijaGfx.InkRecorder();
     private final CompositionCanvas.EmptyHud emptyHud;
+    private final WordInk wordInk;
     private CompositionCanvas timed;
     private CompositionCanvas.Frame timedHud, timedMain;
     private Picture hud, main;
@@ -29,11 +30,15 @@ public final class DxCapture implements AutoCloseable {
     public DxCapture() { this(false); }
     public DxCapture(boolean composition) {
         this.composition = composition;
+        wordInk = composition ? new WordInk() : null;
         emptyHud = composition ? new CompositionCanvas.EmptyHud() : null;
     }
 
     public Canvas begin(Canvas destination, int w, int h, boolean isHud, boolean eligible) {
-        if (isHud) clearHud();
+        if (isHud) {
+            if (eligible) dropHudFrame();
+            else clearHud();
+        }
         if (w != width || h != height) {
             clearHud();
             endPresent();
@@ -70,7 +75,8 @@ public final class DxCapture implements AutoCloseable {
         pinned = false;
         original = destination;
         SkijaImages.recordPortable(true);
-        if (composition) return timed = new CompositionCanvas(recorder, canvas, bounds, ink);
+        if (composition) return timed = new CompositionCanvas(recorder, canvas, bounds, ink,
+                isHud ? wordInk : null);
         return canvas;
     }
 
@@ -104,6 +110,7 @@ public final class DxCapture implements AutoCloseable {
                 if (!recordingHud) mainOnGl = true;
             } else if (recordingHud) {
                 timedHud = result;
+                if (result.empty()) wordInk.close();
                 hudDirty = true;
             } else timedMain = result;
             return !pinned;
@@ -183,6 +190,11 @@ public final class DxCapture implements AutoCloseable {
     }
 
     public void clearHud() {
+        dropHudFrame();
+        if (wordInk != null) wordInk.close();
+    }
+
+    private void dropHudFrame() {
         if (timedHud != null) timedHud.close();
         timedHud = null;
         if (hud != null) hud.close();

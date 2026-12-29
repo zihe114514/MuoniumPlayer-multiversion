@@ -10,8 +10,12 @@ import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.Rect;
 import io.github.humbleui.skija.PathDirection;
 
-/** Continuous bottom spectrum, bounded to 256 columns. One batched path draw; no per-column shaders or full-screen blur. */
+/** One cropped shader for up to 256 columns, with the original batched path as fallback. */
 final class SpectrumFullWidth implements AutoCloseable {
+    private static final boolean GPU_BARS = Boolean.parseBoolean(
+            System.getProperty("muonium.performance.gpuBars", "true"));
+    private final SpectrumCoverage coverage = new SpectrumCoverage();
+    private final SpectrumBarPath batch = new SpectrumBarPath(true);
     private Paint paint;
     private PathBuilder builder;
     private Shader shader;
@@ -44,10 +48,20 @@ final class SpectrumFullWidth implements AutoCloseable {
         canvas.save();
         // Pack every rounded bar into one path so a dense spectrum still costs one draw call.
         try {
+            canvas.clipRect(Rect.makeXYWH(x,bottom-maxHeight,width,maxHeight));
+            if (batch.enabled()) {
+                if (GPU_BARS && coverage.draw(canvas, shader, bands, count, barWidth, x,
+                        width, bottom, maxHeight, opacity)) return;
+                Path ready = batch.update(bands, 0, bands.length, count, x, barWidth + 1.5f,
+                        barWidth, bottom, maxHeight);
+                if (ready != null) {
+                    drawBars(canvas, ready, opacity);
+                    return;
+                }
+            }
             if (builder == null) builder = new PathBuilder();
             else builder.reset();
             builder.incReserve(count * 12);
-            canvas.clipRect(Rect.makeXYWH(x,bottom-maxHeight,width,maxHeight));
             for(int index=0;index<count;index++) {
                 float value=SpectrumVisualMath.fullLevel(bands,index,count);
                 if(value<.001f) continue;
@@ -61,14 +75,20 @@ final class SpectrumFullWidth implements AutoCloseable {
                         PathDirection.COUNTER_CLOCKWISE.ordinal(), 0);
             }
             try(Path path=builder.snapshot()) {
-                paint.setShader(shader);
-                paint.setColor(0xFFFFFFFF);
-                paint.setAlphaf(SpectrumVisualMath.finite01(opacity));
-                canvas.drawPath(path,paint);
+                drawBars(canvas, path, opacity);
             }
         } finally {canvas.restore();}
     }
+    private void drawBars(Canvas canvas, Path path, float opacity) {
+        paint.setShader(shader);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlphaf(SpectrumVisualMath.finite01(opacity));
+        canvas.drawPath(path,paint);
+    }
+
     @Override public void close() {
+        coverage.close();
+        batch.close();
         if (builder != null) { builder.close(); builder = null; }
         if(paint!=null) {paint.setShader(null);paint.close();paint=null;}
         if(shader!=null) {shader.close();shader=null;}

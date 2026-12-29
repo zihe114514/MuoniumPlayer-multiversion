@@ -72,6 +72,37 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void positionedLabelsKeepTheirOwnAdvanceAndDoNotKernAcrossWords() throws Exception {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk);
+             Surface target = Surface.makeRasterN32Premul(864, 144); Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocPixels(ImageInfo.makeN32Premul(864, 144)));
+            String[] words = {"A", "V", "字形", "AV 1", "晨", "交", "接", "12.36", "两行"};
+            double[] left = {3.125, 16.625, 38.375, 88.625, 153.25, 174.25, 198.5, 240.125, 314.75};
+            try (var group = font.buildPositionedLabels(0, words.length, i -> words[i], i -> left[i])) {
+                assertNotNull(group);
+                for (float scale : new float[]{1, 1.25f, 2, 2.375f}) {
+                    Canvas c = target.getCanvas();
+                    int save = c.save();
+                    c.scale(scale,scale);
+                    c.clear(0xff143239);
+                    assertTrue(SkijaGfx.renderTo(c, () -> {
+                        for (int i = 0; i < words.length; i++)
+                            font.paintLabel(words[i], left[i], 12.875, 0xbf83dd56, false);
+                    }));
+                    assertTrue(target.readPixels(pixels, 0, 0));
+                    byte[] expected = pixels.readPixels();
+                    c.clear(0xff143239);
+                    c.drawTextBlob(group, 0, 10.875f, SkijaGfx.fill(0xbf83dd56));
+                    assertTrue(target.readPixels(pixels, 0, 0));
+                    assertArrayEquals(expected, pixels.readPixels());
+                    c.restoreToCount(save);
+                }
+            }
+            for (String unsupported : new String[]{"§a文字","a\nb","\ud83d\ude80","a\u0301"})
+                assertNull(font.buildPositionedLabels(0, 1, i -> unsupported, i -> 0));
+        }
+    }
+
     @Test void cachedLayoutMatchesUncachedPathAtPixelLevel() throws Exception {
         try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
             for (String text : new String[]{"AV Music 2026", "网易云 Music（1）・", "First line\n第二行", "\nleading\n"}) {

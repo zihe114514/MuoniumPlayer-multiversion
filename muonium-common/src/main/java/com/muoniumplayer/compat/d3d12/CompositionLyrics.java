@@ -3,6 +3,7 @@ package com.muoniumplayer.compat.d3d12;
 import io.github.humbleui.skija.BlendMode;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.skija.Paint;
+import io.github.humbleui.skija.Matrix33;
 import io.github.humbleui.skija.Picture;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.Rect;
@@ -11,6 +12,8 @@ import java.util.List;
 
 /** Text layout, shaping and glow recording stay on the host. Only the mask and pulse move here. */
 public final class CompositionLyrics {
+    private static final boolean CACHE_WORDS = Boolean.parseBoolean(
+            System.getProperty("muonium.performance.cacheWindowWords", "true"));
     private CompositionLyrics() {}
 
     static void warmUp(Canvas canvas, Paint paint) {
@@ -52,6 +55,35 @@ public final class CompositionLyrics {
         private final CompositionCanvas target;
         private final CompositionPlayback.Clock clock;
         private final double horizon;
+        private WordInk.Style style;
+
+        public void style(long revision, Object font, long generation, int dark, int lit,
+                          boolean shadow, double glow, double spread) {
+            if (!CACHE_WORDS || target.wordInk == null
+                    || com.muoniumplayer.render.skija.SkijaGfx.blendMode() != BlendMode.SRC_OVER) return;
+            target.wordInk.revision(revision);
+            style = new WordInk.Style(font, generation, dark, lit, shadow, glow, spread);
+        }
+
+        public boolean reusesInk() { return style != null; }
+
+        /** The source glyphs are recorded at a fixed baseline. Only the per-frame
+         * placement, pulse and feather enter the motion retained by a frame. */
+        public boolean cached(Object token, Span span, Rect bounds, Rect inkBounds, double left, double y,
+                              double width, double centerY, double feather, double pulse,
+                              Runnable base, Runnable active) {
+            if (style == null || span.at(horizon) <= left || span.at(clock.position()) >= left + width) return false;
+            var shift = Matrix33.makeTranslate(0, (float)(y - 2));
+            var pair = target.wordInk.acquire(target, token, style, left, inkBounds, base, active);
+            try {
+                words.add(new Word(clock, span, bounds, left, width, centerY, feather, pulse,
+                        pair.base, pair.active, pair, shift));
+            } catch (RuntimeException | Error failure) {
+                pair.close();
+                throw failure;
+            }
+            return true;
+        }
         private final java.util.ArrayList<Word> words = new java.util.ArrayList<>(6);
 
         Words(CompositionCanvas target, CompositionPlayback.Clock clock) {
@@ -73,7 +105,7 @@ public final class CompositionLyrics {
             Picture lit = null;
             try {
                 lit = target.recordInk(bounds, active);
-                words.add(new Word(clock, span, bounds, left, width, centerY, feather, pulse, dark, lit));
+                words.add(new Word(clock, span, bounds, left, width, centerY, feather, pulse, dark, lit, null, null));
             } catch (RuntimeException | Error failure) {
                 dark.close();
                 if (lit != null) lit.close();
@@ -145,7 +177,8 @@ public final class CompositionLyrics {
     }
 
     private record Word(CompositionPlayback.Clock clock, Span span, Rect bounds, double left, double width,
-                        double centerY, double feather, double pulse, Picture base, Picture active)
+                        double centerY, double feather, double pulse, Picture base, Picture active,
+                        WordInk.Pair retained, Matrix33 placement)
             implements CompositionCanvas.Motion {
         @Override public boolean draw(Canvas out, Paint paint, long now) {
             double ms = clock.at(now);
@@ -159,11 +192,11 @@ public final class CompositionLyrics {
                     float cx = (float)(left + width * .5), cy = (float)centerY;
                     out.translate(cx, cy).scale(scale, scale).translate(-cx, -cy);
                 }
-                if (front >= width - .02) out.drawPicture(active);
+                if (front >= width - .02) out.drawPicture(active, placement, null);
                 else {
-                    out.drawPicture(base);
+                    out.drawPicture(base, placement, null);
                     if (front > .02) masked(out, paint, bounds, active, left + Math.max(0, front - feather),
-                            left + front, 0xffffffff, 0x00ffffff, BlendMode.DST_IN);
+                            left + front, 0xffffffff, 0x00ffffff, BlendMode.DST_IN, placement);
                 }
             } finally {
                 if (scaled) out.restoreToCount(save);
@@ -171,17 +204,25 @@ public final class CompositionLyrics {
             return clock.advancing(now) && ms < span.end && front < width;
         }
         @Override public void close() {
-            base.close();
-            active.close();
+            if (retained != null) retained.close();
+            else {
+                base.close();
+                active.close();
+            }
         }
     }
 
     private static void masked(Canvas canvas, Paint brush, Rect bounds, Picture ink, double start,
                                double end, int lit, int dark, BlendMode blend) {
+        masked(canvas, brush, bounds, ink, start, end, lit, dark, blend, null);
+    }
+
+    private static void masked(Canvas canvas, Paint brush, Rect bounds, Picture ink, double start,
+                               double end, int lit, int dark, BlendMode blend, Matrix33 placement) {
         int depth = canvas.saveLayer(bounds, null);
         try (Shader mask = Shader.makeLinearGradient((float)start, 0f, (float)Math.max(start + .001, end), 0f,
                 new int[]{lit, dark})) {
-            canvas.drawPicture(ink);
+            canvas.drawPicture(ink, placement, null);
             canvas.drawRect(bounds, brush.reset().setColor(0xffffffff).setBlendMode(blend).setShader(mask));
         } finally {
             brush.reset();

@@ -2,6 +2,7 @@ package com.muoniumplayer.core.widget.impl;
 
 import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudTextRuns;
 import com.muoniumplayer.render.skija.HudRegions;
 import com.muoniumplayer.api.enums.EnumChatColor;
 import com.muoniumplayer.api.enums.EnumModuleCategory;
@@ -736,8 +737,16 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         double lineStride = getFontRenderer().getHeight() + PRIMARY_LINE_SPACING;
         double featherLimit = fallback ? Math.min(Math.max(1.5, HudConfig.osdKaraokeTransitionWidth),
                 Math.max(1.5, getFontRenderer().getFontHeight() * .42)) : 0;
+        boolean batch = !fallback && !editorPreviewActive && HudTextRuns.enabled();
         try (var words = CompositionLyrics.words(songProgress)) {
-            for (KaraokeLayoutBuilder.Segment segment : layout.segments) {
+            if (words != null && HudFrameClock.active() && !editorPreviewActive) {
+                var font = getFontRenderer();
+                words.style(CloudMusic.lyricsRevision, font, font.metricsRevision(), baseColor, highlightColor,
+                        shadow.getValue(), HudConfig.osdKaraokeEmphasisEnabled ? style.glowStrength : 0,
+                        HudConfig.lyricGlowSpread);
+            }
+            for (int i = 0, size = layout.segments.size(); i < size; i++) {
+                KaraokeLayoutBuilder.Segment segment = layout.segments.get(i);
                 double x = karaokeLineLeft[segment.lineIndex] + segment.offsetX;
                 double top = y + segment.lineIndex * lineStride;
                 if (words != null) {
@@ -747,6 +756,24 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 }
                 double progress = segment.word.getProgress(songProgress);
                 double front = segment.front(progress);
+                if (batch && segment.width > .05 && (front == 0 || front == segment.width)) {
+                    boolean lit = front == segment.width;
+                    int end = i + 1;
+                    while (end < size) {
+                        var next = layout.segments.get(end);
+                        if (next.lineIndex != segment.lineIndex || next.width <= .05
+                                || words != null && words.near(next.word.timestamp, next.word.timestamp + next.word.duration))
+                            break;
+                        double where = next.front(next.word.getProgress(songProgress));
+                        if (where != (lit ? next.width : 0)) break;
+                        end++;
+                    }
+                    if (end - i >= 2) {
+                        drawFixedWords(layout, i, end, top, lit ? highlightColor : baseColor, lit, style);
+                        i = end - 1;
+                        continue;
+                    }
+                }
                 double timeline = progress * segment.totalCharacterCount;
                 if (fallback) {
                     renderFallbackSegment(segment, x, top, front, timeline, Math.min(featherLimit, front),
@@ -755,6 +782,30 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                     renderKaraokeSegment(segment, x, top, front, timeline, baseColor, highlightColor, style);
                 }
             }
+        }
+    }
+
+    private void drawFixedWords(KaraokeLayoutBuilder.Layout layout, int start, int end, double y, int color,
+                                boolean lit, LyricVisualStyle style) {
+        var first = layout.segments.get(start);
+        var last = layout.segments.get(end - 1);
+        double left = karaokeLineLeft[first.lineIndex];
+        double width = last.offsetX + last.width - first.offsetX;
+        boolean glowing = lit && HudConfig.osdKaraokeEmphasisEnabled && style.glowStrength > .004;
+        boolean hit = HudTextRuns.draw(layout, start, end, getFontRenderer(), color, left + first.offsetX,
+                y, width, shadow.getValue(), glowing ? style.glowStrength : 0, HudConfig.lyricGlowSpread,
+                () -> paintFixedWords(layout, start, end, left, 2, color, glowing, style),
+                i -> layout.segments.get(i).text, i -> left + layout.segments.get(i).offsetX);
+        if (!hit) paintFixedWords(layout, start, end, left, y, color, glowing, style);
+    }
+
+    private void paintFixedWords(KaraokeLayoutBuilder.Layout layout, int start, int end, double left, double y,
+                                 int color, boolean glowing, LyricVisualStyle style) {
+        for (int i = start; i < end; i++) {
+            var part = layout.segments.get(i);
+            double x = left + part.offsetX;
+            if (glowing) drawKaraokeSegmentGlow(part.text, x, y, color, style, 1);
+            bigFrString(part.text, x, y, color);
         }
     }
 
@@ -771,6 +822,15 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
                 height, segment.width);
         double pulse = HudConfig.osdKaraokeEmphasisEnabled
                 ? Math.min(.15, Math.max(0, HudConfig.osdKaraokePulseStrength)) : 0;
+        if (words.reusesInk()) {
+            var fixed = io.github.humbleui.types.Rect.makeXYWH((float)(x - pad), (float)(2 - pad),
+                    (float)(segment.width + 2 * pad), (float)(height + 2 * pad));
+            return words.cached(segment, span, area, fixed, x, top, segment.width, top + height * .5, feather, pulse,
+                    () -> bigFrString(segment.text, x, 2, base), () -> {
+                        drawKaraokeSegmentGlow(segment.text, x, 2, lit, style, 1.0);
+                        bigFrString(segment.text, x, 2, lit);
+                    });
+        }
         return words.add(span, area, x, segment.width, top + height * .5, feather, pulse,
                 () -> bigFrString(segment.text, x, top, base), () -> {
                     drawKaraokeSegmentGlow(segment.text, x, top, lit, style, 1.0);

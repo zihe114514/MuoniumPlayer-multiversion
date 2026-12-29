@@ -36,6 +36,18 @@ class WorldLineGeometryTest {
         for (int i = 0; i < frame.glyphs.size(); ++i) {
             var g = frame.glyphs.get(i);
             if (g.k >= 0) continue;
+            var flight = frame.huiguangFlights.get(i);
+            if (flight != null) {
+                var expected = HuiguangMotion.flight(g.k, frame.seed, flight.fromX, flight.fromY,
+                        flight.toX, flight.toY, WorldLyricsState.LYRIC_SIZE * .72f, false);
+                assertEquals(expected.c1x, flight.c1x);
+                assertEquals(expected.c1y, flight.c1y);
+                assertEquals(expected.c2x, flight.c2x);
+                assertEquals(expected.c2y, flight.c2y);
+                assertEquals(expected.wobblePhase, flight.wobblePhase);
+                assertEquals(expected.delay, flight.delay);
+                assertEquals(expected.duration, flight.duration);
+            }
             out.append(g.c).append(g.k).append(',').append(g.x).append(',').append(g.y)
                     .append(',').append(g.pop).append(',').append(g.alpha).append(',').append(g.huiguangFlash)
                     .append(',').append(g.huiguangLit).append(',').append(g.rgbOverride)
@@ -75,6 +87,8 @@ class WorldLineGeometryTest {
             var g = frame.glyphs.get(i);
             snapshot.append(g.c).append(':').append(g.x).append(',').append(g.y).append(',')
                     .append(g.alpha).append(',').append(g.rot).append(',').append(g.scale)
+                    .append(',').append(g.pop).append(',').append(g.huiguangFlash)
+                    .append(',').append(g.huiguangLit).append(',').append(g.position)
                     .append(',').append(frame.appearAt(i)).append('|');
         }
         return snapshot.toString();

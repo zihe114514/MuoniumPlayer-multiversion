@@ -1152,6 +1152,28 @@ public final class WorldLyricsState {
         private static final class TranslationFlight {
             final HuiguangMotion.Flight flight = new HuiguangMotion.Flight();
             int index, seed;
+            float startX, startY, endX, endY;
+
+            HuiguangMotion.Flight move(int k, int lineSeed, float fromX, float fromY, float toX, float toY) {
+                // The lift changes the endpoints, never the seeded offsets. Keep the
+                // offsets before adding the origin; subtracting large coordinates loses precision.
+                if (!flight.valid || index != k || seed != lineSeed) {
+                    HuiguangMotion.flightInto(flight, k, lineSeed, 0, 0, 0, 0, LYRIC_SIZE * .72f, false);
+                    index = k;
+                    seed = lineSeed;
+                    startX = flight.c1x;
+                    startY = flight.c1y;
+                    endX = flight.c2x;
+                    endY = flight.c2y;
+                } else if (flight.fromX == fromX && flight.fromY == fromY && flight.toX == toX && flight.toY == toY) {
+                    return flight;
+                }
+                flight.fromX = fromX; flight.fromY = fromY;
+                flight.toX = toX; flight.toY = toY;
+                flight.c1x = fromX + startX; flight.c1y = fromY + startY;
+                flight.c2x = toX + endX; flight.c2y = toY + endY;
+                return flight;
+            }
         }
 
         private void addTranslationFlight(boolean enabled, int k, int seed,
@@ -1164,15 +1186,7 @@ public final class WorldLyricsState {
                         translationFlightPool.add(new TranslationFlight());
                     }
                     TranslationFlight slot = translationFlightPool.get(translationFlightCount++);
-                    flight = slot.flight;
-                    // 副行字号固定，落位后飞行控制点也固定。换句、换字和回拖都按实际端点校验。
-                    if (!flight.valid || slot.index != k || slot.seed != seed
-                            || flight.fromX != fromX || flight.fromY != fromY
-                            || flight.toX != toX || flight.toY != toY) {
-                        HuiguangMotion.flightInto(flight, k, seed, fromX, fromY, toX, toY, fontPx, false);
-                        slot.index = k;
-                        slot.seed = seed;
-                    }
+                    flight = slot.move(k, seed, fromX, fromY, toX, toY);
                 } else {
                     flight = HuiguangMotion.flight(k, seed, fromX, fromY, toX, toY,
                             fontPx, false);
@@ -2682,7 +2696,7 @@ public final class WorldLyricsState {
             out.huiguangLayoutScales = f.huiguangLayoutScalesCache;
             out.huiguangBursts = f.huiguangBursts;
             // 字形与拖尾共用同一次绕行求值，输出只保留标量，不持有临时数组。
-            float orbitPhase = seededJitter(0, 0L, 73, seed) * 2f * (float) Math.PI;
+            float orbitPhase = geometry == null ? orbitPhase(seed) : geometry.orbitPhase;
             float t = elapsedMs / 1000f;
             HuiguangMotion.lineOrbitInto(t, LYRIC_SIZE, orbitPhase, LINE_ORBIT_SCRATCH);
             out.huiguangDriftX = LINE_ORBIT_SCRATCH[0];
@@ -2694,7 +2708,19 @@ public final class WorldLyricsState {
         float y = -(lines.size() * LINE_H) / 2f;
         int k = 0;      // 字形下标（含空白）
         int nonWhitespace = 0; // 逐字时刻、关键词、飞行和词块共用，不随是否有逐字轴变化。
-        for (int row = 0; row < lines.size(); row++) {
+        if (huiguang && geometry != null) {
+            var plan = geometry.flights;
+            if (plan == null || plan.entry != f.huiguangEntry || plan.layout != f.huiguangLayoutCache)
+                geometry.flights = plan = new FlightPlan(f, geometry, flashMode);
+            for (int i = 0; i < plan.count; i++) {
+                int unit = plan.indices[i];
+                appendFlyingGlyph(out, f, elapsedMs, alphaMul, keywordMatch, gradientLut,
+                        plan.chars[i], unit, i, geometry.appearAt[unit], geometry.advances[unit],
+                        plan.positions[i], plan.starts[i], plan.windows[i], plan.decayStarts[i], plan.landings[i]);
+            }
+            k = total;
+            y = plan.bottom;
+        } else for (int row = 0; row < lines.size(); row++) {
             String line = lines.get(row);
             float w = geometry == null ? pixelWidthOf.widthOf(line) : geometry.widths[row];
             float x = -w / 2f;
@@ -2707,8 +2733,14 @@ public final class WorldLyricsState {
                             ? appearance(f, charIndex, k, total, seed) : geometry.appearAt[k];
 
                     if (huiguang) {
-                        appendFlyingGlyph(out, f, elapsedMs, alphaMul, flashMode, keywordMatch, gradientLut,
-                                c, k, charIndex, appearAt, advance, w);
+                        var flight = f.huiguangEntry[charIndex];
+                        float start = flashMode ? f.charTimes[Math.min(charIndex, f.charTimes.length - 1)] : appearAt;
+                        appendFlyingGlyph(out, f, elapsedMs, alphaMul, keywordMatch, gradientLut,
+                                c, k, charIndex, appearAt, advance, layoutPosition(f.huiguangLayoutCache[4 * charIndex], w),
+                                start, flashMode ? HuiguangMotion.lightWindow(f.charTimes, charIndex, start)
+                                        : HuiguangMotion.LIGHT_UP_MS,
+                                (appearAt + flight.decayDelayMs) / 1000f,
+                                (flight.delay + flight.duration) * HuiguangMotion.ENTRY_WINDOW_MS);
                         x += advance;
                         k++;
                         continue;
@@ -2965,8 +2997,10 @@ public final class WorldLyricsState {
     }
 
     private static void appendFlyingGlyph(LyricGlyphs out, SpawnedLine f, long elapsedMs, float alphaMul,
-                                          boolean flashMode, int[] keywordMatch, int[] gradientLut,
-                                          char c, int k, int charIndex, float appearAt, float advance, float w) {
+                                          int[] keywordMatch, int[] gradientLut,
+                                          char c, int k, int charIndex, float appearAt, float advance,
+                                          float position, float lightStart, float lightWindow,
+                                          float decayStart, float landingAt) {
         HuiguangMotion.Flight fl = f.huiguangEntry[charIndex];
         float[] huiguangLayout = f.huiguangLayoutCache;
         int offset = charIndex * 4;
@@ -3003,7 +3037,7 @@ public final class WorldLyricsState {
         // 崩解：点亮 delay 秒后沿各自方向缓慢漂离（多数向上）、
         // 可见自转（folia rotation += spin×amount×0.18 的度数口径）
         // 逐字速度倍率（folia drift.speed 0.6~1.5）——散开有快有慢
-        float litAgeSec = elapsedSec - (appearAt + fl.decayDelayMs) / 1000f;
+        float litAgeSec = elapsedSec - decayStart;
         float decay = HuiguangMotion.decayAmount(litAgeSec) * fl.decaySpeed;
         if (decay > 0.001f) {
             gx += fl.decayX * decay * LYRIC_SIZE;
@@ -3015,14 +3049,12 @@ public final class WorldLyricsState {
         rot += out.huiguangLineSwayDeg;
         // 点亮：卡拉OK渐变（无逐字轴时按均分时刻同款渐变）；
         // 未唱 = 冷色半亮（渲染层走暗色烘焙档），已唱 = 暖白满亮。
-        float lit = HuiguangMotion.litAt(f.charTimes, charIndex,
-                flashMode, elapsedMs, appearAt);
+        float lit = HuiguangMotion.smooth01((elapsedMs - lightStart) / lightWindow);
         // 四芒闪点包络（folia flashEnvelope）：点亮瞬间爆一下再指数衰减。
         // 出场增强：转正句的逐字飞行落位也爆一下（先唱到才点亮 ——
         // 落位闪与点亮闪共用包络，取较大者，出场更有节奏感）
         float flash = HuiguangMotion.flashEnvelope(elapsedMs - appearAt);
         if (fl.valid) {
-            float landingAt = (fl.delay + fl.duration) * HuiguangMotion.ENTRY_WINDOW_MS;
             float landingAge = elapsedMs - landingAt;
             if (landingAge > 0f && elapsedMs < appearAt) {
                 float landingFlash = HuiguangMotion.flashEnvelope(landingAge);
@@ -3043,7 +3075,7 @@ public final class WorldLyricsState {
         if (a > 0.02f) {
             LyricGlyph g = out.addGlyph(c, gx, gy, a, k, scale);
             g.rot = rot;
-            g.setColorPosition(layoutX, w, gradientLut);
+            g.setColorPosition(position, gradientLut);
             g.huiguangLit = lit;
             g.huiguangFlash = flash;
             g.trailShiftX = out.huiguangDriftX + breath[0];
@@ -3297,9 +3329,62 @@ public final class WorldLyricsState {
         }
     }
 
+    private static float orbitPhase(int seed) {
+        return seededJitter(0, 0L, 73, seed) * 2f * (float) Math.PI;
+    }
+
+    /** One immutable schedule per line, metric generation and entry geometry.
+     * Do not drop unsung or settled characters: their drift, light and fade are still live. */
+    private static final class FlightPlan {
+        final HuiguangMotion.Flight[] entry;
+        final float[] layout;
+        final int count;
+        final char[] chars;
+        final int[] indices;
+        final float[] positions, starts, windows, decayStarts, landings;
+        final float bottom;
+
+        FlightPlan(SpawnedLine line, LineGeometry geometry, boolean timed) {
+            entry = line.huiguangEntry;
+            layout = line.huiguangLayoutCache;
+            int total = geometry.advances.length;
+            chars = new char[total];
+            indices = new int[total];
+            positions = new float[total];
+            starts = new float[total];
+            windows = new float[total];
+            decayStarts = new float[total];
+            landings = new float[total];
+            int k = 0, visible = 0;
+            float y = -(line.lines.size() * LINE_H) / 2f;
+            for (int row = 0; row < line.lines.size(); row++) {
+                String text = line.lines.get(row);
+                for (int i = 0; i < text.length(); i++, k++) {
+                    char c = text.charAt(i);
+                    if (Character.isWhitespace(c)) continue;
+                    int j = visible++;
+                    var flight = entry[j];
+                    indices[j] = k;
+                    chars[j] = c;
+                    positions[j] = layoutPosition(layout[j * 4], geometry.widths[row]);
+                    starts[j] = timed ? line.charTimes[Math.min(j, line.charTimes.length - 1)] : geometry.appearAt[k];
+                    windows[j] = timed ? HuiguangMotion.lightWindow(line.charTimes, j, starts[j])
+                            : HuiguangMotion.LIGHT_UP_MS;
+                    decayStarts[j] = (geometry.appearAt[k] + flight.decayDelayMs) / 1000f;
+                    landings[j] = (flight.delay + flight.duration) * HuiguangMotion.ENTRY_WINDOW_MS;
+                }
+                y += LINE_H;
+            }
+            count = visible;
+            bottom = y;
+        }
+    }
+
     /** 随句身的字体度量一起失效。k 包括空白，逐字时间轴仅按非空白字符推进。 */
     private static final class LineGeometry {
         private TranslationLayout translation;
+        private FlightPlan flights;
+        final float orbitPhase;
         final int seed;
         final float totalWidth;
         final float[] widths, advances, appearAt;
@@ -3311,6 +3396,7 @@ public final class WorldLyricsState {
 
         LineGeometry(SpawnedLine line, TextMetrics metrics) {
             seed = line.lines.hashCode();
+            orbitPhase = orbitPhase(seed);
             widths = new float[line.lines.size()];
             int total = textLength(line.lines);
             advances = new float[total];

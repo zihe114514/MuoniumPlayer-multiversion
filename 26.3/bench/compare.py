@@ -8,7 +8,7 @@ from statistics import median
 import argparse
 import zipfile
 from metrics import collect, require, GPU
-from series import expected_scenes, STYLE_GROUPS
+from series import expected_scenes, STYLE_GROUPS, FOCUS
 from run import LAB, HERE, text, write
 
 LABEL = {"gl": "OpenGL 跟随", "vk": "Vulkan 跟随", "gl-dx": "OpenGL + 独立 DX12",
@@ -16,9 +16,14 @@ LABEL = {"gl": "OpenGL 跟随", "vk": "Vulkan 跟随", "gl-dx": "OpenGL + 独立
          "vk-vk": "Vulkan + 独立 Vulkan", "bridge": "OpenGL + 同步 DX12 互操作",
          "gl-live": "OpenGL 跟随", "vk-live": "Vulkan 跟随",
          "solo-gl": "OpenGL", "solo-vk": "Vulkan", "solo-dx": "DX12"}
+for path in ("gl-dx", "gl-vk", "vk-dx", "vk-vk"):
+    LABEL[path + "-live"] = LABEL[path]
 SCENE = {"none": "无模组界面", "hud": "仅 HUD", "world": "仅 3D 歌词", "both": "HUD + 3D 歌词", "solo": "独立探针"}
 STYLE_NAMES = {"pill": "经典胶囊", "compact": "紧凑状态", "bounce": "回弹胶囊", "capsule": "音乐胶囊",
                "liquid": "液态玻璃", "crystal": "琉璃与音乐胶囊"}
+for group in FOCUS:
+    for path in ("gl", "vk"):
+        LABEL[group + "-" + path] = LABEL[path]
 for group, styles in STYLE_GROUPS.items():
     for path in ("gl","vk","gl-dx","gl-vk","vk-dx","vk-vk"):
         LABEL[group+"-"+path] = LABEL[path]
@@ -114,7 +119,7 @@ def table(results, kind):
         case = r["case"]
         family = ("solo" if case.startswith("solo-") else "live" if case.endswith("-live")
                   else "bridge" if case == "bridge" else "ui" if case.startswith("ui-")
-                  else "glass" if case.startswith("glass-") else "game" if case in ("gl","vk") else "independent")
+                  else "glass" if case.startswith("glass-") else "game" if case in ("gl","vk") or case.split("-", 1)[0] in FOCUS else "independent")
         if kind != family:
             continue
         def pair(field, digits=4):

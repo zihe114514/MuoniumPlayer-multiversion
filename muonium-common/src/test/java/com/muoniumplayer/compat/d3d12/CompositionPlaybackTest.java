@@ -1,6 +1,9 @@
 package com.muoniumplayer.compat.d3d12;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot;
+import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.font.TextGlow;
+import com.muoniumplayer.render.skija.SkijaText;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import io.github.humbleui.skija.Bitmap;
@@ -264,6 +267,118 @@ class CompositionPlaybackTest {
                     assertEquals(RED, pixels.getColor(24, 8));
                 }
             }
+        }
+    }
+
+    @Test void cachedInkMatchesLiveRecordingAtFractionalScalesAndPulseTimes() throws Exception {
+        requireNative();
+        try (var file = getClass().getResourceAsStream("/muonium/fonts/pf_normal.ttf")) {
+            assertNotNull(file);
+            byte[] data = file.readAllBytes();
+            var type = java.awt.Font.createFont(java.awt.Font.TRUETYPE_FONT, new java.io.ByteArrayInputStream(data));
+            SkijaText.register(type, data);
+            Object token = new Object();
+            try (CFontRenderer font = new CFontRenderer(type, 21.125f);
+                 DxCapture direct = new DxCapture(true); DxCapture reuse = new DxCapture(true);
+                 Surface output = Surface.makeRasterN32Premul(420, 164);
+                 Paint paint = new Paint(); Bitmap pixels = new Bitmap()) {
+                assertTrue(pixels.allocN32Pixels(420, 164));
+                for (double top : new double[]{20, 26.125, 31.625}) {
+                    try (var a = recordTestWord(direct, output, token, font, top, false);
+                         var b = recordTestWord(reuse, output, token, font, top, true)) {
+                        for (long elapsed : new long[]{0, 87, 146, 299, 345}) {
+                            var canvas = output.getCanvas();
+                            for (float scale : new float[]{1f, 1.375f, 2f}) {
+                                int save = canvas.save();
+                                canvas.scale(scale, scale);
+                                canvas.clear(0xff182136);
+                                a.draw(canvas, paint, elapsed * 1_000_000);
+                                assertTrue(output.readPixels(pixels, 0, 0));
+                                byte[] expected = pixels.readPixels();
+                                canvas.clear(0xff182136);
+                                b.draw(canvas, paint, elapsed * 1_000_000);
+                                assertTrue(output.readPixels(pixels, 0, 0));
+                                assertArrayEquals(expected, pixels.readPixels(),
+                                        "top " + top + " scale " + scale + " time " + elapsed);
+                                canvas.restoreToCount(save);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static CompositionCanvas.Frame recordTestWord(DxCapture capture, Surface output, Object token,
+                                                          CFontRenderer font, double top, boolean cached) {
+        var dst = (CompositionCanvas) capture.begin(output.getCanvas(), 420, 164, true, true);
+        int dark = 0xa6596e71, lit = 0xf7e9fa76;
+        var span = new CompositionLyrics.Span(0, 300, 14.5, 134.5);
+        var area = Rect.makeXYWH(-6, (float)top - 24, 168, 75);
+        double y = cached ? 2 : top;
+        Runnable base = () -> font.paintLabel("Av 光 12", 14.5, y, dark, true);
+        Runnable active = () -> {
+            TextGlow.draw(font, "Av 光 12", 14.5, y, lit & 0xffffff, (lit >>> 24) / 255d, .75, 1);
+            font.paintLabel("Av 光 12", 14.5, y, lit, true);
+        };
+        try (var words = new CompositionLyrics.Words(dst, new CompositionPlayback.Clock(0, 0, 1000, 1))) {
+            if (cached) {
+                words.style(1, font, font.metricsRevision(), dark, lit, true, .75, 1);
+                assertTrue(words.cached(token, span, area, Rect.makeXYWH(-6, -22, 168, 75),
+                        14.5, top, 120, top + 12, 3, .12, base, active));
+            } else assertTrue(words.add(span, area, 14.5, 120, top + 12, 3, .12, base, active));
+        }
+        assertTrue(capture.finish());
+        return capture.acquire(DxCapture.HUD, DxCapture.HUD);
+    }
+
+    @Test void cachedWordInkSurvivesContentReplacementResizeAndWindowRetirement() {
+        requireNative();
+        Object font = new Object(), token = new Object();
+        int[] recorded = {0};
+        var kept = new java.util.ArrayList<CompositionCanvas.Frame>();
+        try (Surface output = Surface.makeRasterN32Premul(144, 80);
+             Paint paint = new Paint(); Bitmap result = new Bitmap()) {
+            assertTrue(result.allocN32Pixels(144, 80));
+            try (DxCapture capture = new DxCapture(true)) {
+                for (int i = 0; i < 7; i++) {
+                    int frame = i;
+                    float y = 6 + 8 * i;
+                    var dst = (CompositionCanvas) capture.begin(output.getCanvas(), i == 6 ? 144 : 128, 80, true, true);
+                    dst.clear(0);
+                    var fixed = Rect.makeXYWH(8, 2, 100, 6);
+                    var box = Rect.makeXYWH(8, y, 100, 6);
+                    int high = i >= 4 ? BLUE : GREEN;
+                    try (var words = new CompositionLyrics.Words(dst, new CompositionPlayback.Clock(0, 0, 1000, 1))) {
+                        words.style(i >= 5 ? 2 : 1, font, i >= 3 ? 7 : 6, RED, high, false, .3, 1);
+                        assertTrue(words.reusesInk());
+                        assertTrue(words.cached(token, new CompositionLyrics.Span(0, 300, 8, 108), box, fixed,
+                                8, y, 100, y + 3, 2, .07,
+                                () -> { recorded[0]++; SkijaGfx.canvas().drawRect(fixed, paint.setColor(RED)); },
+                                () -> { recorded[0]++; SkijaGfx.canvas().drawRect(fixed, paint.setColor(high)); }));
+                    }
+                    assertTrue(capture.finish());
+                    kept.add(capture.acquire(DxCapture.HUD, DxCapture.HUD));
+                    assertEquals(new int[]{2, 2, 2, 4, 6, 8, 10}[frame], recorded[0]);
+                }
+            }
+            for (int i = kept.size() - 1; i >= 0; i--) {
+                var saved = kept.get(i);
+                int high = i >= 4 ? BLUE : GREEN;
+                int y = 9 + i * 8;
+                output.getCanvas().clear(0);
+                assertTrue(saved.draw(output.getCanvas(), paint, 150_000_000L));
+                assertTrue(output.readPixels(result, 0, 0));
+                assertEquals(high, result.getColor(16, y));
+                assertEquals(RED, result.getColor(98, y));
+                assertEquals(0, result.getColor(16, y - 6));
+                assertFalse(saved.draw(output.getCanvas(), paint, 500_000_000L));
+                assertTrue(output.readPixels(result, 0, 0));
+                assertEquals(high, result.getColor(98, y));
+            }
+            assertEquals(10, recorded[0]);
+        } finally {
+            kept.forEach(CompositionCanvas.Frame::close);
         }
     }
 

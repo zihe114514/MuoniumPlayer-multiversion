@@ -79,6 +79,14 @@ def stage(label, neo=False):
         ("vulkan", "VulkanSurfaceMixin", "if (muonium$probe != null) muonium$probe.afterPresent();"),
     ]:
         patches[TREE / f"mixin/{name}.java"] = [(hook, hook + ' ' + FQ + 'present("' + api + '");')]
+    # Keep desktop mouse motion out of both measured variants. This Mixin is
+    # patched in staging only. Continue rejecting all camera or world drift.
+    patches[TREE / "mixin/MouseButtonStateMixin.java"] = [
+        ("public class MouseButtonStateMixin {", """public class MouseButtonStateMixin {
+    @Inject(method = "turnPlayer(D)V", at = @At("HEAD"), cancellable = true)
+    private void muonium$fixedCamera(double delta, CallbackInfo ci) {
+        if (System.getProperty("bench.scenes") != null) ci.cancel();
+    }""")]
     clock = []
     for ret, method, value in [
         ("PlaybackSnapshot", "current", "sample"), ("PlaybackSnapshot", "getIslandSnapshot", "sample"),

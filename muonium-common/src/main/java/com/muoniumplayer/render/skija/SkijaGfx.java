@@ -68,6 +68,46 @@ public final class SkijaGfx {
      * 只有寥寥几个固定值，缓存起来即可；键按 1/16 量化，挡住浮点噪声反复建新对象。
      */
     private static final Map<Integer, MaskFilter> BLUR_MASKS = new HashMap<>();
+    private static final boolean TEXT_PAINTS = Boolean.parseBoolean(
+            System.getProperty("muonium.performance.hudBrushes", "true"));
+    private static final GlyphPaint[] HUD_INK = new GlyphPaint[10];
+
+    /** These paints never escape. The shared fill paint is mutable and must not
+     * be used as a cache key or assumed unchanged after a caller returns. */
+    private static final class GlyphPaint {
+        final Paint paint = new Paint().setAntiAlias(true);
+        int color = 0xff000000;
+        BlendMode blend = DEFAULT_BLEND;
+        int mask;
+    }
+
+    static boolean onHostCanvas() {
+        return CANVAS_OVERRIDE.get() == null && SkijaHost.canvas() != null;
+    }
+
+    /** Only the render thread enters a HUD clock, including nested picture recording. */
+    public static boolean drawHudGlyphs(Canvas canvas, io.github.humbleui.skija.TextBlob blob,
+                                        float x, float y, int color, float sigma) {
+        if (!TEXT_PAINTS || !HudFrameClock.reuseText()) return false;
+        int mask = sigma <= .01f ? 0 : Math.max(1, Math.round(sigma * 16f));
+        int slot = mask == 0 ? ((color & 0xffffff) == 0 ? 0 : 1) : 2 + (mask & 7);
+        GlyphPaint p = HUD_INK[slot];
+        if (p == null) HUD_INK[slot] = p = new GlyphPaint();
+        if (p.color != color) {
+            p.paint.setColor(color);
+            p.color = color;
+        }
+        if (p.blend != currentBlend) {
+            p.paint.setBlendMode(currentBlend);
+            p.blend = currentBlend;
+        }
+        if (mask != p.mask) {
+            p.paint.setMaskFilter(blurMask(sigma));
+            p.mask = mask;
+        }
+        canvas.drawTextBlob(blob, x, y, p.paint);
+        return true;
+    }
 
     private SkijaGfx() {
     }
@@ -550,6 +590,11 @@ public final class SkijaGfx {
 
     /** 释放复用的 Paint。只在渲染层整体关闭时调用。 */
     static void dispose() {
+        HudTextRuns.release();
+        for (int i = 0; i < HUD_INK.length; i++) {
+            if (HUD_INK[i] != null) HUD_INK[i].paint.close();
+            HUD_INK[i] = null;
+        }
         if (fillPaint != null) {
             fillPaint.close();
             fillPaint = null;

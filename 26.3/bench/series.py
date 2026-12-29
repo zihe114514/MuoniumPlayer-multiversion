@@ -19,6 +19,12 @@ CASES = {
 
 
 BASIC = list(CASES)
+for path in ("gl-dx", "gl-vk", "vk-dx", "vk-vk"):
+    CASES[path + "-live"] = [*CASES[path], "--live"]
+FOCUS = {"lyrics": ["world", "both"], "active": ["hud", "world", "both"]}
+for group, scenes in FOCUS.items():
+    for path in ("gl", "vk"):
+        CASES[group + "-" + path] = [*CASES[path], "--scenes", ",".join(scenes)]
 STYLE_GROUPS = {"ui": STYLES[:8], "glass": STYLES[8:]}
 for group, scenes in STYLE_GROUPS.items():
     for path in ("gl","vk","gl-dx","gl-vk","vk-dx","vk-vk"):
@@ -28,7 +34,8 @@ for group, scenes in STYLE_GROUPS.items():
 def expected_scenes(case):
     if case.startswith("solo-"):
         return ["solo"]
-    return STYLE_GROUPS.get(case.split("-",1)[0], ["none","hud","world","both"])
+    group = case.split("-", 1)[0]
+    return FOCUS.get(group, STYLE_GROUPS.get(group, ["none", "hud", "world", "both"]))
 
 
 def execute(label, name, case, log):
