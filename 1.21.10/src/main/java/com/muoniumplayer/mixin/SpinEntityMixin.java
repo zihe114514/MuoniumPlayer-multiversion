@@ -1,12 +1,8 @@
 package com.muoniumplayer.mixin;
 
-import com.muoniumplayer.core.ncm.music.MusicSpin;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.entity.EntityRenderDispatcher;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
-import net.minecraft.client.renderer.entity.state.LivingEntityRenderState;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -39,24 +35,6 @@ abstract class SpinEntityMixin {
 
     @Inject(method = "extractEntity", at = @At("RETURN"))
     private void spin$extract(Entity entity, float tick, CallbackInfoReturnable<EntityRenderState> cir) {
-        if (!(cir.getReturnValue() instanceof LivingEntityRenderState state)) {
-            return;
-        }
-        Minecraft mc = Minecraft.getInstance();
-        boolean isSelf = entity == mc.player;
-        boolean isPlayer = entity instanceof Player;
-        if (MusicSpin.headShakeActiveFor(isSelf, isPlayer)) {
-            float[] head = MusicSpin.headDeltas();
-            state.yRot += head[0];
-            state.xRot += head[1];
-        }
-        float angle = MusicSpin.entityAngleDegrees(isSelf, isPlayer, true,
-                entity.getYRot());
-        if (angle == 0f) {
-            return;
-        }
-        // yRot 存的是「头相对身体的差」，加在 bodyRot 上头会跟着身体一起转；
-        // 差值不变，头身关系保持原样。
-        state.bodyRot += angle;
+        com.muoniumplayer.compat.mc.RuntimeHost.animateEntity(entity,cir.getReturnValue());
     }
 }

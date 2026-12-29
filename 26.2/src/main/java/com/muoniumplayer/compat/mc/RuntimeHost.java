@@ -41,6 +41,35 @@ public final class RuntimeHost {
         SpeakerRenderBridge.collect(collector);
     }
 
+    public static com.muoniumplayer.live.EntityEvents entityEvents() {
+        return com.muoniumplayer.live.EntityEvents.extracted(
+                net.minecraft.client.renderer.entity.state.EntityRenderState.class,
+                net.minecraft.client.renderer.state.level.CameraRenderState.class,
+                net.minecraft.client.renderer.SubmitNodeCollector.class);
+    }
+    /** Used both by the startup Mixin and the current-session render event. */
+    public static void animateEntity(net.minecraft.world.entity.Entity entity,Object model) {
+        if (!(model instanceof net.minecraft.client.renderer.entity.state.LivingEntityRenderState state)) {
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        boolean isSelf = entity == mc.player;
+        boolean isPlayer = entity instanceof net.minecraft.world.entity.player.Player;
+        if (com.muoniumplayer.core.ncm.music.MusicSpin.headShakeActiveFor(isSelf, isPlayer)) {
+            float[] head = com.muoniumplayer.core.ncm.music.MusicSpin.headDeltas();
+            state.yRot += head[0];
+            state.xRot += head[1];
+        }
+        float angle = com.muoniumplayer.core.ncm.music.MusicSpin.entityAngleDegrees(isSelf, isPlayer, true,
+                entity.getYRot());
+        if (angle == 0f) {
+            return;
+        }
+        // yRot 存的是「头相对身体的差」，加在 bodyRot 上头会跟着身体一起转；
+        // 差值不变，头身关系保持原样。
+        state.bodyRot += angle;
+    }
+
     public static com.muoniumplayer.live.CameraEvents cameraEvents() {
         return new com.muoniumplayer.live.CameraEvents(null,false,
                 net.minecraft.client.gui.Hud.class,net.minecraft.client.gui.GuiGraphicsExtractor.class,

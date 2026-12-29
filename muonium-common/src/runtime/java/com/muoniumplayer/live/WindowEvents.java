@@ -34,6 +34,18 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static volatile java.util.function.BiConsumer<Object,Object> entities,begin,end;
+        private static volatile MethodHandle yaw,pitch;
+        public static void bindEntities(java.util.function.BiConsumer<Object,Object> extract,
+                java.util.function.BiConsumer<Object,Object> start,java.util.function.BiConsumer<Object,Object> finish,
+                MethodHandle y,MethodHandle p){
+            entities=extract;begin=start;end=finish;yaw=y;pitch=p;
+        }
+        public static void playerEntity(Object result,Object source){if(entities!=null)entities.accept(result,source);}
+        public static void beginEntity(Object value,Object pose){if(begin!=null)begin.accept(value,pose);}
+        public static void endEntity(Object value,Object pose){if(end!=null)end.accept(value,pose);}
+        public static float playerYaw(float current)throws Throwable{return yaw==null?current:(float)yaw.invokeExact(current);}
+        public static float playerPitch(float current)throws Throwable{return pitch==null?current:(float)pitch.invokeExact(current);}
         private static volatile MethodHandle[] camera;
         private static volatile Runnable cinematic,playerHud;
         private static volatile java.util.function.Consumer<Boolean> gate;
@@ -172,6 +184,8 @@ public final class WindowEvents {
         if(world!=null)for(Class<?> target:world.targets())bindings.put(target,bytes->world.wire(target,bytes));
         var controls=RuntimeHost.controls();
         for(Class<?> target:controls.targets())bindings.put(target,bytes->controls.wire(target,bytes));
+        var entities=RuntimeHost.entityEvents();
+        for(Class<?> target:entities.targets())bindings.put(target,bytes->entities.wire(target,bytes));
         var camera=RuntimeHost.cameraEvents();
         for(Class<?> target:camera.targets())bindings.merge(target,bytes->camera.wire(target,bytes),
                 (first,next)->bytes->next.apply(first.apply(bytes)));
@@ -216,6 +230,7 @@ public final class WindowEvents {
         if(world!=null)world.bind(bridge);
         controls.bind(bridge);
         camera.bind(bridge);
+        entities.bind(bridge);
         return "ready";
     }
 

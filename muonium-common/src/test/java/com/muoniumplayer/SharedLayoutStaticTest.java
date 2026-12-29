@@ -471,7 +471,9 @@ class SharedLayoutStaticTest {
                 "Muonium-Loader", "Agent-Class", "META-INF/muonium/runtime-resources.json")) {
             assertTrue(build.contains(required), required);
         }
-        for (String name : List.of("live/PlayerAgent", "live/WindowEvents", "compat/mc/RuntimePlayer")) {
+        for (String name : List.of("live/PlayerAgent", "live/WindowEvents", "live/WorldEvents", "live/ControlEvents",
+                "live/CameraEvents", "live/EntityEvents", "compat/mc/RuntimeCamera", "compat/mc/RuntimePlayer",
+                "compat/mc/RuntimeControls", "compat/mc/RuntimeAssets")) {
             String path = "com/muoniumplayer/" + name + ".java";
             assertTrue(Files.isRegularFile(runtime.resolve(path)), path);
             assertFalse(Files.exists(ProjectPaths.sharedJava().resolve(path)), path);

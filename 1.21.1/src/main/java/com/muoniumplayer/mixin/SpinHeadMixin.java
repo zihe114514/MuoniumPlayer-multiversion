@@ -1,13 +1,8 @@
 package com.muoniumplayer.mixin;
 
-import com.muoniumplayer.core.ncm.music.MusicSpin;
-import net.minecraft.client.Minecraft;
 import net.minecraft.client.model.EntityModel;
-import net.minecraft.client.model.HeadedModel;
-import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.renderer.entity.LivingEntityRenderer;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.player.Player;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Redirect;
@@ -31,20 +26,6 @@ abstract class SpinHeadMixin {
     private void spin$headAnim(EntityModel model, Entity entity, float limbSwing, float limbSwingAmount,
                                float ageInTicks, float netHeadYaw, float headPitch) {
         model.setupAnim(entity, limbSwing, limbSwingAmount, ageInTicks, netHeadYaw, headPitch);
-        boolean isSelf = entity == Minecraft.getInstance().player;
-        if (!MusicSpin.headShakeActiveFor(isSelf, entity instanceof Player)) {
-            return;
-        }
-        if (!(model instanceof HeadedModel headed)) {
-            // 没头的生物（少数模型）不参与头部动作。
-            return;
-        }
-        float[] head = MusicSpin.headDeltas();
-        if (head[0] == 0f && head[1] == 0f) {
-            return;
-        }
-        ModelPart headPart = headed.getHead();
-        headPart.yRot += head[0] * ((float) Math.PI / 180F);
-        headPart.xRot += head[1] * ((float) Math.PI / 180F);
+        com.muoniumplayer.compat.mc.RuntimeHost.animateEntity(entity,model);
     }
 }

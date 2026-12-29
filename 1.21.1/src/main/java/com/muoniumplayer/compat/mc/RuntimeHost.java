@@ -17,6 +17,32 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 1.21.1. Only the main target's (II)V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.EntityEvents entityEvents() {
+        return com.muoniumplayer.live.EntityEvents.immediate(net.minecraft.client.model.EntityModel.class,
+                net.minecraft.client.renderer.MultiBufferSource.class,(pose,entity)->pose.mulPose(
+                        com.mojang.math.Axis.YP.rotationDegrees(
+                                com.muoniumplayer.core.ncm.music.MusicSpin.entityModelAngle(
+                                        entity==Minecraft.getInstance().player,entity.getYRot()))));
+    }
+    /** Used both by the startup Mixin and the current-session render event. */
+    public static void animateEntity(net.minecraft.world.entity.Entity entity,Object model) {
+        boolean isSelf = entity == Minecraft.getInstance().player;
+        if (!com.muoniumplayer.core.ncm.music.MusicSpin.headShakeActiveFor(isSelf, entity instanceof net.minecraft.world.entity.player.Player)) {
+            return;
+        }
+        if (!(model instanceof net.minecraft.client.model.HeadedModel headed)) {
+            // 没头的生物（少数模型）不参与头部动作。
+            return;
+        }
+        float[] head = com.muoniumplayer.core.ncm.music.MusicSpin.headDeltas();
+        if (head[0] == 0f && head[1] == 0f) {
+            return;
+        }
+        net.minecraft.client.model.geom.ModelPart headPart = headed.getHead();
+        headPart.yRot += head[0] * ((float) Math.PI / 180F);
+        headPart.xRot += head[1] * ((float) Math.PI / 180F);
+    }
+
     public static com.muoniumplayer.live.CameraEvents cameraEvents() {
         return new com.muoniumplayer.live.CameraEvents(net.minecraft.world.level.BlockGetter.class,true,
                 net.minecraft.client.gui.Gui.class,net.minecraft.client.gui.GuiGraphics.class,
