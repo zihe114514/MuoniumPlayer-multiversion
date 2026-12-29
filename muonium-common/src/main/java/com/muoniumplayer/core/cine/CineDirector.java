@@ -79,6 +79,27 @@ public final class CineDirector {
         return frame.active();
     }
 
+    /** Stop the current camera session without changing the saved cinematic settings. */
+    public static void releaseSession() {
+        SESSION.stop("播放器会话结束");
+        frame = SESSION.frame();
+    }
+
+    /** Keep the vanilla first-person body rule until both ends of a sampled
+     * camera segment are outside the player. Hysteresis avoids perspective flicker. */
+    public static boolean showBody(double x, double feet, double z, double eye, boolean visible) {
+        var current = frame;
+        if (!current.active()) return false;
+        double radius = visible ? .60d : .78d;
+        return clearOfBody(current.previous(), x, feet, z, eye, radius)
+                && clearOfBody(current.current(), x, feet, z, eye, radius);
+    }
+
+    private static boolean clearOfBody(CinePose pose, double x, double feet, double z, double eye, double radius) {
+        return pose != null && CineSession.bodyDistanceSquared(pose.x() - x, pose.y(), pose.z() - z,
+                feet, eye) >= radius * radius;
+    }
+
     public static void onClientTick(SceneProbe probe) {
         boolean wasActive = isActive();
         int previousShot = SESSION.shotSequence();

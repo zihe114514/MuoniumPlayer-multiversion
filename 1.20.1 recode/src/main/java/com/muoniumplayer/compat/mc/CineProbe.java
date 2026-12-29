@@ -23,6 +23,7 @@ public final class CineProbe implements CineDirector.SceneProbe {
     private static LocalPlayer hurtPlayer;
     private static int lastHurtTime;
     private static CameraType previousCameraType;
+    private static CameraType controlledCameraType;
     private static boolean owned;
     private static boolean hudOverridden;
 
@@ -89,6 +90,7 @@ public final class CineProbe implements CineDirector.SceneProbe {
     public static void sync() {
         if (CineDirector.isActive()) {
             if (!owned) entered();
+            else syncPerspective(Minecraft.getInstance());
         } else if (owned) {
             left();
         }
@@ -100,10 +102,26 @@ public final class CineProbe implements CineDirector.SceneProbe {
         if (mc.player == null) return;
         previousCameraType = mc.options.getCameraType();
         owned = true;
-        mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        controlledCameraType = previousCameraType;
+        syncPerspective(mc);
         if (CineSettings.hideHud() && !mc.options.hideGui) {
             hudOverridden = true;
             mc.options.hideGui = true;
+        }
+    }
+
+    private static void syncPerspective(Minecraft mc) {
+        if (controlledCameraType == null || mc.player == null) return;
+        if (mc.options.getCameraType() != controlledCameraType) {
+            controlledCameraType = null;
+            return;
+        }
+        boolean show = CineDirector.showBody(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                mc.player.getEyeY(), controlledCameraType == CameraType.THIRD_PERSON_BACK);
+        CameraType next = show ? CameraType.THIRD_PERSON_BACK : CameraType.FIRST_PERSON;
+        if (next != controlledCameraType) {
+            mc.options.setCameraType(next);
+            controlledCameraType = next;
         }
     }
 
@@ -111,13 +129,15 @@ public final class CineProbe implements CineDirector.SceneProbe {
         if (!owned) return;
         Minecraft mc = Minecraft.getInstance();
         try {
-            if (previousCameraType != null && mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK) {
+            if (previousCameraType != null && controlledCameraType != null
+                    && mc.options.getCameraType() == controlledCameraType) {
                 mc.options.setCameraType(previousCameraType);
             }
             if (hudOverridden) {
                 if (mc.options.hideGui) mc.options.hideGui = false;
             }
         } finally {
+            controlledCameraType = null;
             previousCameraType = null;
             owned = false;
             hudOverridden = false;
