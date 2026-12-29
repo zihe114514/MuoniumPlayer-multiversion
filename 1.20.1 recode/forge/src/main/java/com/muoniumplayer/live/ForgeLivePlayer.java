@@ -59,6 +59,12 @@ public final class ForgeLivePlayer {
         com.muoniumplayer.render.skija.SkijaHost.usePreBlitDxPresentation();
         WorldLyricsBridge.install();
         var bus = MinecraftForge.EVENT_BUS;
+        com.muoniumplayer.party.net.MpNetForge.prepareSession();
+        bus.addListener(EventPriority.NORMAL, false, TickEvent.ServerTickEvent.class, event -> {
+            if (event.phase==TickEvent.Phase.END) com.muoniumplayer.compat.mc.RuntimeParty.serverTick(event.getServer());
+        });
+        bus.addListener(EventPriority.NORMAL, false, net.minecraftforge.event.server.ServerStoppedEvent.class,
+                event -> com.muoniumplayer.compat.mc.RuntimeParty.serverStopped(event.getServer()));
         bus.addListener(EventPriority.NORMAL, false, RenderGuiEvent.Pre.class, event->{
             if(RuntimePlayer.active())WorldLyricsBridge.hudPhaseDraw();
         });

@@ -1,5 +1,7 @@
 package com.muoniumplayer.party.net;
 
+import com.muoniumplayer.compat.mc.RuntimeParty;
+
 import com.muoniumplayer.party.MpHost;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.party.MpProto;
@@ -58,6 +60,11 @@ public final class MpNetForge implements MpHost {
     private static final String PROTOCOL_VERSION = "1";
 
     private static final MpNetForge INSTANCE = new MpNetForge();
+
+    /** The mod bus has finished payload registration. Keep local and independent room transports. */
+    public static void prepareSession() {
+        RuntimeParty.configure(INSTANCE, null, null);
+    }
 
     private static EventNetworkChannel c2sChannel;
     private static EventNetworkChannel s2cChannel;

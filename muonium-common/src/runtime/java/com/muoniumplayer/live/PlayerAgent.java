@@ -166,7 +166,9 @@ public final class PlayerAgent {
     private static final class PlayerLoader extends URLClassLoader {
         PlayerLoader(URL[] urls,ClassLoader parent){super("MuoniumPlayer",urls,parent);}
         @Override protected Class<?> loadClass(String name,boolean resolve)throws ClassNotFoundException{
-            if(!name.startsWith("com.muoniumplayer.")&&!name.startsWith("repackage.")&&!name.startsWith("io.github.humbleui."))
+            // An installed server-side room engine must retain its own protocol state.
+            if(!name.startsWith("com.muoniumplayer.")&&!name.startsWith("yun.shan.mpsync.")
+                    &&!name.startsWith("repackage.")&&!name.startsWith("io.github.humbleui."))
                 return super.loadClass(name,resolve);
             synchronized(getClassLoadingLock(name)){
                 Class<?> type=findLoadedClass(name);

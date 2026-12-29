@@ -30,6 +30,11 @@ public final class NeoForgeLivePlayer {
                 ()->{
             WorldLyricsBridge.install();
             var bus=NeoForge.EVENT_BUS;
+            com.muoniumplayer.party.net.MpNetNeoForge.prepareSession();
+            bus.addListener(net.neoforged.neoforge.event.tick.ServerTickEvent.Post.class,
+                    event -> com.muoniumplayer.compat.mc.RuntimeParty.serverTick(event.getServer()));
+            bus.addListener(net.neoforged.neoforge.event.server.ServerStoppedEvent.class,
+                    event -> com.muoniumplayer.compat.mc.RuntimeParty.serverStopped(event.getServer()));
             bus.addListener(net.neoforged.neoforge.client.event.SubmitCustomGeometryEvent.class,
                     event -> RuntimeHost.collect(event.getSubmitNodeCollector()));
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));

@@ -227,9 +227,19 @@ public final class MpPartyClient {
         service.scheduleAtFixedRate(new Runnable() {
             @Override
             public void run() {
-                tick();
+                if (ticker == service) tick();
             }
         }, 1, 1, TimeUnit.SECONDS);
+    }
+
+    /** Release the late session only. A subsequently installed owner must be left intact. */
+    public static synchronized void releaseSession(MpHost expected) {
+        if (expected == null || host != expected) return;
+        ScheduledExecutorService service = ticker;
+        host = null;
+        ticker = null;
+        if (service != null) service.shutdown();
+        com.muoniumplayer.party.direct.MpHostRouter.release(expected);
     }
 
     /** 进入世界：向服务端打招呼（没装服务端 mod 时什么都不会发生）。 */
@@ -267,7 +277,8 @@ public final class MpPartyClient {
      * 明确信号，那时连接一定在，不必再挡。</p>
      */
     private static void probeHello() {
-        if (helloProbes >= HELLO_PROBE_LIMIT) return;
+        MpHost transport = host;
+        if (transport == null || !transport.canProbe() || helloProbes >= HELLO_PROBE_LIMIT) return;
         JsonObject hello = MpProto.msg(MpProto.C_HELLO);
         // hello 直接带上完整身份：服务端吸收之后紧接着发出的房间快照里就已经有 Mod 与 VIP，
         // 不必等第一次 profile / 心跳。

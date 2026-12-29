@@ -15,6 +15,9 @@ public interface MpHost {
     /** 服务端是否声明了 mpsync 通道（即是否装了一起听服务端 mod）。 */
     boolean canSend();
 
+    /** Paper may answer without advertising a channel. An unavailable transport cannot probe it. */
+    default boolean canProbe() { return true; }
+
     /** 发一帧 C2S（已经是 {@link MpProto#encode} 的产物）。 */
     void send(byte[] frame);
 

@@ -59,7 +59,7 @@ public final class LanNetFabric1201 {
         }
     }
 
-    private static LanMpPlatform platform(MinecraftServer server) {
+    public static LanMpPlatform platform(MinecraftServer server) {
         return new LanMpPlatform(server,
                 p -> {
                     // 1.20.1 没有按通道的 canSend 探测；通道是裸 ResourceLocation，

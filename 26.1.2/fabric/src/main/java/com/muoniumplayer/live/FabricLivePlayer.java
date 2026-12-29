@@ -27,7 +27,7 @@ public final class FabricLivePlayer {
         var loader=FabricLoader.getInstance();
         if(loader.isModLoaded("muonium"))return "installed";
         if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
-                !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
+                !loader.isModLoaded("fabric-lifecycle-events-v1") || !loader.isModLoaded("fabric-networking-api-v1"))return "missing_api";
         return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class,RuntimeHost.worldEvents(true));
     }
 
@@ -40,6 +40,11 @@ public final class FabricLivePlayer {
             net.fabricmc.fabric.api.client.rendering.v1.level.LevelRenderEvents.COLLECT_SUBMITS.register(
                     context -> RuntimeHost.collect(context.submitNodeCollector()));
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
+            com.muoniumplayer.party.net.MpNetFabric.prepareSession();
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(
+                    com.muoniumplayer.compat.mc.RuntimeParty::serverTick);
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+                    com.muoniumplayer.compat.mc.RuntimeParty::serverStopped);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
                 RuntimePlayer.announcement(screen,

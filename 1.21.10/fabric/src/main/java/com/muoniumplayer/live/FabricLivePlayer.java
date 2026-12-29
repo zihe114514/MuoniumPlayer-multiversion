@@ -25,7 +25,7 @@ public final class FabricLivePlayer {
         var loader=FabricLoader.getInstance();
         if(loader.isModLoaded("muonium"))return "installed";
         if(!loader.isModLoaded("fabric-screen-api-v1") || !loader.isModLoaded("fabric-rendering-v1") ||
-                !loader.isModLoaded("fabric-lifecycle-events-v1"))return "missing_api";
+                !loader.isModLoaded("fabric-lifecycle-events-v1") || !loader.isModLoaded("fabric-networking-api-v1"))return "missing_api";
         boolean intermediary=net.minecraft.client.renderer.LevelRenderer.class.getName().equals("net.minecraft.class_761");
         String args=java.lang.invoke.MethodType.methodType(void.class,
                 com.mojang.blaze3d.resource.GraphicsResourceAllocator.class,net.minecraft.client.DeltaTracker.class,
@@ -47,6 +47,11 @@ public final class FabricLivePlayer {
                 ()->{
             WorldLyricsBridge.install();
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
+            com.muoniumplayer.party.net.MpNetFabric.prepareSession();
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(
+                    com.muoniumplayer.compat.mc.RuntimeParty::serverTick);
+            net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(
+                    com.muoniumplayer.compat.mc.RuntimeParty::serverStopped);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
                 RuntimePlayer.announcement(screen,

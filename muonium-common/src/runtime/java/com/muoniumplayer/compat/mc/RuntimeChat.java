@@ -83,7 +83,6 @@ public final class RuntimeChat {
         var next=mc.getConnection();
         if(connection!=null && connection!=next) {
             if(active)reset.invokeExact();
-            com.muoniumplayer.party.MpPartyClient.onDisconnect();
             com.muoniumplayer.core.lyrics3d.WorldLyricsState.get().releaseSession();
         }
         connection=next;

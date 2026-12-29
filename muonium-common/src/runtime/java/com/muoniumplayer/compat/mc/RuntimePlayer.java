@@ -62,8 +62,10 @@ public final class RuntimePlayer {
                 if (RuntimeAssets.busy()) { result.complete("starting"); return; }
                 if ("stop".equals(command)) {
                     boolean cleaned=stop(mc);
-                    RuntimeAssets.reload(mc,false).whenComplete((unused,issue)->
-                            result.complete(!cleaned?"cleanup_failed":issue==null?"stopped":"stop_reload_failed"));
+                    var rooms=RuntimeParty.afterStop();
+                    CompletableFuture.allOf(RuntimeAssets.reload(mc,false),rooms).whenComplete((unused,issue)->
+                            result.complete(!cleaned || rooms.isCompletedExceptionally()?"cleanup_failed":
+                                    issue==null?"stopped":"stop_reload_failed"));
                     return;
                 }
                 if (broken) { result.complete("failed"); return; }
@@ -109,6 +111,7 @@ public final class RuntimePlayer {
             try{RuntimeControls.open(mc,irc?ircClient:null);}
             catch(ReflectiveOperationException error){throw new IllegalStateException("Cannot register music keys",error);}
             active = true;
+            RuntimeParty.open(mc,config.resolve("muonium"));
         }
         var screen = RuntimeHost.screen(mc);
         if (!ours(screen)) previous = screen;
@@ -188,6 +191,7 @@ public final class RuntimePlayer {
             var open=RuntimeHost.screen(mc);
             if (open!=ircPrompt) ircPrompt=null;
             RuntimeChat.network(mc);
+            RuntimeParty.update(mc);
             MuoniumPlayerClient.getInstance().onClientTick(mc);
             if (irc) {
                 try {
@@ -321,7 +325,7 @@ public final class RuntimePlayer {
                 var relay=com.muoniumplayer.party.relay.MpRelay.instance();
                 if(relay!=null)relay.close();
             });
-            cleanup.run("room",com.muoniumplayer.party.MpPartyClient::onDisconnect);
+            cleanup.run("room",RuntimeParty::stop);
         }
         cleanup.run("keys",RuntimeControls::close);
         cleanup.run("IRC",RuntimePlayer::stopIrc);
