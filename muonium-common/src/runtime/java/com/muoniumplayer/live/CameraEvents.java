@@ -128,6 +128,43 @@ public final class CameraEvents {
                     private void canceled(boolean value){
                         super.visitInsn(value?ICONST_1:ICONST_0);call("hudGate","(Z)V");
                     }
+                    // Some 1.x production classes end setup() with a CHOP frame
+                    // dropping even the receiver. The JVM cannot read an erased local.
+                    // Retain only the original parameters our callbacks consume. Refuse
+                    // the site if an optimizer actually reuses one of those slots.
+                    private Object required(int slot) {
+                        if(modern)return null;
+                        if((align||rotate) && slot==0)return CAMERA;
+                        if(align && slot==5 || zoom && slot==2)return FLOAT;
+                        if(zoom && slot==3)return INTEGER;
+                        return null;
+                    }
+                    @Override public void visitVarInsn(int opcode,int slot) {
+                        if(opcode>=ISTORE && opcode<=ASTORE) {
+                            Object expected=required(slot);
+                            if(expected!=null && !(expected==FLOAT && opcode==FSTORE || expected==INTEGER && opcode==ISTORE)
+                                    || (opcode==DSTORE||opcode==LSTORE)&&required(slot+1)!=null)
+                                throw new IllegalStateException("Camera input slot reused: "+slot);
+                        }
+                        super.visitVarInsn(opcode,slot);
+                    }
+                    @Override public void visitFrame(int kind,int n,Object[] locals,int size,Object[] stack){
+                        if(modern || !(align||rotate||zoom)){super.visitFrame(kind,n,locals,size,stack);return;}
+                        if(kind!=F_NEW)throw new IllegalStateException("Expected an expanded camera frame");
+                        int minimum=align?6:zoom?4:1;
+                        int count=Math.max(n,minimum);
+                        Object[] stable=Arrays.copyOf(locals,count);
+                        Arrays.fill(stable,n,count,TOP);
+                        for(int i=0;i<minimum;i++){
+                            Object expected=required(i);
+                            if(expected!=null){
+                                if(stable[i]!=TOP && !expected.equals(stable[i]))
+                                    throw new IllegalStateException("Unexpected camera input at "+i);
+                                stable[i]=expected;
+                            }
+                        }
+                        super.visitFrame(F_NEW,count,stable,size,stack);
+                    }
                     @Override public void visitCode(){
                         super.visitCode();
                         if(align)call("clearCamera","()V");
@@ -179,7 +216,7 @@ public final class CameraEvents {
                     }
                 };
             }
-        },0);
+        },modern?0:ClassReader.EXPAND_FRAMES);
         matches.check(camera,lens,type==hud,gui,manager,legacy,source.getClassName());
         return dest.toByteArray();
     }
