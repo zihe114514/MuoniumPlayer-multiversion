@@ -34,6 +34,21 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static volatile java.util.function.BiConsumer<Object,Object> projection;
+        private static volatile Runnable afterWorld;
+        private static volatile java.util.function.Consumer<Object> shaderRegistration;
+        public static void bindShaders(java.util.function.Consumer<Object> registration){shaderRegistration=registration;}
+        public static void shaders(Object event){if(shaderRegistration!=null)shaderRegistration.accept(event);}
+        private static volatile java.util.function.BooleanSupplier top;
+        public static void bindWorld(java.util.function.BiConsumer<Object,Object> matrix, Runnable draw,
+                                     java.util.function.BooleanSupplier gate) {
+            projection=matrix;afterWorld=draw;top=gate;
+        }
+        public static void levelProjection(Object buffer,Object matrix) {
+            if(projection!=null)projection.accept(buffer,matrix);
+        }
+        public static void afterLevel() { if(afterWorld!=null)afterWorld.run(); }
+        public static boolean lyricPass(boolean vanilla) { return vanilla || (top!=null && top.getAsBoolean()); }
         public static List<?> resources(List<?> selected,Object repository) throws Throwable {
             return packs==null?selected:(List<?>)packs.invokeExact(selected,repository);
         }
@@ -94,13 +109,18 @@ public final class WindowEvents {
         return Class.forName(DISPATCH,true,game);
     }
 
-    public static String register(Instrumentation vm,Path cache,Class<?> platform,Class<?> gameType)throws Exception{
+    public static String register(Instrumentation vm,Path cache,Class<?> platform,Class<?> gameType,
+                                  WorldEvents world)throws Exception{
         if(!vm.isRetransformClassesSupported())return "unsupported_renderer";
         var sites=new ArrayList<>(RuntimeHost.sites());
         if(sites.isEmpty())return "unsupported_renderer";
         sites.add(Site.resources(RuntimeHost.packMethod()));
         var game=gameType.getClassLoader();
-        for(Site site:sites)if(site.target.getClassLoader()!=game || !vm.isModifiableClass(site.target))return "unsupported_renderer";
+        var bindings=new LinkedHashMap<Class<?>,java.util.function.UnaryOperator<byte[]>>();
+        for(Site site:sites)bindings.put(site.target,bytes->wire(site,bytes));
+        if(world!=null)for(Class<?> target:world.targets())bindings.put(target,bytes->world.wire(target,bytes));
+        for(Class<?> target:bindings.keySet())
+            if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
         Class<?> bridge=relay(vm,game,platform,cache);
         if(Class.forName(DISPATCH,false,game)!=bridge)throw new IllegalStateException("Incompatible window loader");
         var lookup=MethodHandles.publicLookup();
@@ -120,25 +140,24 @@ public final class WindowEvents {
         var listener=new ClassFileTransformer(){
             @Override public byte[] transform(ClassLoader loader,String name,Class<?> type,ProtectionDomain domain,byte[] bytes){
                 if(type==null || loader!=game)return null;
-                for(Site site:sites){
-                    if(type!=site.target)continue;
-                    try{
-                        byte[] result=wire(site,bytes);
-                        matched.add(type);
-                        return result;
-                    }catch(RuntimeException|LinkageError invalid){
-                        System.getLogger("MuoniumPlayer/Runtime").log(System.Logger.Level.ERROR,"Invalid window callback",invalid);
-                        return null;
-                    }
+                var callback=bindings.get(type);
+                if(callback==null)return null;
+                try{
+                    byte[] result=callback.apply(bytes);
+                    matched.add(type);
+                    return result;
+                }catch(RuntimeException|LinkageError invalid){
+                    System.getLogger("MuoniumPlayer/Runtime").log(System.Logger.Level.ERROR,"Invalid player callback in "+name,invalid);
+                    return null;
                 }
-                return null;
             }
         };
-        var types=sites.stream().map(s->s.target).toArray(Class<?>[]::new);
+        var types=bindings.keySet().toArray(Class<?>[]::new);
         vm.addTransformer(listener,true);
         try{vm.retransformClasses(types);}
         finally{vm.removeTransformer(listener);}
-        if(matched.size()!=sites.size())return "unsupported_renderer";
+        if(matched.size()!=bindings.size())return "unsupported_renderer";
+        if(world!=null)world.bind(bridge);
         return "ready";
     }
 

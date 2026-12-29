@@ -21,6 +21,12 @@ public final class RuntimeAssets {
     private static volatile Mount mounted;
     private static volatile boolean closed;
     private static CompletableFuture<Void> pending;
+    private static java.util.function.Consumer<Boolean> clientPipeline;
+    // Only versions with a startup shader declaration need to track the player's resource view.
+    public static boolean mounted() { return !closed && mounted!=null; }
+    public static void onPipelineChange(java.util.function.Consumer<Boolean> listener) {
+        clientPipeline=listener;
+    }
     private RuntimeAssets() {}
 
     private record Bundle(Path player,Path irc,String digest) {}
@@ -74,7 +80,8 @@ public final class RuntimeAssets {
             var ids=list.map(PackResources::packId).toList();
             if(previous!=null && ids.contains(previous.name()))return false;
             if(candidate==null)return true;
-            return ids.contains(candidate.name()) && (candidate.irc()==null || ids.contains(candidate.name()+"-irc"))
+            return ids.contains(candidate.name()) && (candidate.irc()==null || (ids.contains(candidate.name()+"-irc")
+                    && mc.getResourceManager().getNamespaces().contains("muonium_irc")))
                     && mc.getResourceManager().getNamespaces().contains("muonium");
         }
     }
@@ -124,7 +131,10 @@ public final class RuntimeAssets {
     }
 
     private static CompletableFuture<Void> refresh(Minecraft mc){
-        try{return mc.reloadResourcePacks();}
+        try{
+            if(clientPipeline!=null)clientPipeline.accept(mounted!=null);
+            return mc.reloadResourcePacks();
+        }
         catch(RuntimeException|LinkageError failed){return CompletableFuture.failedFuture(failed);}
     }
     static boolean busy(){return pending!=null;}

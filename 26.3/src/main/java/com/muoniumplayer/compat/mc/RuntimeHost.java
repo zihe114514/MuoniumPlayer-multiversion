@@ -24,6 +24,43 @@ import net.minecraft.server.packs.repository.PackRepository;
 public final class RuntimeHost {
     private static SkijaVulkanLayer vulkan;
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
+        RuntimeAssets.onPipelineChange(RuntimeHost::trailPipeline);
+        return com.muoniumplayer.live.WorldEvents.submits("()V", "render",
+                "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Z"
+                + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;"
+                + "Lcom/mojang/renderpearl/api/buffers/GpuBufferSlice;Lorg/joml/Vector4f;ZZ)V",
+                net.minecraft.client.renderer.ProjectionMatrixBuffer.class,
+                com.mojang.renderpearl.api.buffers.GpuBufferSlice.class,
+                WorldLyricsHudDraw::noteRuntimeLevelProjection, WorldLyricsHudDraw::worldRenderDraw,
+                fabric ? () -> LyricOnTopSubmitter.submittedThisFrame : null);
+    }
+
+    public static void collect(net.minecraft.client.renderer.SubmitNodeCollector collector) {
+        if (!RuntimePlayer.active()) return;
+        WorldLyricsBridge.collectWorldLyrics(collector);
+        SpeakerRenderBridge.collect(collector);
+    }
+
+    // Both loader registrations end up in this game's optional pipeline table. Only the
+    // player's own entry participates in its reload. Never replace a foreign pipeline.
+    @SuppressWarnings("unchecked")
+    private static void trailPipeline(boolean enabled) {
+        var trail=com.muoniumplayer.compat.vulkan.VulkanLyricCanvas.trailPipeline();
+        try {
+            var field=net.minecraft.client.renderer.RenderPipelines.class.getDeclaredField("OPTIONAL_PIPELINES_BY_LOCATION");
+            if (!field.trySetAccessible()) throw new IllegalAccessException(field.getName());
+            var pipelines=(java.util.Map<net.minecraft.resources.Identifier,
+                    com.mojang.renderpearl.api.pipeline.RenderPipeline>)field.get(null);
+            if (enabled) {
+                var existing=pipelines.putIfAbsent(trail.getLocation(),trail);
+                if (existing!=null && existing!=trail) throw new IllegalStateException("Lyric pipeline is already owned");
+            } else pipelines.remove(trail.getLocation(),trail);
+        } catch (ReflectiveOperationException failure) {
+            throw new IllegalStateException("Cannot update the world lyric pipeline",failure);
+        }
+    }
+
     public static String packMethod(){
         return "openAllSelected";
     }

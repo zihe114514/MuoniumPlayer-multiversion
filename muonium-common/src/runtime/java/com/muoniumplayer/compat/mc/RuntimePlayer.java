@@ -29,7 +29,8 @@ public final class RuntimePlayer {
     private static final int[] KEYS = {Keyboard.KEY_RSHIFT, Keyboard.KEY_PRIOR, Keyboard.KEY_NEXT,
             Keyboard.KEY_ADD, Keyboard.KEY_SUBTRACT, Keyboard.KEY_MULTIPLY, Keyboard.KEY_F, Keyboard.KEY_RMENU};
     private static final boolean[] pressed = new boolean[KEYS.length];
-    private static boolean initialized, callbacks, active, closed, broken, irc;
+    private static boolean initialized, callbacks, closed, broken, irc;
+    private static volatile boolean active;
     private static Method ircTick, ircStop, ircOpen;
     private static Screen previous, ircPrompt;
     private static CompletableFuture<String> firstFrame;
@@ -42,12 +43,17 @@ public final class RuntimePlayer {
 
     public static String prepare(java.lang.instrument.Instrumentation vm,Path cache,Class<?> game,
                                  String mc,Class<?> platform)throws Exception{
+        return prepare(vm,cache,game,mc,platform,null);
+    }
+
+    public static String prepare(java.lang.instrument.Instrumentation vm,Path cache,Class<?> game,
+                                 String mc,Class<?> platform,com.muoniumplayer.live.WorldEvents world)throws Exception{
         if(game!=Minecraft.class)return "wrong_namespace";
         if(!mc.equals(MuoniumPlayerClient.MC_VERSION) || !mc.equals(RuntimeHost.version()))return "wrong_version";
         Minecraft instance=Minecraft.getInstance();
         if(instance==null||!RuntimeHost.ready(instance))return "not_ready";
         com.muoniumplayer.core.update.GameRestart.disableForLiveSession();
-        return com.muoniumplayer.live.WindowEvents.register(vm,cache,platform,game);
+        return com.muoniumplayer.live.WindowEvents.register(vm,cache,platform,game,world);
     }
 
     public static CompletableFuture<String> control(String command, String loader, String version,
@@ -234,6 +240,7 @@ public final class RuntimePlayer {
             stopIrc();
             try {
                 if(initialized){
+                    com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
                     com.muoniumplayer.core.ncm.music.SmtcPublisher.shutdown();
                     com.muoniumplayer.core.ncm.music.ExternalMediaService.stop();
                     com.muoniumplayer.core.ncm.music.ExternalPlayback.forceDetachIfMirroring();
