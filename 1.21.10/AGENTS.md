@@ -1,5 +1,9 @@
 # 1.21.10 车道补充规范
 
+## 运行期加载约定
+
+Fabric API 0.138.4+1.21.10 的屏幕事件为 afterRender，HUD 接收 DeltaTracker。NeoForge 21.10.64 监听 RenderGuiEvent.Post。主目标 RenderTarget.blitToScreen()V 的 Fabric 正式名是 method_1237。本树在游戏 blit 后调用无参 compositeFrame 和 afterSwap。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 投影是切片。`bobFreeApply` 成功写入当前世界透视时同步保存同一份 `Matrix4f` 的 16 个数，`bobFreeRestore` 清除有效位。保留 `Camera.getXRot()` / `getYRot()` 的根姿态。本树 NeoForge 21.10.64 由入口为主目标和图集借用 `ValidationGpuTexture.getRealTexture()` 返回的底层对象，Fabric 直接读取 `GlTexture.glId()`。禁用验证层不能替代双端实测。
