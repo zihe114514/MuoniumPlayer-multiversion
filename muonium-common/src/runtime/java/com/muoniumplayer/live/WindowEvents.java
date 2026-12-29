@@ -34,10 +34,53 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static volatile java.util.function.Consumer<Object> realFrame;
+        public static void bindRealFrame(java.util.function.Consumer<Object> present){realFrame=present;}
+        public static void presentRealFrame(Object target){
+            var handler=realFrame;
+            if(handler!=null)handler.accept(target);
+        }
         // The game renderer supplies the original draw range at its own call site.
         // Out of session, or when IRC has no pending layers, it is called unchanged.
+        private static volatile java.util.function.BooleanSupplier fontsMounted;
+        private static java.util.function.Supplier<Object> fontOptions;
+        private static MethodHandle[] fonts;
+        public static void bindFonts(java.util.function.BooleanSupplier mounted,java.util.function.Supplier<Object> options,
+                                     MethodHandle[] callbacks){
+            fonts=callbacks;
+            fontOptions=options;
+            fontsMounted=mounted;
+        }
+        private static boolean observeFonts(){return fontsMounted!=null && fontsMounted.getAsBoolean();}
+        public static void beginFonts()throws Throwable{
+            if(observeFonts())fonts[0].invokeExact();
+        }
+        public static void defineFonts(List<?> stack,Object id)throws Throwable{
+            if(observeFonts())fonts[1].invokeExact(stack,id);
+        }
+        public static java.util.concurrent.CompletableFuture<?> loadFont(
+                java.util.concurrent.CompletableFuture<?> provider,Object key,Object resources)throws Throwable{
+            return observeFonts()?(java.util.concurrent.CompletableFuture<?>)fonts[2].invokeExact(provider,key,resources):provider;
+        }
+        public static void publishFonts(Object preparation)throws Throwable{
+            if(observeFonts())fonts[3].invokeExact(preparation);
+        }
+        public static void invalidateFonts()throws Throwable{
+            if(observeFonts())fonts[4].invokeExact();
+        }
+        public static void resolveFonts(Map<?,?> sets,MethodHandle filter)throws Throwable{
+            if(observeFonts())fonts[5].invokeExact((Object)sets,(Object)filter.invoke(fontOptions.get()));
+        }
+        public static void resolveStorage(Object storage,Object options)throws Throwable{
+            if(observeFonts())fonts[5].invokeExact(storage,options);
+        }
+
         private static volatile MethodHandle[] chat;
         public static void bindChat(MethodHandle[] handlers) { chat=handlers; }
+        public static int chatColorUsage(int usage)throws Throwable{
+            MethodHandle[] active=chat;
+            return active!=null && active[5]!=null?(int)active[5].invokeExact(usage):usage;
+        }
         public static void beginChat()throws Throwable {
             MethodHandle[] active=chat;
             if(active!=null && active[0]!=null)active[0].invokeExact();
@@ -238,11 +281,16 @@ public final class WindowEvents {
         var camera=RuntimeHost.cameraEvents();
         for(Class<?> target:camera.targets())bindings.merge(target,bytes->camera.wire(target,bytes),
                 (first,next)->bytes->next.apply(first.apply(bytes)));
-        if(RuntimePlayer.class.getClassLoader().getResource("com/muoniumplayer/irc/IrcClient.class")!=null){
+        boolean bundled=RuntimePlayer.class.getClassLoader().getResource("com/muoniumplayer/irc/IrcClient.class")!=null;
+        if(bundled){
+            var fonts=new FontEvents(com.muoniumplayer.MuoniumPlayerClient.MC_VERSION);
+            for(Class<?> target:fonts.targets())bindings.put(target,bytes->fonts.wire(target,bytes));
             var chat=RuntimeHost.chatEvents();
             for(Class<?> target:chat.targets())bindings.merge(target,bytes->chat.wire(target,bytes),
                     (first,next)->bytes->next.apply(first.apply(bytes)));
         }
+        var presenter=GgtuEvents.target(game);
+        if(presenter!=null)bindings.put(presenter,GgtuEvents::wire);
         for(Class<?> target:bindings.keySet())
             if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
         Class<?> bridge=relay(vm,game,platform,cache);
@@ -282,9 +330,12 @@ public final class WindowEvents {
         finally{vm.removeTransformer(listener);}
         if(matched.size()!=bindings.size())return "unsupported_renderer";
         if(world!=null)world.bind(bridge);
+        if(presenter!=null)bridge.getMethod("bindRealFrame",java.util.function.Consumer.class)
+                .invoke(null,RuntimePlayer.presentationHandler());
         controls.bind(bridge);
         camera.bind(bridge);
         entities.bind(bridge);
+        if(bundled)FontEvents.bind(bridge);
         com.muoniumplayer.compat.mc.RuntimeChat.relay(bridge);
         return "ready";
     }

@@ -17,6 +17,17 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 26.1.2. Only the main target's ()V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+
+    /** The same main target and same compositor are used by both player entries. */
+    public static void beforeGeneratedFrames(com.mojang.blaze3d.pipeline.RenderTarget target) {
+        GgtuFrame.useWindow();
+        var window = Minecraft.getInstance().getWindow();
+        if (target.width != window.getWidth() || target.height != window.getHeight()
+                || target.width <= 0 || target.height <= 0) return;
+        if (target.getColorTexture() instanceof com.mojang.blaze3d.opengl.GlTexture color) {
+            GgtuFrame.compositeGl(color.glId(), SkijaHost::compositeFrame);
+        }
+    }
     public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
         return com.muoniumplayer.live.WorldEvents.submits("(Lnet/minecraft/client/DeltaTracker;)V", "renderLevel",
                 "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Lnet/minecraft/client/DeltaTracker;Z"

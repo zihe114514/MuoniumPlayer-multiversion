@@ -240,6 +240,22 @@ public final class RuntimePlayer {
         try { if(!RuntimeChat.foreground())MuoniumPlayerClient.getInstance().onHudRender(); }
         catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
+    /** The optional presenter must acknowledge the original frame before the ordinary swap is skipped. */
+    public static java.util.function.Consumer<Object> presentationHandler()throws ReflectiveOperationException{
+        var target=com.mojang.blaze3d.pipeline.RenderTarget.class;
+        var callback=java.lang.invoke.MethodHandles.publicLookup().findStatic(RuntimeHost.class,
+                "beforeGeneratedFrames",java.lang.invoke.MethodType.methodType(void.class,target));
+        return source->{
+            if(!active)return;
+            if(source==null){com.muoniumplayer.render.skija.GgtuFrame.useWindow();return;}
+            try{
+                boolean ready=SkijaHost.hasPlayerFrame();
+                callback.invokeExact((com.mojang.blaze3d.pipeline.RenderTarget)source);
+                if(ready && com.muoniumplayer.render.skija.GgtuFrame.handled())submitted();
+            }catch(Throwable failure){renderFailed(failure);}
+        };
+    }
+
     static void renderFailed(Throwable cause){
         fail(Minecraft.getInstance(),cause);
     }

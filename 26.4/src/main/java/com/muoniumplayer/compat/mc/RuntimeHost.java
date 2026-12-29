@@ -25,6 +25,20 @@ import net.minecraft.server.packs.repository.PackRepository;
 public final class RuntimeHost {
     private static SkijaVulkanLayer vulkan;
     private RuntimeHost() {}
+
+    /** The same main target and same compositor are used by both player entries. */
+    public static void beforeGeneratedFrames(com.mojang.blaze3d.pipeline.RenderTarget target) {
+        GgtuFrame.useWindow();
+        var window = Minecraft.getInstance().getWindow();
+        if (target.width != window.getWidth() || target.height != window.getHeight()
+                || target.width <= 0 || target.height <= 0) return;
+        var color = target.getColorTexture();
+        if (com.muoniumplayer.compat.gl.GL11.isTexture(color)) {
+            GgtuFrame.compositeGl(com.muoniumplayer.compat.gl.GL11.textureId(color), SkijaHost::compositeFrame);
+        } else if (target.getColorTextureView() != null) {
+            SkijaVulkanLayer.beforeGeneration(target.getColorTextureView());
+        }
+    }
     public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
         return com.muoniumplayer.live.WorldEvents.submits("()V", "render",
                 "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Z"
@@ -46,7 +60,8 @@ public final class RuntimeHost {
         return new com.muoniumplayer.live.ChatEvents("26.4",
                 net.minecraft.client.gui.GuiGraphicsExtractor.class,
                 net.minecraft.client.DeltaTracker.class,net.minecraft.client.gui.render.GuiRenderer.class,
-                com.mojang.renderpearl.api.buffers.GpuBufferSlice.class,null,null);
+                com.mojang.renderpearl.api.buffers.GpuBufferSlice.class,null,null)
+                .withItemAtlas(net.minecraft.client.gui.render.GuiItemAtlas.class);
     }
     public static com.muoniumplayer.live.EntityEvents entityEvents() {
         return com.muoniumplayer.live.EntityEvents.extracted(

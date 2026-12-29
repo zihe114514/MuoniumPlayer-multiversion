@@ -15,6 +15,13 @@ public final class ChatEvents {
     private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
     private static final String OBJECT="Ljava/lang/Object;";
     private final Class<?> renderer;
+    private Class<?> items;
+    public ChatEvents withItemAtlas(Class<?> atlas) {
+        if(!atlas.getName().equals("net.minecraft.client.gui.render.GuiItemAtlas"))
+            throw new IllegalArgumentException("Wrong item atlas");
+        items=atlas;
+        return this;
+    }
     private final String chatName,chatArgs,render,renderArgs,extract,extractArgs;
     private final String gui,guiArgs,guiRender,draw,draws,execute,rangeArgs;
     private final boolean legacy,split,guiStart;
@@ -51,13 +58,53 @@ public final class ChatEvents {
                 +Type.getDescriptor(indices):"")+"II)V";
     }
     List<Class<?>> targets(){
+        if(items!=null)return List.of(ChatComponent.class,GameRenderer.class,renderer,items);
         return renderer==null?List.of(ChatComponent.class):List.of(ChatComponent.class,GameRenderer.class,renderer);
+    }
+
+    // 26.3 and 26.4 create a fresh GuiItemAtlas for the IRC scratch pass. Only
+    // augment its color usage, never the depth texture or an existing GPU image.
+    private static byte[] colorUsage(ClassReader source){
+        var result=new ClassWriter(source,ClassWriter.COMPUTE_MAXS);
+        int[] hits={0,0};
+        source.accept(new ClassVisitor(ASM9,result){
+            @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions){
+                var out=super.visitMethod(access,name,desc,signature,exceptions);
+                if(!name.equals("<init>") || !desc.equals("(Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;II)V"))
+                    return out;
+                return new MethodVisitor(ASM9,out){
+                    boolean usage;
+                    @Override public void visitIntInsn(int op,int value){
+                        super.visitIntInsn(op,value);
+                        usage=op==BIPUSH && value==13;
+                    }
+                    @Override public void visitFieldInsn(int op,String owner,String field,String type){
+                        if(usage && hits[1]==0 && op==GETSTATIC && owner.equals("com/mojang/renderpearl/api/GpuFormat")
+                                && field.equals("RGBA8_UNORM") && type.equals("L"+owner+";")){
+                            super.visitMethodInsn(INVOKESTATIC,BRIDGE,"chatColorUsage","(I)I",false);
+                            hits[0]++;
+                        }
+                        usage=false;
+                        super.visitFieldInsn(op,owner,field,type);
+                    }
+                    @Override public void visitMethodInsn(int op,String owner,String name,String desc,boolean itf){
+                        if(op==INVOKEINTERFACE && owner.equals("com/mojang/renderpearl/api/device/GpuDevice")
+                                && name.equals("createTexture") && desc.equals("(Ljava/lang/String;ILcom/mojang/renderpearl/api/GpuFormat;IIII)Lcom/mojang/renderpearl/api/textures/GpuTexture;"))
+                            hits[1]++;
+                        super.visitMethodInsn(op,owner,name,desc,itf);
+                    }
+                };
+            }
+        },0);
+        if(hits[0]!=1 || hits[1]!=2)throw new IllegalStateException("Item atlas layout changed");
+        return result.toByteArray();
     }
 
     byte[] wire(Class<?> type,byte[] bytes) {
         var source=new ClassReader(bytes);
         if(!targets().contains(type)||!source.getClassName().equals(Type.getInternalName(type)))
             throw new IllegalArgumentException("Invalid IRC GUI target");
+        if(type==items)return colorUsage(source);
         var output=new ClassWriter(source,ClassWriter.COMPUTE_MAXS);
         int[] sites=new int[4];
         source.accept(new ClassVisitor(ASM9,output){
