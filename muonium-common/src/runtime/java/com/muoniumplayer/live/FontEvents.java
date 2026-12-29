@@ -106,6 +106,38 @@ final class FontEvents {
                         && desc.equals("("+(oldest?LIST:SET)+")V");
                 if(!prepare && !stack && !loaded && !apply && !options && !reload)return out;
                 return new MethodVisitor(ASM9,out){
+                    // Several 1.x builds discard the resource identifier in the final
+                    // stack map. Only retain an unmodified original parameter. Never
+                    // reinterpret a local that the host has assigned another value.
+                    private String retained(int slot){
+                        if(stack && slot==1)return id.substring(1,id.length()-1);
+                        if(reload && slot==0)return Type.getInternalName(FontSet.class);
+                        if(reload && slot==1)return oldest?"java/util/List":"java/util/Set";
+                        if(!storage && (apply||options) && slot==0)return OWNER;
+                        return null;
+                    }
+                    @Override public void visitVarInsn(int opcode,int slot){
+                        if(opcode>=ISTORE && opcode<=ASTORE && (retained(slot)!=null ||
+                                (opcode==DSTORE||opcode==LSTORE) && retained(slot+1)!=null))
+                            throw new IllegalStateException("Font argument slot reused: "+method+" "+slot);
+                        super.visitVarInsn(opcode,slot);
+                    }
+                    @Override public void visitFrame(int kind,int n,Object[] locals,int size,Object[] operands){
+                        int minimum=retained(1)!=null?2:retained(0)!=null?1:0;
+                        if(minimum==0){super.visitFrame(kind,n,locals,size,operands);return;}
+                        if(kind!=F_NEW)throw new IllegalStateException("Expected expanded font frames");
+                        int total=Math.max(n,minimum);
+                        Object[] fixed=java.util.Arrays.copyOf(locals,total);
+                        java.util.Arrays.fill(fixed,n,total,TOP);
+                        for(int i=0;i<minimum;i++){
+                            var expected=retained(i);
+                            if(expected==null)continue;
+                            if(fixed[i]!=TOP && !expected.equals(fixed[i]))
+                                throw new IllegalStateException("Font parameter changed: "+method+" "+i);
+                            fixed[i]=expected;
+                        }
+                        super.visitFrame(F_NEW,total,fixed,size,operands);
+                    }
                     private void send(String callback,String args){
                         super.visitMethodInsn(INVOKESTATIC,BRIDGE,callback,args,false);
                     }
@@ -145,7 +177,7 @@ final class FontEvents {
                     }
                 };
             }
-        },0);
+        },ClassReader.EXPAND_FRAMES);
         if(hits.size()!=(manager?(storage?5:7):1))throw new IllegalStateException("Unrecognized font pipeline "+type+" "+hits);
         return output.toByteArray();
     }

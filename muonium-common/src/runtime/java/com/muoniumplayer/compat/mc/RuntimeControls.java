@@ -24,6 +24,40 @@ public final class RuntimeControls {
     private static KeyMapping chat;
     private static Object chatCategory;
     private static Map<String,KeyMapping> registry;
+    private static LegacyCategory ownedCategory;
+
+    // 1.20.1 and 1.21.1 keep names and sort positions in separate registries.
+    // KeyMapping inserts only the name. The installed Fabric helper supplies its rank.
+    private record LegacyCategory(String id,Set<String> names,Map<String,Integer> order,
+                                  boolean addedName,Integer addedRank) {
+        @SuppressWarnings("unchecked")
+        static LegacyCategory acquire()throws ReflectiveOperationException{
+            String version=MuoniumPlayerClient.MC_VERSION;
+            if(!version.equals("1.20.1") && !version.equals("1.21.1"))return null;
+            boolean mapped=KeyMapping.class.getName().equals("net.minecraft.class_304");
+            boolean srg=RuntimeHost.packMethod().equals("m_10525_");
+            var categories=KeyMapping.class.getDeclaredField(mapped?"field_1652":srg?"f_90811_":"CATEGORIES");
+            var ranking=KeyMapping.class.getDeclaredField(mapped?"field_1656":srg?"f_90812_":"CATEGORY_SORT_ORDER");
+            if(!categories.trySetAccessible() || !ranking.trySetAccessible())
+                throw new IllegalAccessException("Music key category is unavailable");
+            var names=(Set<String>)categories.get(null);
+            var order=(Map<String,Integer>)ranking.get(null);
+            String id=(String)RuntimeHost.chatCategory();
+            int highest=order.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+            Integer rank=highest==Integer.MAX_VALUE?highest:highest+1;
+            if(order.putIfAbsent(id,rank)!=null)rank=null;
+            return new LegacyCategory(id,names,order,!names.contains(id),rank);
+        }
+        void release(){
+            for(var binding:registry.values())if(id.equals(binding.getCategory()))return;
+            if(addedRank!=null)order.remove(id,addedRank);
+            if(addedName)names.remove(id);
+        }
+    }
+    private static void releaseCategory(){
+        if(ownedCategory!=null)ownedCategory.release();
+        ownedCategory=null;
+    }
     private static boolean stoppedCurrentMusic,forwardingScroll;
 
     private RuntimeControls() {}
@@ -41,6 +75,7 @@ public final class RuntimeControls {
         RuntimeHost.resetMouse();
         var old=new LinkedHashMap<>(registry);
         try{
+            ownedCategory=LegacyCategory.acquire();
             List<KeyMapping> bindings=new ArrayList<>(MuoniumPlayerClient.createKeyMappings());
             if(irc!=null){
                 if(chatCategory==null)chatCategory=RuntimeHost.chatCategory();
@@ -60,6 +95,7 @@ public final class RuntimeControls {
             // Roll back just our namespace. Never reset a foreign mod's registry.
             registry.entrySet().removeIf(e->e.getKey().startsWith("key.muonium.")&&!old.containsKey(e.getKey()));
             old.forEach((id,key)->{if(id.startsWith("key.muonium."))registry.put(id,key);});
+            releaseCategory();
             KeyMapping.resetMapping();
             MusicKeybindDispatch.reset();
             session=null;
@@ -96,6 +132,7 @@ public final class RuntimeControls {
         }
         session=null;
         chat=null;
+        releaseCategory();
         registry=null;
         stoppedCurrentMusic=false;
         forwardingScroll=false;
