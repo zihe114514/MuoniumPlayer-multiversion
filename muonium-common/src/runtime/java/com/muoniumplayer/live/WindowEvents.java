@@ -34,6 +34,55 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        // The game renderer supplies the original draw range at its own call site.
+        // Out of session, or when IRC has no pending layers, it is called unchanged.
+        private static volatile MethodHandle[] chat;
+        public static void bindChat(MethodHandle[] handlers) { chat=handlers; }
+        public static void beginChat()throws Throwable {
+            MethodHandle[] active=chat;
+            if(active!=null && active[0]!=null)active[0].invokeExact();
+        }
+        public static void finishChat()throws Throwable {
+            MethodHandle[] active=chat;
+            if(active!=null && active[1]!=null)active[1].invokeExact();
+        }
+        public static boolean ownsChat()throws Throwable {
+            MethodHandle[] active=chat;
+            return active!=null && (boolean)active[2].invokeExact();
+        }
+        public static void chatRange(Object renderer,Object label,Object target,Object matrices,
+                                     int from,int to,List<?> draws,MethodHandle original)throws Throwable {
+            MethodHandle[] active=chat;
+            if(active==null || !(boolean)active[3].invokeExact()){
+                original.invoke(renderer,label,target,matrices,from,to);
+                return;
+            }
+            int next=from;
+            for(int i=from;i<to;i++){
+                Object draw=draws.get(i);
+                if(!(boolean)active[4].invokeExact(draw,false))continue;
+                if(next<i)original.invoke(renderer,label,target,matrices,next,i);
+                next=(boolean)active[4].invokeExact(draw,true)?i:i+1;
+            }
+            if(next<to)original.invoke(renderer,label,target,matrices,next,to);
+        }
+        public static void chatRangeWithBuffers(Object renderer,Object label,Object target,Object matrices,Object transform,
+                                                Object indices,Object indexType,int from,int to,
+                                                List<?> draws,MethodHandle original)throws Throwable {
+            MethodHandle[] active=chat;
+            if(active==null || !(boolean)active[3].invokeExact()){
+                original.invoke(renderer,label,target,matrices,transform,indices,indexType,from,to);
+                return;
+            }
+            int next=from;
+            for(int i=from;i<to;i++){
+                Object draw=draws.get(i);
+                if(!(boolean)active[4].invokeExact(draw,false))continue;
+                if(next<i)original.invoke(renderer,label,target,matrices,transform,indices,indexType,next,i);
+                next=(boolean)active[4].invokeExact(draw,true)?i:i+1;
+            }
+            if(next<to)original.invoke(renderer,label,target,matrices,transform,indices,indexType,next,to);
+        }
         private static volatile java.util.function.BiConsumer<Object,Object> entities,begin,end;
         private static volatile MethodHandle yaw,pitch;
         public static void bindEntities(java.util.function.BiConsumer<Object,Object> extract,
@@ -189,6 +238,11 @@ public final class WindowEvents {
         var camera=RuntimeHost.cameraEvents();
         for(Class<?> target:camera.targets())bindings.merge(target,bytes->camera.wire(target,bytes),
                 (first,next)->bytes->next.apply(first.apply(bytes)));
+        if(RuntimePlayer.class.getClassLoader().getResource("com/muoniumplayer/irc/IrcClient.class")!=null){
+            var chat=RuntimeHost.chatEvents();
+            for(Class<?> target:chat.targets())bindings.merge(target,bytes->chat.wire(target,bytes),
+                    (first,next)->bytes->next.apply(first.apply(bytes)));
+        }
         for(Class<?> target:bindings.keySet())
             if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
         Class<?> bridge=relay(vm,game,platform,cache);
@@ -231,6 +285,7 @@ public final class WindowEvents {
         controls.bind(bridge);
         camera.bind(bridge);
         entities.bind(bridge);
+        com.muoniumplayer.compat.mc.RuntimeChat.relay(bridge);
         return "ready";
     }
 

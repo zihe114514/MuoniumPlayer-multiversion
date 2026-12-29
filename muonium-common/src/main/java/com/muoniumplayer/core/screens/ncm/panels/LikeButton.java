@@ -61,6 +61,7 @@ public final class LikeButton {
     private final ThemedTextureIconWidget outline;
     private final AnimatedSvgWidget solid;
     private boolean likeable;
+    private final MusicWidget rowOwner;
     private long permissions = Long.MIN_VALUE;
     private Music music;
 
@@ -71,7 +72,8 @@ public final class LikeButton {
      */
     LikeButton(AbstractWidget<?> host, Music initialMusic, DoubleSupplier leftX) {
         this.music = initialMusic;
-        this.likeable = canFavourite(music);
+        this.rowOwner = host instanceof MusicWidget row ? row : null;
+        this.likeable = canFavourite(music) && !readOnlySelection();
 
         this.outline = new ThemedTextureIconWidget(PlayerIconAssets.FAVORITE, "☆", FontManager.pf16bold,
                 0, 0, (int) BOX, (int) BOX);
@@ -136,12 +138,16 @@ public final class LikeButton {
         return outline.getRelativeX();
     }
 
+    private boolean readOnlySelection() {
+        return rowOwner != null && rowOwner.playList != null && rowOwner.playList.isReadOnlySelection();
+    }
+
     void syncPermissions() {
         if (music == null) return;
         long current = MusicSourceIdentity.revisionOf(music.getSource());
         if (permissions == current && !music.isSpotify() && !music.isNetease()) return;
         permissions = current;
-        boolean allowed = canFavourite(music);
+        boolean allowed = canFavourite(music) && !readOnlySelection();
         if (allowed == likeable) return;
         likeable = allowed;
         outline.setHidden(!allowed);

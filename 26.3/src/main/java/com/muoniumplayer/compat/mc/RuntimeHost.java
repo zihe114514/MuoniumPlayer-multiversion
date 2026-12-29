@@ -63,6 +63,12 @@ public final class RuntimeHost {
 
     private static Class<?> hudManager;
     public static void hudManager(Class<?> type){hudManager=type;}
+    public static com.muoniumplayer.live.ChatEvents chatEvents() {
+        return new com.muoniumplayer.live.ChatEvents("26.3",
+                net.minecraft.client.gui.GuiGraphicsExtractor.class,
+                net.minecraft.client.DeltaTracker.class,net.minecraft.client.gui.render.GuiRenderer.class,
+                com.mojang.renderpearl.api.buffers.GpuBufferSlice.class,null,null);
+    }
     public static com.muoniumplayer.live.EntityEvents entityEvents() {
         return com.muoniumplayer.live.EntityEvents.extracted(
                 net.minecraft.client.renderer.entity.state.EntityRenderState.class,

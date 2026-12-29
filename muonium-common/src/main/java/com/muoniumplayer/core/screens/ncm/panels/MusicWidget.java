@@ -569,7 +569,9 @@ public class MusicWidget extends RoundedRectWidget {
                     music.isQishui() && music.hasVipRestriction(), music.isApple(), music.isCloudSong(),
                     music.isDolbyAtmos(), music.isInstrumental(), music.getHighestQualityLabel(),
                     music.isGd() ? GdStudioMusicService.displayName(music.getGdPlatform()) : "",
-                    LikeButton.canFavourite(music), canAddToPlaylist(music), canRemoveFromPlaylist(list));
+                    LikeButton.canFavourite(music) && (list == null || !list.isReadOnlySelection()),
+                    canAddToPlaylist(music) && (list == null || !list.isReadOnlySelection()),
+                    canRemoveFromPlaylist(list));
         }
     }
 
@@ -653,6 +655,7 @@ public class MusicWidget extends RoundedRectWidget {
 
     /** 包内可见：歌曲右键菜单与行上的「✕」共用这一条能力判定。 */
     static boolean canRemoveFromPlaylist(PlayList playlist) {
+        if (playlist != null && playlist.isReadOnlySelection()) return false;
         if (playlist == null) return false;
         if (playlist.isLocalPlaylist()) return true;
         return playlist.getPlatform() == MusicPlatform.BODIAN
@@ -778,7 +781,9 @@ public class MusicWidget extends RoundedRectWidget {
         double slot = durationSlotWidth(this.music.getDuration() >= ONE_HOUR_MILLIS);
         // 「下一首」人人都有，另外几枚按各自的开关数。之前这里写死成 isNetease() ? 3 : 1，
         // 于是酷狗/B 站画了三枚却只留一枚的宽度，长标题会滑到图标底下。
-        int iconCount = 1 + (canAddToPlaylist(this.music) ? 1 : 0) + (LikeButton.canFavourite(this.music) ? 1 : 0)
+        boolean readOnly = this.playList != null && this.playList.isReadOnlySelection();
+        int iconCount = 1 + (!readOnly && canAddToPlaylist(this.music) ? 1 : 0)
+                + (!readOnly && LikeButton.canFavourite(this.music) ? 1 : 0)
                 + (canRemoveFromPlaylist(this.playList) ? 1 : 0);
         return DURATION_RIGHT_MARGIN + slot + iconCount * (ACTION_GAP + ACTION_ICON_SIZE);
     }

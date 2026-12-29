@@ -17,6 +17,14 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 1.21.11. Only the main target's ()V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.ChatEvents chatEvents() {
+        return new com.muoniumplayer.live.ChatEvents("1.21.11",
+                net.minecraft.client.gui.GuiGraphics.class,
+                net.minecraft.client.DeltaTracker.class,net.minecraft.client.gui.render.GuiRenderer.class,
+                com.mojang.blaze3d.buffers.GpuBufferSlice.class,
+                com.mojang.blaze3d.buffers.GpuBuffer.class,
+                com.mojang.blaze3d.vertex.VertexFormat.IndexType.class);
+    }
     public static com.muoniumplayer.live.EntityEvents entityEvents() {
         return com.muoniumplayer.live.EntityEvents.extracted(
                 net.minecraft.client.renderer.entity.state.EntityRenderState.class,

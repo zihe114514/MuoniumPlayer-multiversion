@@ -139,7 +139,15 @@ public final class RuntimePlayer {
             ircOpen=chat.getMethod("openScreen");
             type.getMethod("initialize",Path.class,Path.class,Predicate.class,String.class,String.class)
                     .invoke(null,config,mc.gameDirectory.toPath(),mods,loader,version);
+            Object share=chat.getMethod("shareEntry").invoke(null);
+            if(share!=null){
+                var label=(java.util.function.Supplier<?>)share.getClass().getMethod("label").invoke(share);
+                Runnable open=(Runnable)share.getClass().getMethod("open").invoke(share);
+                com.muoniumplayer.core.screens.ncm.NCMScreen.bindShareMenu(
+                        new com.muoniumplayer.core.screens.ncm.NCMScreen.ShareMenu(()->String.valueOf(label.get()),open));
+            }
             ircClient=type;
+            RuntimeChat.start(type);
             irc=true;
         } catch (ClassNotFoundException missing) {
             LOG.log(System.Logger.Level.INFO,"Optional IRC is absent");
@@ -150,6 +158,8 @@ public final class RuntimePlayer {
     }
     private static void stopIrc() {
         irc=false;
+        if(ircClient!=null)com.muoniumplayer.core.screens.ncm.NCMScreen.bindShareMenu(null);
+        try{RuntimeChat.stop();}catch(Throwable failure){LOG.log(System.Logger.Level.WARNING,"IRC surface cleanup failed",failure);}
         if(ircStop!=null)try {ircStop.invoke(null);}catch(ReflectiveOperationException e){
             LOG.log(System.Logger.Level.WARNING,"IRC close failed",e);
         }
@@ -177,6 +187,7 @@ public final class RuntimePlayer {
         try {
             var open=RuntimeHost.screen(mc);
             if (open!=ircPrompt) ircPrompt=null;
+            RuntimeChat.network(mc);
             MuoniumPlayerClient.getInstance().onClientTick(mc);
             if (irc) {
                 try {
@@ -211,7 +222,7 @@ public final class RuntimePlayer {
     public static void screen(Screen screen,Object graphics) {
         if (!active) return;
         try {
-            MuoniumPlayerClient.getInstance().onScreenRendered(screen);
+            if(!RuntimeChat.foreground())MuoniumPlayerClient.getInstance().onScreenRendered(screen);
             RuntimeHost.layerNotice(graphics,true);
         } catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
@@ -219,11 +230,14 @@ public final class RuntimePlayer {
         if(!active)return;
         // 26.3 schedules its own HUD after the vanilla extraction, including cached HUD frames.
         if(!"26.3".equals(MuoniumPlayerClient.MC_VERSION))hud();
-        if(active)RuntimeHost.layerNotice(graphics,false);
+        if(active)try{
+            RuntimeHost.layerNotice(graphics,false);
+            RuntimeChat.hud(graphics);
+        }catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
     public static void hud() {
         if (!active) return;
-        try { MuoniumPlayerClient.getInstance().onHudRender(); }
+        try { if(!RuntimeChat.foreground())MuoniumPlayerClient.getInstance().onHudRender(); }
         catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
     }
     static void renderFailed(Throwable cause){
@@ -307,6 +321,7 @@ public final class RuntimePlayer {
             cleanup.run("lyric anchors",com.muoniumplayer.core.lyrics3d.WorldLyricsState.get()::releaseSession);
             cleanup.run("lyric batch",com.muoniumplayer.render.skija.GlLyricBatch::release);
             cleanup.run("lyric trails",com.muoniumplayer.render.skija.SkijaTrailRenderer::release);
+            cleanup.run("world textures",WorldBillboard::releaseSessionTextures);
             cleanup.run("glyph atlas",com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas::releaseSession);
             cleanup.run("window",SkijaHost::suspendSession);
         }

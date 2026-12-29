@@ -658,6 +658,7 @@ public class PlaylistPanel extends NCMPanel {
         // 「收藏」放在明面上，其余都在这颗按钮后面 —— 页头因此只有一排，窄窗口也放得下。
         SPlayerButton more = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.SECONDARY)
                 .iconSize(HEADER_BUTTON_ICON);
+        if (playList != null && playList.isReadOnlySelection()) more.setHidden(true);
         this.addChild(more);
         header.action(more);
         more.setOnClickCallback((relativeX, relativeY, mouseButton) -> {

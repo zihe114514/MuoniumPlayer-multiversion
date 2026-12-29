@@ -146,7 +146,8 @@ public final class RuntimeControls {
         int code=RuntimeHost.buttonCode(button,event);
         if(code<0)return false;
         CineProbe.onButton(code,action);
-        return DownloadDynamicIsland.handleMusicCardMouseButton(RuntimeHost.mouseButton(code,action),action);
+        int mapped=RuntimeHost.mouseButton(code,action);
+        return !RuntimeChat.foreground() && DownloadDynamicIsland.handleMusicCardMouseButton(mapped,action);
     }
     public static void scroll(long window,double x,double y) {
         if(!ourWindow(window))return;

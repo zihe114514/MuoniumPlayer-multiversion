@@ -41,6 +41,12 @@ public final class RuntimeHost {
         SpeakerRenderBridge.collect(collector);
     }
 
+    public static com.muoniumplayer.live.ChatEvents chatEvents() {
+        return new com.muoniumplayer.live.ChatEvents("26.2",
+                net.minecraft.client.gui.GuiGraphicsExtractor.class,
+                net.minecraft.client.DeltaTracker.class,net.minecraft.client.gui.render.GuiRenderer.class,
+                com.mojang.blaze3d.buffers.GpuBufferSlice.class,null,null);
+    }
     public static com.muoniumplayer.live.EntityEvents entityEvents() {
         return com.muoniumplayer.live.EntityEvents.extracted(
                 net.minecraft.client.renderer.entity.state.EntityRenderState.class,

@@ -21,6 +21,9 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 @Data
 public class PlayList {
+    /** An incoming immutable selection can be played, but is never a writable source playlist. */
+    public boolean isReadOnlySelection() { return false; }
+
 
     @SerializedName("id")
     private final long id;

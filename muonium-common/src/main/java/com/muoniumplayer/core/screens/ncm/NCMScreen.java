@@ -93,6 +93,43 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 离场结束时释放上一页，随后接入新页。 */
     NCMPanel prevAnimatingPanel = null;
     NCMPanel currentPanel = null;
+    private Runnable chatReturn;
+    private NCMPanel chatPending, chatSaved;
+    private boolean chatSnapshot, chatAnnouncement;
+    public record ShareMenu(java.util.function.Supplier<String> label, Runnable open) {}
+    private static volatile ShareMenu shareMenu;
+    public static void bindShareMenu(ShareMenu entry) { shareMenu = entry; }
+    public static ShareMenu shareMenu() { return shareMenu; }
+
+    /** The embedded chat uses this contract if the player class was loaded after Mixin setup. */
+    public void openFromChat(PlayList playlist, Runnable back) {
+        chatReturn = java.util.Objects.requireNonNull(back);
+        if (playlist == null) {
+            openListenTogether();
+            return;
+        }
+        if (playlist.isReadOnlySelection() && !chatSnapshot) {
+            chatSaved = currentPanel;
+            chatSnapshot = true;
+        }
+        NCMPanel panel = playlist.isReadOnlySelection()
+                ? new PlaylistPanel(playlist, playlist.getName()) : new PlaylistPanel(playlist);
+        if (initialLayoutStage == 0) setCurrentPanel(panel);
+        else chatPending = panel;
+    }
+
+    private void finishChatVisit() {
+        if (chatAnnouncement) return;
+        chatReturn = null;
+        chatPending = null;
+        if (!chatSnapshot) return;
+        finishDroppedPanel(currentPanel);
+        currentPanel = chatSaved;
+        chatSaved = null;
+        chatSnapshot = false;
+        history.reset(currentPanel);
+        splayerRouteTransition.reset();
+    }
     /** 旧页被换下去那一刻的不透明度。中途再切页时它小于 1，转场就从这里接着往下淡。 */
     float prevAnimatingPanelAlpha = 0f;
     /** 这次换页是「后退」。位移方向要镜像，否则返回键看起来像又前进了一页。 */
@@ -516,6 +553,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.panelSoloFadeActive = false;
         this.splayerRouteTransition.reset();
         PlaylistCoverHero.end();
+        finishChatVisit();
     }
 
     public void layout() {
@@ -618,7 +656,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             case 3: this.layoutControls(); break;
             case 4: this.layoutQueue(); break;
             case 5:
-                this.setCurrentPanel(new HomePanel());
+                NCMPanel requested = chatPending;
+                chatPending = null;
+                this.setCurrentPanel(requested == null ? new HomePanel() : requested);
                 this.initialLayoutStage = 0;
                 invalidateTransitionContent();
                 this.transitionMetrics.finish(PlayerTransitionMetrics.PREPARE, started);
@@ -753,7 +793,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         PlayerIslandTransition.tick();
 
         if (closing && PlayerIslandTransition.isFinished()) {
-            api.displayScreen(null);
+            Runnable callback = chatReturn;
+            chatReturn = null;
+            if (callback == null) api.displayScreen(null);
+            else callback.run();
             return false;
         }
 
@@ -1577,6 +1620,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public void navigateBack() {
+        if (chatSnapshot) {
+            keyTyped('\0', Keyboard.KEY_ESCAPE);
+            return;
+        }
         if (this.dismissTransientAction()) return;
         this.popPage();
     }
@@ -1814,7 +1861,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 走 {@code setScreen} 而不是共享的 {@code displayScreen}：后者只收 {@code ExtensionScreen}。</p>
      */
     public void openAnnouncements() {
-        GuiAnnouncements.open(this);
+        chatAnnouncement = chatReturn != null;
+        try { GuiAnnouncements.open(this); }
+        finally { chatAnnouncement = false; }
     }
 
     public void openDownloadManager() {

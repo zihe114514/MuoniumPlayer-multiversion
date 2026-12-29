@@ -17,6 +17,11 @@ import net.minecraft.server.packs.repository.PackRepository;
 /** Minecraft 1.20.1. Only the main target's (II)V blit is a presentation event. */
 public final class RuntimeHost {
     private RuntimeHost() {}
+    public static com.muoniumplayer.live.ChatEvents chatEvents() {
+        return new com.muoniumplayer.live.ChatEvents("1.20.1",
+                net.minecraft.client.gui.GuiGraphics.class,
+                null,null,null,null,null);
+    }
     public static com.muoniumplayer.live.EntityEvents entityEvents() {
         return com.muoniumplayer.live.EntityEvents.immediate(net.minecraft.client.model.EntityModel.class,
                 net.minecraft.client.renderer.MultiBufferSource.class,(pose,entity)->pose.mulPose(
