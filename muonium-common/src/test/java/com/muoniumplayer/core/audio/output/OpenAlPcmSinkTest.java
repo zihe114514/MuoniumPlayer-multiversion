@@ -272,14 +272,19 @@ class OpenAlPcmSinkTest {
             assertEquals("USB Headset", sink.currentDeviceName());
 
             first.health = PcmOutputDriver.Health.DEVICE_LOST;
-            await(() -> second.opens == 1 && first.closes == 1);
+            // Driver.open only starts the handoff. Wait for the owner to publish the replacement.
+            await(() -> sink.diagnostics().reopens() == 1);
+            assertEquals(1, second.opens);
+            assertEquals(1, first.closes);
             assertEquals(0.35f, second.gain);
             assertFalse(second.paused);
             assertEquals("Realtek Speakers", sink.currentDeviceName());
 
             sink.pause();
             second.health = PcmOutputDriver.Health.DEFAULT_CHANGED;
-            await(() -> third.opens == 1 && second.closes == 1);
+            await(() -> sink.diagnostics().reopens() == 2);
+            assertEquals(1, third.opens);
+            assertEquals(1, second.closes);
             assertTrue(third.paused);
             assertEquals(0.35f, third.gain);
             assertEquals("USB Headset", sink.currentDeviceName());
@@ -290,6 +295,56 @@ class OpenAlPcmSinkTest {
             assertEquals(List.of(0.5f, -0.5f), third.received);
         }
         assertEquals(1, third.closes);
+    }
+
+    @Test void commandsDuringReopenAreAcknowledgedOnlyAfterReachingTheNewDriver() throws Exception {
+        FakeDriver first = new FakeDriver();
+        FakeDriver second = new FakeDriver();
+        CountDownLatch applying = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        second.beforeGain = () -> {
+            applying.countDown();
+            try {
+                assertTrue(proceed.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        };
+        AtomicInteger index = new AtomicInteger();
+        var drivers = List.of(first, second);
+        try (var sink = OpenAlPcmSink.open(48000, 2, () -> drivers.get(index.getAndIncrement()))) {
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            Thread pause = new Thread(() -> {
+                try { sink.pause(); }
+                catch (Throwable t) { failure.compareAndSet(null, t); }
+            }, "test-reopen-pause");
+            Thread gain = new Thread(() -> {
+                try { sink.setGain(.25f); }
+                catch (Throwable t) { failure.compareAndSet(null, t); }
+            }, "test-reopen-gain");
+            first.health = PcmOutputDriver.Health.DEVICE_LOST;
+            try {
+                assertTrue(applying.await(3, TimeUnit.SECONDS));
+                assertEquals(0, sink.diagnostics().reopens());
+                pause.start();
+                gain.start();
+                // Both callers have submitted their commands and are waiting for the owner.
+                await(() -> pause.getState() == Thread.State.TIMED_WAITING
+                        && gain.getState() == Thread.State.TIMED_WAITING);
+            } finally {
+                proceed.countDown();
+            }
+            pause.join(3000);
+            gain.join(3000);
+            assertFalse(pause.isAlive());
+            assertFalse(gain.isAlive());
+            assertNull(failure.get());
+            assertEquals(1, sink.diagnostics().reopens());
+            assertTrue(second.paused);
+            assertEquals(.25f, second.gain);
+        }
+        assertEquals(1, second.closes);
     }
 
     @Test void threeSecondStallWatchdogReopensAndFailsOnlyIfReplacementAlsoStalls() throws Exception {
@@ -304,7 +359,9 @@ class OpenAlPcmSinkTest {
 
         try (OpenAlPcmSink sink = OpenAlPcmSink.open(48000, 2, () -> recoverySequence.get(idx1.getAndIncrement()))) {
             sink.write(new float[4096], 0, 2048);
-            await(() -> recovered.opens == 1 && stalled.closes == 1, 6);
+            await(() -> sink.diagnostics().reopens() == 1, 6);
+            assertEquals(1, recovered.opens);
+            assertEquals(1, stalled.closes);
             sink.write(new float[] {0.75f, -0.75f}, 0, 1);
             sink.drain();
             assertTrue(recovered.received.contains(0.75f));
@@ -384,6 +441,7 @@ class OpenAlPcmSinkTest {
         int pendingFrames;
         int maximumPending;
         volatile float gain = 1f;
+        Runnable beforeGain;
         final List<Float> received = new ArrayList<>();
         final Set<float[]> inputIdentities = Collections.newSetFromMap(new IdentityHashMap<>());
         private void check() { assertEquals(owner, Thread.currentThread()); }
@@ -410,7 +468,11 @@ class OpenAlPcmSinkTest {
             for (int i = 0; i < frames * channels; i++) received.add(samples[i]);
         }
         @Override public int queuedFrames() { check(); return pendingFrames; }
-        @Override public void setGain(float gain) { check(); this.gain = gain; }
+        @Override public void setGain(float gain) {
+            check();
+            if (beforeGain != null) beforeGain.run();
+            this.gain = gain;
+        }
         @Override public void pause() { check(); paused = true; }
         @Override public void resume() { check(); paused = false; }
         @Override public void clear() { check(); pending = pendingFrames = 0; }

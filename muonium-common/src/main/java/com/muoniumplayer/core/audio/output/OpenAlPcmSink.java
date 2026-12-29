@@ -561,15 +561,9 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
         if (oldDriver != null) {
             try { oldDriver.close(); } catch (Throwable ignored) { }
         }
-        float currentGain;
-        boolean currentPaused;
-        boolean currentAccepting;
         synchronized (state) {
             nativeFrames = 0;
             inFlightFrames = 0;
-            currentGain = gain;
-            currentPaused = paused;
-            currentAccepting = accepting;
             state.notifyAll();
         }
         long deadline = singleTry ? System.nanoTime() : System.nanoTime() + REOPEN_RETRY_WINDOW_NANOS;
@@ -584,26 +578,36 @@ public final class OpenAlPcmSink implements StreamingPcmSink {
             try {
                 next = Objects.requireNonNull(driverFactory.get(), "driver");
                 next.open(sampleRate, channels);
+                // Opening a device may block. Sample the controls after open and acknowledge
+                // only this snapshot. A newer request stays pending for the next owner turn.
+                long applied;
+                float currentGain;
+                boolean shouldPause;
+                synchronized (state) {
+                    applied = controlRequested;
+                    currentGain = gain;
+                    shouldPause = paused || !accepting;
+                }
                 next.setGain(currentGain);
-                if (currentPaused || !currentAccepting) next.pause(); else next.resume();
+                if (shouldPause) next.pause(); else next.resume();
                 capabilities = next.capabilities();
                 outputChannels = next.outputChannels();
                 float32 = next.usesFloat32();
                 deviceName = safeDeviceName(next);
                 contextRate = next.contextRate();
                 previousRestarts = drainedRestarts;
-                reopenCount++;
                 synchronized (state) {
                     if (clearApplied != clearRequested) {
                         bufferedFrames = 0;
                         readSample = writeSample = 0;
                         clearApplied = clearRequested;
                     }
-                    controlApplied = controlRequested;
+                    controlApplied = applied;
                     reopenError = null;
                     if (targetReopen > reopenApplied) {
                         reopenApplied = targetReopen;
                     }
+                    reopenCount++;
                     state.notifyAll();
                 }
                 System.out.println("[MuoniumPlayer/Audio] Reloaded OpenAL output (" + reason + ")"

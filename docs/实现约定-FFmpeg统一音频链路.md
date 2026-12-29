@@ -123,3 +123,9 @@ ProgressiveMusic 仍由单个后台线程执行下载、解码和缓存发布。
 ## 2026-12-26 第十四阶段的文件播放首段预读
 
 共享文件播放经 AudioPlayer.loadUsableSoundFile、SoundFile、SampleLoader.loadStreamedFloatSample、RafWAVEFileParser.makeSample 创建 RafFloatSample。加载线程先填充从零开始的有效区间，最多 61440 个交错采样，短文件以实际长度为准，再交给原有低优先级预读线程。环容量仍为 65536，窗口仍为 4096。已有起播窗口在准备位置为零时复用，非零 cue 的预读契约不变。primeWindowAt 仍只预热文件页，不将远位置数据发布到正在消费的环。不新增音频回调上的读盘、网络和界面工作。验证见 RafFloatSampleTest 的冷启动、远位置预热、前后跳读、24 位采样、EOF 与退出用例。
+
+## 2026-12-30 OpenAL 更换设备时的控制确认
+
+OpenAlPcmSink 的所有者线程打开替代设备后，在同一把状态锁下读取音量、暂停状态和控制请求序号。应用这些值后只能确认这一次快照对应的序号。切换期间新到的暂停、恢复和音量请求留给下一轮处理，调用方仍等待设备实际应用状态。设备名称、输出参数及本次确认写入后才递增 diagnostics().reopens()。
+
+自动重连测试用这个已发布的计数确认切换，再检查新旧设备开关次数、名称、音量和暂停状态。OpenAlPcmSinkTest 另用同步门闩让暂停和音量指令在切换中到达，验证调用返回时新设备确实收到两条指令。
