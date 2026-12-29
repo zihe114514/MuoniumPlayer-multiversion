@@ -1545,6 +1545,19 @@ public final class SkijaHost {
         return inFrame;
     }
 
+    public static boolean hasPlayerFrame() { return !disabled && pendingComposite; }
+
+    /** Keep the active window and shared font resources alive for the next session. */
+    public static void suspendSession() {
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        postCompositeFromHud = topHudCacheValid = false;
+        postCompositeOverlay = null;
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        closeOffscreen();
+        GgtuFrame.release();
+    }
+
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
         DxSession.close();

@@ -1,5 +1,9 @@
 # 1.21.11 车道补充规范
 
+## 运行期加载约定
+
+Fabric API 0.141.6+1.21.11 的 afterRender 对应 GuiGraphics，HudRenderCallback 接收 DeltaTracker。NeoForge 21.11.45 使用 RenderGuiEvent.Post。主目标 RenderTarget.blitToScreen()V 的 Fabric 正式名是 method_1237。保留窗口关闭和 GgtuFrame 的交接顺序。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 沿用 `Camera.xRot()` / `yRot()` 的根姿态。只在 `bobFreeApply` 为世界写入纯透视时缓存本帧矩阵，恢复后失效。NeoForge 21.11.45 的 `ValidationGpuTexture.getRealTexture()` 仅在加载器入口接线，主目标和字形页都由 `WorldLyricsBridge.textureId` 解析。Fabric 的 `GlTexture` 可直接借用，未知纹理退回原宿主。
