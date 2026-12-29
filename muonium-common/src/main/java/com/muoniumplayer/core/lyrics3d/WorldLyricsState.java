@@ -3774,9 +3774,12 @@ public final class WorldLyricsState {
                 && CloudMusic.lyricsMatchCurrentTrack();
     }
 
-    /** 供测试：重置全部帧间状态。 */
-    void resetForTest() {
+    /** End a client session at a render-thread boundary. A new session can play the
+     * very same song, so a changed track id cannot be relied on to discard its anchors. */
+    public void releaseSession() {
         prepared = null;
+        upcomingEndMs = warmupFrameMs = lastFrameNanos = 0L;
+        upcomingIndex = 0;
         lastTimelineLines = null;
         active = null;
         fading.clear();
@@ -3795,5 +3798,9 @@ public final class WorldLyricsState {
         cachedSplitSource = null;
         cachedFilteredLines = null;
         cachedFilteredRevision = -1;
+    }
+
+    void resetForTest() {
+        releaseSession();
     }
 }

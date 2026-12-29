@@ -829,6 +829,19 @@ public final class LyricGlyphAtlas {
         deletePages(retired);
     }
 
+    /** Client render thread, after the last world pass. No later HUD heartbeat is guaranteed. */
+    public static void releaseSession() {
+        List<RetiredPage> retired;
+        synchronized (LOCK) {
+            if (!PAGES.isEmpty()) invalidateAll();
+            retired = new ArrayList<>(RETIRED_PAGES);
+            RETIRED_PAGES.clear();
+            idleSince = Long.MIN_VALUE;
+        }
+        // The actual texture owner can call back into the font layer.
+        deletePages(retired);
+    }
+
     private static void deletePages(List<RetiredPage> retired) {
         for (RetiredPage entry : retired) {
             if (entry.host == null) continue;

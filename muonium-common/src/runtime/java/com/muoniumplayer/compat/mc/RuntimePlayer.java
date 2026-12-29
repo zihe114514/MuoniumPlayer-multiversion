@@ -66,9 +66,9 @@ public final class RuntimePlayer {
                 if (closed) { result.complete("stopped"); return; }
                 if (RuntimeAssets.busy()) { result.complete("starting"); return; }
                 if ("stop".equals(command)) {
-                    stop(mc);
+                    boolean cleaned=stop(mc);
                     RuntimeAssets.reload(mc,false).whenComplete((unused,issue)->
-                            result.complete(issue==null?"stopped":"stop_reload_failed"));
+                            result.complete(!cleaned?"cleanup_failed":issue==null?"stopped":"stop_reload_failed"));
                     return;
                 }
                 if (broken) { result.complete("failed"); return; }
@@ -225,32 +225,59 @@ public final class RuntimePlayer {
         return s!=null && s.getClass().getClassLoader()==RuntimePlayer.class.getClassLoader()
                 && s.getClass().getName().startsWith("com.muoniumplayer.");
     }
-    private static void stop(Minecraft mc) {
+    // A single failing optional component must never prevent audio shutdown,
+    // camera restoration, or removal of the player's packs.
+    private static final class Cleanup {
+        boolean complete=true;
+        void run(String step,Runnable action) {
+            try { action.run(); }
+            catch(Throwable problem) {
+                complete=false;
+                LOG.log(System.Logger.Level.WARNING,"Session cleanup: "+step,problem);
+            }
+        }
+    }
+
+    private static boolean stop(Minecraft mc) {
         active=false;
         System.clearProperty("muonium.loader.playerActive");
         generation++;
         if(firstFrame!=null){firstFrame.complete("stopped");firstFrame=null;}
         Arrays.fill(pressed,false);
-        try {
+        var cleanup=new Cleanup();
+        cleanup.run("screen",()->{
             if(ours(RuntimeHost.screen(mc)) || (ircPrompt!=null && RuntimeHost.screen(mc)==ircPrompt))
                 RuntimeHost.show(mc,mc.level==null && previous instanceof TitleScreen ? previous : null);
-        } finally {
-            previous=null;
-            ircPrompt=null;
-            stopIrc();
-            try {
-                if(initialized){
-                    com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.releaseResources();
-                    com.muoniumplayer.core.ncm.music.SmtcPublisher.shutdown();
-                    com.muoniumplayer.core.ncm.music.ExternalMediaService.stop();
-                    com.muoniumplayer.core.ncm.music.ExternalPlayback.forceDetachIfMirroring();
-                    CloudMusic.stopPlaybackAndClear(null);
-                }
-            }
-            finally{
-                try{Engine.shutdownOutput();}finally{if(initialized&&!windowClosed)SkijaHost.suspendSession();}
-            }
+        });
+        previous=null;
+        ircPrompt=null;
+        if(initialized) {
+            cleanup.run("cinematic",com.muoniumplayer.core.cine.CineDirector::releaseSession);
+            cleanup.run("camera",CineProbe::left);
+            cleanup.run("direct room",com.muoniumplayer.party.direct.MpDirect::close);
+            cleanup.run("relay room",()->{
+                var relay=com.muoniumplayer.party.relay.MpRelay.instance();
+                if(relay!=null)relay.close();
+            });
+            cleanup.run("room",com.muoniumplayer.party.MpPartyClient::onDisconnect);
         }
+        cleanup.run("IRC",RuntimePlayer::stopIrc);
+        if(initialized){
+            cleanup.run("media controls",com.muoniumplayer.core.ncm.music.SmtcPublisher::shutdown);
+            cleanup.run("external service",com.muoniumplayer.core.ncm.music.ExternalMediaService::stop);
+            cleanup.run("external playback",com.muoniumplayer.core.ncm.music.ExternalPlayback::forceDetachIfMirroring);
+            cleanup.run("playback",()->CloudMusic.stopPlaybackAndClear(null));
+        }
+        cleanup.run("audio output",Engine::shutdownOutput);
+        if(initialized && !windowClosed) {
+            cleanup.run("world lyrics",com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer::releaseResources);
+            cleanup.run("lyric anchors",com.muoniumplayer.core.lyrics3d.WorldLyricsState.get()::releaseSession);
+            cleanup.run("lyric batch",com.muoniumplayer.render.skija.GlLyricBatch::release);
+            cleanup.run("lyric trails",com.muoniumplayer.render.skija.SkijaTrailRenderer::release);
+            cleanup.run("glyph atlas",com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas::releaseSession);
+            cleanup.run("window",SkijaHost::suspendSession);
+        }
+        return cleanup.complete;
     }
     private static void fail(Minecraft mc, Throwable failure){
         LOG.log(System.Logger.Level.ERROR,"Runtime playback stopped",failure);
