@@ -20,6 +20,10 @@ public final class StartupScreen extends Screen {
         this.resume = resume;
     }
 
+    public static void releaseSession() {
+        if (GameRestart.isSessionOnly()) active = null;
+    }
+
     public static void open(Runnable resume) {
         Minecraft mc = Minecraft.getInstance();
         active = new StartupScreen(resume);
@@ -60,7 +64,11 @@ public final class StartupScreen extends Screen {
                     Minecraft.getInstance().keyboardHandler.setClipboard(StartupRecovery.repairInfo()))
                     .bounds(copyX, y, 74, 20).build());
         }
-        addRenderableWidget(Button.builder(Component.literal("退出游戏"), button -> {
+        addRenderableWidget(Button.builder(Component.literal(GameRestart.isSessionOnly() ? "取消加载" : "退出游戏"), button -> {
+            if (GameRestart.isSessionOnly()) {
+                com.muoniumplayer.compat.mc.RuntimePlayer.cancelStartup();
+                return;
+            }
             GameRestart.cancel();
             Minecraft.getInstance().stop();
         }).bounds(center + (action == StartupRecovery.Action.RETRY ? 41 : 3), y, 74, 20).build());

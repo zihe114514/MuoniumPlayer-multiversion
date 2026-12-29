@@ -104,6 +104,8 @@ public final class GameRestart {
     // Set before the temporary player's first native lookup. This static belongs
     // to its isolated player class loader, never to a normally installed copy.
     private static volatile boolean sessionOnly;
+    public static boolean isSessionOnly() { return sessionOnly; }
+
     public static void disableForLiveSession() {
         sessionOnly = true;
     }

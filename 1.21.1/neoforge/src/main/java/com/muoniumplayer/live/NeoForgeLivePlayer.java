@@ -44,8 +44,10 @@ public final class NeoForgeLivePlayer {
                 com.muoniumplayer.compat.mc.SpeakerRenderBridge.render(true);
             });
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
-            bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));
-            bus.addListener(RenderGuiEvent.Post.class,e->RuntimePlayer.hud());
+            bus.addListener(ScreenEvent.Init.Post.class,
+                    e->RuntimePlayer.announcement(e.getScreen(),e::addListener,e::removeListener));
+            bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen(),e.getGuiGraphics()));
+            bus.addListener(RenderGuiEvent.Post.class,e->RuntimePlayer.hudLayer(e.getGuiGraphics()));
         });
     }
 }

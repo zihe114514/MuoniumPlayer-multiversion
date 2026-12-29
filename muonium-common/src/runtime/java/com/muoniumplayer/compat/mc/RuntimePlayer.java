@@ -89,9 +89,14 @@ public final class RuntimePlayer {
     private static void open(Minecraft mc, CompletableFuture<String> result, String loader, String version,
                              Path config, Predicate<String> mods, Runnable attach) {
         if (!initialized) {
-            if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
             RuntimeHost.resetMouse();
             MuoniumPlayerClient.setLoaderId(loader);
+            RuntimeHost.initializeForSession(mods);
+            if (!SkijaNatives.status().loaded()) {
+                LOG.log(System.Logger.Level.WARNING,"Native package not ready: "+SkijaNatives.failure());
+                RuntimeAssets.reload(mc,false).whenComplete((unused,issue)->result.complete("native_missing"));
+                return;
+            }
             // The same OpenAPI, settings, player modules, fonts, audio and catalogs as the installed mod.
             MuoniumPlayerClient.getInstance().init();
             initialized = true;
@@ -107,6 +112,12 @@ public final class RuntimePlayer {
         }
         var screen = RuntimeHost.screen(mc);
         if (!ours(screen)) previous = screen;
+        if(com.muoniumplayer.render.skija.StartupRecovery.required()){
+            com.muoniumplayer.core.screens.StartupScreen.open(OnboardingManager::openPlayerEntry);
+            System.setProperty("muonium.loader.playerActive","true");
+            result.complete("legacy_config");
+            return;
+        }
         firstFrame = result;
         long expected = ++generation;
         if (!MusicKeybindDispatch.isPlayerUi(screen)) OnboardingManager.openPlayerEntry();
@@ -144,6 +155,14 @@ public final class RuntimePlayer {
         }
     }
 
+    public static void cancelStartup() {
+        if(!active || closed || !com.muoniumplayer.core.update.GameRestart.isSessionOnly())return;
+        Minecraft mc=Minecraft.getInstance();
+        if(mc==null || !(RuntimeHost.screen(mc) instanceof com.muoniumplayer.core.screens.StartupScreen))return;
+        stop(mc);
+        if(!RuntimeAssets.busy())RuntimeAssets.reload(mc,false);
+    }
+
     static void openIrcFromTitle(Minecraft mc) {
         if(!active || !irc || ircOpen==null)return;
         try{
@@ -171,12 +190,36 @@ public final class RuntimePlayer {
         } catch (Throwable failure) { fail(mc,failure); }
     }
 
-    public static void screen(Screen screen) {
+    private static Runnable removeAnnouncement;
+
+    public static void announcement(Screen screen,
+            java.util.function.Consumer<net.minecraft.client.gui.components.Button> add,
+            java.util.function.Consumer<net.minecraft.client.gui.components.Button> remove) {
+        if(!active || !com.muoniumplayer.core.screens.TitleMenuAnnouncementButton.appliesTo(screen))return;
+        clearAnnouncement();
+        var button=com.muoniumplayer.core.screens.TitleMenuAnnouncementButton.create();
+        add.accept(button);
+        removeAnnouncement=()->remove.accept(button);
+    }
+
+    private static void clearAnnouncement(){
+        var remove=removeAnnouncement;
+        removeAnnouncement=null;
+        if(remove!=null)remove.run();
+    }
+
+    public static void screen(Screen screen,Object graphics) {
         if (!active) return;
         try {
-            if (!screen.getClass().getName().startsWith("com.muoniumplayer.irc."))
-                MuoniumPlayerClient.getInstance().onScreenRendered(screen);
+            MuoniumPlayerClient.getInstance().onScreenRendered(screen);
+            RuntimeHost.layerNotice(graphics,true);
         } catch(Throwable failure){fail(Minecraft.getInstance(),failure);}
+    }
+    public static void hudLayer(Object graphics) {
+        if(!active)return;
+        // 26.3 schedules its own HUD after the vanilla extraction, including cached HUD frames.
+        if(!"26.3".equals(MuoniumPlayerClient.MC_VERSION))hud();
+        if(active)RuntimeHost.layerNotice(graphics,false);
     }
     public static void hud() {
         if (!active) return;
@@ -230,6 +273,8 @@ public final class RuntimePlayer {
         generation++;
         if(firstFrame!=null){firstFrame.complete("stopped");firstFrame=null;}
         var cleanup=new Cleanup();
+        cleanup.run("announcement",RuntimePlayer::clearAnnouncement);
+        cleanup.run("startup",com.muoniumplayer.core.screens.StartupScreen::releaseSession);
         cleanup.run("screen",()->{
             if(ours(RuntimeHost.screen(mc)) || (ircPrompt!=null && RuntimeHost.screen(mc)==ircPrompt))
                 RuntimeHost.show(mc,mc.level==null && previous instanceof TitleScreen ? previous : null);

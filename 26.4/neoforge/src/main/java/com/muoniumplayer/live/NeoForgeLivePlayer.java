@@ -33,8 +33,10 @@ public final class NeoForgeLivePlayer {
                     event -> RuntimeHost.collect(event.getSubmitNodeCollector()));
             bus.addListener(ClientTickEvent.Post.class,e->RuntimePlayer.tick(Minecraft.getInstance()));
             bus.addListener(ClientStoppingEvent.class,e->RuntimePlayer.shutdown(Minecraft.getInstance()));
-            bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen()));
-            bus.addListener(RenderHudEvent.Post.class,e->RuntimePlayer.hud());
+            bus.addListener(ScreenEvent.Init.Post.class,
+                    e->RuntimePlayer.announcement(e.getScreen(),e::addListener,e::removeListener));
+            bus.addListener(ScreenEvent.Render.Post.class,e->RuntimePlayer.screen(e.getScreen(),e.getGuiGraphics()));
+            bus.addListener(RenderHudEvent.Post.class,e->RuntimePlayer.hudLayer(e.getGuiGraphics()));
         });
     }
 }

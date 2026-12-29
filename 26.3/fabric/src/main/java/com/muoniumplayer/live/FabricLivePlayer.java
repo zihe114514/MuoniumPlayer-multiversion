@@ -42,12 +42,15 @@ public final class FabricLivePlayer {
             ClientTickEvents.END_CLIENT_TICK.register(RuntimePlayer::tick);
             ClientLifecycleEvents.CLIENT_STOPPING.register(RuntimePlayer::shutdown);
             ScreenEvents.AFTER_INIT.register((mc,screen,width,height)->{
+                RuntimePlayer.announcement(screen,
+                        button->net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).add(button),
+                        button->net.fabricmc.fabric.api.client.screen.v1.Screens.getWidgets(screen).remove(button));
                 if(RuntimePlayer.active()) ScreenEvents.afterExtract(screen).register(
-                        (current,graphics,x,y,delta)->RuntimePlayer.screen(current));
+                        (current,graphics,x,y,delta)->RuntimePlayer.screen(current,graphics));
             });
             // The player's HUD follows Gui.extractRenderState, including cached-vanilla frames.
             HudElementRegistry.addLast(Identifier.fromNamespaceAndPath("muonium","runtime_hud"),(graphics,delta)->{
-                if(RuntimePlayer.active())com.muoniumplayer.MuoniumPlayerClient.getInstance().onRenderLayerNotice(graphics,false);
+                RuntimePlayer.hudLayer(graphics);
             });
         });
     }

@@ -53,6 +53,13 @@ public final class RuntimeHost {
     }
     static void deferCinematic(Runnable overlay){SkijaHost.deferPostCompositeCineOverlay(overlay);}
 
+    static void layerNotice(Object graphics,boolean screen) {
+        com.muoniumplayer.MuoniumPlayerClient.getInstance().onRenderLayerNotice(
+                (net.minecraft.client.gui.GuiGraphicsExtractor)graphics,screen);
+    }
+    static void initializeForSession(java.util.function.Predicate<String> mods) {
+        com.muoniumplayer.render.skija.StartupRecovery.initialize(mods.test("muoniumconfigv1"));
+    }
     public static com.muoniumplayer.live.ControlEvents controls() {
         return new com.muoniumplayer.live.ControlEvents(
                 net.minecraft.client.gui.screens.options.controls.KeyBindsScreen.class,

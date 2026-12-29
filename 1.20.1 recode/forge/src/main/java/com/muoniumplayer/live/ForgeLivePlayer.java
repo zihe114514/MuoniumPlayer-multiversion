@@ -70,9 +70,11 @@ public final class ForgeLivePlayer {
         bus.addListener(EventPriority.NORMAL, false, TickEvent.ClientTickEvent.class, e -> {
             if (e.phase == TickEvent.Phase.END) RuntimePlayer.tick(Minecraft.getInstance());
         });
+        bus.addListener(EventPriority.NORMAL, false, ScreenEvent.Init.Post.class,
+                e->RuntimePlayer.announcement(e.getScreen(),e::addListener,e::removeListener));
         bus.addListener(EventPriority.NORMAL, false, ScreenEvent.Render.Post.class,
-                e -> RuntimePlayer.screen(e.getScreen()));
-        bus.addListener(EventPriority.NORMAL, false, RenderGuiEvent.Post.class, e -> RuntimePlayer.hud());
+                e -> RuntimePlayer.screen(e.getScreen(),e.getGuiGraphics()));
+        bus.addListener(EventPriority.NORMAL, false, RenderGuiEvent.Post.class, e -> RuntimePlayer.hudLayer(e.getGuiGraphics()));
         // As in the regular Forge entry, this is the pre-blit DX handoff.
         bus.addListener(EventPriority.NORMAL, false, TickEvent.RenderTickEvent.class, e -> {
             if (e.phase != TickEvent.Phase.END || !RuntimePlayer.active() || !DxSession.needsFrame()) return;
