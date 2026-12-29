@@ -64,8 +64,40 @@ public final class HudSettingsModel {
     /** 需要用示意图解释选项的控件。选择和值仍走 CHOICE 原有契约。 */
     public enum Preview { ISLAND, ANCHOR, SPECTRUM, LYRICS, SONG_CARD }
 
-    /** 只有明确声明的小样才接收滑杆的显示值，和实际开合或路由动画彼此独立。 */
-    public enum MotionSample { PLAYER, PAGE }
+    /** 示意图只消费条目当前值。播放小样不触发设置写入、播放或游戏动作。 */
+    public enum MotionSample {
+        PLAYER, PAGE, WINDOW, FEED, MIX, TRANSITION, CUE, DUCK,
+        LYRICS, WORDS, FULLSCREEN, BACKGROUND, WORLD, AURORA,
+        ISLAND, EXPAND, SPINNER, COVER, TAGS, SPECTRUM, COLOR, GLASS,
+        SQUASH, SPIN, HEAD, CINEMA, BARS, ROOM, WATER, ECHO, RAIN;
+
+        static MotionSample forSlider(HudSetting setting) {
+            return switch (setting) {
+                case OSD_WIDTH, OSD_HEIGHT, CURRENT_LINE_SCALE, NORMAL_OPACITY, NORMAL_SCALE,
+                        NORMAL_SPACING, SCROLL_SMOOTHNESS, EDGE_FADE, SECONDARY_OPACITY,
+                        BLOSSOM_LINES, OSD_DUET_SPREAD -> LYRICS;
+                case CURRENT_WORD_SCALE, CURRENT_GLOW, FULLSCREEN_GLOW, NORMAL_GLOW, LYRIC_GLOW_SPREAD,
+                        LYRIC_FONT_SCALE, OSD_TRANSITION, OSD_PULSE, OSD_SMOOTHNESS -> WORDS;
+                case WORLD_LYRICS_DISTANCE, WORLD_LYRICS_DISTANCE_MIN, WORLD_LYRICS_DISTANCE_MAX,
+                        WORLD_LYRICS_SCALE, WORLD_LYRICS_SPREAD, WORLD_LYRICS_GLOW_STRENGTH,
+                        WORLD_LYRICS_GLOW_SPREAD -> WORLD;
+                case DYNAMIC_ISLAND_SCALE, DYNAMIC_ISLAND_Y, DYNAMIC_ISLAND_TEXT_SCALE,
+                        DYNAMIC_ISLAND_MAX_WIDTH, DYNAMIC_ISLAND_PROGRESS_HEIGHT,
+                        ISLAND_MUSIC_CAPSULE_MAX_WIDTH -> ISLAND;
+                case DYNAMIC_ISLAND_ENTRANCE_DURATION, DYNAMIC_ISLAND_OVERSHOOT,
+                        DYNAMIC_ISLAND_EXPAND_SPEED, DYNAMIC_ISLAND_COLLAPSE_SPEED,
+                        DYNAMIC_ISLAND_CONTENT_SPEED, ISLAND_MINI_CARD_SCALE -> EXPAND;
+                case DYNAMIC_ISLAND_SPINNER_SPEED -> SPINNER;
+                case SPECTRUM_BAR_COUNT_CUSTOM, SPECTRUM_HEIGHT, SPECTRUM_OPACITY -> SPECTRUM;
+                case BLOSSOM_BLUR, BLOSSOM_OPACITY, BLOSSOM_BORDER,
+                        GLASS_BLUR, GLASS_TINT, GLASS_EDGE_GLOW, GLASS_BLUR_ISLAND, GLASS_BLUR_PLAYER,
+                        GLASS_BLUR_LYRIC, GLASS_BLUR_EDITORS -> GLASS;
+                case TRANSPARENT_COMPRESSION, TRANSPARENT_WIDTH -> SQUASH;
+                case SPIN_STEP, SPIN_BASE_SPEED -> SPIN;
+                default -> null;
+            };
+        }
+    }
 
     /** 颜色条目的身份。取色器要知道自己在编辑哪一个，才能把 HSB 写回正确的字段。 */
     public enum ColorTarget {
@@ -144,7 +176,9 @@ public final class HudSettingsModel {
             return this;
         }
 
-        public MotionSample motionSample() { return sample; }
+        public MotionSample motionSample() {
+            return sample != null || setting == null ? sample : MotionSample.forSlider(setting);
+        }
 
         Entry illustrate(Preview style) {
             preview = style;

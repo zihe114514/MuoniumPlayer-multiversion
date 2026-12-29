@@ -29,7 +29,7 @@ final class AppearanceHudSection {
             themeChoice,
             choice("全局配色", "跟随封面取色，切歌时自动更新",
                     () -> ThemeColorSource.current().getDisplayName(), ThemeColorSource::next,
-                    ThemeColorSource.names(), ThemeColorSource::select),
+                    ThemeColorSource.names(), ThemeColorSource::select).sample(MotionSample.COLOR),
             themeGrid());
     }
 

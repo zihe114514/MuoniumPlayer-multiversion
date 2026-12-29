@@ -9,6 +9,17 @@ import static com.muoniumplayer.core.screens.hud.HudSettingsModel.*;
 final class EnvironmentHudSection {
     private EnvironmentHudSection() {}
 
+    private static final String[] STRENGTH = {"25%", "50%", "75%", "100%"};
+
+    static void selectStrength(String label, java.util.function.IntConsumer write) {
+        for (int i = 0; i < STRENGTH.length; i++) {
+            if (STRENGTH[i].equals(label)) {
+                write.accept((i + 1) * 25);
+                return;
+            }
+        }
+    }
+
     static Category create() {
         return new Category("场景声学", "让音乐随周围环境变化", 0xFF65C18C, HudSettingsIcons.SPEED,
                 // 总开关自己不该带条件：原先挂的是 worldLyricsEnabled（3D 歌词的开关），
@@ -27,7 +38,8 @@ final class EnvironmentHudSection {
                     () -> AcousticsSettings.setStrengthPercent(
                             AcousticsSettings.strengthPercent() >= 100 ? 25
                                     : AcousticsSettings.strengthPercent() / 25 * 25 + 25),
-                    new String[] {"25%", "50%", "75%", "100%"}, v -> { })
+                    STRENGTH, value -> selectStrength(value, AcousticsSettings::setStrengthPercent))
+                    .sample(MotionSample.ROOM)
                     .lockedWhen(() -> !AcousticsSettings.isEnabled(), "先开启「场景声学」"));
     }
 
@@ -36,15 +48,15 @@ final class EnvironmentHudSection {
         return new Group("环境效果", HudSettingsIcons.SPEED,
             toggle("水面之下", "潜入水下时让音乐变得低沉",
                     AcousticsSettings::isSubmersion,
-                    () -> AcousticsSettings.setSubmersion(!AcousticsSettings.isSubmersion()))
+                    () -> AcousticsSettings.setSubmersion(!AcousticsSettings.isSubmersion())).sample(MotionSample.WATER)
                     .lockedWhen(() -> !AcousticsSettings.isEnabled(), "先开启「场景声学」"),
             toggle("封闭空间", "在洞穴和封闭房间里加入回声",
                     AcousticsSettings::isEnclosure,
-                    () -> AcousticsSettings.setEnclosure(!AcousticsSettings.isEnclosure()))
+                    () -> AcousticsSettings.setEnclosure(!AcousticsSettings.isEnclosure())).sample(MotionSample.ECHO)
                     .lockedWhen(() -> !AcousticsSettings.isEnabled(), "先开启「场景声学」"),
             toggle("降水天气", "雨雪或雷暴时稍微降低音乐音量",
                     AcousticsSettings::isRainfall,
-                    () -> AcousticsSettings.setRainfall(!AcousticsSettings.isRainfall()))
+                    () -> AcousticsSettings.setRainfall(!AcousticsSettings.isRainfall())).sample(MotionSample.RAIN)
                     .lockedWhen(() -> !AcousticsSettings.isEnabled(), "先开启「场景声学」"));
     }
 }

@@ -57,7 +57,7 @@ final class PlaybackHudSection {
     private static Group automix() {
         return new Group("无缝切换", HudSettingsIcons.SPEED,
             toggle("无缝切换", "在上一首结束前淡入下一首，消除切歌空隙",
-                    () -> AutomixSettings.isEnabled(), () -> AutomixSettings.setEnabled(!AutomixSettings.isEnabled())),
+                    () -> AutomixSettings.isEnabled(), () -> AutomixSettings.setEnabled(!AutomixSettings.isEnabled())).sample(MotionSample.MIX),
             // 「无缝切换」关着时，它的全部参数置灰保留。
             choice("处理方案", "原版直接淡入淡出，智能混音需安装 Folia 模型",
                     new Supplier<String>() {
@@ -102,14 +102,14 @@ final class PlaybackHudSection {
                                 "EQ 曲线".equals(selected) ? AutomixSettings.TransitionAnimationStyle.CURVE
                                         : AutomixSettings.TransitionAnimationStyle.RING);
                         if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
-                    }).lockedWhen(() -> !AutomixSettings.isEnabled()
+                    }).sample(MotionSample.TRANSITION).lockedWhen(() -> !AutomixSettings.isEnabled()
                             || !AutomixSettings.isTransitionAnimationEnabled(), "开启无缝切换和过渡动画"),
             toggle("切点标记", "在进度条上标出交接点与重叠区间",
                     new BooleanSupplier() {
                         public boolean getAsBoolean() { return AutomixSettings.isCueMarkerEnabled(); }
                     }, new Runnable() {
                         public void run() { AutomixSettings.setCueMarkerEnabled(!AutomixSettings.isCueMarkerEnabled()); }
-                    }).lockedWhen(() -> !AutomixSettings.isEnabled(), "先开启「无缝切换」"),
+                    }).sample(MotionSample.CUE).lockedWhen(() -> !AutomixSettings.isEnabled(), "先开启「无缝切换」"),
             choice("原版重叠时长", "两首歌同时播放的时间，Folia 会自动调整",
                     () -> AutomixSettings.getOverlapLabel(), () -> AutomixSettings.cycleOverlapSeconds(), overlapChoices(), HudSettingsModel::setOverlapChoice, () -> !AutomixSettings.isFoliaEngine())
                     .lockedWhen(() -> !AutomixSettings.isEnabled(), "先开启「无缝切换」"));
@@ -172,7 +172,7 @@ final class PlaybackHudSection {
                     FocusVolumeDucker::getLevelLabel,
                     FocusVolumeDucker::cycleLevel,
                     FocusVolumeDucker.levelLabels(),
-                    FocusVolumeDucker::setLevelByLabel)
+                    FocusVolumeDucker::setLevelByLabel).sample(MotionSample.DUCK)
                     .lockedWhen(() -> !FocusVolumeDucker.isEnabled(), "先开启「失焦压低音乐」"));
     }
 

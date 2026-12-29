@@ -22,7 +22,7 @@ final class WorldLyricsHudSection {
                         "整行分成几块，带呼吸感地进出。",
                         "换句时文字飞起来重新排好，可开启拖尾。",
                         "词块飞入，外加描边大字和镜头转场。",
-                        "藤蔓随歌声生长，花朵逐字绽开。选择时会开启现代化渲染。"});
+                        "藤蔓随歌声生长，花朵逐字绽开。选择时会开启现代化渲染。"}).sample(MotionSample.WORLD);
         Entry sonnetDecorationsToggle = toggle("商籁文字装饰",
                 "显示曲线、丝带和粒子，关闭后保留文字动画",
                 () -> HudConfig.worldLyricsSonnetDecorations,
@@ -66,7 +66,7 @@ final class WorldLyricsHudSection {
                     WorldLyricsHudSection::blossomActive),
             toggle("极光天幕", "在天空绘制随节拍起伏的极光，需支持天幕渲染",
                     () -> HudConfig.worldLyricsAurora,
-                    () -> { HudConfig.worldLyricsAurora = !HudConfig.worldLyricsAurora; saveNow(); })
+                    () -> { HudConfig.worldLyricsAurora = !HudConfig.worldLyricsAurora; saveNow(); }).sample(MotionSample.AURORA)
                     .lockedWhen(() -> !com.muoniumplayer.core.lyrics3d.AuroraSky.available(), "当前环境无法绘制天幕"),
             sonnetDecorationsToggle,
             sonnetGlyphEffectsToggle,

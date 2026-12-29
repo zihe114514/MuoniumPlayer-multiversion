@@ -15,7 +15,7 @@ final class SpectrumHudSection {
                 () -> HudConfig.spectrumColorSource == 1 ? "封面取色" : "跟随主题",
                 () -> { HudConfig.spectrumColorSource = 1 - HudConfig.spectrumColorSource; saveNow(); },
                 new String[]{"跟随主题", "封面取色"},
-                value -> { HudConfig.spectrumColorSource = "封面取色".equals(value) ? 1 : 0; saveNow(); })
+                value -> { HudConfig.spectrumColorSource = "封面取色".equals(value) ? 1 : 0; saveNow(); }).sample(MotionSample.COLOR)
                 // 频谱关着时置灰保留（配色是频谱的一部分）。
                 .lockedWhen(() -> !HudConfig.spectrumEnabled, "先开启「音乐频谱」");
 
@@ -55,7 +55,7 @@ final class SpectrumHudSection {
             choice("全宽频谱柱数", "柱数越多越密，选「自定义」可细调",
                     () -> spectrumBarCountPresetLabel(),
                     () -> { HudConfig.spectrumBarCountPreset = (HudConfig.spectrumBarCountPreset + 1) % SPECTRUM_BAR_COUNT_CHOICES.length; saveNow(); },
-                    SPECTRUM_BAR_COUNT_CHOICES, HudSettingsModel::setSpectrumBarCountPreset)
+                    SPECTRUM_BAR_COUNT_CHOICES, HudSettingsModel::setSpectrumBarCountPreset).sample(MotionSample.SPECTRUM)
                     .lockedWhen(() -> !HudConfig.spectrumEnabled || !HudConfig.spectrumInHud
                             || HudConfig.spectrumHudStyle == 1, "开启游戏内频谱并选择「底部全宽」"),
             // 自定义柱数是「全宽频谱柱数 = 自定义」这一档的延伸：没选到那一档时收起。

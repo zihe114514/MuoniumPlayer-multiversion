@@ -62,7 +62,7 @@ final class IslandHudSection {
                     () -> HudConfig.islandHoverExpand, () -> {
                         HudConfig.islandHoverExpand = !HudConfig.islandHoverExpand;
                         saveNow();
-                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+                    }).sample(MotionSample.EXPAND).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
             choice("展开方式", "在聊天栏里如何打开音乐卡",
                     HudSettingsModel::islandExpandTriggerName,
                     () -> {
@@ -151,7 +151,7 @@ final class IslandHudSection {
                     new String[] {"动画慢一些，更柔和。",
                             "默认速度。",
                             "动画快一些，更利落。",
-                            "下面的三个滑块分别调弹出、收起和切换内容。"}),
+                            "下面的三个滑块分别调弹出、收起和切换内容。"}).sample(MotionSample.EXPAND),
             slider(HudSetting.DYNAMIC_ISLAND_EXPAND_SPEED, "调高后灵动岛展开更快",
                     HudSettingsModel::islandSpeedCustom),
             slider(HudSetting.DYNAMIC_ISLAND_COLLAPSE_SPEED, "调高后灵动岛收起更快",

@@ -26,6 +26,49 @@ final class SPlayerSettingsMotion {
         return edge * edge * (3 - 2 * edge) * (.75 + .25 * Math.cos((elapsed - 160) * Math.PI / 800));
     }
 
+    /** 只画一个文本串。快速切换时，淡出途中只更新目标，淡入途中从当前亮度反向。 */
+    static final class Caption {
+        private String shown, target;
+        private double visible = 1;
+        private boolean leaving;
+        private long start;
+        private double from;
+
+        void update(String next, long now) {
+            if (shown == null) {
+                shown = target = next;
+                return;
+            }
+            if (!next.equals(target)) {
+                target = next;
+                boolean out = !next.equals(shown);
+                if (out != leaving) {
+                    start = now;
+                    from = visible;
+                    leaving = out;
+                }
+            }
+            if (!leaving && visible >= 1) return;
+            if (leaving) {
+                double ms = Math.max(0, now - start) * .000001;
+                if (ms < 62) {
+                    visible = from * (1 - ms / 62);
+                    return;
+                }
+                shown = target;
+                leaving = false;
+                from = 0;
+                start += 62_000_000L;
+            }
+            double t = Math.max(0, Math.min(1, (now - start) / 132_000_000.0));
+            visible = 1 - (1 - from) * (1 - t) * (1 - t);
+        }
+
+        String text() { return shown; }
+        double offset() { return (leaving ? -3 : 4) * (1 - visible); }
+        double opacity() { return visible; }
+    }
+
     /** 快速点按也能看到回弹，再次按下时沿用已经显示的形变量。 */
     static final class Press {
         private final com.muoniumplayer.core.screens.ncm.effects.EffectsMotion.Spring spring =

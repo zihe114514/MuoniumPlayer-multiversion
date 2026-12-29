@@ -24,7 +24,7 @@ final class GeneralHudSection {
             toggle("窗口自适应缩放",
                     "跟随窗口大小缩放，独立于游戏的界面大小",
                     NCMPlayerConfig::isWindowAdaptiveScaleEnabled,
-                    NCMPlayerConfig::toggleWindowAdaptiveScale));
+                    NCMPlayerConfig::toggleWindowAdaptiveScale).sample(MotionSample.WINDOW));
     }
 
     private static Group motion() {
@@ -37,11 +37,11 @@ final class GeneralHudSection {
 
     private static Group externalPlayer() {
         return new Group("外部播放器", HudSettingsIcons.NOTE,
-            choice("播放态来源", "系统镜像只同步 Windows 的歌曲、进度和歌词，不在游戏内出声",
+            choice("播放态来源", "镜像 Windows 的进度和歌词，声音仍由系统播放器输出",
                     () -> playbackFeedLabel(), () -> cyclePlaybackFeed(), new String[] {"内置播放器", "系统播放器镜像"},
                             HudSettingsModel::setPlaybackFeedChoice,
                             new String[] {"用本模组自己放歌（默认）。",
-                                    "跟着 Windows 里别的播放器显示歌名、进度和歌词。需要 Windows 10/11，且那个播放器支持系统媒体控制。"}),
+                                    "跟着 Windows 里别的播放器显示歌名、进度和歌词。需要 Windows 10/11，且那个播放器支持系统媒体控制。"}).sample(MotionSample.FEED),
             action(() -> "系统媒体状态",
                     "检查系统播放器的连接和同步状态",
                     HudSettingsModel::probeExternalMedia,

@@ -92,7 +92,7 @@
 1 × CHOICE | 展开方式 | setting=- | 在聊天栏里如何打开音乐卡
 1 × CHOICE | 挂机多久启动 | setting=- | 停止操作多久后自动运镜
 1 × CHOICE | 播放器主题 | setting=- | 选择基础主题和玻璃效果
-1 × CHOICE | 播放态来源 | setting=- | 系统镜像只同步 Windows 的歌曲、进度和歌词，不在游戏内出声
+1 × CHOICE | 播放态来源 | setting=- | 镜像 Windows 的进度和歌词，声音仍由系统播放器输出
 1 × CHOICE | 显示翻译 | setting=- | 在原文下方显示译文或罗马音
 1 × CHOICE | 最短镜头 | setting=- | 限制切镜速度，默认每镜至少 3 秒
 1 × CHOICE | 标签语言 | setting=- | 设置音源、音质和歌词标签的语言

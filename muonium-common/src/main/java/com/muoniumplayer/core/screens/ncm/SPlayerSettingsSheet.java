@@ -60,6 +60,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private EffectsPalette colors;
     private WorkbenchControls workbench;
     private SPlayerSettingsTabs tabs;
+    private final SPlayerSettingsRail rail = new SPlayerSettingsRail();
     /** 上一页仅在离场时绘制。它从不挂回输入树，也不拥有纹理或画布。 */
     private Panel leaving;
     private boolean paintingExit;
@@ -71,6 +72,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
     private boolean indicatorReady;
     private final Tween headerHover = new Tween(0, 170, SettingsMotion.EASE_OUT);
+    private final SPlayerSettingsGlyph headingGlyph = new SPlayerSettingsGlyph();
     private final Press changePulse = new Press();
     private final Tween saveMark = new Tween(0, 155, SettingsMotion.EASE_OUT);
     private boolean showingSave;
@@ -271,8 +273,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final Tween hover = new Tween(0, SettingsMotion.CARD_MS, SettingsMotion.EASE_OUT);
         private final Tween down = new Tween(0, 85, SettingsMotion.EASE_OUT);
         private final double[] buttonLocal = new double[4];
+        private final SPlayerSettingsGlyph edit = new SPlayerSettingsGlyph();
 
         Heading() {
+            useClickBounds();
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !inside(x, y, buttonLocal[0], buttonLocal[1], buttonLocal[2], buttonLocal[3])) {
                     return false;
@@ -304,7 +308,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     SPlayerStyle.a(palette.onSurface(), 1, alpha));
             SPlayerStyle.fill(bx + inset, cy - u(15) + inset, w - 2 * inset, u(30) - 2 * inset, u(9 + 4 * h),
                     SPlayerStyle.a(palette.primary(), .12 + .09 * h, alpha));
-            SPlayerIcons.draw(SPlayerIcons.LAYOUT_GRID, bx + u(16), cy, u(14 + h),
+            edit.update(over, false, now);
+            edit.draw(SPlayerIcons.LAYOUT_GRID, bx + u(16), cy, u(14 + h),
                     SPlayerStyle.a(palette.primary(), 1, alpha));
             SPlayerStyle.text(label, "编辑 HUD", bx + u(28), cy, w - u(32),
                     SPlayerStyle.a(palette.primary(), 1, alpha));
@@ -324,6 +329,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         RoundedRectWidget box = new RoundedRectWidget();
         sidebar.addChild(box);
         box.setRadius(u(SettingsMetrics.RADIUS_LG));
+        box.useClickBounds();
         box.setShouldOverrideMouseCursor(true);
         box.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
@@ -391,6 +397,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
         };
         sidebar.addChild(clear);
+        clear.useClickBounds();
         clear.setShouldOverrideMouseCursor(true);
         clear.setBeforeRenderCallback(() -> clear.setBounds(u(SPlayerSettingsGeometry.SIDEBAR
                 - SPlayerSettingsGeometry.PAD - 42), u(SPlayerSettingsGeometry.SEARCH_TOP + 2), u(37), u(30)));
@@ -564,7 +571,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             if (button == 0) dispose();
             return button == 0;
         });
+        useClickBounds();
         dialog = DialogWidgets.dialog(this);
+        dialog.useClickBounds();
         RoundedRectWidget plate = DialogWidgets.background(dialog, u(SettingsMetrics.RADIUS_XL), () -> palette.surfaceAlt());
         plate.setBeforeRenderCallback(() -> {
             plate.setMargin(0);
@@ -629,6 +638,14 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private void ensureContent() {
         if (body != null) return;
         body = new ScrollPanel() {
+            @Override
+            protected void paintScrollIndicator(double cx, double top, double width, double length,
+                                                double maximum, float opacity, boolean hot, boolean dragging) {
+                rail.draw(tabs, fonts, palette, unit, getAlpha(), cx, getY(), getHeight(),
+                        top, length, actualScrollOffset, maximum, opacity,
+                        !blocked() && hot, !blocked() && dragging, SPlayerSettingsMotion.now());
+            }
+
             @Override
             protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
                 boolean visible = super.shouldRenderChildren(child, x, y);
@@ -699,6 +716,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             }
         };
         dialog.addChild(closeButton);
+        closeButton.useClickBounds();
         closeButton.setShouldOverrideMouseCursor(true);
         closeButton.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
@@ -792,7 +810,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         try {
             SkijaGfx.translate(cx, cy);
             SkijaGfx.rotateZ((float) (-18 * (1 - spring) + hover * 7));
-            SPlayerIcons.draw(SPlayerSettingsCategories.iconFor(page), 0, 0, u(22 * spring + 1.5 * hover),
+            headingGlyph.update(!blocked() && over, false, now);
+            headingGlyph.draw(SPlayerSettingsCategories.iconFor(page), 0, 0, u(22 * spring + 1.5 * hover),
                     SPlayerStyle.a(palette.primary(), t, alpha));
         } finally {
             SkijaGfx.popMatrix();
@@ -1076,6 +1095,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         if (navigate) {
             pageEnteredAt = SPlayerSettingsMotion.now();
             workbench.changeHeading(pageEnteredAt);
+            headingGlyph.trigger();
+            rail.reset();
             menuReveal = true;
             body.scrollToOffsetImmediately(0);
         }
@@ -1171,6 +1192,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         body.setBounds(Math.max(1, content.getWidth() - u(SPlayerSettingsGeometry.CONTENT_X) * 2),
                 Math.max(1, content.getHeight() - u(SPlayerSettingsGeometry.CONTENT_TOP + SPlayerSettingsGeometry.CONTENT_BOTTOM)));
         body.setPosition(u(SPlayerSettingsGeometry.CONTENT_X), u(SPlayerSettingsGeometry.CONTENT_TOP));
+        body.setIndicatorInsideViewport().setIndicatorInsideInset(-u(SPlayerSettingsGeometry.CONTENT_X * .5));
     }
 
     /**
@@ -1215,6 +1237,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             this.entry = entry;
             this.category = category;
             this.hit = hit;
+            useClickBounds();
             setClickable(entry != null);
             setShouldOverrideMouseCursor(entry != null);
             setBeforeRenderCallback(this::measureNow);
@@ -1387,11 +1410,13 @@ public final class SPlayerSettingsSheet extends NcmSheet {
     private final class CategoryRow extends AbstractWidget<CategoryRow> {
         private final HudSettingsModel.Category category;
         private final String icon, name;
+        private final SPlayerSettingsGlyph glyph = new SPlayerSettingsGlyph();
         private final Tween hovered = new Tween(0, 140, SettingsMotion.EASE_OUT);
         private final Tween activated = new Tween(0, 185, SettingsMotion.CSS_EASE);
         private final Press press = new Press();
 
         CategoryRow(HudSettingsModel.Category category) {
+            useClickBounds();
             this.category = category;
             icon = SPlayerSettingsCategories.iconFor(category);
             name = SPlayerSettingsCategories.caption(category.title);
@@ -1413,7 +1438,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double left = getX() + u(2 * hover + 2 * active + down);
             SPlayerStyle.fill(getX() + u(down), getY(), getWidth() - u(2 * down), getHeight() - u(1), u(9),
                     SPlayerStyle.a(palette.onSurface(), .065 * hover * (1 - .55 * active) + .05 * down, alpha));
-            SPlayerIcons.draw(icon, left + u(20), cy, u(17 + 1.5 * hover - down), SPlayerStyle.a(ink, 1, alpha));
+            glyph.update(over, page == category, now);
+            glyph.draw(icon, left + u(20), cy, u(17 + 1.5 * hover + active - down),
+                    SPlayerStyle.a(ink, 1, alpha));
             SPlayerStyle.text(font(u(14.5), false), name, left + u(40), cy,
                     getWidth() - u(76), SPlayerStyle.a(ink, 1, alpha));
             // 选中项右缘用三根短柱呼应工作台的开关。只在移入和切换时起伏。
@@ -1432,7 +1459,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         public boolean onMouseClicked(double relativeX, double relativeY, int button) {
             if (button != 0 || blocked() || searchSwap > .5) return false;
             press.trigger(SPlayerSettingsMotion.now());
-            if (page == category) body.targetScrollOffset = 0;
+            if (page == category) {
+                glyph.trigger();
+                headingGlyph.trigger();
+                body.targetScrollOffset = 0;
+            }
             activeCategory = category.title;
             highlightKey = null;
             clearSearch();
@@ -1442,9 +1473,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** 搜索框左侧的放大镜。 */
     private final class SearchIcon extends AbstractWidget<SearchIcon> {
+        private final SPlayerSettingsGlyph lens = new SPlayerSettingsGlyph();
+
         @Override
         public void onRender(double mouseX, double mouseY) {
-            SPlayerIcons.draw(SPlayerIcons.SEARCH, getX() + getWidth() * .5, getY() + getHeight() * .5,
+            lens.update(!blocked() && searchHover.value() > .2, search.isFocused(), SPlayerSettingsMotion.now());
+            lens.draw(SPlayerIcons.SEARCH, getX() + getWidth() * .5, getY() + getHeight() * .5,
                     u(15 + focusT),
                     SPlayerStyle.a(SPlayerStyle.mix(colors.muted(), palette.primary(), focusT), 1, getAlpha()));
         }
@@ -1638,11 +1672,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private RoundedImageWidget avatar;
 
         SettingRow(HudSettingsModel.Entry entry, int index) {
+            useClickBounds();
             this.entry = entry;
             this.index = index;
             lock.jump(entry.isLocked() ? 1 : 0);
             if (entry.motionSample() != null) {
-                preview = new SPlayerMotionPreview(fonts, entry.motionSample(), entry.setting.getValue());
+                preview = new SPlayerMotionPreview(fonts, entry);
                 addChild(preview);
             }
             if (entry.platform() != null) {
@@ -1709,7 +1744,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double controlWidth = Math.min(width - 2 * pad, control.preferredWidth());
             if (gallery) controlWidth = width - 2 * pad;
             if (entry.kind == HudSettingsModel.Kind.INFO) controlWidth = 0;
-            double textWidth = Math.max(1, width - 2 * pad - controlWidth - u(preview == null ? 18 : 105));
+            double sampleSpace = preview == null ? 0 : u(SPlayerMotionPreview.WIDTH + SPlayerMotionPreview.GAP)
+                    + (entry.kind == HudSettingsModel.Kind.TOGGLE ? u(50) - controlWidth : 0);
+            double textWidth = Math.max(1, width - 2 * pad - controlWidth - sampleSpace - u(18));
             String desc = entry.kind == HudSettingsModel.Kind.INFO ? entry.getValueText() : entry.description;
             CFontRenderer descFont = font(u(13.5), false);
             if (!gallery && (measuredFont != descFont || measuredWidth != textWidth
@@ -1732,6 +1769,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     controlWidth = width - 2 * pad;
                 }
             }
+            if (preview != null) height = Math.max(height, u(SPlayerMotionPreview.HEIGHT + 20));
             if (meter != null) height = u(186);
             if (gallery) height = controlHeight + u(30);
             height *= reveal.value();
@@ -1742,7 +1780,11 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double cy = meter == null ? (height - controlHeight) * .5 : u(33) - controlHeight * .5;
             if (entry.platform() != null && controlWidth == width - 2 * pad) cy = u(62);
             control.setBounds(width - pad - controlWidth, cy, controlWidth, controlHeight);
-            if (preview != null) preview.setBounds(control.getRelativeX() - u(87), cy, u(65), controlHeight);
+            if (preview != null) {
+                double ph = u(SPlayerMotionPreview.HEIGHT);
+                preview.setBounds(control.getRelativeX() - sampleSpace, (height - ph) * .5,
+                        u(SPlayerMotionPreview.WIDTH), ph);
+            }
         }
 
         @Override
@@ -1805,9 +1847,12 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             control.setHidden(shown <= .003);
             control.setAlpha((float) (shown * (1 - .52 * dim)));
             if (preview != null) {
+                preview.setHidden(shown <= .003);
                 preview.setAlpha(control.getWidgetAlpha());
-                preview.frame(unit, palette, !blocked() && !disabled && shown > .2,
-                        ((SliderControl) control).dragging, entry.setting.getValue());
+                String candidate = control instanceof ChoiceControl choice && !disabled && !paintingExit
+                        ? choice.previewOption(mouseX, mouseY) : null;
+                preview.frame(unit, palette, !blocked() && !disabled && shown > .2, over,
+                        control instanceof SliderControl slider && slider.dragging, candidate);
             }
             if (avatar != null) avatar.setAlpha((float) shown);
             if (shown <= .003) return;
@@ -1910,6 +1955,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         final HudSettingsModel.Entry entry;
 
         Control(HudSettingsModel.Entry entry) {
+            useClickBounds();
             this.entry = entry;
         }
 
@@ -2204,7 +2250,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             long now = SPlayerSettingsMotion.now();
             motion.update(entry.isOn(), now);
             boolean over = testHovered(mouseX, mouseY) && usable() && !blocked();
+            double rowHot = getParent() instanceof SettingRow row && usable() ? row.hover.value() : 0;
             double hot = highlight.update(over ? 1 : 0, now);
+            hot = Math.max(hot, .65 * rowHot);
             double down = pressed.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
             double pulse = getParent() instanceof SettingRow row ? row.feedback.value(now) : click.value(now);
             workbench.toggle(getX() + getWidth() * .5, getY() + getHeight() * .5, unit,
@@ -2245,6 +2293,9 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private boolean editing;
 
         private final Tween thumb = new Tween(0, 220, SettingsMotion.EXPO);
+        private final Tween aiming = new Tween(0, 125, SettingsMotion.EASE_OUT);
+        private final Press grip = new Press();
+        private double aim;
         private final Press error = new Press();
         private boolean initialRatio = true;
         private String draftStart;
@@ -2321,15 +2372,36 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             boolean overThumb = inside(mouseX, mouseY, trackX + trackW * ratio - u(10),
                     getY() - u(10), u(20), getHeight() + u(20));
             boolean over = !blocked() && usable() && testHovered(mouseX, mouseY);
-            hover.update(dragging || over && overThumb ? 1 : 0, SPlayerSettingsMotion.now());
-            double shown = hover.value();
+            long now = SPlayerSettingsMotion.now();
+            boolean targetable = over && !editing && !dragging && mouseX <= trackX + trackW + u(7);
+            if (targetable) aim = Math.max(0, Math.min(1, (mouseX - trackX) / trackW));
+            double ghost = aiming.update(targetable && !overThumb ? 1 : 0, now);
+            double shown = hover.update(dragging || targetable ? 1 : 0, now);
             SettingsControlPaint.track(palette, unit, alpha, trackX, trackY, trackW, ratio, shown);
+            if (ghost > .003) {
+                double start = trackX + trackW * Math.min(aim, ratio);
+                SPlayerStyle.fill(start, trackY - u(2), trackW * Math.abs(aim - ratio), u(4), u(2),
+                        SPlayerStyle.a(aim < ratio ? palette.panel() : palette.primary(), .44 * ghost, alpha));
+                SPlayerStyle.circle(trackX + aim * trackW, trackY, u(4.3 * ghost),
+                        SPlayerStyle.a(palette.primary(), ghost, alpha));
+            }
+            double tap = grip.value(now);
+            if (tap > .003) {
+                double r = u(10 + 5 * tap);
+                SPlayerStyle.stroke(trackX + trackW * ratio - r, trackY - r, 2 * r, 2 * r, r, u(1.5),
+                        SPlayerStyle.a(palette.primary(), .58 * tap, alpha));
+            }
             if (shown > .003) {
-                String value = HudSettingsModel.formatValue(setting, setting.getValue());
+                double pointer = targetable && !overThumb ? aim : ratio;
+                float previewValue = targetable && !overThumb
+                        ? SettingSlider.valueAt(setting, mouseX, trackX, trackW) : setting.getValue();
+                String value = HudSettingsModel.formatValue(setting, previewValue);
                 CFontRenderer font = font(u(SettingsMetrics.TINY), false);
                 double textW = font.getStringWidthD(value);
                 double w = textW + u(16), h = u(22);
-                double bx = trackX + trackW * ratio - w * .5, by = getY() - u(8) - h + u(4) * (1 - shown);
+                double bx = trackX + trackW * pointer - w * .5;
+                double by = getY() - u(6) - h + u(4) * (1 - shown);
+                if (by < body.getY() + u(3)) by = trackY + u(11 + 4 * shown);
                 bx = Math.max(getX(), Math.min(bx, trackX + trackW - w));
                 SettingsControlPaint.bubble(palette, unit, alpha, bx, by, w, h, shown);
                 SPlayerStyle.text(font, value, bx + u(8), by + h * .5, w - u(16),
@@ -2340,7 +2412,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double fx = getX() + getWidth() - fieldW, fy = getY() + (getHeight() - u(SettingsMetrics.CONTROL_H)) * .5, fh = u(SettingsMetrics.CONTROL_H);
             double focus = focused.update(editing ? 1 : over && mouseX >= fx ? .32 : 0, SPlayerSettingsMotion.now());
             SettingsControlPaint.numberField(palette, unit, alpha, fx, fy, fieldW, fh, focus);
-            double rejected = error.value(SPlayerSettingsMotion.now());
+            double rejected = error.value(now);
             if (rejected > .001) SPlayerStyle.stroke(fx, fy, fieldW, fh, u(8), u(2),
                     SPlayerStyle.a(colors.error(), rejected, alpha));
             field.getTextField().setFontRenderer(font(u(13.5), true));
@@ -2388,6 +2460,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                 return true;
             }
             dragging = true;
+            grip.trigger(SPlayerSettingsMotion.now());
             applyFromMouse(getX() + relativeX);
             return true;
         }
@@ -2445,6 +2518,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         /** SSelect 箭头：{@code transition-transform duration-200}，打开转 180°。 */
         private final Tween chevron = new Tween(0, SettingsMotion.CHEVRON_MS, SettingsMotion.EXPO);
+        private final SPlayerSettingsMotion.Caption caption = new SPlayerSettingsMotion.Caption();
 
         private final String[] options;
         private final SPlayerChoiceSamples samples;
@@ -2511,9 +2585,10 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double h = u(SettingsMetrics.CONTROL_H - 2 * press.value(now));
             SettingsControlPaint.dropdown(palette, unit, alpha, getX(), getY() + (getHeight() - h) * .5,
                     getWidth(), h, hovered, turned);
-            SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), entry.getValueText(), getX() + u(12),
-                    getY() + getHeight() * .5, getWidth() - u(36),
-                    SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
+            caption.update(entry.getValueText(), now);
+            SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), caption.text(), getX() + u(12),
+                    getY() + getHeight() * .5 + u(caption.offset()), getWidth() - u(36),
+                    SPlayerStyle.a(palette.onSurface(), caption.opacity(), alpha));
             // 箭头：打开时转 180°。
             SkijaGfx.pushMatrix();
             try {
@@ -2525,6 +2600,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             } finally {
                 SkijaGfx.popMatrix();
             }
+        }
+
+        /** 只改变小样。标签、选中底板和存档始终取已提交值。 */
+        String previewOption(double mx, double my) {
+            if (choiceAnchor == this && choicePopup != null && openChoice == entry) return choicePopup.choice();
+            if (!segmented || blocked() || !usable() || !testHovered(mx, my)
+                    || !inside(mx, my, body.getX(), body.getY(), body.getWidth(), body.getHeight())) return null;
+            int pos = (int) ((mx - getX() - u(3)) / partWidth());
+            return options[Math.max(0, Math.min(options.length - 1, pos))];
         }
 
         private boolean illustrated() {
@@ -2594,6 +2678,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
 
     /** {@code SColor}：色块 + HEX 文本，点开本层内的取色器。 */
     private final class ColorControl extends Control {
+        private final Tween arrow = new Tween(0, 190, SettingsMotion.EXPO);
         private final Tween glow = new Tween(0, 145, SettingsMotion.EASE_OUT);
 
         @Override
@@ -2626,8 +2711,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             SettingsControlPaint.swatch(palette, unit, alpha, getX(), y, getWidth(), h, color.getRGB(), false);
             if (hot > .001) SPlayerStyle.stroke(getX(), y, getWidth(), h, u(8), u(1 + hot),
                     SPlayerStyle.a(palette.primary(), hot, alpha));
-            SPlayerIcons.draw(SPlayerIcons.CHEVRON_DOWN, getX() + getWidth() - u(13), y + h * .5 + u(hot),
-                    u(13), SPlayerStyle.a(colors.muted(), .7 + .3 * hot, alpha));
+            SkijaGfx.pushMatrix();
+            try {
+                SkijaGfx.translate(getX() + getWidth() - u(13), y + h * .5 + u(hot));
+                SkijaGfx.rotateZ((float) (arrow.update(editing ? 1 : 0, SPlayerSettingsMotion.now()) * 180));
+                SPlayerIcons.draw(SPlayerIcons.CHEVRON_DOWN, 0, 0, u(13 + hot),
+                        SPlayerStyle.a(colors.muted(), .7 + .3 * hot, alpha));
+            } finally {
+                SkijaGfx.popMatrix();
+            }
             SPlayerStyle.text(font(u(SettingsMetrics.SMALL), false), String.format(Locale.ROOT, "#%06X", color.getRGB() & 0xFFFFFF),
                     getX() + u(36), y + h * .5, getWidth() - u(46),
                     SPlayerStyle.a(palette.onSurface(), 1.0, alpha));
@@ -3066,6 +3158,8 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         if (choice != null && entry != null && !entry.isChoiceEnabled(choice)) return;
         closeChoice();
         if (choice == null || entry == null || !usable(entry) || entry.hasChoiceLimit()) return;
+        choiceAnchor.press.trigger(SPlayerSettingsMotion.now());
+        if (choice.equals(entry.getValueText())) return;
         choiceAnchor.changed(() -> entry.setChoice(choice));
         commit();
     }

@@ -53,6 +53,89 @@ final class IconParts {
     static void draw(String key, IconGesture pose, int ink, boolean solid) {
         double a = pose.lead(), b = pose.middle(), c = pose.tail();
         switch (key) {
+            case COG -> {
+                // 两只旋钮相向滑动，连点沿用上次画到的位置。
+                double top = 7 + 7 * a, bottom = 17 - 7 * c;
+                line(4, 7, top - 3, 7, ink);
+                line(top + 3, 7, 19, 7, ink);
+                line(5, 17, bottom - 3, 17, ink);
+                line(bottom + 3, 17, 20, 17, ink);
+                ring(top, 7, 3, ink);
+                ring(bottom, 17, 3, ink);
+            }
+            case AUDIO_LINES -> {
+                level(2, 10, 13, a, ink);
+                level(6, 6, 17, b, ink);
+                level(10, 3, 21, -a, ink);
+                level(14, 8, 15, b, ink);
+                level(18, 5, 18, -c, ink);
+                level(22, 10, 13, c, ink);
+            }
+            case AUDIO_WAVEFORM -> {
+                SkijaGfx.translate(12, 12);
+                SkijaGfx.scale(1 + .08 * b, 1 - .36 * a + .12 * b - .18 * c);
+                original(key, 0, 0, 24, ink, solid);
+            }
+            case LAYOUT_GRID -> {
+                box(3 - a, 3 - a, 7, 7, 1, ink);
+                box(14 + b, 3 - b, 7, 7, 1, ink);
+                box(3 - b, 14 + b, 7, 7, 1, ink);
+                box(14 + c, 14 + c, 7, 7, 1, ink);
+            }
+            case MIC_VOCAL -> {
+                rotate(6, 17, -9 * pose.beat());
+                original(key, 12, 12, 24, ink, solid);
+                arc(16, 7, 8, -95, 82, fade(ink, a));
+                arc(16, 7, 11, -87, 65, fade(ink, .68 * c));
+            }
+            case ALBUM -> {
+                box(3, 3, 18, 18, 2, ink);
+                double y = 11 + 4 * a - 1.5 * c;
+                line(11, 3, 11, y, ink);
+                line(11, y, 14, y - 3, ink);
+                line(14, y - 3, 17, y, ink);
+                line(17, y, 17, 3, ink);
+            }
+            case HEADPHONES -> {
+                original(key, 12, 12 - 1.6 * a, 24, ink, solid);
+                level(10.5, 11, 11, a, fade(ink, a));
+                level(13.5, 11, 11, c, fade(ink, c));
+            }
+            case MONITOR -> {
+                original(key, 12, 12, 24, ink, solid);
+                double y = 10 + 4.2 * (a - c);
+                line(6, y, 18, y, fade(ink, b));
+            }
+            case PALETTE -> {
+                rotate(12, 15, -24 * pose.beat());
+                original(key, 12, 12, 24, ink, solid);
+                dot(6.5, 12.5, 1.85 * a, ink);
+                dot(8.5, 7.5, 1.85 * b, ink);
+                dot(13.5, 6.5, 1.85 * c, ink);
+            }
+            case PARTY_POPPER -> {
+                rotate(3, 21, 15 * pose.beat());
+                original(key, 12, 12, 24, ink, solid);
+                sparkle(4 - 2 * a, 4 - 3 * a, 1.8 * a, ink);
+                sparkle(19 + 3 * b, 5 - 3 * b, 2 * b, ink);
+                dot(18 + 5 * c, 17, 1.2 * c, ink);
+            }
+            case SPARKLES -> {
+                rotate(12, 12, 34 * pose.beat());
+                original(key, 12, 12, 24 - a * 3 + c * 3, ink, solid);
+                sparkle(4 - b, 4 - b, 2.2 * b, ink);
+                sparkle(19 + c, 19 + c, 1.8 * c, ink);
+            }
+            case HARD_DRIVE -> {
+                original(key, 12, 12 - 1.8 * b, 24, ink, solid);
+                dot(14, 16 - 1.8 * b, 1.25 * a, ink);
+                dot(18, 16 - 1.8 * b, 1.25 * c, ink);
+            }
+            case INFO -> {
+                ring(12, 12, 10, ink);
+                line(12, 16, 12, 12 + 1.2 * b, ink);
+                dot(12, 8 - 2.2 * a + 1.3 * c, 1 + .5 * b, ink);
+            }
             case DICES -> dice(pose, ink);
             case LIBRARY -> {
                 line(4, 4 - a, 4, 20 - 3 * a, ink);
@@ -283,6 +366,10 @@ final class IconParts {
     private static void hand(double x, double y, double length, double degrees, int ink) {
         double r = Math.toRadians(degrees);
         line(x, y, x + length * Math.cos(r), y + length * Math.sin(r), ink);
+    }
+
+    private static void level(double x, double top, double bottom, double amplitude, int ink) {
+        line(x, top - 3 * amplitude, x, bottom + 3 * amplitude, ink);
     }
 
     private static void slider(double y, double x, boolean reversed, int ink) {

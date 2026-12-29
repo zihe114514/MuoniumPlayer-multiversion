@@ -1,5 +1,16 @@
 # 实现约定：内置 Skija 设置中心
 
+## 控件反馈和效果示意（2026-12-29）
+
+适用于共享设置弹层及 26.3 Fabric 离屏探针。输入仍从播放器转发到 SPlayerSettingsSheet，未新增宿主或加载器接口。
+
+- 弹层、分组和控件用 useClickBounds 接收当前事件坐标。只有已绘制且仍可见的交互区可以命中。点击小样仅重播，不能穿透到整行开关。滚动后不可见的 SettingRow 通过 clearViewportHover 撤销上一帧命中。切页期间上一页保持只读。
+- SPlayerSettingsGlyph 复用播放器的 IconGesture 和 IconParts。停留 70 毫秒或选中触发一次，停在图标上不会持续循环。标题、HUD 入口、搜索与分类都用设置帧时钟推进。分组标签依据实际分组锚点逐项出现。下拉框选定后旧文案退出，再显示新文案。
+- ScrollPanel 的 paintScrollIndicator 只交给子类绘制。滚动范围、命中、指针捕获和释放仍归 ScrollInput.Bar。正文右侧由 SPlayerSettingsRail 用同一滑块坐标绘制刻度、当前位置和分组提示。提示用实际滚动位置，不提前显示目标位置。切页时清空提示。
+- HudSettingsModel.Entry.motionSample 只标记可演示的值控件。选项和主开关可显式声明，滑杆按 HudSetting 匹配。与多选缩略图互斥。SPlayerMotionPreview 持有单行的显示时间，悬停 155 毫秒后演一遍，数值型小样主要在操作中出现。播放器的两种速度使用独立 PlayerIslandMotion 和 SPlayerRouteTransition。其他小样用 SPlayerSampleScene 将显示值映射为简化图形。示意不使用真实曲目、音频线程、相机、实体或外部纹理。画布只在绘制时借用，字体由设置弹层统一管理。
+- 悬停短选项、移动下拉菜单焦点时，候选仅传给小样。Esc 和移开指针恢复已选项，确认才走原条目的写入接口。滑杆轨道的候选点和气泡共用 SettingSlider 的换算，右侧数字保留实际值。场景声学的强度档位调用 AcousticsSettings.setStrengthPercent。
+- 复验使用 SPlayerSettingsMotionContractTest、HudSettingsTaxonomyStaticTest、HudSettingsInventoryTest、SettingsPinyinTest、ScrollPanelTraversalTest 以及 SPlayerSettingsRenderProbeTest、SPlayerSettingsSearchProbeTest。Windows 原生离屏检查需要将测试 JVM 的 muonium.ci.skipSkijaNative 设为 false。另设环境变量 MUONIUM_SETTINGS_BENCH=1 可运行静止帧采样。离屏结果不代表游戏帧率或实体触屏实测。
+
 ## 全局设置弹层（2026-12-28 核对）
 
 本节适用于共享的播放器设置。以 `SPlayerSettingsSheet`、`HudSettingsModel`、`PlayerLayers`、`SettingsHostAccess` 和 26.3 Fabric 探针为准。下方旧设置中心的章节仅保留历史记录。

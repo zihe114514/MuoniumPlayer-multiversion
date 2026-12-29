@@ -71,6 +71,17 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
+    void environmentStrengthSubmitsTheChosenPercentExactlyOnce() {
+        var page = EnvironmentHudSection.create();
+        var entry = page.groups[0].entries[1];
+        assertEquals("声场强度", entry.getLabel());
+        List<Integer> writes = new ArrayList<>();
+        for (String choice : entry.getChoices()) EnvironmentHudSection.selectStrength(choice, writes::add);
+        EnvironmentHudSection.selectStrength("未知", writes::add);
+        assertEquals(List.of(25, 50, 75, 100), writes);
+    }
+
+    @Test
     void lyricSourcesSeparateInGameControlsFromFullscreenControls() {
         var page = Arrays.stream(HudSettingsModel.categories()).filter(c -> "歌词设置".equals(c.title))
                 .findFirst().orElseThrow();

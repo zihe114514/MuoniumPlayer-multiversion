@@ -48,10 +48,10 @@ final class SongCardHudSection {
                         HudConfig.animatedCoverEnabled = !HudConfig.animatedCoverEnabled;
                         syncAnimatedCoverModuleValue();
                         saveNow();
-                    }),
+                    }).sample(MotionSample.COVER),
             choice("标签语言",
                     "设置音源、音质和歌词标签的语言",
                     () -> NCMPlayerConfig.getNowPlayingTagLanguageLabel(), () -> NCMPlayerConfig.toggleNowPlayingTagsInEnglish(), tagLanguageChoices(), HudSettingsModel::setTagLanguage,
-                    new String[] {"更直观。", "胶囊里更清楚。"}));
+                    new String[] {"更直观。", "胶囊里更清楚。"}).sample(MotionSample.TAGS));
     }
 }

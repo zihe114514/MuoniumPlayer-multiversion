@@ -10,6 +10,58 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class SPlayerSettingsMotionContractTest {
     @Test
+    void iconsIgnoreBriefPassesAndSettleWithThePointerStillOverThem() {
+        var glyph = new SPlayerSettingsGlyph();
+        glyph.update(true, false, 0);
+        glyph.update(false, false, 40_000_000L);
+        assertFalse(glyph.moving());
+        glyph.update(true, false, 100_000_000L);
+        glyph.update(true, false, 190_000_000L);
+        assertTrue(glyph.moving());
+        for (int tick = 20; tick < 130; tick++) glyph.update(true, false, tick * 10_000_000L);
+        assertFalse(glyph.moving());
+        glyph.update(true, true, 1_300_000_000L);
+        assertTrue(glyph.moving());
+        glyph.update(false, true, 2_300_000_000L);
+        assertFalse(glyph.moving());
+    }
+
+    @Test
+    void choiceCaptionSettlesOnLatestValueWithoutShowingAnObsoleteSelection() {
+        var label = new SPlayerSettingsMotion.Caption();
+        label.update("经典", 0);
+        assertEquals(1, label.opacity());
+        label.update("浮名", 10_000_000L);
+        label.update("流光", 41_000_000L);
+        assertEquals("经典", label.text());
+        assertTrue(label.opacity() < 1 && label.opacity() > 0);
+        label.update("流光", 88_000_000L);
+        assertEquals("流光", label.text());
+        label.update("流光", 300_000_000L);
+        assertEquals(1, label.opacity());
+        assertEquals(0, label.offset());
+    }
+
+    @Test
+    void sceneSamplesOnlyBelongToValueControls() {
+        var covered = java.util.EnumSet.noneOf(com.muoniumplayer.core.screens.hud.HudSettingsModel.MotionSample.class);
+        for (var page : com.muoniumplayer.core.screens.hud.HudSettingsModel.categories()) {
+            for (var group : page.groups) {
+                for (var entry : group.entries) {
+                    if (entry.motionSample() == null) continue;
+                    assertTrue(switch (entry.kind) {
+                        case SLIDER, CHOICE, TOGGLE -> true;
+                        default -> false;
+                    }, entry.getLabel());
+                    assertNull(entry.preview(), "一个位置只允许一个演示控件");
+                    covered.add(entry.motionSample());
+                }
+            }
+        }
+        assertEquals(java.util.EnumSet.allOf(com.muoniumplayer.core.screens.hud.HudSettingsModel.MotionSample.class), covered);
+    }
+
+    @Test
     void themeTransitionKeepsTextDistinctEvenWhenTheBackgroundTurnsGrey() {
         SettingsPalette p = new SettingsPalette(false, 0xFFE687AA);
         int previous = p.panel() & 255;

@@ -15,6 +15,7 @@ import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.ScrollInput;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
@@ -405,6 +406,120 @@ class SPlayerSettingsRenderProbeTest {
             assertNull(field(sheet, "workbench"));
         } finally {
             HudConfig.worldLyricsEnabled = enabled;
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void replayAndChoiceAuditionDoNotApplySettings() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0};
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        int original = HudConfig.fullscreenLyricStyle;
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            Canvas canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 450);
+            ScrollPanel body = (ScrollPanel) field(sheet, "body");
+            var window = settingWidget(body, "窗口自适应缩放");
+            var toggle = (HudSettingsModel.Entry) field(window, "entry");
+            boolean enabled = toggle.isOn();
+            var preview = (AbstractWidget<?>) field(window, "preview");
+            sheet.onMouseClickReceived(preview.getX() + preview.getWidth() * .5,
+                    preview.getY() + preview.getHeight() * .5, 0);
+            renderAt(canvas, sheet, clock, 480);
+            assertTrue((boolean) field(preview, "playing"));
+            assertEquals(enabled, toggle.isOn(), "点预览不能触碰整行开关");
+            assertFalse((boolean) field(sheet, "showingSave"));
+            renderAt(canvas, sheet, clock, 2500);
+            assertFalse((boolean) field(preview, "playing"));
+
+            var source = settingWidget(body, "播放态来源");
+            var feed = (HudSettingsModel.Entry) field(source, "entry");
+            var segment = (AbstractWidget<?>) field(source, "control");
+            var sample = field(source, "preview");
+            String before = feed.getValueText();
+            int actual = Arrays.asList(feed.getChoices()).indexOf(before);
+            assertTrue(actual >= 0 && (boolean) field(segment, "segmented"));
+            double hover = segment.getX() + (actual == 0 ? .75 : .25) * segment.getWidth();
+            renderAt(canvas, sheet, clock, 2510, hover, segment.getY() + segment.getHeight() * .5);
+            assertEquals(1 - actual, field(sample, "option"));
+            assertEquals(before, feed.getValueText());
+            renderAt(canvas, sheet, clock, 2550);
+            assertEquals(actual, field(sample, "option"));
+            assertFalse((boolean) field(sheet, "showingSave"));
+
+            selectCategory(sheet, 2);
+            renderAt(canvas, sheet, clock, 2600);
+            renderAt(canvas, sheet, clock, 3100);
+            var style = settingWidget(body, "全屏歌词样式");
+            body.scrollToOffsetImmediately(style.getRelativeY() + body.actualScrollOffset - body.getHeight() * .25);
+            renderAt(canvas, sheet, clock, 3130);
+            var list = (AbstractWidget<?>) field(style, "control");
+            preview = (AbstractWidget<?>) field(style, "preview");
+            assertTrue(preview.getX() + preview.getWidth() < list.getX());
+            sheet.onMouseClickReceived(list.getX() + 2, list.getY() + 2, 0);
+            assertNotNull(field(sheet, "openChoice"));
+            sheet.onKeyTypedReceived((char) 0, Keyboard.KEY_DOWN);
+            renderAt(canvas, sheet, clock, 3180);
+            assertEquals((original + 1) % FullscreenLyricStyle.values().length, field(preview, "option"));
+            assertTrue((boolean) field(preview, "playing"));
+            assertEquals(original, HudConfig.fullscreenLyricStyle);
+            sheet.handleEscape();
+            renderAt(canvas, sheet, clock, 3350);
+            assertEquals(original, field(preview, "option"));
+            assertEquals(original, HudConfig.fullscreenLyricStyle);
+            assertFalse((boolean) field(sheet, "showingSave"));
+        } finally {
+            sheet.flush();
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void rightRailFollowsTheCapturedThumbAndReleasesOnFocusLoss() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        long[] clock = {0}, focus = {1};
+        var input = new ScrollInput.Capture(() -> focus[0]);
+        SPlayerSettingsMotion.clock(() -> clock[0]);
+        SPlayerSettingsSheet sheet = new SPlayerSettingsSheet();
+        try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
+            var canvas = surface.getCanvas();
+            sheet.onInit();
+            sheet.setBounds(WIDTH, HEIGHT);
+            selectCategory(sheet, 2);
+            renderAt(canvas, sheet, clock, 0);
+            renderAt(canvas, sheet, clock, 510);
+            var body = (ScrollPanel) field(sheet, "body");
+            double x = body.getX() + body.getWidth() + (double) field(sheet, "unit") * 12;
+            double y = body.getY() + 5;
+            renderAt(canvas, sheet, clock, 550, x, y);
+            input.dispatch(() -> sheet.onMouseClickReceived(x, y, 0));
+            assertTrue(input.active(), "拖动命中应与指示条重合");
+            input.beginFrame(true);
+            renderAt(canvas, sheet, clock, 695, x - 24, y + body.getHeight() * .60);
+            input.endFrame();
+            assertTrue(input.active());
+            assertTrue(body.actualScrollOffset > body.getHeight());
+            var rail = field(sheet, "rail");
+            assertTrue(((Tween) field(rail, "show")).value() > .5);
+            assertEquals(((SPlayerSettingsTabs) field(sheet, "tabs")).visibleSection(), field(rail, "section"));
+            focus[0]++;
+            input.beginFrame(true);
+            assertFalse(input.active());
+            renderAt(canvas, sheet, clock, 705);
+            renderAt(canvas, sheet, clock, 900);
+            assertEquals(0, ((Tween) field(rail, "show")).value());
+        } finally {
+            input.release();
             sheet.flush();
             SPlayerSettingsMotion.clock(null);
         }

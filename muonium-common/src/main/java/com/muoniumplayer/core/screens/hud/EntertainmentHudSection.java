@@ -23,7 +23,7 @@ final class EntertainmentHudSection {
         return new Group("通透模式", HudSettingsIcons.SPEED,
             toggle("通透模式", "让附近玩家和生物随节拍压扁回弹，仅自己可见",
                     TransparentMode::isEnabled,
-                    () -> TransparentMode.setEnabled(!TransparentMode.isEnabled())),
+                    () -> TransparentMode.setEnabled(!TransparentMode.isEnabled())).sample(MotionSample.SQUASH),
             // 通透模式关着时，它的三个参数置灰保留。
             toggle("镜头跟随压扁", "第一人称视角随节拍上下晃动",
                     TransparentMode::cameraFollows,
@@ -43,7 +43,7 @@ final class EntertainmentHudSection {
         return new Group("陀螺模式", HudSettingsIcons.SPEED,
             toggle("陀螺模式", "让人物随节拍转动，默认四拍一圈",
                     MusicSpin::isEnabled,
-                    () -> MusicSpin.setEnabled(!MusicSpin.isEnabled())),
+                    () -> MusicSpin.setEnabled(!MusicSpin.isEnabled())).sample(MotionSample.SPIN),
             // 陀螺模式关着时，它的参数与头部加戏置灰保留。
             choice("转给谁看", "选「只本机画面」仅自己可见。同步到服务器可能触发反作弊并导致封号",
                     MusicSpin::modeLabel,
@@ -71,7 +71,7 @@ final class EntertainmentHudSection {
                     MusicSpin::headStyleLabel,
                     MusicSpin::cycleHeadStyle,
                     MusicSpin.headStyleLabels(),
-                    MusicSpin::setHeadStyleByLabel)
+                    MusicSpin::setHeadStyleByLabel).sample(MotionSample.HEAD)
                     .lockedWhen(() -> !MusicSpin.isEnabled() || !MusicSpin.isHeadShakeEnabled(), "开启陀螺模式和头乱晃"),
             choice("头部给谁看", "选「只本机画面」仅自己可见。对外同步可能导致封号",
                     MusicSpin::headPacketLabel,
@@ -120,7 +120,7 @@ final class EntertainmentHudSection {
                     .lockedWhen(() -> !CineSettings.isEnabled(), "先开启「卡点运镜」"),
             toggle("电影黑边", "为运镜画面添加上下黑边",
                     CineSettings::showCinematicBars,
-                    () -> CineSettings.setShowCinematicBars(!CineSettings.showCinematicBars()))
+                    () -> CineSettings.setShowCinematicBars(!CineSettings.showCinematicBars())).sample(MotionSample.BARS)
                     .lockedWhen(() -> !CineSettings.isEnabled(), "先开启「卡点运镜」"),
             toggle("追踪生物", "跟拍附近移动的生物，跳过敌对生物和蝙蝠",
                     CineSettings::enableMobFocus,
@@ -164,7 +164,7 @@ final class EntertainmentHudSection {
                     case "竖擦" -> 0b01000;
                     case "光圈" -> 0b10000;
                     default -> CineSettings.TRANSITION_MASK_ALL;
-                }))
+                })).sample(MotionSample.CINEMA)
                 .lockedWhen(() -> !CineSettings.isEnabled(), "先开启「卡点运镜」");
     }
 

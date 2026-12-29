@@ -54,6 +54,7 @@ final class SPlayerSettingsTabs extends AbstractWidget<SPlayerSettingsTabs> {
     SPlayerSettingsTabs(SPlayerSettingsFonts fonts, ScrollPanel body) {
         this.fonts = fonts;
         this.body = body;
+        useClickBounds();
         setClickable(true);
         setShouldOverrideMouseCursor(true);
     }
@@ -123,17 +124,29 @@ final class SPlayerSettingsTabs extends AbstractWidget<SPlayerSettingsTabs> {
         return Math.max(0, tabs.get(i).head.getRelativeY() + body.actualScrollOffset);
     }
 
-    private int current() {
-        if (requested >= 0) {
-            if (Math.abs(body.targetScrollOffset - requestedOffset) < .5) return requested;
-            requested = -1;
-        }
+    int sections() { return tabs.size(); }
+
+    String title(int index) { return tabs.get(index).title; }
+
+    double sectionOffset(int index) { return anchor(index); }
+
+    /** 右侧滚动提示按视口真实位置取标题，点击标签的途中不提前切到终点。 */
+    int visibleSection() {
+        if (tabs.isEmpty()) return -1;
         if (body.actualScrollOffset > unit && body.isScrolledToEnd()
                 && Math.abs(body.actualScrollOffset - body.targetScrollOffset) < unit) return tabs.size() - 1;
         for (int i = tabs.size() - 1; i > 0; i--) {
             if (anchor(i) <= body.actualScrollOffset + unit * 9) return i;
         }
         return 0;
+    }
+
+    private int current() {
+        if (requested >= 0) {
+            if (Math.abs(body.targetScrollOffset - requestedOffset) < .5) return requested;
+            requested = -1;
+        }
+        return visibleSection();
     }
 
     private double requestedOffset;
@@ -189,9 +202,11 @@ final class SPlayerSettingsTabs extends AbstractWidget<SPlayerSettingsTabs> {
                 getX() + padding, getY(), window, getHeight(), 0, 0xFF000000));
         try {
             double a = start.value(now), b = end.value(now);
-            double markH = unit * (30 - 2.5 * press.value(now));
-            fill(base + a, cy - markH * .5, Math.max(unit, b - a), markH, markH * .5,
-                    a(palette.primary(), .15, alpha));
+            double squash = Math.min(1, Math.abs(start.velocity(now)) * unit / 820);
+            double markH = unit * (30 - 2.5 * press.value(now) - 2 * squash);
+            double stretch = Math.min(7 * unit, Math.abs(b - a) * .13) * squash;
+            fill(base + a - stretch, cy - markH * .5, Math.max(unit, b - a + stretch * 2), markH, markH * .5,
+                    a(palette.primary(), .15 + .055 * squash, alpha));
             for (int i = 0; i < tabs.size(); i++) {
                 Tab tab = tabs.get(i);
                 double h = tab.hover.update(i == hovered ? 1 : 0, now);
@@ -204,8 +219,10 @@ final class SPlayerSettingsTabs extends AbstractWidget<SPlayerSettingsTabs> {
                             a(palette.onSurface(), .06 * h + .06 * down, alpha));
                 }
                 int color = mix(mix(palette.onSurfaceVariant(), palette.onSurface(), h), palette.primary(), lit);
+                double reveal = SettingsMotion.enter(enteredAt, now, i, 160, SettingsMotion.EASE_OUT);
                 textCentered(fonts.get(unit * 13.5, false), tab.title,
-                        left, cy + unit * (down - h), tab.width, a(color, 1, alpha));
+                        left, cy + unit * (down - h + 4 * (1 - reveal)), tab.width,
+                        a(color, reveal, getAlpha()));
             }
         } finally {
             if (padding > 0) SkijaClip.endClip();

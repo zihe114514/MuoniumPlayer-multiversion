@@ -92,7 +92,7 @@ final class DesktopLyricsHudSection {
                 .map(FullscreenLyricStyle::getDisplayName).toArray(String[]::new);
         return new Group("全屏歌词", HudSettingsIcons.FULLSCREEN,
             pick("全屏歌词样式", "切换排版和演唱动效", styles,
-                    () -> FullscreenLyricStyle.current().ordinal(), i -> HudConfig.fullscreenLyricStyle = i),
+                    () -> FullscreenLyricStyle.current().ordinal(), i -> HudConfig.fullscreenLyricStyle = i).sample(MotionSample.FULLSCREEN),
             slider(HudSetting.LYRIC_FONT_SCALE, "调整舞台歌词的文字大小"),
             slider(HudSetting.CURRENT_WORD_SCALE, "放大正在唱的字词"),
             slider(HudSetting.FULLSCREEN_GLOW, "调节全屏歌词的光晕亮度"),
@@ -134,7 +134,7 @@ final class DesktopLyricsHudSection {
     private static Group background() {
         return new Group("全屏背景", HudSettingsIcons.PALETTE,
             pick("歌词背景", "选择封面、流体或场景", FoliaBackgroundOptions.KIND_LABELS.clone(),
-                    FoliaBackgroundOptions::currentKind, FoliaBackgroundOptions::applyKind),
+                    FoliaBackgroundOptions::currentKind, FoliaBackgroundOptions::applyKind).sample(MotionSample.BACKGROUND),
             pick("流体算法", "改变色块的形状和流动方式", FoliaBackgroundOptions.fluidNames(),
                     FoliaBackgroundOptions::fluidIndex, FoliaBackgroundOptions::selectFluid)
                     .lockedWhen(() -> !fluid(), "歌词背景选「QPlayer 流体」"),
@@ -178,7 +178,7 @@ final class DesktopLyricsHudSection {
                     () -> HudConfig.osdKaraokeEmphasisEnabled, () -> {
                         HudConfig.osdKaraokeEmphasisEnabled = !HudConfig.osdKaraokeEmphasisEnabled;
                         saveNow();
-                    }),
+                    }).sample(MotionSample.WORDS),
             slider(HudSetting.CURRENT_LINE_SCALE, "放大当前行，桌面和全屏歌词共用"));
     }
 
