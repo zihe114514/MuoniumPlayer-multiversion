@@ -1,5 +1,9 @@
 # 26.2 车道补充规范
 
+## 运行期加载约定
+
+本树 Fabric API 0.158.0+26.2 的屏幕提取回调接收五个参数，HUD 接收提取器和 DeltaTracker。NeoForge 26.2.0.72 使用 RenderGuiEvent.Post。RuntimeHost 接入 Blaze3D 的 GlSurface 和 VulkanGpuSurface，窗口设备和纹理类型以本树为准。 两种入口使用同一个主包。适配变更须按仓库根的运行期维护规则分别核对实际接口和游戏启动。
+
 ## 区块绘制与歌词设备（2026-12-29）
 
 已分别核对本树 Fabric Loader 0.19.3 与 API 0.158.0+26.2、NeoForge 26.2.0.72 的实际编译依赖。LevelRenderer.prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender; 在一次提取中只读同一形参，循环内 Matrix4f(Matrix4fc) 生成的快照只交给 DynamicUniforms.ChunkSectionInfo。DynamicUniformStorage.writeUniforms 通过 GpuBufferSlice.map 映射当前缓冲，在返回前调用 ChunkSectionInfo.write。Std140Builder.putMat4f 只读矩阵写入 ByteBuffer。@Share 将副本限制在本次调用，禁止借给后一次相机或阴影提取。只复用第二个 ChunkSectionLayer.values() 只读循环的枚举数组。draw 在原始槽位 19，缺失时原版跳至同一循环末尾，保留自定义分发器的 getRenderSectionSlice 查询。
