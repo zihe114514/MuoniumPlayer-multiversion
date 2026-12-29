@@ -1,7 +1,6 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.settings.HudConfig;
-import java.lang.reflect.Proxy;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -9,25 +8,47 @@ import static com.muoniumplayer.core.lyrics3d.WorldLyricsRenderer.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class RenderContextTest {
+    // A dynamic proxy can initialize Skija types from unrelated drawing signatures
+    // on Java 17. A light-only host keeps this test runnable without a native device.
+    private static final class LightHost implements Host {
+        int calls;
+
+        @Override public float worldLightLevel() { return calls++ == 0 ? .28f : 2f; }
+
+        private static AssertionError unexpected() {
+            return new AssertionError("Light sampling must not measure or draw glyphs");
+        }
+
+        @Override public void pushBillboard(double x, double y, double z, double yaw, double pitch, float scale) {
+            throw unexpected();
+        }
+        @Override public void popBillboard() { throw unexpected(); }
+        @Override public void drawPixelText(String text, float x, float y, int color, boolean shadow) { throw unexpected(); }
+        @Override public void drawGlowBackdrop(String text, float width, int color, float alpha) { throw unexpected(); }
+        @Override public float pixelWidth(String text) { throw unexpected(); }
+        @Override public float pixelCharWidth(char c) { throw unexpected(); }
+        @Override public float smoothCharWidth(char c, float size) { throw unexpected(); }
+        @Override public void drawSmoothGlyph(char c, float x, float y, float size, int rgb, float alpha,
+                                             float rotation, float dx, float dy, float scale, float glow,
+                                             boolean enabled, int glowColor, int ink) {
+            throw unexpected();
+        }
+    }
+
     @Test void sampleLightOnlyOnceAcrossRowsAndNeverForHiddenFrames() {
-        int[] calls = {0};
-        Host host = (Host) Proxy.newProxyInstance(Host.class.getClassLoader(), new Class<?>[]{Host.class},
-                (proxy, method, args) -> {
-                    assertEquals("worldLightLevel", method.getName());
-                    return calls[0]++ == 0 ? .28f : 2f;
-                });
+        LightHost host = new LightHost();
         var settings = WorldLyricsSettings.snapshot();
         var context = new RenderContext();
         context.begin(settings);
         context.begin(settings);
-        assertEquals(0, calls[0]);
+        assertEquals(0, host.calls);
         for (int i = 0; i < 8; i++) context.light(settings, host);
-        assertEquals(1, calls[0]);
+        assertEquals(1, host.calls);
         assertEquals(.75f, context.night);
         assertEquals(ambientGlow(.75f), context.ambient);
         context.begin(settings);
         context.light(settings, host);
-        assertEquals(2, calls[0]);
+        assertEquals(2, host.calls);
         assertEquals(0, context.night);
     }
 
