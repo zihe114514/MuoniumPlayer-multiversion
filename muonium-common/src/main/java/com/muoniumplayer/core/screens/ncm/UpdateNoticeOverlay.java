@@ -36,6 +36,7 @@ public final class UpdateNoticeOverlay extends NCMPanel {
     private Panel dialog, header, version, bodyContent, footer;
     private ScrollPanel bodyViewport;
     private AnnouncementButton primary, secondary, copy;
+    private LoaderPromotionCard promotion;
     private UpdateNoticeLayout box;
     private boolean closing, resolved, retryPending;
     private double presentation;
@@ -125,6 +126,10 @@ public final class UpdateNoticeOverlay extends NCMPanel {
             @Override public void onRender(double mx, double my) { drawHeader(); }
         };
         dialog.addChild(header);
+        if (!networkFailure) {
+            promotion = new LoaderPromotionCard(false);
+            dialog.addChild(promotion);
+        }
         header.setClickable(false);
         if (!networkFailure) {
             version = new Panel() {
@@ -167,8 +172,11 @@ public final class UpdateNoticeOverlay extends NCMPanel {
         pollRetry();
         double width = UpdateNoticeLayout.width(getWidth());
         wrapBody(width - 2 * UpdateNoticeLayout.inset(width) - 10);
-        box = UpdateNoticeLayout.fit(width, getHeight(), bodyLines.length, networkFailure, forcedUpdate);
-        dialog.setBounds(width, box.height());
+        double inset = UpdateNoticeLayout.inset(width);
+        double extra = promotion == null ? 0 : promotion.place(inset, 0, width - 2 * inset, getHeight());
+        box = UpdateNoticeLayout.fit(width, getHeight() - extra, bodyLines.length, networkFailure, forcedUpdate);
+        dialog.setBounds(width, box.height() + extra);
+        if (extra > 0) promotion.setPosition(inset, box.height() - box.footer() + 6);
         dialog.center();
         dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + 20 * (1 - presentation));
         dialog.setAlpha((float) presentation);
@@ -182,7 +190,7 @@ public final class UpdateNoticeOverlay extends NCMPanel {
         bodyViewport.setBounds(pad, box.top(), inner, box.viewport());
         bodyViewport.setAlpha((float) clock.layer(.12, .79));
         bodyContent.setBounds(inner, Math.max(1, bodyLines.length) * LINE + UpdateNoticeLayout.NOTES_PADDING);
-        footer.setBounds(pad, box.height() - box.footer(), inner, box.footer());
+        footer.setBounds(pad, box.height() + extra - box.footer(), inner, box.footer());
         footer.setAlpha((float) clock.layer(.16, .84));
         double y = box.buttonTop();
         copy.place(now, 0, y, box.copyWidth(), 38);

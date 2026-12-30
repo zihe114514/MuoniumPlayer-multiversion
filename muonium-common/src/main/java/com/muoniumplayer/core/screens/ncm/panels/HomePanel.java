@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
+import com.muoniumplayer.core.screens.ncm.LoaderPromotionCard;
 import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.HomeRecommendations;
 import com.muoniumplayer.core.ncm.music.HomeRequests;
@@ -329,6 +330,7 @@ public class HomePanel extends NCMPanel {
 
     /** End UI ownership without cancelling recommendation work that still populates shared caches. */
     public void onHostClosed() {
+        releasePromotion();
         this.hostClosed = true;
         // Keep the cursor, never a rendered frame or an active UI callback.
         if (recommendations != null) retainedSource = recommendations;
@@ -819,6 +821,10 @@ public class HomePanel extends NCMPanel {
         // 那时页头钉在列表上方（directFeedHeader），列表从它下面开始。
         this.recommendationsText = recommendationsText;
         final boolean defaultHome = this.fixedPlaylists == null;
+        if (defaultHome) {
+            if (promotion == null) promotion = new LoaderPromotionCard(true);
+            this.addChild(promotion);
+        }
         HomeSections.Greeting greeting = new HomeSections.Greeting(scrollPanel, greetingMotion,
                 () -> defaultHome ? HomeSections.greeting(platform) : this.recommendationsText,
                 defaultHome ? () -> "音乐已就绪，挑一首开始吧" : null, defaultHome);
@@ -924,6 +930,9 @@ public class HomePanel extends NCMPanel {
             if (this.directFeedHeader != null) {
                 this.directFeedHeader.setPosition(PAGE_MARGIN, 0);
                 top = this.directFeedHeader.getHeight();
+            }
+            if (promotion != null && fixedPlaylists == null) {
+                top += promotion.place(PAGE_MARGIN, top, getWidth() - 2 * PAGE_MARGIN, getHeight() - top);
             }
             this.scrollPanel.setBounds(
                     PAGE_MARGIN,
@@ -1062,6 +1071,12 @@ public class HomePanel extends NCMPanel {
     /** 「推荐歌单 · N」那一行的文字。渐进追加后就地改数字，而不是重建整页。 */
     private volatile String recommendationsText;
     /** 直接曲目流时钉在列表上方的页头（网格模式下页头在网格里，这里是 null）。 */
+    private LoaderPromotionCard promotion;
+
+    public void releasePromotion() {
+        if (promotion != null) promotion.release();
+    }
+
     private HomeSections.Greeting directFeedHeader;
     private final PlayerEntrance greetingMotion = pageEntrance;
 

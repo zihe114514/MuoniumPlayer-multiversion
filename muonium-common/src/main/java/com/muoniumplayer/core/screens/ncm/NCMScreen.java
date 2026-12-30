@@ -1507,6 +1507,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private void finishDroppedPanel(NCMPanel panel) {
         if (panel == null) return;
         if (panel instanceof FavoritesPanel) com.muoniumplayer.core.screens.ncm.panels.FavoriteCardCache.clear();
+        if (panel instanceof HomePanel home) home.releasePromotion();
         panel.finishTransientAnimations();
         panel.setTransformations(null);
         panel.setAlpha(0f);

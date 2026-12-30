@@ -80,8 +80,16 @@ public final class AnnouncementChecker {
         private final List<Announcement> sponsorships;
         private final List<Announcement> communities;
 
+        private final Announcement promotion;
+
         public Snapshot(List<Announcement> announcements, List<Announcement> sponsorships,
                         List<Announcement> communities) {
+            this(announcements, sponsorships, communities, null);
+        }
+
+        private Snapshot(List<Announcement> announcements, List<Announcement> sponsorships,
+                         List<Announcement> communities, Announcement promotion) {
+            this.promotion = promotion;
             this.announcements = immutable(announcements);
             this.sponsorships = immutable(sponsorships);
             this.communities = immutable(communities);
@@ -135,6 +143,7 @@ public final class AnnouncementChecker {
     private static boolean savePending;
     /** 已经看过的公告 id，按看过先后排列。 */
     private static final List<String> readIds = new ArrayList<String>();
+    private static volatile String dismissedPromotion = "";
     private static long cachedAt;
     private static String cachedChannel = "";
     private static String cachedBody = "";
@@ -192,6 +201,23 @@ public final class AnnouncementChecker {
     /** Have we accepted a valid manifest this session? False on an initial failed fetch. */
     public static boolean isResolved() {
         return resolved;
+    }
+
+    public static Announcement loaderPromotion(boolean home) {
+        return visiblePromotion(currentSnapshot.promotion, home, dismissedPromotion,
+                System.getProperty("muonium.loader.activeBuild", ""));
+    }
+
+    static Announcement visiblePromotion(Announcement card, boolean home, String dismissed, String activeBuild) {
+        if (card == null || !activeBuild.isEmpty() || (home && card.id().equals(dismissed))) return null;
+        return card;
+    }
+
+    public static void dismissPromotion(Announcement card) {
+        synchronized (LOCK) {
+            dismissedPromotion = card.id();
+            saveLater();
+        }
     }
 
     public static boolean isRead(String id) {
@@ -520,7 +546,7 @@ public final class AnnouncementChecker {
             return false;
         }
         currentSnapshot = new Snapshot(manifest.announcements(), manifest.sponsorships(),
-                manifest.communities());
+                manifest.communities(), manifest.loaderPromotion());
         resolved = true;
         return true;
     }
@@ -584,6 +610,7 @@ public final class AnnouncementChecker {
             List<String> merged = mergeReadIds(persisted, readIds);
             readIds.clear();
             readIds.addAll(merged);
+            dismissedPromotion = stateString(root, "dismissedPromotion");
             cachedAt = savedAt;
             cachedChannel = savedChannel;
             cachedBody = savedBody.length() > UpdateManifest.MAX_MANIFEST_CHARS ? "" : savedBody;
@@ -647,6 +674,7 @@ public final class AnnouncementChecker {
             ids.add(id);
         }
         root.add("readIds", ids);
+        root.addProperty("dismissedPromotion", dismissedPromotion);
         root.addProperty("cachedAt", cachedAt);
         root.addProperty("cachedChannel", cachedChannel);
         root.addProperty("cachedBody", cachedBody);
