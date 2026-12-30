@@ -57,7 +57,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.1.0";
+    public static final String MOD_VERSION = "3.2.0";
     public static final String MC_VERSION = "1.7.10";
 
     private static volatile String loaderId = "forge-lwjgl3ify";
