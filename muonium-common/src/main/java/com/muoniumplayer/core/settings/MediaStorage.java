@@ -50,14 +50,44 @@ public final class MediaStorage {
 
     private static File reserve(Path root) throws IOException {
         Path base = root.toAbsolutePath().normalize();
-        Files.createDirectories(base);
-        if (!base.toRealPath().equals(base) || !Files.isWritable(base)) throw new IOException("Unsafe cache path");
+        checkDirectory(base);
+        checkDirectory(base.resolve(".locks"));
+        Path music = base.resolve("music");
+        checkDirectory(music);
+        MediaCacheSpace.require(music, 0);
         return root.toFile();
     }
+
+    // Files.isWritable also resolves the volume root on Windows. Test real cache operations instead.
+    private static void checkDirectory(Path dir) throws IOException {
+        Files.createDirectories(dir);
+        if (!dir.toRealPath().equals(dir) || !Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Unsafe cache path");
+        Path probe = Files.createTempFile(dir, ".write-", ".tmp");
+        try {
+            Files.write(probe, new byte[]{1}, LinkOption.NOFOLLOW_LINKS);
+        } finally {
+            Files.deleteIfExists(probe);
+        }
+    }
+
+    // A launcher may start the game through a junction. Resolve only the instance itself.
+    private static Path instanceCache(Path game, Path local) throws IOException {
+        Path instance = game.toAbsolutePath().normalize();
+        Path real = instance.toRealPath();
+        Path base = local.toAbsolutePath().normalize();
+        if (!base.startsWith(instance)) throw new IOException("Cache outside game directory");
+        Path target = real.resolve(instance.relativize(base));
+        Path parent = Files.createDirectories(target.getParent());
+        if (!parent.toRealPath().equals(parent)) throw new IOException("Unsafe instance cache parent");
+        return real.equals(instance) ? local : target;
+    }
+
     private static final Path MEMORY = SETTINGS.resolve("memory-audio");
     private static final String MARK = ".muonium-media-v1";
     private static final AtomicBoolean SAVING = new AtomicBoolean();
     private static volatile boolean memory = Files.isRegularFile(MEMORY);
+    private static boolean fallbackActive;
     private static volatile String notice;
     private static volatile String next;
     private static final Path PREVIOUS = SETTINGS.resolve("previous-cache-v1.txt");
@@ -82,7 +112,7 @@ public final class MediaStorage {
         }
     }
 
-    public static boolean upgradeEnabled() { return !prompt && UserStorage.MEDIA_HOME != null; }
+    public static boolean upgradeEnabled() { return !prompt && !fallbackActive && UserStorage.MEDIA_HOME != null; }
 
     private static Path resolveChoice(String value, Path local) throws IOException {
         if (value.equals("MC")) return local;
@@ -131,37 +161,52 @@ public final class MediaStorage {
     private MediaStorage() {}
 
     static File root(File fallback) {
+        Path local = fallback.toPath();
         try {
             if (UserStorage.LAYOUT.mode == StorageManager.Mode.PORTABLE) {
                 loadedChoice = "MC";
-                return reserve(fallback.toPath());
-            }
-            loadedChoice = currentChoice();
-            if (loadedChoice.isEmpty()) {
-                String legacy = oldChoice();
-                if (!legacy.isEmpty()) {
-                    Files.createDirectories(LOCATION.getParent());
-                    UserStorage.locked(LOCATION, () -> {
-                        if (currentChoice().isEmpty()) UserStorage.publish(LOCATION, legacy.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                        loadedChoice = currentChoice();
-                    });
-                }
+            } else {
+                loadedChoice = loadChoice();
             }
             prompt = loadedChoice.isEmpty();
-            return prompt ? reserve(fallback.toPath()) : reserve(resolveChoice(loadedChoice, fallback.toPath()));
+            if (!prompt && !loadedChoice.equals("MC")) return reserve(resolveChoice(loadedChoice, local));
         } catch (IOException | RuntimeException invalid) {
-            prompt = true;
-            notice = "原目录不可用，暂用游戏目录，请重新选择";
-            try { return reserve(fallback.toPath()); }
-            catch (IOException | RuntimeException failure) {
-                try {
-                    notice = "目录无法写入，暂用本次独立临时目录";
-                    return Files.createTempDirectory("muonium-session-").toFile();
-                } catch (IOException blocked) {
-                    throw new IllegalStateException("No writable media directory", blocked);
-                }
-            }
+            fallbackActive = true;
+            notice = "原缓存不可用，本次使用 MC 目录，原设置已保留";
+            System.err.println("[Music] Selected cache unavailable, trying instance: " + invalid.getClass().getSimpleName());
         }
+        try {
+            return reserve(instanceCache(UserStorage.LAYOUT.instance, local));
+        } catch (IOException | RuntimeException failure) {
+            fallbackActive = true;
+            System.err.println("[Music] Instance cache unavailable, trying temporary storage: " + failure.getClass().getSimpleName());
+        }
+        Path session = null;
+        try {
+            session = Files.createTempDirectory("muonium-session-").toRealPath();
+            notice = "MC 缓存不可用，本次使用独立临时目录";
+            return reserve(session);
+        } catch (IOException | RuntimeException unavailable) {
+            // Never persist emergency playback mode or import the user's library into a temp folder.
+            memory = true;
+            notice = "磁盘缓存不可用，本次已开启仅内存播放";
+            System.err.println("[Music] Temporary cache unavailable, using memory: " + unavailable.getClass().getSimpleName());
+            // Non-audio caches still need an isolated path, even if no directory can be created.
+            if (session == null) session = UserStorage.LAYOUT.instance.resolve(".muonium-session-" + java.util.UUID.randomUUID());
+            return session.toFile();
+        }
+    }
+
+    private static String loadChoice() throws IOException {
+        String choice = currentChoice();
+        if (!choice.isEmpty()) return choice;
+        String legacy = oldChoice();
+        if (legacy.isEmpty()) return "";
+        Files.createDirectories(LOCATION.getParent());
+        UserStorage.locked(LOCATION, () -> {
+            if (currentChoice().isEmpty()) UserStorage.publish(LOCATION, legacy.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        });
+        return currentChoice();
     }
 
     static Path child(Path parent, boolean create) throws IOException {
@@ -186,8 +231,9 @@ public final class MediaStorage {
             Files.createDirectory(destination);
             Files.createFile(destination.resolve(MARK));
         }
-        if (!Files.isRegularFile(destination.resolve(MARK), LinkOption.NOFOLLOW_LINKS)
-                || !Files.isWritable(destination)) throw new IOException("目录不可写或已移动");
+        // Both selection and startup call reserve() before accepting this destination.
+        if (!Files.isRegularFile(destination.resolve(MARK), LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("缓存目录已移动");
         return destination;
     }
 
@@ -258,7 +304,8 @@ public final class MediaStorage {
             try {
                 if (user && UserStorage.MEDIA_HOME == null) throw new IOException("System storage unavailable");
                 Path destination = parent != null ? child(parent, true)
-                        : user ? UserStorage.MEDIA_HOME.resolve("cache") : Path.of("MuoniumPlayer/cache").toAbsolutePath();
+                        : user ? UserStorage.MEDIA_HOME.resolve("cache")
+                        : instanceCache(UserStorage.LAYOUT.instance, Path.of("MuoniumPlayer/cache"));
                 String value = parent != null ? destination.getParent().toString() : user ? "USER" : "MC";
                 Files.createDirectories(LOCATION.getParent());
                 Path original = ConfigPaths.CACHE_DIR.toPath().toAbsolutePath().normalize();

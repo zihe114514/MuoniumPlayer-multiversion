@@ -5,6 +5,7 @@ import com.muoniumplayer.automix.inference.FoliaMusicSeparator.Profile;
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
+import com.muoniumplayer.core.settings.MediaCacheSpace;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -192,7 +193,7 @@ public final class PortableStemCache {
             checkBudget(frames, profile);
             expireInterruptedWrites(dir);
             long reserve = frames * 5L * profile.channels + (64L << 20);
-            if (Files.getFileStore(dir).getUsableSpace() < reserve)
+            if (MediaCacheSpace.usable(dir) < reserve)
                 throw new IOException("磁盘空间不足，无法暂存分轨");
             StageMaterial material = StageMaterial.streaming(frames, profile);
             Checkpoints blocks = new Checkpoints(dir, prefix + frames + "-", cancel, material, publish, original);
@@ -243,7 +244,7 @@ public final class PortableStemCache {
                         return true;
                 }
             }
-            if (Files.getFileStore(dir).getUsableSpace() < (96L << 20)) return false;
+            if (MediaCacheSpace.usable(dir) < (96L << 20)) return false;
             Checkpoints blocks = new Checkpoints(dir, prefix + frames + "-", cancel, null, null, original);
             try {
                 FoliaMusicSeparator.intro(profile, source, frames, cancel, blocks);
