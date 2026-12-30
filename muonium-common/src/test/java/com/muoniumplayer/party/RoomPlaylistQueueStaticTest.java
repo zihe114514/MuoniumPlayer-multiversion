@@ -199,10 +199,22 @@ class RoomPlaylistQueueStaticTest {
                 "「排进房间」没有守着 playlistSupported：不在房间里时它不该出现在菜单里");
         assertTrue(menu.contains("MpPartyClient.requestPlaylist(this.playList)"),
                 "按下去交给房间那一条批量路径，不在界面里自己拼帧");
-        // 触发它的「…」是常驻的：Coverflow 恒在，所以这颗按钮从不隐藏，进房后打开菜单就看得见这一项。
+    }
+
+    @Test
+    @DisplayName("普通歌单常驻更多入口，只有只读分享歌单隐藏入口")
+    void onlyReadOnlySelectionsHideMoreButton() throws IOException {
+        String panel = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer",
+                "core", "screens", "ncm", "panels", "PlaylistPanel.java")));
         String trigger = region(panel, "SPlayerButton more =", "SPlayerSearchField search =");
-        assertFalse(trigger.contains("more.setHidden("),
-                "「…」不许用 setHidden 控制显隐：隐藏后回调停跑，进房后这一项就永远长不出来");
+        String readOnlyGuard = "if (playList != null && playList.isReadOnlySelection()) more.setHidden(true);";
+        assertEquals(1L, trigger.lines().map(String::trim).filter(readOnlyGuard::equals).count(),
+                "只读分享歌单应隐藏更多入口");
+        assertFalse(panel.replace(readOnlyGuard, "").contains("more.setHidden("),
+                "普通歌单不可隐藏更多入口，否则进房后无法重新打开菜单");
+        assertFalse(trigger.contains("MpPartyClient."), "房间状态只能决定菜单项，不能控制更多按钮");
+        assertTrue(trigger.contains("this.menu.show(this::moreMenuItems, more)"),
+                "每次打开菜单都要按当前房间能力重新生成菜单项");
     }
 
     @Test
