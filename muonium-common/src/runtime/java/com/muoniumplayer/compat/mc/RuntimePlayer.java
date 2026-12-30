@@ -320,6 +320,7 @@ public final class RuntimePlayer {
             cleanup.run("camera",CineProbe::left);
             cleanup.run("camera pose",RuntimeCamera::clear);
             cleanup.run("entity state",com.muoniumplayer.live.EntityEvents::clear);
+            cleanup.run("section views",com.muoniumplayer.live.TerrainEvents::clear);
             cleanup.run("direct room",com.muoniumplayer.party.direct.MpDirect::close);
             cleanup.run("relay room",()->{
                 var relay=com.muoniumplayer.party.relay.MpRelay.instance();

@@ -28,6 +28,61 @@ public final class SectionDrawCache {
     private static final boolean VERIFY = Boolean.getBoolean("muonium.performance.verifySections");
     private long verified;
 
+    /**
+     * Late sessions cannot add a field to a compiled mesh or a LevelRenderer.
+     * Both have identity equality. The side entries are invalidated on the
+     * original upload/close boundaries and never own a live GPU buffer.
+     */
+    public static final class Session {
+        private static final java.util.Map<net.minecraft.client.renderer.LevelRenderer, SectionDrawCache> owners =
+                new java.util.WeakHashMap<>();
+        private static final java.util.Map<CompiledSectionMesh, MeshData> metadata =
+                java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+        private static final java.util.ArrayDeque<SectionDrawCache> passes = new java.util.ArrayDeque<>();
+        private Session() {}
+
+        public static void begin(net.minecraft.client.renderer.LevelRenderer owner, List<ChunkSectionInfo> sections) {
+            if (!com.muoniumplayer.live.TerrainEvents.active()) return;
+            var cache = owners.computeIfAbsent(owner, ignored -> new SectionDrawCache());
+            cache.begin(sections);
+            passes.push(cache);
+        }
+        public static void end() {
+            if (!passes.isEmpty()) passes.pop().end();
+        }
+        public static ChunkSectionLayer[] layers(SectionMesh mesh) {
+            return passes.isEmpty() ? ChunkSectionLayer.values() : SectionDrawCache.layers(mesh);
+        }
+        public static RenderSectionBufferSlice slice(SectionRenderDispatcher dispatcher, SectionMesh mesh,
+                                                      ChunkSectionLayer layer, SectionMesh.SectionDraw draw) {
+            var cache = passes.peek();
+            return cache == null ? dispatcher.getRenderSectionSlice(mesh, layer) : cache.slice(dispatcher, mesh, layer, draw);
+        }
+        public static ArrayList<IndexedDraw> group() {
+            return passes.isEmpty() ? new ArrayList<>() : passes.peek().newGroup();
+        }
+        public static ChunkSectionInfo section(int x, int y, int z, float visibility) {
+            return passes.isEmpty() ? new ChunkSectionInfo(x, y, z, visibility)
+                    : passes.peek().section(x, y, z, visibility);
+        }
+        public static IndexedDraw draw(int count, int instances, int first, int vertex, int base) {
+            return passes.isEmpty() ? new IndexedDraw(count, instances, first, vertex, base)
+                    : passes.peek().draw(count, instances, first, vertex, base);
+        }
+        public static void changed(CompiledSectionMesh mesh) { metadata.remove(mesh); }
+        public static void release() {
+            passes.clear();
+            owners.clear();
+            metadata.clear();
+        }
+    }
+
+    private static MeshData stationary(SectionMesh mesh) {
+        if (mesh instanceof MeshAccess access) return access.muonium$stationaryLayers();
+        if (Session.passes.isEmpty() || mesh.getClass() != CompiledSectionMesh.class) return null;
+        return Session.metadata.computeIfAbsent((CompiledSectionMesh) mesh, ignored -> new MeshData());
+    }
+
     public interface MeshAccess {
         MeshData muonium$stationaryLayers();
     }
@@ -108,7 +163,7 @@ public final class SectionDrawCache {
         if (Layers.MASKS == null) return Layers.ALL;
         if (mesh == CompiledSectionMesh.EMPTY || mesh == CompiledSectionMesh.UNCOMPILED) return Layers.MASKS[0];
         if (mesh.getClass() != CompiledSectionMesh.class) return Layers.ALL;
-        MeshData state = mesh instanceof MeshAccess access ? access.muonium$stationaryLayers() : null;
+        MeshData state = stationary(mesh);
         if (state != null && state.layers != null && !VERIFY) return state.layers;
         int mask = (mesh.getSectionDraw(Layers.ALL[0]) == null ? 0 : 1)
                 | (mesh.getSectionDraw(Layers.ALL[1]) == null ? 0 : 2)
@@ -131,10 +186,11 @@ public final class SectionDrawCache {
                                           ChunkSectionLayer layer, SectionMesh.SectionDraw draw) {
         if (draw == null || draw.hasCustomIndexBuffer()
                 || (layer != ChunkSectionLayer.SOLID && layer != ChunkSectionLayer.CUTOUT)
-                || mesh.getClass() != CompiledSectionMesh.class || !(mesh instanceof MeshAccess access)
+                || mesh.getClass() != CompiledSectionMesh.class
                 || dispatcher.getClass() != SectionRenderDispatcher.class)
             return dispatcher.getRenderSectionSlice(mesh, layer);
-        MeshData state = access.muonium$stationaryLayers();
+        MeshData state = stationary(mesh);
+        if (state == null) return dispatcher.getRenderSectionSlice(mesh, layer);
         if (owner == null || !owner.refersTo(dispatcher)) owner = new WeakReference<>(dispatcher);
         if (state.owner != owner) {
             state.solid = state.cutout = null;

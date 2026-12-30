@@ -13,6 +13,11 @@ import com.muoniumplayer.render.skija.DxSession;
 import com.muoniumplayer.render.skija.GgtuFrame;
 import com.muoniumplayer.render.skija.SkijaHost;
 import java.util.List;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.SectionMesh;
+import net.minecraft.client.renderer.chunk.SectionRenderDispatcher;
+import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import net.minecraft.SharedConstants;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -24,6 +29,38 @@ import net.minecraft.server.packs.repository.PackRepository;
 public final class RuntimeHost {
     private static SkijaVulkanLayer vulkan;
     private RuntimeHost() {}
+
+    /** The view belongs to one prepareChunkRenders invocation, including nested shadow passes. */
+    public static final class SectionPass {
+        private static final java.util.ArrayDeque<SectionPass> stack = new java.util.ArrayDeque<>();
+        private static final boolean verify = Boolean.getBoolean("muonium.performance.verifySections");
+        private static ChunkSectionLayer[] layers;
+        private Matrix4f snapshot;
+        private SectionPass() {}
+        public static void begin() {
+            if (com.muoniumplayer.live.TerrainEvents.active()) stack.push(new SectionPass());
+        }
+        public static Matrix4f view(Matrix4fc source) {
+            var pass = stack.peek();
+            if (pass == null) return new Matrix4f(source);
+            if (pass.snapshot == null) pass.snapshot = new Matrix4f(source);
+            else if (verify && !pass.snapshot.equals(new Matrix4f(source)))
+                throw new IllegalStateException("View matrix changed during terrain extraction");
+            return pass.snapshot;
+        }
+        public static ChunkSectionLayer[] layers(SectionMesh mesh) {
+            if (stack.isEmpty()) return ChunkSectionLayer.values();
+            if (layers == null) layers = ChunkSectionLayer.values();
+            return layers;
+        }
+        public static SectionRenderDispatcher.RenderSectionBufferSlice slice(SectionRenderDispatcher dispatcher,
+                SectionMesh mesh, ChunkSectionLayer layer, SectionMesh.SectionDraw draw) {
+            if (!stack.isEmpty() && draw == null && dispatcher.getClass() == SectionRenderDispatcher.class) return null;
+            return dispatcher.getRenderSectionSlice(mesh, layer);
+        }
+        public static void end() { if (!stack.isEmpty()) stack.pop(); }
+        public static void release() { stack.clear(); layers = null; }
+    }
 
     /** The same main target and same compositor are used by both player entries. */
     public static void beforeGeneratedFrames(com.mojang.blaze3d.pipeline.RenderTarget target) {

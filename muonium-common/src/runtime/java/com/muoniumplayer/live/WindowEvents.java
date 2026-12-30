@@ -34,6 +34,20 @@ public final class WindowEvents {
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
     public static final class Dispatch {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
+        private static Set<Class<?>> sectionOwners;
+        private static volatile Map<String,MethodHandle> sectionMethods;
+        public static void bindSections(Set<Class<?>> owners,Map<String,MethodHandle> methods) {
+            sectionOwners=owners;
+            sectionMethods=methods;
+        }
+        public static java.lang.invoke.CallSite sectionCall(java.lang.invoke.MethodHandles.Lookup caller,
+                                                            String name,java.lang.invoke.MethodType signature) {
+            var entries=sectionMethods;
+            var method=entries==null?null:entries.get(name);
+            if(method==null || !sectionOwners.contains(caller.lookupClass()) || !signature.equals(method.type()))
+                throw new IllegalStateException("Unrecognized section call "+name);
+            return new java.lang.invoke.ConstantCallSite(method);
+        }
         private static volatile java.util.function.Consumer<Object> realFrame;
         public static void bindRealFrame(java.util.function.Consumer<Object> present){realFrame=present;}
         public static void presentRealFrame(Object target){
@@ -274,6 +288,9 @@ public final class WindowEvents {
         var bindings=new LinkedHashMap<Class<?>,java.util.function.UnaryOperator<byte[]>>();
         for(Site site:sites)bindings.put(site.target,bytes->wire(site,bytes));
         if(world!=null)for(Class<?> target:world.targets())bindings.put(target,bytes->world.wire(target,bytes));
+        var terrain=TerrainEvents.forVersion(com.muoniumplayer.MuoniumPlayerClient.MC_VERSION);
+        if(terrain!=null)for(Class<?> target:terrain.targets())bindings.merge(target,bytes->terrain.optional(target,bytes),
+                (first,next)->bytes->next.apply(first.apply(bytes)));
         var controls=RuntimeHost.controls();
         for(Class<?> target:controls.targets())bindings.put(target,bytes->controls.wire(target,bytes));
         var entities=RuntimeHost.entityEvents();
@@ -324,11 +341,13 @@ public final class WindowEvents {
                 }
             }
         };
+        if(terrain!=null)terrain.bind(bridge);
         var types=bindings.keySet().toArray(Class<?>[]::new);
         vm.addTransformer(listener,true);
         try{vm.retransformClasses(types);}
         finally{vm.removeTransformer(listener);}
         if(matched.size()!=bindings.size())return "unsupported_renderer";
+        if(terrain!=null)terrain.installed();
         if(world!=null)world.bind(bridge);
         if(presenter!=null)bridge.getMethod("bindRealFrame",java.util.function.Consumer.class)
                 .invoke(null,RuntimePlayer.presentationHandler());
