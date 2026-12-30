@@ -19,7 +19,7 @@ import static org.objectweb.asm.Opcodes.*;
 /** One version's verified camera, world FOV and cinematic overlay stages. */
 public final class CameraEvents {
     private static final String CAMERA=Type.getInternalName(Camera.class);
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private static final String HEIGHT="(Ljava/lang/Object;FLjava/lang/invoke/MethodHandle;)V";
     private static final String POSE="(Ljava/lang/Object;FLjava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodHandle;)V";
     private static final String ROLL="(FLjava/lang/Object;Z)F";

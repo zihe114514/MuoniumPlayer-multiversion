@@ -18,7 +18,7 @@ public final class FabricLivePlayer {
     /** Only the package-local window callback is registered with the Fabric launcher's class path. */
     public static Class<?> registerWindowEvents(java.nio.file.Path relay) throws ClassNotFoundException {
         var launcher=net.fabricmc.loader.impl.launch.FabricLauncherBase.getLauncher();
-        String type="com.muoniumplayer.live.WindowEvents$Dispatch";
+        String type=WindowEvents.DISPATCH;
         launcher.addToClassPath(relay,type);
         return Class.forName(type,true,launcher.getTargetClassLoader());
     }

@@ -22,7 +22,7 @@ import static org.objectweb.asm.Opcodes.*;
 
 /** The player owns its render state. There are no added fields on Minecraft entities. */
 public final class EntityEvents {
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private static final String PAIR="(Ljava/lang/Object;Ljava/lang/Object;)V";
     private static final String POSE=Type.getInternalName(PoseStack.class);
     private static final String ENTITY=Type.getInternalName(Entity.class);

@@ -12,7 +12,7 @@ import static org.objectweb.asm.Opcodes.*;
 /** Frame boundaries for the player's optional IRC client. Only the documented
  * GUI ranges of the selected game's own renderer can reach the IRC layer queue. */
 public final class ChatEvents {
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private static final String OBJECT="Ljava/lang/Object;";
     private final Class<?> renderer;
     private Class<?> items;
@@ -73,24 +73,27 @@ public final class ChatEvents {
                 if(!name.equals("<init>") || !desc.equals("(Lnet/minecraft/client/renderer/feature/FeatureRenderDispatcher;II)V"))
                     return out;
                 return new MethodVisitor(ASM9,out){
-                    boolean usage;
-                    @Override public void visitIntInsn(int op,int value){
-                        super.visitIntInsn(op,value);
-                        usage=op==BIPUSH && value==13;
-                    }
+                    boolean color;
                     @Override public void visitFieldInsn(int op,String owner,String field,String type){
-                        if(usage && hits[1]==0 && op==GETSTATIC && owner.equals("com/mojang/renderpearl/api/GpuFormat")
-                                && field.equals("RGBA8_UNORM") && type.equals("L"+owner+";")){
-                            super.visitMethodInsn(INVOKESTATIC,BRIDGE,"chatColorUsage","(I)I",false);
-                            hits[0]++;
-                        }
-                        usage=false;
+                        if(op==GETSTATIC && owner.equals("com/mojang/renderpearl/api/GpuFormat")
+                                && type.equals("L"+owner+";"))color=field.equals("RGBA8_UNORM");
                         super.visitFieldInsn(op,owner,field,type);
                     }
                     @Override public void visitMethodInsn(int op,String owner,String name,String desc,boolean itf){
                         if(op==INVOKEINTERFACE && owner.equals("com/mojang/renderpearl/api/device/GpuDevice")
-                                && name.equals("createTexture") && desc.equals("(Ljava/lang/String;ILcom/mojang/renderpearl/api/GpuFormat;IIII)Lcom/mojang/renderpearl/api/textures/GpuTexture;"))
+                                && name.equals("createTexture") && desc.equals("(Ljava/lang/String;ILcom/mojang/renderpearl/api/GpuFormat;IIII)Lcom/mojang/renderpearl/api/textures/GpuTexture;")){
                             hits[1]++;
+                            if(color){
+                                // Preserve the real flags supplied by the caller, including flags added by other mods.
+                                super.visitLdcInsn(new Handle(H_INVOKEINTERFACE,owner,name,desc,true));
+                                super.visitMethodInsn(INVOKESTATIC,BRIDGE,"chatColorTexture",
+                                        "(Ljava/lang/Object;Ljava/lang/String;ILjava/lang/Object;IIIILjava/lang/invoke/MethodHandle;)Ljava/lang/Object;",false);
+                                super.visitTypeInsn(CHECKCAST,"com/mojang/renderpearl/api/textures/GpuTexture");
+                                hits[0]++;
+                                color=false;
+                                return;
+                            }
+                        }
                         super.visitMethodInsn(op,owner,name,desc,itf);
                     }
                 };

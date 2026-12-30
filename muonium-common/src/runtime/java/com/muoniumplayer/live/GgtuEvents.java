@@ -13,7 +13,7 @@ import static org.objectweb.asm.Opcodes.*;
 /** Optional real-frame handoff, only on lanes whose packaged Mixin also declares GGTU. */
 final class GgtuEvents {
     private static final String OWNER="com.maxim.resolutionscaler.render.FramePresentHook";
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private GgtuEvents() {}
 
     static Class<?> target(ClassLoader game)throws IOException {

@@ -114,6 +114,8 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 - 各树 `compat/mc/RuntimeHost` 用该树的真实声明提供屏幕读写、游戏就绪、版本号、窗口提交和退出回调。核对本树 Mixin 的方法、描述符、字段和执行阶段。窗口回调交给当前 SkijaHost、DxSession 或已有 Vulkan 层。不能靠另一个版本的类名字符串、启动时生效的访问器或独立渲染路径代替核实。
 - 各加载器的 `live` 入口负责检查已安装状态、依赖、事件阶段和语言扩展。正式环境需核验 1.x Fabric 的 intermediary、1.20.1 Forge 的 SRG 和其余目标的官方名。临时模式不能重复注册启动期事件。停用要停止音频、退出关联聊天、还原语言对象，允许再次启用。
 - 运行期禁止退出或重启游戏。仅在临时播放器自己的类环境中停用 GameRestart。通过 Minecraft.reloadResourcePacks 载入主包和 IRC 的客户端资源，禁止修改世界数据包、用户资源包顺序和持久化勾选。切换时确认游戏资源管理器已接管新包再释放旧包。代码与资源的兼容性要分开报告。仅改变资源包格式契约时才调整 Muonium-Resource-API。
+- 运行协议 2 的主包入口是 `PlayerAgentV2`，宿主回调类名由 `WindowEvents.DISPATCH` 统一定义。首次接入失败与已登记的活跃会话要区分。保留原会话的代码归属，仍按签名记录、目标版本、加载器和完整摘要取包。
+- 26.x 世界投影按关卡缓冲对象身份匹配。核查 `GameRenderer.renderLevel` 实际读取的相机、缓冲与世界渲染器，`ProjectionMatrixBuffer.getBuffer(Matrix4f)`、`LevelRenderer` 的相机参数和帧图执行完成顺序。不能依赖第三方包装器的生成名称或某个成功画面的固定读数。失败要报告接入阶段和类名，不允许伪造成功、跳过功能或更改玩家图形设置。
 - 升级时先核对真实 classpath 和正式包，再同步加载器仓库的 `server/targets.json`。逐组合检查发布签名、内嵌 IRC、运行资源、同包安装、反复启停与重复加载拒绝。记录编译、开发环境、正式命名空间和实测结论的区别。不要把特定版本 UI 诊断类放入主包。
 
 ## 6. 子系统契约与外部仓库

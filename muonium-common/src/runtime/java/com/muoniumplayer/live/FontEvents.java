@@ -21,7 +21,7 @@ import static org.objectweb.asm.Opcodes.*;
  * MC still owns the futures, access to resources, ordering and the selected glyphs. */
 final class FontEvents {
     private static final String OWNER=Type.getInternalName(FontManager.class);
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private static final String FUTURE="Ljava/util/concurrent/CompletableFuture;";
     private static final String RESOURCES=Type.getDescriptor(ResourceManager.class);
     private static final String OPTIONS=Type.getDescriptor(Options.class);

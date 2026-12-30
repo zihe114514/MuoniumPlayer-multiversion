@@ -69,11 +69,11 @@ subprojects { host ->
             sourceSets.main.java.srcDir(rootProject.file('../muonium-common/src/runtime/java'))
         }
         tasks.named('jar', Jar).configure {
-            manifest.attributes('Agent-Class': 'com.muoniumplayer.live.PlayerAgent',
+            manifest.attributes('Agent-Class': 'com.muoniumplayer.live.PlayerAgentV2',
                     'Can-Retransform-Classes': 'true',
                     'Muonium-Minecraft': rootProject.minecraft_version,
                     'Muonium-Loader': host.name,
-                    'Muonium-Runtime': '1',
+                    'Muonium-Runtime': '2',
                     'Muonium-Resource-API': '1')
             dependsOn catalog
             from(generated) { include 'META-INF/muonium/runtime-resources.json' }

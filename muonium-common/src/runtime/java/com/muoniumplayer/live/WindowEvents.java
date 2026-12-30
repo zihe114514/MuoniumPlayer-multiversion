@@ -26,13 +26,13 @@ import static org.objectweb.asm.Opcodes.*;
  */
 public final class WindowEvents {
     private WindowEvents() {}
-    private static final String DISPATCH="com.muoniumplayer.live.WindowEvents$Dispatch";
-    private static final String BRIDGE=DISPATCH.replace('.','/');
+    public static final String DISPATCH="com.muoniumplayer.live.WindowEvents$DispatchV2";
+    static final String BRIDGE=DISPATCH.replace('.','/');
     private static final String VK_ARGS="(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V";
     private static final String MAIN_ARGS="(Ljava/lang/Object;II)V";
 
     // Only these JDK-typed callbacks cross the game / player class loader boundary.
-    public static final class Dispatch {
+    public static final class DispatchV2 {
         private static volatile MethodHandle gl,vk,presented,blit,closing,packs;
         private static Set<Class<?>> sectionOwners;
         private static volatile Map<String,MethodHandle> sectionMethods;
@@ -91,9 +91,11 @@ public final class WindowEvents {
 
         private static volatile MethodHandle[] chat;
         public static void bindChat(MethodHandle[] handlers) { chat=handlers; }
-        public static int chatColorUsage(int usage)throws Throwable{
+        public static Object chatColorTexture(Object device,String label,int usage,Object format,
+                                              int width,int height,int depth,int mips,MethodHandle create)throws Throwable{
             MethodHandle[] active=chat;
-            return active!=null && active[5]!=null?(int)active[5].invokeExact(usage):usage;
+            if(active!=null && active[5]!=null)usage=(int)active[5].invokeExact(usage);
+            return create.invoke(device,label,usage,format,width,height,depth,mips);
         }
         public static void beginChat()throws Throwable {
             MethodHandle[] active=chat;
@@ -213,10 +215,39 @@ public final class WindowEvents {
                                      java.util.function.BooleanSupplier gate) {
             projection=matrix;afterWorld=draw;top=gate;
         }
+        // Main-view identity is established by the game on the render thread.
+        // Extra shadow passes must never consume the main view's projection.
+        private static Object expectedBuffer, cameraState, renderer;
+        private static boolean uploaded, graphComplete;
+        private static int levelDepth;
+        public static void resetLevelFrame(){
+            expectedBuffer=cameraState=renderer=null;
+            uploaded=graphComplete=false;
+            levelDepth=0;
+        }
+        public static void expectCamera(Object current){if(levelDepth==0)cameraState=current;}
+        public static void expectRenderer(Object current){if(levelDepth==0 && uploaded)renderer=current;}
+        public static void expectLevelProjection(Object owner){if(levelDepth==0)expectedBuffer=owner;}
         public static void levelProjection(Object buffer,Object matrix) {
+            if(buffer!=expectedBuffer || levelDepth!=0)return;
+            expectedBuffer=null;
+            uploaded=true;
             if(projection!=null)projection.accept(buffer,matrix);
         }
-        public static void afterLevel() { if(afterWorld!=null)afterWorld.run(); }
+        public static void enterLevel(Object level,Object camera){
+            if(levelDepth>0){levelDepth++;return;}
+            if(!uploaded || level!=renderer || camera==null || camera!=cameraState)return;
+            levelDepth=1;
+            graphComplete=false;
+        }
+        public static void levelGraphFinished(){if(levelDepth==1)graphComplete=true;}
+        public static void leaveLevel(){
+            if(levelDepth==0 || --levelDepth>0)return;
+            boolean rendered=graphComplete;
+            resetLevelFrame();
+            if(rendered)afterLevel();
+        }
+        public static void afterLevel(){if(afterWorld!=null)afterWorld.run();}
         public static boolean lyricPass(boolean vanilla) { return vanilla || (top!=null && top.getAsBoolean()); }
         public static List<?> resources(List<?> selected,Object repository) throws Throwable {
             return packs==null?selected:(List<?>)packs.invokeExact(selected,repository);
@@ -280,9 +311,9 @@ public final class WindowEvents {
 
     public static String register(Instrumentation vm,Path cache,Class<?> platform,Class<?> gameType,
                                   WorldEvents world)throws Exception{
-        if(!vm.isRetransformClassesSupported())return "unsupported_renderer";
+        if(!vm.isRetransformClassesSupported())return "runtime_unsupported";
         var sites=new ArrayList<>(RuntimeHost.sites());
-        if(sites.isEmpty())return "unsupported_renderer";
+        if(sites.isEmpty())return "graphics_backend";
         sites.add(Site.resources(RuntimeHost.packMethod()));
         var game=gameType.getClassLoader();
         var bindings=new LinkedHashMap<Class<?>,java.util.function.UnaryOperator<byte[]>>();
@@ -308,8 +339,10 @@ public final class WindowEvents {
         }
         var presenter=GgtuEvents.target(game);
         if(presenter!=null)bindings.put(presenter,GgtuEvents::wire);
-        for(Class<?> target:bindings.keySet())
-            if(target.getClassLoader()!=game || !vm.isModifiableClass(target))return "unsupported_renderer";
+        for(Class<?> target:bindings.keySet()){
+            if(target.getClassLoader()!=game)return report("loader_mismatch",target);
+            if(!vm.isModifiableClass(target))return report("fixed_class",target);
+        }
         Class<?> bridge=relay(vm,game,platform,cache);
         if(Class.forName(DISPATCH,false,game)!=bridge)throw new IllegalStateException("Incompatible window loader");
         var lookup=MethodHandles.publicLookup();
@@ -325,7 +358,8 @@ public final class WindowEvents {
             target?lookup.findStatic(RuntimeHost.class,"afterBlit",MethodType.methodType(void.class,Object.class,int.class,int.class)):null,
             lookup.findStatic(RuntimePlayer.class,"closing",empty),
             lookup.findStatic(RuntimeAssets.class,"include",MethodType.methodType(List.class,List.class,Object.class)));
-        var matched=new HashSet<Class<?>>();
+        var matched=java.util.concurrent.ConcurrentHashMap.<Class<?>>newKeySet();
+        var failures=new java.util.concurrent.ConcurrentHashMap<Class<?>,Throwable>();
         var listener=new ClassFileTransformer(){
             @Override public byte[] transform(ClassLoader loader,String name,Class<?> type,ProtectionDomain domain,byte[] bytes){
                 if(type==null || loader!=game)return null;
@@ -336,7 +370,7 @@ public final class WindowEvents {
                     matched.add(type);
                     return result;
                 }catch(RuntimeException|LinkageError invalid){
-                    System.getLogger("MuoniumPlayer/Runtime").log(System.Logger.Level.ERROR,"Invalid player callback in "+name,invalid);
+                    failures.put(type,invalid);
                     return null;
                 }
             }
@@ -346,7 +380,18 @@ public final class WindowEvents {
         vm.addTransformer(listener,true);
         try{vm.retransformClasses(types);}
         finally{vm.removeTransformer(listener);}
-        if(matched.size()!=bindings.size())return "unsupported_renderer";
+        if(matched.size()!=bindings.size()){
+            Class<?> first=null;
+            for(var missed:types){
+                if(matched.contains(missed))continue;
+                if(first==null)first=missed;
+                var error=failures.get(missed);
+                // Some launchers do not forward the platform logger to latest.log.
+                System.err.println("[MuoniumPlayer/Runtime] Missing callback in "+missed.getName()
+                        + (error==null?"":": "+error));
+            }
+            return report("hook_conflict",first);
+        }
         if(terrain!=null)terrain.installed();
         if(world!=null)world.bind(bridge);
         if(presenter!=null)bridge.getMethod("bindRealFrame",java.util.function.Consumer.class)
@@ -357,6 +402,12 @@ public final class WindowEvents {
         if(bundled)FontEvents.bind(bridge);
         com.muoniumplayer.compat.mc.RuntimeChat.relay(bridge);
         return "ready";
+    }
+
+    private static String report(String code,Class<?> target){
+        String name=target==null?"unknown":target.getSimpleName();
+        System.err.println("[MuoniumPlayer/Runtime] "+code+" "+name);
+        return code+":"+(name.matches("[A-Za-z0-9_$]{1,64}")?name:"unknown");
     }
 
     // Preserve existing stack maps. Each inserted callback consumes exactly the

@@ -20,7 +20,7 @@ import static org.objectweb.asm.Opcodes.*;
  * game's own handlers are eligible. No native window callbacks or system hotkeys.
  */
 public final class ControlEvents {
-    private static final String BRIDGE="com/muoniumplayer/live/WindowEvents$Dispatch";
+    private static final String BRIDGE=WindowEvents.BRIDGE;
     private static final String KEYS=Type.getDescriptor(KeyMapping[].class);
     private static final String SOUND=Type.getDescriptor(SoundInstance.class);
     private static final String OPTIONS=Type.getInternalName(Options.class);

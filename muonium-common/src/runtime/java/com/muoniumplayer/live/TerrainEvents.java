@@ -24,7 +24,7 @@ public final class TerrainEvents {
     private static final String MATRIX="org/joml/Matrix4f", LIST="java/util/ArrayList";
     private static final String LOOKUP="(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;"
             +"Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;";
-    private static final Handle LINK=new Handle(H_INVOKESTATIC,"com/muoniumplayer/live/WindowEvents$Dispatch",
+    private static final Handle LINK=new Handle(H_INVOKESTATIC,WindowEvents.BRIDGE,
             "sectionCall",LOOKUP,false);
     private final boolean dynamic;
     private final Class<?> compiled;
