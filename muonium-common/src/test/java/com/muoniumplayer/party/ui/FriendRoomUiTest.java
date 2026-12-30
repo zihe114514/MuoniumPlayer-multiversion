@@ -11,6 +11,20 @@ class FriendRoomUiTest {
     private static final String MANAGED = "wss://example.test/party";
 
     @Test
+    void roomUiCanOfferLoginBeforeRelayEndpointIsAvailable() {
+        RelayAccess.registerRoomUi(host -> host ? "login" : "", action -> {}, (id, asset) -> null);
+        try {
+            assertFalse(RelayAccess.available());
+            assertTrue(RelayAccess.hasUi());
+            assertEquals("login", RelayAccess.roomIssue(true));
+            assertEquals("", RelayAccess.roomIssue(false));
+        } finally {
+            RelayAccess.registerRoomUi(null, null, null);
+        }
+        assertFalse(RelayAccess.hasUi());
+    }
+
+    @Test
     void relayRosterKeepsAccountAndAvatarIdentityAcrossSerialization() {
         var row = new com.google.gson.JsonObject();
         row.addProperty("id","peer");

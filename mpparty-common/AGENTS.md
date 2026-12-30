@@ -43,3 +43,4 @@
 - `RoomNavigation` 根据连接方式、是否入座和本服能力决定页签。全房控制与个人收听按权限分开。公开房间和贡献设置在房间设置页。直连创建与加入一次只展示一个输入框，返回和 Esc 使用相同的上级页面。
 - 两个入口使用 `SheetButton`、`WidgetFeedback`、`SheetClock` 和播放器帧时间。按钮的显示、点击时权限复核、房间操作由页面和原有客户端负责。收起文案时保留图标和悬停说明。滚动视口内的进度条必须同时检查可见范围和新按下沿。
 - 验证 `ListeningUiTest`、`FriendRoomUiTest`、`MpPartyProgressBarClickThroughTest` 和 `SheetButtonTest`。矢量路径及着色用启用原生 Skija 的 `SPlayerIconsStaticTest`。离屏检查覆盖窄窗与主题切换，联机和权限变化需另行实测。
+- 一起听的弹窗和随机数量菜单分别启用 `TooltipLayer`。按钮按当前指针和祖先滚动视口判定可见性，弹窗在列表裁剪结束后按自己的边界绘制一条提示。遮罩、退出和切页时停用旧层。回归 `TooltipLayerTest`、`TooltipPlacementTest` 及首行按钮的离屏画面。

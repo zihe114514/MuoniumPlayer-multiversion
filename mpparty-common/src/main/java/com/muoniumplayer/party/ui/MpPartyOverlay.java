@@ -515,7 +515,8 @@ public final class MpPartyOverlay extends NCMPanel {
         btn(dialog, () -> SPlayerIcons.SETTINGS, null, null, this::showOptions, STYLE_GHOST,
                 b -> b.setBounds(dialog.getWidth()-74, 14, 28, 27)).setTooltip("一起听设置");
         btn(dialog, () -> PartyIcons.CLOSE, null, null, this::dispose, STYLE_GHOST,
-                b -> b.setBounds(dialog.getWidth()-42, 14, 28, 27)).setTooltip("关闭面板，保留房间");
+                b -> b.setBounds(dialog.getWidth()-42, 14, 28, 27))
+                .setTooltip(() -> MpPartyClient.inRoom() ? "关闭面板，保留房间" : "关闭面板");
     }
 
     private void inviteMembers() {
@@ -2664,6 +2665,7 @@ public final class MpPartyOverlay extends NCMPanel {
         final Panel menu = new Panel();
         addChild(menu);
         shuffleMenu = menu;
+        menu.enableTooltipLayer(() -> !closing);
         menu.setOnClickCallback((x, y, button) -> true);   // 点菜单本体不冒泡到 scrim
         menu.setBeforeRenderCallback(() -> {
             shuffleMenuPresentation = WidgetFeedback.approach((float) shuffleMenuPresentation, 1);
@@ -2891,6 +2893,7 @@ public final class MpPartyOverlay extends NCMPanel {
         });
 
         Panel shell = DialogWidgets.dialog(this);
+        shell.enableTooltipLayer(() -> !closing && shuffleMenu == null && pendingTab == null);
         shell.setBeforeRenderCallback(() -> {
             double width = DialogWidgets.fit(preferredWidth, getWidth());
             double target = DialogWidgets.fit(preferredHeight.getAsDouble(), getHeight());
@@ -3031,6 +3034,11 @@ public final class MpPartyOverlay extends NCMPanel {
         // 裁剪是兜底而不是布局手段：列表已经会按高度收行数了，但房间页那几张卡片是定高的，
         // 视口再矮也只能被切。宁可切掉，也不能让它盖在底部分隔线和状态行上面。
         final Panel panel = new Panel() {
+            @Override
+            protected boolean shouldClickChildren(double mouseX, double mouseY) {
+                return testHovered(mouseX, mouseY);
+            }
+
             @Override
             protected void beforeRenderChildren(double mouseX, double mouseY) {
                 ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight());

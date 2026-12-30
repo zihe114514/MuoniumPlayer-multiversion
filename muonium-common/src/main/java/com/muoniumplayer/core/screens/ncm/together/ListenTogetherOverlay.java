@@ -73,6 +73,13 @@ public final class ListenTogetherOverlay extends NcmSheet {
         return ListeningGlyph.add(host, glyph, size, x, y, tint);
     }
 
+    @Override
+    protected Panel sheet(double width, DoubleSupplier height, IntSupplier surface) {
+        Panel dialog = super.sheet(width, height, surface);
+        dialog.enableTooltipLayer(() -> !closing);
+        return dialog;
+    }
+
     public void onInit() {
         showOverview();
     }
