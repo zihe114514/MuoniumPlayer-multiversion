@@ -450,6 +450,21 @@ class FfmpegNativeAssetsTest {
         }
     }
 
+    @Test void androidX8664UsesUploadedDomesticMavenMirrorFirst() {
+        var android = FfmpegNativeCatalog.packFor("android-x86_64", new java.util.Properties(), new java.util.Properties());
+        assertEquals(2, android.archives().size());
+        for (var archive : android.archives()) {
+            assertEquals("https://123.57.233.241:18443/files/fenfa/maven/" + archive.mavenPath(),
+                    archive.urls().get(0));
+            assertEquals(3, archive.urls().size());
+        }
+        var linux = FfmpegNativeCatalog.packFor("linux-arm64", new java.util.Properties(), new java.util.Properties());
+        for (var archive : linux.archives()) {
+            assertEquals("https://repo.maven.apache.org/maven2/" + archive.mavenPath(), archive.urls().get(0));
+            assertEquals(2, archive.urls().size());
+        }
+    }
+
     private Fixture slimFixture(String platform) throws Exception {
         Path directory = Files.createTempDirectory(temp, "slim-");
         String fileName = "muonium-ffmpeg-" + FfmpegNativeCatalog.PINNED_VERSION + "-" + platform + "-slim.zip";

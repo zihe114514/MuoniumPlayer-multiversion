@@ -1,5 +1,7 @@
 package com.muoniumplayer.ffmpeg.bridge;
 
+import com.muoniumplayer.core.utils.network.MirrorSource;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.StringReader;
@@ -19,6 +21,8 @@ public final class FfmpegNativeCatalog {
     private static final List<String> MAVEN_MIRRORS = List.of(
             "https://repo.maven.apache.org/maven2/",
             "https://repo1.maven.org/maven2/");
+    /** 国内镜像已上传的 Maven 分类器平台；其余平台保持原有 Maven Central 镜像链。 */
+    private static final Set<String> MIRRORED_MAVEN_PLATFORMS = Set.of("android-x86_64");
 
     public record Archive(String artifact, String platform, long bytes, String sha256,
                           String companionFileName, List<String> sources) {
@@ -51,7 +55,16 @@ public final class FfmpegNativeCatalog {
             if (artifact.equals("slim")) throw new IllegalStateException("Slim assets have no upstream Maven coordinate");
             return "org/bytedeco/" + artifact + "/" + version() + "/" + fileName();
         }
-        public List<String> urls() { return artifact.equals("slim") ? sources : MAVEN_MIRRORS.stream().map(root -> root + mavenPath()).toList(); }
+        public List<String> urls() {
+            if (artifact.equals("slim")) return sources;
+            if (MIRRORED_MAVEN_PLATFORMS.contains(platform)) {
+                java.util.ArrayList<String> roots = new java.util.ArrayList<String>(MAVEN_MIRRORS.size() + 1);
+                roots.add(MirrorSource.directory("maven"));
+                roots.addAll(MAVEN_MIRRORS);
+                return roots.stream().map(root -> root + mavenPath()).toList();
+            }
+            return MAVEN_MIRRORS.stream().map(root -> root + mavenPath()).toList();
+        }
         public String nativePrefix() {
             if (artifact.equals("slim")) return ""; // Candidate ZIPs contain flat native files.
             if (platform.startsWith("android-")) {

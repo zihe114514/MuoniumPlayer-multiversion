@@ -14,6 +14,7 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.utils.network.MirrorSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -39,11 +40,10 @@ import java.util.Locale;
 public final class ClosureCompilerDownload {
 
     /**
-     * 下载镜像链，前五路指向公开清单仓库 {@code libs/} 目录（ghfast / gh-proxy / raw /
-     * ghproxy.net / jsdelivr），后两路是官网系（Cloudflare）：Pages 直链与 R2 对象存储直链，
-     * 同一批文件的两个镜像。
+     * 下载镜像链：国内镜像优先，其后是 R2 对象存储与 GitHub 代理兜底。
      */
     static final List<String> MIRRORS = List.of(
+            MirrorSource.directory("libs"),
             "https://file.melodifymc.cc.cd/libs/",
             "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
 
@@ -393,7 +393,7 @@ public final class ClosureCompilerDownload {
         if (depth > 6) {
             throw new IOException("重定向过多");
         }
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(60_000);

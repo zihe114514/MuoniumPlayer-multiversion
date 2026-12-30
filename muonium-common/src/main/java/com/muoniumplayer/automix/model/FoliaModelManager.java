@@ -4,6 +4,7 @@ import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.utils.network.MirrorSource;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
 import java.io.BufferedInputStream;
@@ -53,20 +54,32 @@ public final class FoliaModelManager {
     public interface Progress { void onProgress(long done, long total); }
     public interface Callback { void done(boolean ok, String detail); }
 
+    /** 国内镜像已上传的文件；其余平台专属包保持原有镜像链。 */
+    private static final java.util.Set<String> MIRRORED_FILES = java.util.Set.of(
+            "beat_this.onnx", "htdemucs.onnx", "htdemucs_6s_fp16weights.onnx",
+            "folia-runtime-win32-x64.zip", "folia-onnx-android-arm64.zip");
+
     /** Cloudflare first. The Android runtime is in the update repository, desktop assets are releases. */
     static List<String> downloadSources(String name) {
+        List<String> sources;
         if (name.equals(Kind.HTDEMUCS_6S.file)) {
-            return List.of("https://files.melodifymc.cc.cd/folia/" + name,
+            sources = List.of("https://files.melodifymc.cc.cd/folia/" + name,
                     "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/models-v1/" + name);
+        } else {
+            String backup = switch (name) {
+                case "folia-runtime-win32-x64.zip", "folia-runtime-darwin-arm64.zip", "folia-runtime-linux-x64.zip" ->
+                        "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/folia-runtime-v1/";
+                case "folia-onnx-android-arm64.zip" ->
+                        "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/";
+                default -> MIRRORS[1];
+            };
+            sources = List.of(MIRRORS[0] + name, backup + name);
         }
-        String backup = switch (name) {
-            case "folia-runtime-win32-x64.zip", "folia-runtime-darwin-arm64.zip", "folia-runtime-linux-x64.zip" ->
-                    "https://gh-proxy.com/https://github.com/zihe114514/MuoniumPlayer-updates/releases/download/folia-runtime-v1/";
-            case "folia-onnx-android-arm64.zip" ->
-                    "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/";
-            default -> MIRRORS[1];
-        };
-        return List.of(MIRRORS[0] + name, backup + name);
+        if (!MIRRORED_FILES.contains(name)) return sources;
+        List<String> withMirror = new ArrayList<String>(sources.size() + 1);
+        withMirror.add(MirrorSource.directory("folia") + name);
+        withMirror.addAll(sources);
+        return withMirror;
     }
 
     private static final String[] MIRRORS = {
@@ -547,7 +560,7 @@ public final class FoliaModelManager {
 
     private static HttpURLConnection openFollowing(URL url, int depth, long rangeFrom) throws Exception {
         if (depth > 6) throw new IllegalStateException("too many redirects");
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(20_000); connection.setReadTimeout(60_000);
         connection.setRequestProperty("User-Agent", "MuoniumPlayer-Folia/1.0");

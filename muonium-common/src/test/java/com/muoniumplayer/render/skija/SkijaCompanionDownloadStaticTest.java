@@ -83,6 +83,21 @@ class SkijaCompanionDownloadStaticTest {
     }
 
     @Test
+    @DisplayName("已上传国内镜像的平台优先走国内镜像，其余平台保持原镜像链")
+    void mirroredPlatformsPreferDomesticMirror() {
+        for (String platform : List.of("windows/x64", "android/arm64", "android/x64")) {
+            List<String> mirrors = SkijaCompanionDownload.mirrorsFor(SkijaCompanionDownload.packFor(platform));
+            assertEquals(3, mirrors.size(), platform);
+            assertEquals("https://123.57.233.241:18443/files/fenfa/skija-companion/", mirrors.get(0), platform);
+            assertEquals(SkijaCompanionDownload.MIRRORS, mirrors.subList(1, 3), platform);
+        }
+        for (String platform : List.of("linux/x64", "linux/arm64", "macos/x64", "macos/arm64")) {
+            assertEquals(SkijaCompanionDownload.MIRRORS,
+                    SkijaCompanionDownload.mirrorsFor(SkijaCompanionDownload.packFor(platform)), platform);
+        }
+    }
+
+    @Test
     @DisplayName("开关只认显式 false；清掉即恢复默认开")
     void propertyOnlyDisablesOnExplicitFalse() {
         try {

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.qishui;
 
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.utils.network.MirrorSource;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -62,11 +63,10 @@ import java.util.zip.ZipInputStream;
 public final class QishuiCompanionDownload {
 
     /**
-     * 下载镜像链，前五路与 Skija 伴生包同一套（ghfast / gh-proxy / raw / ghproxy.net / jsdelivr）。
-     * 末一路是 R2 对象存储直链（Cloudflare，公网出口免费，单文件无 25MiB 限制）——
-     * 汽水包超过 Pages 的 25MiB 硬限进不了官网 {@code dl/}，R2 是它的官网系兜底。
+     * 下载镜像链：国内镜像优先，其后是 R2 对象存储与 GitHub 代理兜底。
      */
     static final List<String> MIRRORS = List.of(
+            MirrorSource.directory("qishui-companion"),
             "https://file.melodifymc.cc.cd/qishui-companion/",
             "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/qishui-companion/");
 
@@ -886,7 +886,7 @@ public final class QishuiCompanionDownload {
         if (depth > 6) {
             throw new IOException("重定向过多");
         }
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(60_000);

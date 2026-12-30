@@ -62,9 +62,9 @@ class FontAssetDownloadStaticTest {
     }
 
     @Test
-    @DisplayName("CF 主站与 GitHub 镜像，都指向 fonts/ 目录")
+    @DisplayName("国内镜像优先，其后是 CF 主站与 GitHub 镜像，都指向 fonts/ 目录")
     void mirrorsPointAtTheManifestRepository() {
-        assertEquals(2, FontAssetDownload.MIRRORS.size(), "仅保留 CF 和 GitHub 镜像");
+        assertEquals(3, FontAssetDownload.MIRRORS.size(), "国内镜像 + CF + GitHub 三路");
         for (String mirror : FontAssetDownload.MIRRORS) {
             // 自建分发站是 http（无证书），靠 sha256 终验保证内容不被篡改；其余路必须 https。
             if (!mirror.startsWith("http://muoniummc.cc.cd/")) {
@@ -72,9 +72,9 @@ class FontAssetDownloadStaticTest {
             }
             assertTrue(mirror.endsWith("/fonts/"), "目录要与仓库布局一致：" + mirror);
         }
-        assertTrue(FontAssetDownload.MIRRORS.get(0).startsWith("https://file.melodifymc.cc.cd/"), "源 1 是 R2 对象存储（2026-10-16 实测最快 2.25MB/s，A 档先开）");
-        assertTrue(FontAssetDownload.MIRRORS.get(1).contains("gh-proxy.com"), "源 2 是 gh-proxy（实测次快 1.75MB/s，A 档先开）");
-        // 两条官网系兜底不走 GitHub；Pages 在 site 仓库 dl/ 下逐字节镜像，R2 是 fenfa 桶直链。
+        assertEquals("https://123.57.233.241:18443/files/fenfa/fonts/", FontAssetDownload.MIRRORS.get(0), "国内镜像优先");
+        assertTrue(FontAssetDownload.MIRRORS.get(1).startsWith("https://file.melodifymc.cc.cd/"), "源 2 是 R2 对象存储");
+        assertTrue(FontAssetDownload.MIRRORS.get(2).contains("gh-proxy.com"), "源 3 是 gh-proxy");
     }
 
     @Test

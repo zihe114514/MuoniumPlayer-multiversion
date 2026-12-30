@@ -413,7 +413,7 @@ public final class HttpDownloadRace {
         if (depth > MAX_REDIRECTS) {
             throw new IOException("重定向过多");
         }
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
         connection.setReadTimeout(READ_TIMEOUT_MILLIS);

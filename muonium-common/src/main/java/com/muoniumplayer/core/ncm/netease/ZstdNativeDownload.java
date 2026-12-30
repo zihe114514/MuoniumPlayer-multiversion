@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.netease;
 
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.utils.network.MirrorSource;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -39,11 +40,10 @@ import java.util.Locale;
 public final class ZstdNativeDownload {
 
     /**
-     * 下载镜像链，按 2026-10-16 逐线实测排序：A 档（R2 / gh-proxy / 自建分发站，先开）在前，
-     * B 档（Pages / ghfast / gcore / ghproxy.net / raw，15 秒后放量）在后。分批逻辑见
-     * {@link HttpDownloadRace}。
+     * 下载镜像链：国内镜像优先，其后是 R2 对象存储与 GitHub 代理兜底。
      */
     static final List<String> MIRRORS = List.of(
+            MirrorSource.directory("libs"),
             "https://file.melodifymc.cc.cd/libs/",
             "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/libs/");
 
@@ -368,7 +368,7 @@ public final class ZstdNativeDownload {
         if (depth > 6) {
             throw new IOException("重定向过多");
         }
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(60_000);
