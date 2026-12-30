@@ -33,9 +33,10 @@ public final class WorldEvents {
     private final BooleanSupplier onTop;
     private record ShaderEvent(String name, String type, java.util.function.Consumer<Object> register) {}
     private final ShaderEvent shader;
+    private final boolean tailOnly;
 
     private WorldEvents(String gameArgs, String levelName, String levelArgs, Class<?> bufferType, String upload,
-                        BiConsumer<Object,Object> matrix, Runnable after, BooleanSupplier onTop, ShaderEvent shader) {
+                        BiConsumer<Object,Object> matrix, Runnable after, BooleanSupplier onTop, ShaderEvent shader, boolean tailOnly) {
         this.gameArgs=gameArgs;
         this.levelName=levelName;
         this.levelArgs=levelArgs;
@@ -46,6 +47,7 @@ public final class WorldEvents {
         this.after=after;
         this.onTop=onTop;
         this.shader=shader;
+        this.tailOnly=tailOnly;
     }
 
     /** 26.x captures the actual level UBO upload, then draws after the world frame graph. */
@@ -53,12 +55,17 @@ public final class WorldEvents {
                                       Class<?> buffer, Class<?> slice, BiConsumer<Object,Object> matrix,
                                       Runnable after, BooleanSupplier onTop) {
         return new WorldEvents(gameArgs,levelName,levelArgs,buffer,
-                "(Lorg/joml/Matrix4f;)"+Type.getDescriptor(slice),matrix,after,onTop,null);
+                "(Lorg/joml/Matrix4f;)"+Type.getDescriptor(slice),matrix,after,onTop,null,false);
     }
 
     /** Only the versions whose normal Fabric entry uses a LevelRenderer tail Mixin. */
     public static WorldEvents tail(String name, String descriptor, Runnable draw) {
-        return new WorldEvents(null,name,descriptor,null,null,null,draw,null,null);
+        return new WorldEvents(null,name,descriptor,null,null,null,draw,null,null,true);
+    }
+
+    /** The older late-stage bridge intentionally runs at every normal return. */
+    public static WorldEvents onReturn(String name, String descriptor, Runnable draw) {
+        return new WorldEvents(null,name,descriptor,null,null,null,draw,null,null,false);
     }
 
     /** The two older FML clients post a real shader registration event on every client reload. */
@@ -66,7 +73,7 @@ public final class WorldEvents {
         if(!"RegisterShadersEvent".equals(event.getSimpleName()))
             throw new IllegalArgumentException("Expected the client shader event");
         return new WorldEvents(null,null,null,null,null,null,null,null,
-                new ShaderEvent(name,Type.getInternalName(event),register));
+                new ShaderEvent(name,Type.getInternalName(event),register),false);
     }
 
     List<Class<?>> targets() {
@@ -111,6 +118,7 @@ public final class WorldEvents {
         if(!targets().contains(type) || !source.getClassName().equals(Type.getInternalName(type)))
             throw new IllegalStateException("Unexpected player world pass");
         int[] hits=new int[5];
+        int exits=tailOnly?WindowEvents.returnCount(source,levelName,levelArgs):0;
         var dest=new ClassWriter(source,ClassWriter.COMPUTE_MAXS);
         source.accept(new ClassVisitor(ASM9,dest) {
             @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions) {
@@ -151,6 +159,7 @@ public final class WorldEvents {
                 boolean pass=!game && onTop!=null && name.equals("addMainPass") && desc.equals(PASS);
                 if(!display && !level && !pass)return out;
                 return new MethodVisitor(ASM9,out) {
+                    private int remaining=exits;
                     private void call(String name,String desc){
                         super.visitMethodInsn(INVOKESTATIC,BRIDGE,name,desc,false);
                     }
@@ -199,7 +208,9 @@ public final class WorldEvents {
                         if(opcode==RETURN){
                             if(display)call("resetLevelFrame","()V");
                             if(level){
-                                if(matrix==null){call("afterLevel","()V");hits[0]++;}
+                                if(matrix==null){
+                                    if(!tailOnly || --remaining==0){call("afterLevel","()V");hits[0]++;}
+                                }
                                 else{call("leaveLevel","()V");hits[4]++;}
                             }
                         }

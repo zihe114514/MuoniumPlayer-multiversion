@@ -410,6 +410,21 @@ public final class WindowEvents {
         return code+":"+(name.matches("[A-Za-z0-9_$]{1,64}")?name:"unknown");
     }
 
+    /** A Mixin TAIL selects the final return in declaration order. Early
+     * cancellation returns introduced by other renderers are not frame completions. */
+    static int returnCount(ClassReader source,String method,String descriptor){
+        int[] count={0};
+        source.accept(new ClassVisitor(ASM9){
+            @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] failures){
+                if(!name.equals(method) || !desc.equals(descriptor))return null;
+                return new MethodVisitor(ASM9){
+                    @Override public void visitInsn(int opcode){if(opcode==RETURN)count[0]++;}
+                };
+            }
+        },ClassReader.SKIP_DEBUG|ClassReader.SKIP_FRAMES);
+        return count[0];
+    }
+
     // Preserve existing stack maps. Each inserted callback consumes exactly the
     // operands it loads and does not add a branch or modify the class structure.
     private static byte[] wire(Site site,byte[] bytes){
@@ -418,6 +433,7 @@ public final class WindowEvents {
         if(!source.getClassName().equals(owner))throw new IllegalStateException("Wrong window type");
         var output=new ClassWriter(source,ClassWriter.COMPUTE_MAXS);
         boolean surface=site.stage==Stage.GL || site.stage==Stage.VULKAN;
+        int blitReturns=site.stage==Stage.BLIT?returnCount(source,site.name,site.descriptor):0;
         int[] count=new int[4];
         source.accept(new ClassVisitor(ASM9,output){
             @Override public FieldVisitor visitField(int access,String name,String desc,String signature,Object value){
@@ -431,6 +447,7 @@ public final class WindowEvents {
                 boolean close=(surface||site.stage==Stage.WINDOW)&&name.equals("close")&&desc.equals("()V");
                 if(!own&&!present&&!close)return next;
                 return new MethodVisitor(ASM9,next){
+                    private int remaining=blitReturns;
                     private void invoke(String event,String descriptor){
                         super.visitMethodInsn(INVOKESTATIC,BRIDGE,event,descriptor,false);
                     }
@@ -453,7 +470,7 @@ public final class WindowEvents {
                         }
                         if(opcode==RETURN){
                             if(present){invoke("afterPresent","()V");count[1]++;}
-                            if(own&&site.stage==Stage.BLIT){
+                            if(own&&site.stage==Stage.BLIT && --remaining==0){
                                 visitVarInsn(ALOAD,0);
                                 if(desc.equals("(II)V")){visitVarInsn(ILOAD,1);visitVarInsn(ILOAD,2);}
                                 else{super.visitInsn(ICONST_0);super.visitInsn(ICONST_0);}

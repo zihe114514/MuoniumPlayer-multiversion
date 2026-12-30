@@ -48,7 +48,7 @@ public final class FabricLivePlayer {
                 net.minecraft.client.Camera.class,net.minecraft.client.renderer.GameRenderer.class,
                 net.minecraft.client.renderer.LightTexture.class,org.joml.Matrix4f.class).toMethodDescriptorString();
         return RuntimePlayer.prepare(vm,cache,game,mc,FabricLivePlayer.class,
-                WorldEvents.tail(intermediary ? "method_22710" : "renderLevel",args,WorldLyricsBridge::worldRenderEnd));
+                WorldEvents.onReturn(intermediary ? "method_22710" : "renderLevel",args,WorldLyricsBridge::worldRenderEnd));
     }
 
     public static CompletableFuture<String> control(String command){
