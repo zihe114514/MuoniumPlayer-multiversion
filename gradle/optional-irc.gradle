@@ -1,7 +1,8 @@
 // Local, optional runtime mod. Never put IRC on the player's compile classpath.
 def dir = rootProject.file("libs/${project.name}")
 def irc = new File(dir, 'MuoniumIRC.jar')
-if (!irc.isFile() || providers.gradleProperty('withoutIrc').map { it.toBoolean() }.getOrElse(false)) return
+def standalone = providers.gradleProperty('withoutIrc').map { it.toBoolean() }.getOrElse(false)
+if (standalone || !irc.isFile()) return
 
 def fabric = project.name == 'fabric'
 def descriptor = fabric ? 'fabric.mod.json' :
@@ -27,6 +28,28 @@ new java.util.zip.ZipFile(irc).withCloseable { zip ->
     }
 }
 if (!ircVersion) throw new GradleException("Incompatible IRC library: $irc")
+def verifyIrcRuntime = tasks.register('verifyIrcRuntime') {
+    inputs.file(irc)
+    def gameVersion = project.minecraft_version
+    doLast {
+        new java.util.zip.ZipFile(irc).withCloseable { zip ->
+            // Never silently embed a stale library with renamed runtime entrypoints.
+            if (zip.getEntry('META-INF/muonium/irc/core.path'))
+                throw new GradleException("Obfuscated IRC library, rebuild from current IRC sources: $irc")
+            def api = ['chat/ChatClient', 'chat/LoaderSignIn', 'chat/ChatRuntime', 'chat/ChatRuntime$ShareEntry',
+                       'irc/IrcClient', 'irc/host/IrcYouTubeCatalog', 'irc/atomchat/font/NativeFontLifecycle',
+                       'irc/atomchat/screen/AtomChatScreen']
+            if (gameVersion in ['1.20.1','1.21.1']) api.add('irc/atomchat/image/NativeDialogBridge')
+            else api.add('irc/atomchat/render/FrameTail')
+            if (gameVersion in ['26.3','26.4']) api.add('irc/atomchat/ui/runtime/client/render/item/VulkanItemAtlas')
+            api.each { name ->
+                if (!zip.getEntry("com/muoniumplayer/${name}.class"))
+                    throw new GradleException("Incompatible IRC runtime interface: $name in $irc. Rebuild this library.")
+            }
+        }
+    }
+}
+tasks.named('jar') { dependsOn verifyIrcRuntime }
 repositories {
     exclusiveContent {
         forRepository { flatDir { dirs dir } }
@@ -50,6 +73,24 @@ if (releaseTool.isPresent()) {
         dependsOn releaseTask
         doFirst {
             if (!key.isPresent()) throw new GradleException('IRC_SIGNING_KEY is required')
+            def archive = finalJar.get().asFile
+            new java.util.jar.JarFile(archive).withCloseable { jar ->
+                def attrs = jar.manifest.mainAttributes
+                def nested = (fabric ? 'META-INF/jars/' : 'META-INF/jarjar/') + 'MuoniumIRC.jar'
+                def expected = ['Agent-Class':'com.muoniumplayer.live.PlayerAgentV2',
+                    'Can-Retransform-Classes':'true', 'Muonium-Runtime':'2', 'Muonium-Resource-API':'1',
+                    'Muonium-Minecraft':project.minecraft_version, 'Muonium-Loader':project.name]
+                expected.each { k,v ->
+                    if (attrs.getValue(k) != v) throw new GradleException("Invalid $k in $archive")
+                }
+                [descriptor, nested, 'META-INF/muonium/runtime-resources.json',
+                 'com/muoniumplayer/MuoniumPlayerClient.class','com/muoniumplayer/live/PlayerAgentV2.class',
+                 'com/muoniumplayer/compat/mc/RuntimePlayer.class'].each { entry ->
+                    if (!jar.getEntry(entry)) throw new GradleException("Missing $entry in $archive")
+                }
+                if (!java.util.Arrays.equals(jar.getInputStream(jar.getEntry(nested)).bytes, irc.bytes))
+                    throw new GradleException("Embedded IRC differs from $irc")
+            }
             commandLine python.get(), '-B', releaseTool.get(), 'sign-player', finalJar.get().asFile, key.get()
         }
     }
