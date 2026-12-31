@@ -33,7 +33,7 @@ class HudRenderDemandTest {
 
     @Test void allHostsCheckVisibilityBeforeOpeningACachedHudAndRestoreTheDeferFlag() throws IOException {
         for (var lane : List.of("1.7.10-lwjgl3ify/client", "1.20.1 recode", "1.21.1", "1.21.10",
-                "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4")) {
+                "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4", "26.4.1")) {
             var root = ProjectPaths.repoRoot().resolve(lane).resolve("src/main/java/com/muoniumplayer");
             var client = Files.readString(root.resolve("MuoniumPlayerClient.java"));
             int start = client.indexOf("public void onHudRender()");

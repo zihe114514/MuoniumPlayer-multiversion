@@ -13,7 +13,7 @@
 [![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.0.0-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4%20%7C%2026.4.1-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![加载器](https://img.shields.io/badge/%E5%8A%A0%E8%BD%BD%E5%99%A8-Fabric%20%7C%20Forge%20%7C%20NeoForge-7a4fd0?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-e08a1e?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-2f7fd0?style=flat-square&labelColor=2b2b33)](#全平台)
@@ -43,7 +43,7 @@
 | 1.7.10（GTNH） | Forge 10.13.4.1614 + lwjgl3ify | 17–25 |
 | 1.20.1 | Fabric / Forge | 17 |
 | 1.21.1、1.21.10、1.21.11 | Fabric / NeoForge | 21 |
-| 26.1.2、26.2、26.3、26.4 | Fabric / NeoForge | 25 |
+| 26.1.2、26.2、26.3、26.4、26.4.1 | Fabric / NeoForge | 25 |
 
 Fabric 还需安装对应版本的 Fabric API。具体前置版本见[下载页](https://melodifymc.cc.cd/download)。其他模组与上述快捷键冲突的绑定会自动解除，可在游戏的「控制」设置中重新分配。
 

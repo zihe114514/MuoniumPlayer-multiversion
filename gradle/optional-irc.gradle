@@ -41,7 +41,7 @@ def verifyIrcRuntime = tasks.register('verifyIrcRuntime') {
                        'irc/atomchat/screen/AtomChatScreen']
             if (gameVersion in ['1.20.1','1.21.1']) api.add('irc/atomchat/image/NativeDialogBridge')
             else api.add('irc/atomchat/render/FrameTail')
-            if (gameVersion in ['26.3','26.4']) api.add('irc/atomchat/ui/runtime/client/render/item/VulkanItemAtlas')
+            if (gameVersion in ['26.3','26.4','26.4.1']) api.add('irc/atomchat/ui/runtime/client/render/item/VulkanItemAtlas')
             api.each { name ->
                 if (!zip.getEntry("com/muoniumplayer/${name}.class"))
                     throw new GradleException("Incompatible IRC runtime interface: $name in $irc. Rebuild this library.")

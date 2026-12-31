@@ -34,13 +34,14 @@ public final class TerrainEvents {
     private static Runnable release;
 
     static TerrainEvents forVersion(String version)throws ClassNotFoundException{
-        if(!Set.of("26.1.2","26.2","26.3","26.4").contains(version)
+        if(!Set.of("26.1.2","26.2","26.3","26.4","26.4.1").contains(version)
                 || !Boolean.parseBoolean(System.getProperty("muonium.performance.sectionCache","true")))return null;
         return new TerrainEvents(version);
     }
 
     private TerrainEvents(String version)throws ClassNotFoundException{
-        dynamic=version.equals("26.4")||version.equals("26.3");
+        boolean perLayer=version.equals("26.4")||version.equals("26.4.1");
+        dynamic=perLayer||version.equals("26.3");
         compiled=dynamic?Class.forName("net.minecraft.client.renderer.chunk.CompiledSectionMesh",false,
                 LevelRenderer.class.getClassLoader()):null;
         loop=dynamic?"extractSectionDrawGroups":"prepareChunkRenders";
@@ -52,7 +53,7 @@ public final class TerrainEvents {
         if(dynamic){
             descriptors.put("changed","(L"+CHUNK+"CompiledSectionMesh;)V");
             allocation(LIST,"group","()");
-            allocation(INFO,"section",version.equals("26.4")?"(IIIFII)":"(IIIF)");
+            allocation(INFO,"section",perLayer?"(IIIFII)":"(IIIF)");
             allocation(DRAW,"draw","(IIIII)");
         }else allocation(MATRIX,"view","(Lorg/joml/Matrix4fc;)");
     }

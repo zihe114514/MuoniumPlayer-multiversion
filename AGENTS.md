@@ -1,6 +1,6 @@
 # MuoniumPlayer 仓库开发规范
 
-> 适用：本私有 monorepo 的开发者与 AI 助手。最后核对：2026-12-18。
+> 适用：本私有 monorepo 的开发者与 AI 助手。版本矩阵核对：2026-12-31。
 > 本文规定仓库级边界、工作流程与验收要求；不是用户安装指南，也不是 Minecraft 通用模板。
 
 ## 1. 先读规则，再改代码
@@ -38,14 +38,14 @@
 
 MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，支持多音源、播放器/HUD、音效、AUTOMIX、世界歌词与一起听等功能。
 
-- **9 个独立 Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
-- **17 个加载器子工程/构建目标**：Fabric 8、NeoForge 7、现代 Forge 1、Forge lwjgl3ify 1。
-- 八棵现代树各有两个加载器子工程，1.7.10 仅有 client 子工程。下文「八树」专指现代树。各树保持独立构建。
+- **10 个独立 Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
+- **19 个加载器子工程/构建目标**：Fabric 9、NeoForge 8、现代 Forge 1、Forge lwjgl3ify 1。
+- 九棵现代树各有两个加载器子工程，1.7.10 仅有 client 子工程。下文「九树」专指现代树。各树保持独立构建。
 - `muonium-common`、`mpparty-common` 和 `mpserver-core` 是挂载的源码目录，**不是可独立构建的 Gradle 模块**。
 - 纯客户端不等于禁止访问集成服务器：局域网一起听会使用内嵌房间引擎；这不意味着主 mod 支持安装到独立服务端。
 - 主开发/新功能验证树是 **26.3**；共享业务直接改共享根，不先复制到 26.3。已有旧版本专属缺陷可在对应树修复，同时检查其他树是否受影响。
 
-## 3. 九条版本车道
+## 3. 十条版本车道
 
 以下是编译/运行基线，不是依赖自动升级建议。开发依赖与发布最低依赖是两组值，不得混用。
 
@@ -60,14 +60,15 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | `26.2/` | 26.2 | 25 | 25 | Fabric + NeoForge | 官方未混淆名称，不重映射 |
 | `26.3/` | 26.3 | 25 | 25 | Fabric + NeoForge | 官方未混淆名称，不重映射 |
 | `26.4/` | 26.4 | 25 | 25 | Fabric + NeoForge | 官方未混淆名称，不重映射 |
+| `26.4.1/` | 26.4.1 | 25 | 25 | Fabric + NeoForge | 官方未混淆名称，不重映射 |
 
-- 八树都写 **Mojang 官方名**，不要将 Yarn 示例直接粘贴进源码。
+- 九树都写 **Mojang 官方名**，不要将 Yarn 示例直接粘贴进源码。
 - 1.20.1 Forge 当前使用 **ModDevGradle `net.neoforged.moddev.legacyforge`**，仍是 Forge，保留 `META-INF/mods.toml`；不是 ForgeGradle 6，也不是 NeoForge。
 - 1.21.x Fabric 使用 `fabric-loom` 与 `loom.officialMojangMappings()`；1.20.1 同此映射路线。
 - 26.x Fabric 使用 `net.fabricmc.fabric-loom` 的非重映射路线；没有 `client_mappings`，不要补 Yarn/intermediary 或照搬旧树 remap 配置。
-- NeoForge 使用 ModDevGradle；26.3 和 26.4 当前是 beta 依赖车道，不把它写成稳定版。
+- NeoForge 使用 ModDevGradle；26.3、26.4 和 26.4.1 当前是 beta 依赖车道，不把它写成稳定版。
 - GUI、输入、实体渲染、窗口/GL 后端不共享一个版本分界。逐树核对 API/注入描述符，禁止按“1.21.x 一套、26.x 一套”直接覆盖文件。
-- JDK 启动器、daemon 和 toolchain 是三个概念。1.20.1 的 Java 17 目标不能因 daemon 是 21 而被抬高；本机路径以配置和脚本为准，不当成可移植公共路径。
+- JDK 启动器、daemon 和 toolchain 是三个概念。1.20.1 的 Java 19 目标不能因 daemon 是 21 而被抬高；本机路径以配置和脚本为准，不当成可移植公共路径。
 
 各树 `AGENTS.md` 给出该车道当前依赖快照、特有风险和本地命令。
 
@@ -75,7 +76,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 | 路径 | 职责与约束 |
 | --- | --- |
-| `muonium-common/` | 八树主体 Java、资源及共用测试；版本/加载器中立，见目录规范 |
+| `muonium-common/` | 九树主体 Java、资源及共用测试；版本/加载器中立，见目录规范 |
 | `<树>/src/main/java/` | 两加载器共用的本树版本差异层；不是第二份业务主体 |
 | `<树>/<加载器>/src/main/` | 加载器入口、事件、网络、元数据、AW/AT 等宿主配置 |
 | `<树>/src/main/resources/` | 本树资源，现有语言文件等；不要与共享/外壳资源重复覆盖 |
@@ -97,12 +98,12 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 ## 5. 代码分层的硬规则
 
 1. **共享层零加载器符号**：禁止 `net.fabricmc.*`、`net.neoforged.*`、`net.minecraftforge.*`、`cpw.mods.*` 的 import 与全限定调用。不能用反射绕过边界。
-2. **版本差异收敛到 compat/宿主桥**：八树提供相同的共享调用契约，内部适配真实 API；共享层不堆 MC 版本判断。
+2. **版本差异收敛到 compat/宿主桥**：九树提供相同的共享调用契约，内部适配真实 API；共享层不堆 MC 版本判断。
 3. **一份归属**：共享根、本树根、外壳不得定义同一个类或重复资源。
-4. **只适配，不复制业务**：不能为解决一个 MC 方法差异，把整份播放器/渲染/设置逻辑搬回八树。
+4. **只适配，不复制业务**：不能为解决一个 MC 方法差异，把整份播放器/渲染/设置逻辑搬回九树。
 5. **遗留留守不是新模板**：现存部分 Screen 等树内副本须逐树评估；不要由此推导“所有设置和 GUI 都应各树复制”。`HudConfig`、`HudSetting`、`HudSettingsModel` 已于 2026-11-28 收为共享根的一份（版本触点在各树 `compat/mc/SettingsHostAccess`），不要再往树内加回副本。
 6. **Mixin 默认树内维护**：注入目标、阶段、签名、元数据逐树核实；文本相同不代表注入契约相同。新增项同时更新对应 mixin 配置和归属守卫。
-7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17，并遵守 Java 17 API 上限。26.3 编译通过不代表八树通过。
+7. **最老支持车道决定共享语言/API 基线**：共享 Java 不超过 Java 17，并遵守 Java 17 API 上限。26.3 编译通过不代表九树通过。
 8. **本项目不使用 Kotlin**：保持现有 Java 入口和 Mixin；未来暂不考虑引入 Kotlin、协程或更换线程模型。
 
 共享文件新增、归属变更、`SharedLayoutStaticTest` 留守表和历史迁移工具的正确用法见 `muonium-common/AGENTS.md`。
@@ -132,12 +133,12 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 ### 6.2 全局设置与 HUD 工作室：内置 SPlayer 界面
 
-设置直接内置于播放器，没有独立按键，也不是独立 Screen。入口是播放器顶栏设置菜单的「全局设置」，调用 `NCMScreen.openSettings()` 打开应用内弹层 `SPlayerSettingsSheet`（`muonium-common/.../core/screens/ncm/SPlayerSettings*`）；弹层标题栏的「编辑 HUD」经各树 `compat/mc/SettingsHostAccess.openHudStudio()` 进入全屏 `HudStudioScreen`（`core/screens/hudstudio/`）。两套界面八树共用共享根的一份源码。
+设置直接内置于播放器，没有独立按键，也不是独立 Screen。入口是播放器顶栏设置菜单的「全局设置」，调用 `NCMScreen.openSettings()` 打开应用内弹层 `SPlayerSettingsSheet`（`muonium-common/.../core/screens/ncm/SPlayerSettings*`）；弹层标题栏的「编辑 HUD」经各树 `compat/mc/SettingsHostAccess.openHudStudio()` 进入全屏 `HudStudioScreen`（`core/screens/hudstudio/`）。两套界面九树共用共享根的一份源码。
 
 - 设置内容只来自共享的 `HudSettingsModel`（`core/screens/hud/`），条目读写落在 `HudConfig` / `HudSetting`。弹层、设置搜索（`core/screens/ncm/search/`）与预设域都读这一个模型，不在界面里另抄条目。
 - 不再保留独立设置 MOD、外部设置界面或反射桥：旧 Skija 设置中心（`configskija/`）、旧 HUD 编辑器、OneConfig/MuoniumConfig/ModernUI 桥接与 ModernUI 面板（`<树>/external/modernui/`）已于 2026-11-29 移除。不得以“可选适配”名义加回第二条设置入口或新的宿主触点；H 键不再绑定。
-- 改设置 schema/default/key 时核对 `HudConfig`（八树共用）、`HudSettingsModel` 消费方、持久化兼容与契约测试；设置项的增删改要重新生成 `HudSettingsInventoryTest` 的基线并同步 `HudSettingsTaxonomyStaticTest` 的条数。旧存档里已删除的设置键在读取时自然忽略，不为此保留字段。共享调用契约、线程与资源所有权沿用子系统实现约定；不能为适配一个版本回搬整份界面。
-- 版本触点只有 `SettingsHostAccess`（窗口像素高 / 打开模板预设 / 打开公告 / 打开 HUD 工作室）。验收区分布局/接线静态核对、指定目标测试、构建和游戏实测；用户限定的阶段性检查不构成八树或双加载器通过，探针登记也不代表探针已运行。
+- 改设置 schema/default/key 时核对 `HudConfig`（九树共用）、`HudSettingsModel` 消费方、持久化兼容与契约测试；设置项的增删改要重新生成 `HudSettingsInventoryTest` 的基线并同步 `HudSettingsTaxonomyStaticTest` 的条数。旧存档里已删除的设置键在读取时自然忽略，不为此保留字段。共享调用契约、线程与资源所有权沿用子系统实现约定；不能为适配一个版本回搬整份界面。
+- 版本触点只有 `SettingsHostAccess`（窗口像素高 / 打开模板预设 / 打开公告 / 打开 HUD 工作室）。验收区分布局/接线静态核对、指定目标测试、构建和游戏实测；用户限定的阶段性检查不构成九树或双加载器通过，探针登记也不代表探针已运行。
 
 ## 7. 标准开发流程
 
@@ -158,10 +159,10 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 # 日常共享改动默认在 26.3 运行共用测试，按实际影响补测其他组合
 .\tools\build-all.ps1 -Versions '26.3' -Task ':fabric:test' -KeepOldJars
 
-# 需要八树回归时保留现有 dist 包
+# 需要九树回归时保留现有 dist 包
 .\tools\build-all.ps1 -Task ':fabric:test' -KeepOldJars
 
-# 全量构建：九树、17 个目标，成品集中到 dist/
+# 全量构建：十树、19 个目标，成品集中到 dist/
 .\tools\build-all.ps1
 
 # 指定车道的完整双加载器构建
@@ -203,23 +204,23 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 3. 先用 26.3 Fabric 验证共享变更，再覆盖其余受影响组合。安装模式检查正常启动、IRC 登录、重复加载拦截。临时模式检查无预装、不重启、资源补齐、打开播放器、IRC 登录、停用和再次打开。共用渲染相关改动另验 3D 歌词、世界渲染和适用的 OpenGL、Vulkan、DX12 路径。
 4. 构建、隔离登录、游戏实测和线上状态分开记录。发现差异要记录触发条件、原因、影响范围、替代实现和复验结果。未解决的失败阻止相应组合发布。不能用删功能、跳过校验、按用户环境写特判等方式通过验收。
 
-#### 主项目交付默认内嵌 IRC（17 个目标）
+#### 主项目交付默认内嵌 IRC（19 个目标）
 
 - 任何交付给用户的主项目 JAR，单版本、全量和热修构建均须带上对应的 IRC。用户明确要求纯播放器时才交付无 IRC 包。播放器仍须能独立运行，IRC 依赖播放器。构建所需的 `-PwithoutIrc=true` 中间包只用于编译或独立运行验证。
 - 现代版先检查 `<版本树>/libs/<加载器>/MuoniumIRC.jar`。按目标 Minecraft、加载器和本次服务器配置核对，IRC 源码或配置变化时重新生成。缺包时先补建，[嵌入脚本](gradle/optional-irc.gradle) 在文件不存在时会直接跳过。不得将跳过 IRC 的成功构建当成交付完成。
-- 单打 26.3 Fabric 时，确认库有效后在该树执行 `.\gradlew.bat :fabric:build`。正式签名交付从 IRC 仓库根目录运行 `py -B IRC/integration/publish.py build --target 26.3/fabric`，其他目标替换版本和加载器。使用已配对的服务器配置。全量构建去掉 `--target` 处理 16 个现代组合，再按 [1.7.10 规则](1.7.10-lwjgl3ify/AGENTS.md) 单独构建 GTNH。
+- 单打 26.3 Fabric 时，确认库有效后在该树执行 `.\gradlew.bat :fabric:build`。正式签名交付从 IRC 仓库根目录运行 `py -B IRC/integration/publish.py build --target 26.3/fabric`，其他目标替换版本和加载器。使用已配对的服务器配置。全量构建去掉 `--target` 处理 18 个现代组合，再按 [1.7.10 规则](1.7.10-lwjgl3ify/AGENTS.md) 单独构建 GTNH。
 - 验收最终 JAR。Fabric 的 `META-INF/jars/`、Forge 和 NeoForge 的 `META-INF/jarjar/` 中应各有且仅有一份对应的 `MuoniumIRC.jar`，内容与本次输入库一致。核对加载器注册、连接模式和目标地址，正式包还须核对证书、发行凭据及最终 JAR 的配套 `.sig`。签名后不得重新打包。缺库、缺签名或配置不符时先修复再交付，无法完成则列出受阻目标。
 
 | 改动类型 | 至少验证 |
 | --- | --- |
 | 仅 Markdown 规范 | 路径/命令/版本矩阵与源码配置对照、链接及 `git diff --check`；无需为纯文档重跑游戏构建 |
-| 版本中立的共享业务、资源或共用测试 | 默认在 26.3 运行 `:fabric:test`，按改动补相关行为测试或探针。日常重构无需逐轮跑八树测试或十六目标构建 |
+| 版本中立的共享业务、资源或共用测试 | 默认在 26.3 运行 `:fabric:test`，按改动补相关行为测试或探针。日常重构无需逐轮跑九树测试或十八目标构建 |
 | 共享改动涉及版本 API、宿主桥、依赖或加载器差异 | 依据实际变化核实并验证受影响的版本和加载器。涉及 Java 17 语言或库兼容风险时补最低车道验证 |
 | 单树 compat/入口/Mixin | 该树 `:fabric:test` + 两加载器构建；涉及入口/渲染/输入/网络时补对应客户端实测 |
-| 共用构建、打包 | 八树 Fabric 测试 + 17 目标构建（1.7.10 另跑 :client:test，IRC 测试需要 ircRoot） |
+| 共用构建、打包 | 九树 Fabric 测试 + 19 目标构建（1.7.10 另跑 :client:test，IRC 测试需要 ircRoot） |
 | 设置模型/设置入口 | 按上述共享或宿主改动范围执行测试，补游戏内打开全局设置、进入 HUD 工作室、模板预设页实测 |
 
-2026-12-16 调整共享层日常验收范围。记录实际执行的组合、跳过项与未验证范围。共用构建、打包或明确要求全量验收时仍执行全矩阵。Fabric 子工程挂载八树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
+2026-12-16 调整共享层日常验收范围。记录实际执行的组合、跳过项与未验证范围。共用构建、打包或明确要求全量验收时仍执行全矩阵。Fabric 子工程挂载九树共用 JUnit 测试；Forge/NeoForge 的 `test` 任务成功不等于跑过这套测试。`build`/smoke 成功也不等于 Mixin 注入和游戏运行成功。
 
 UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/恢复、切屏/失焦、resize/GUI scale、资源释放、无网络/缺资源降级、相关光影/渲染器。性能结论必须附场景与测量，不以“减少几行代码”代替证据。
 
@@ -232,7 +233,7 @@ UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/�
 - 新增第三方库先判断 MC 是否自带、JNI/模块/服务资源是否允许 relocation。沿用既有 include/JarJar/relocate 分类；不要重新打包 MC 自带库，也不要重新引入 `kotlin.*`。
 - Fabric 与另一 loader 的库集合/能力应对齐，但实现方式无需强行相同。改打包后检查**最终发布 jar**；开发 classpath 正常不是发布成功。
 - mod 版本只通过 `bump-version.bat` / `tools/bump-version.ps1` 修改。现代树各三处，1.7.10 为 gradle.properties、client 下的 Client.MOD_VERSION 与 Extension.VERSION，另加共享 `MuoniumPlayerExtension.VERSION`，不要手工维护散落常量或 UI 字面量。
-- 子集热修前检查脚本实际逻辑：当前按 `Trees.Count >= 5` 自动同步 Extension，**不是按是否恰好覆盖全部八树判断**。不能照旧帮助文字假定子集一定不动共享版本。
+- 子集热修前检查脚本实际逻辑：当前按 `Trees.Count >= 5` 自动同步 Extension，**不是按是否恰好覆盖全部九树判断**。不能照旧帮助文字假定子集一定不动共享版本。
 - 发布配置区分 `loader_version` / `loader_min_version`、`neoforge_version` / `neoforge_min_version` 等。降低声明下限必须有 API/前置与运行证据，不等于改一个元数据字符串。
 - 发布 jar 为 `MuoniumPlayer-<mc>-<loader>-<mod版本>.jar`；不把 sources、dev、旧版本或 embedded 临时包当主包。
 - 提交用 Conventional Commits + 中文主题，说明目的/原因。共享业务与树内适配尽量拆成可审查的完整提交；依赖关系和整批验收必须说清，不制造“单个提交已全树通过”的假象。

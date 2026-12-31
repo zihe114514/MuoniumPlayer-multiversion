@@ -13,7 +13,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class GlHandoffStaticTest {
     @Test void modernHostsProtectPixelTransfersAndForceRealTextureBindings() throws IOException {
         for (String name : List.of("1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode",
-                "26.1.2", "26.2", "26.3", "26.4")) {
+                "26.1.2", "26.2", "26.3", "26.4", "26.4.1")) {
             Path root = ProjectPaths.repoRoot().resolve(name).resolve("src/main/java/com/muoniumplayer");
             String host = Files.readString(root.resolve("render/skija/SkijaHost.java"));
             String snapshot = host.substring(host.indexOf("class GlSnapshot"));
