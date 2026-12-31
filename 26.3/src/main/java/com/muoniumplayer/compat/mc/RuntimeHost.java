@@ -39,6 +39,7 @@ public final class RuntimeHost {
     }
     public static com.muoniumplayer.live.WorldEvents worldEvents(boolean fabric) {
         RuntimeAssets.onPipelineChange(RuntimeHost::trailPipeline);
+        RuntimeAssets.onClientReload(RuntimePipelines::reload);
         return com.muoniumplayer.live.WorldEvents.submits("()V", "render",
                 "(Lcom/mojang/blaze3d/resource/GraphicsResourceAllocator;Z"
                 + "Lnet/minecraft/client/renderer/state/level/CameraRenderState;"

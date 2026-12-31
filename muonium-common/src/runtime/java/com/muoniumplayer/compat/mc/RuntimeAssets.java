@@ -22,6 +22,12 @@ public final class RuntimeAssets {
     private static volatile boolean closed;
     private static CompletableFuture<Void> pending;
     private static java.util.function.Consumer<Boolean> clientPipeline;
+    @FunctionalInterface
+    interface ClientReload {
+        CompletableFuture<Void> refresh(Minecraft mc,String previous,String next);
+    }
+    private static ClientReload clientReload;
+    static void onClientReload(ClientReload reload) { clientReload=reload; }
     // Only versions with a startup shader declaration need to track the player's resource view.
     public static boolean mounted() { return !closed && mounted!=null; }
     public static void onPipelineChange(java.util.function.Consumer<Boolean> listener) {
@@ -105,7 +111,7 @@ public final class RuntimeAssets {
                 return;
             }
             mounted=candidate;
-            refresh(mc).whenCompleteAsync((ignored,error)->{
+            refresh(mc,previous).whenCompleteAsync((ignored,error)->{
                 Throwable issue=error;
                 if(issue==null)try{
                     if(closed || !visible(mc,candidate,previous))issue=new IllegalStateException("Client did not bind the expected packs");
@@ -119,7 +125,7 @@ public final class RuntimeAssets {
                 // One rollback only. User settings and the selected pack collection remain untouched.
                 Throwable failed=issue;
                 mounted=closed?null:previous;
-                var restored=closed?CompletableFuture.completedFuture(null):refresh(mc);
+                var restored=closed?CompletableFuture.completedFuture(null):refresh(mc,candidate);
                 restored.whenCompleteAsync((value,rollback)->{
                     if(candidate!=null)candidate.close();
                     if(rollback!=null)failed.addSuppressed(rollback);
@@ -130,9 +136,11 @@ public final class RuntimeAssets {
         return result;
     }
 
-    private static CompletableFuture<Void> refresh(Minecraft mc){
+    private static CompletableFuture<Void> refresh(Minecraft mc,Mount previous){
         try{
             if(clientPipeline!=null)clientPipeline.accept(mounted!=null);
+            if(clientReload!=null)return clientReload.refresh(mc,previous==null?null:previous.name(),
+                    mounted==null?null:mounted.name());
             return mc.reloadResourcePacks();
         }
         catch(RuntimeException|LinkageError failed){return CompletableFuture.failedFuture(failed);}
