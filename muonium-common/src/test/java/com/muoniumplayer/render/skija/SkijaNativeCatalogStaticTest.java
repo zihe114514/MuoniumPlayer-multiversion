@@ -479,7 +479,7 @@ class SkijaNativeCatalogStaticTest {
                 notice.indexOf("if (!status.loaded()", androidBranch));
         // 渲染器建议已收进共享层 RendererAdviceLines：按「识别到的渲染器 × 版本段」路由。
         // 本测试五棵树各跑一份，只钉委托与版本段参数——具体文案由 RendererAdviceLinesTest 管。
-        boolean renderPearl = List.of("26.3", "26.4").contains(ProjectPaths.versionRoot().getFileName().toString());
+        boolean renderPearl = List.of("26.3", "26.4", "26.4.1").contains(ProjectPaths.versionRoot().getFileName().toString());
         assertTrue(androidText.contains("RendererAdviceLines.of("),
                 "安卓分支必须委托共享文案构建器（防五份文案漂移）");
         assertTrue(androidText.contains(renderPearl ? "RENDER_PEARL" : "LEGACY"),

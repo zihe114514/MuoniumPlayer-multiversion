@@ -11,10 +11,10 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.2.3-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.2.6-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
-[![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
+[![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4%20%7C%2026.4.1-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![加载器](https://img.shields.io/badge/%E5%8A%A0%E8%BD%BD%E5%99%A8-Fabric%20%7C%20Forge%20%7C%20NeoForge-7a4fd0?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![Java](https://img.shields.io/badge/Java-17%20%7C%2021%20%7C%2025-e08a1e?style=flat-square&labelColor=2b2b33)](#支持的版本)
 [![平台](https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android-2f7fd0?style=flat-square&labelColor=2b2b33)](#全平台)
@@ -32,6 +32,14 @@
 </div>
 
 ---
+
+## 3.2.6 更新公告
+
+> **本次可能是 MuoniumPlayer MOD 最后一次强制更新。后续如有新版本，计划以可选更新为主。**
+
+- MuoniumPlayer 3.2.6 新增 Minecraft 26.4.1 的 Fabric 和 NeoForge 支持。9 个现代游戏版本、18 个加载器组合均已更新。1.7.10 继续单独维护。
+- 同一游戏版本和加载器的网盘下载、安装与热注入共用一份 JAR。修复了部分渲染模组接管区块绘制后，普通安装可能导致的启动崩溃。
+- Loader 0.6.13 改进游戏识别。启动中的实例会自动复查，打开游戏列表时也会实时刷新。显示“识别中”的窗口需要等版本和加载器确认后才能操作。
 
 ## 3.2.3 更新公告
 
@@ -555,7 +563,7 @@ Windows / Linux / macOS / Android，电脑和手机启动器都能跑。
 | 26.1.2 | Fabric / NeoForge | 25 |
 | 26.2 | Fabric / NeoForge | 25 |
 | 26.3 | Fabric / NeoForge | 25 |
-| 26.4 | Fabric / NeoForge | 25 |
+| 26.4、26.4.1 | Fabric / NeoForge | 25 |
 
 > 1.20.1 那一代配的是 Forge 而不是 NeoForge —— 当时整合包生态还在 Forge 上。
 
@@ -668,7 +676,7 @@ MuoniumPlayer 是一个 **Minecraft 音乐播放器 Mod**，把完整的音乐�
 
 **关键词**：Minecraft 音乐播放器、我的世界音乐 Mod、Minecraft 内置音乐、游戏内听歌、MC 听歌 Mod、网易云音乐 Minecraft、QQ 音乐 Mod、酷狗音乐 Mod、汽水音乐 Mod、Apple Music Mod、电台播客 Mod、逐字歌词 Mod、3D 歌词、游戏内歌词显示、一起听、同步听歌、无缝切歌、Fabric 音乐 Mod、Forge 音乐 Mod、NeoForge 音乐 Mod、Minecraft music player、in-game music mod、Minecraft Spotify。
 
-支持 **1.7.10（lwjgl3ify） / 1.20.1 / 1.21.1 / 1.21.10 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4**，加载器 **Fabric / Forge / NeoForge**，平台 **Windows / Linux / macOS / Android**。
+支持 **1.7.10（lwjgl3ify） / 1.20.1 / 1.21.1 / 1.21.10 / 1.21.11 / 26.1.2 / 26.2 / 26.3 / 26.4 / 26.4.1**，加载器 **Fabric / Forge / NeoForge**，平台 **Windows / Linux / macOS / Android**。
 
 ---
 

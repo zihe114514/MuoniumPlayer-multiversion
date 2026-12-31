@@ -7,6 +7,10 @@
 
 本树 RuntimeHost 负责 Minecraft.gui 的屏幕切换、游戏版本与 RenderPearl 窗口提交。Fabric API 0.161.0+26.3 的 afterExtract 使用五个参数，HUD 使用提取器和 DeltaTracker，NeoForge 26.3.0.16-beta 使用 RenderGuiEvent.Post。普通安装沿用原入口与 Mixin。复用原 SkijaHost、SkijaVulkanLayer 和 DxSession，验证规则见仓库根的「主包运行期接入与版本维护」。
 
+运行中加载的渲染挂点从实际入口及描述符出发。遇到方法包装时，用共享 `RenderBody` 在当前类里定位唯一、参数槽兼容、具备全部必要指令的实现。保留入口和返回点语义。多个候选、局部指令分散或目标缺失时应报告失败，禁止按模组名称猜测。
+
+26.3 OpenGL 只在播放器自身资源发生切换时复用已有游戏管线。资源包顺序、普通重载、用户主动更换资源包和 Vulkan 仍由游戏处理。修改 `RuntimePipelines` 时核对本树的 ShaderManager、PipelineCache 和重载监听器顺序，验证延迟调度、启停归还以及用户重载后的缓存所有权。26.4 的管线键和构造参数已变，不能直接复制此实现。
+
 ## API 使用与移植约束（强制）
 
 - 本树分为 **Minecraft 26.3 × Fabric** 与 **Minecraft 26.3 × NeoForge** 两个独立核实组合；分别以当前实际解析的 loader/API 依赖、映射和访问配置为准。主开发树身份不赋予本树 API 跨版本有效性。

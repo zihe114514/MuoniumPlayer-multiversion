@@ -29,6 +29,7 @@
     "SpinPacketMixin"
   ],
   "injectors": {
+    "dynamicSelectors": ["com.muoniumplayer.compat.terrain.VanillaSectionSelector"],
     "defaultRequire": 1
   }
 }

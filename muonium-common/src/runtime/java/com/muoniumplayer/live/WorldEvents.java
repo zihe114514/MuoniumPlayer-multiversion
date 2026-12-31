@@ -111,12 +111,46 @@ public final class WorldEvents {
         return found;
     }
 
+    private int worldAnchor(int op,String owner,String field,String desc) {
+        if(op!=GETFIELD)return 0;
+        if(owner.equals(GAME) && field.equals("levelProjectionMatrixBuffer") && desc.equals("L"+projection+";"))return 1;
+        if(owner.equals("net/minecraft/client/renderer/state/level/LevelRenderState")
+                && field.equals("cameraRenderState") && desc.equals(CAMERA))return 2;
+        if(owner.equals("net/minecraft/client/Minecraft") && field.equals("levelRenderer")
+                && desc.equals("L"+LEVEL+";"))return 4;
+        return 0;
+    }
+
+    private boolean shaderConstructor(int op,String owner,String method,String desc) {
+        return op==INVOKESPECIAL && owner.equals(shader.type()) && method.equals("<init>")
+                && desc.equals("(Lnet/minecraft/server/packs/resources/ResourceProvider;Ljava/util/List;)V");
+    }
+
+    private int graphAnchor(int op,String owner,String name,String desc) {
+        if(op!=INVOKEVIRTUAL)return 0;
+        if(owner.equals(GRAPH) && name.equals("execute") && desc.equals(EXECUTE))return 1;
+        if(onTop!=null && owner.equals(LEVEL) && name.equals("frameHasAlwaysOnTopGizmos") && desc.equals("()Z"))return 2;
+        return 0;
+    }
+
     byte[] wire(Class<?> type,byte[] bytes) {
         var source=new ClassReader(bytes);
         boolean game=type==GameRenderer.class;
         boolean buffer=type==bufferType;
         if(!targets().contains(type) || !source.getClassName().equals(Type.getInternalName(type)))
             throw new IllegalStateException("Unexpected player world pass");
+        // Only internal instruction sites need body resolution. Entry/exit-only
+        // callbacks retain the loader's public RETURN vs TAIL semantics.
+        RenderBody displayBody=game && matrix!=null
+                ? RenderBody.resolve(source,"renderLevel",gameArgs,7,this::worldAnchor) : null;
+        RenderBody levelBody=type!=LevelRenderer.class ? null : matrix==null
+                ? new RenderBody(levelName,levelArgs)
+                : RenderBody.resolve(source,levelName,levelArgs,onTop==null?1:3,this::graphAnchor);
+        RenderBody passBody=levelBody!=null && onTop!=null
+                ? RenderBody.resolve(source,"addMainPass",PASS,2,this::graphAnchor) : null;
+        RenderBody shaderBody=shader==null?null:RenderBody.resolve(source,shader.name(),
+                "(Lnet/minecraft/server/packs/resources/ResourceProvider;)V",1,
+                (op,cls,member,args)->shaderConstructor(op,cls,member,args)?1:0);
         int[] hits=new int[5];
         int exits=tailOnly?WindowEvents.returnCount(source,levelName,levelArgs):0;
         var dest=new ClassWriter(source,ClassWriter.COMPUTE_MAXS);
@@ -139,13 +173,12 @@ public final class WorldEvents {
                     };
                 }
                 if(shader!=null) {
-                    if(!name.equals(shader.name()) || !desc.equals("(Lnet/minecraft/server/packs/resources/ResourceProvider;)V"))
+                    if(!shaderBody.matches(name,desc))
                         return out;
                     return new MethodVisitor(ASM9,out) {
                         @Override public void visitMethodInsn(int op,String owner,String method,String args,boolean itf) {
                             super.visitMethodInsn(op,owner,method,args,itf);
-                            if(op==INVOKESPECIAL && owner.equals(shader.type()) && method.equals("<init>")
-                                    && args.equals("(Lnet/minecraft/server/packs/resources/ResourceProvider;Ljava/util/List;)V")) {
+                            if(shaderConstructor(op,owner,method,args)) {
                                 // The original event is still on the operand stack for ModLoader.postEvent.
                                 super.visitInsn(DUP);
                                 super.visitMethodInsn(INVOKESTATIC,BRIDGE,"shaders","(Ljava/lang/Object;)V",false);
@@ -154,9 +187,9 @@ public final class WorldEvents {
                         }
                     };
                 }
-                boolean display=game && name.equals("renderLevel") && desc.equals(gameArgs);
-                boolean level=!game && levelName.equals(name) && levelArgs.equals(desc);
-                boolean pass=!game && onTop!=null && name.equals("addMainPass") && desc.equals(PASS);
+                boolean display=displayBody!=null && displayBody.matches(name,desc);
+                boolean level=levelBody!=null && levelBody.matches(name,desc);
+                boolean pass=passBody!=null && passBody.matches(name,desc);
                 if(!display && !level && !pass)return out;
                 return new MethodVisitor(ASM9,out) {
                     private int remaining=exits;
@@ -175,31 +208,26 @@ public final class WorldEvents {
                     }
                     @Override public void visitFieldInsn(int opcode,String owner,String field,String fieldType) {
                         super.visitFieldInsn(opcode,owner,field,fieldType);
-                        if(!display || opcode!=GETFIELD)return;
+                        if(!display)return;
                         String callback;
-                        if(owner.equals(GAME) && field.equals("levelProjectionMatrixBuffer")
-                                && fieldType.equals("L"+projection+";")){
-                            callback="expectLevelProjection";hits[0]++;
-                        }else if(owner.equals("net/minecraft/client/renderer/state/level/LevelRenderState")
-                                && field.equals("cameraRenderState") && fieldType.equals(CAMERA)){
-                            callback="expectCamera";hits[1]++;
-                        }else if(owner.equals("net/minecraft/client/Minecraft") && field.equals("levelRenderer")
-                                && fieldType.equals("L"+LEVEL+";")){
-                            callback="expectRenderer";hits[2]++;
-                        }else return;
+                        switch(worldAnchor(opcode,owner,field,fieldType)){
+                            case 1 -> {callback="expectLevelProjection";hits[0]++;}
+                            case 2 -> {callback="expectCamera";hits[1]++;}
+                            case 4 -> {callback="expectRenderer";hits[2]++;}
+                            default -> {return;}
+                        }
                         super.visitInsn(DUP);
                         call(callback,"(Ljava/lang/Object;)V");
                     }
                     @Override public void visitMethodInsn(int opcode,String owner,String method,String args,boolean itf) {
                         super.visitMethodInsn(opcode,owner,method,args,itf);
-                        if(opcode!=INVOKEVIRTUAL)return;
-                        if(level && matrix!=null && owner.equals(GRAPH) && method.equals("execute") && args.equals(EXECUTE)){
+                        int mark=graphAnchor(opcode,owner,method,args);
+                        if(level && matrix!=null && mark==1){
                             // The graph must have executed, including any passes added by other mods.
                             call("levelGraphFinished","()V");
                             hits[3]++;
                         }
-                        if(!game && onTop!=null && owner.equals(LEVEL)
-                                && method.equals("frameHasAlwaysOnTopGizmos") && args.equals("()Z")) {
+                        if((level || pass) && mark==2) {
                             call("lyricPass","(Z)Z");
                             hits[pass?1:0]++;
                         }

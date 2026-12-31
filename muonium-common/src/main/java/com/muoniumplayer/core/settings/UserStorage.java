@@ -134,7 +134,7 @@ public final class UserStorage {
     private static Path root() {
         try {
             Path auth = AccountStorage.resolve(System.getProperty("os.name"), System.getProperty("user.home"),
-                    System.getenv(), Files.exists(Path.of("/system/build.prop")));
+                    System.getenv(), AccountStorage.androidMarker());
             if (auth == null) return null;
             Path root = auth.getParent();
             if (!System.getProperty("os.name").startsWith("Windows")) {

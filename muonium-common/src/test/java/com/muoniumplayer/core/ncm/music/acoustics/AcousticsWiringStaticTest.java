@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class AcousticsWiringStaticTest {
 
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4",
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4", "26.4.1",
     };
 
     private static Path repoRoot() {
@@ -149,7 +149,7 @@ class AcousticsWiringStaticTest {
         for (String tree : TREES) {
             String probe = read(repoRoot().resolve(tree)
                     .resolve("src/main/java/com/muoniumplayer/compat/mc/ListenerProbe.java"));
-            boolean keyed = tree.equals("26.4");
+            boolean keyed = tree.equals("26.4") || tree.equals("26.4.1");
             assertTrue(probe.contains(keyed ? "state -> state.getSounds().orElse(null)" : "BlockState::getSoundType"), tree);
             String prefix = keyed ? "BlockSoundSets." : "SoundType.";
             String table = probe.substring(probe.indexOf("new Sounds<>("), probe.indexOf(";", probe.indexOf("new Sounds<>(")));

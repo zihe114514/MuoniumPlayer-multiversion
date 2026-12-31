@@ -6,6 +6,10 @@
 
 ## 区块绘制与歌词设备（2026-12-29）
 
+启动时的 `SectionDrawMixin` 只适用于原版区块循环。其他渲染器用 `@Overwrite` 替换同签名的方法后，Mixin 会先检查归属和优先级，再统计指令匹配数。仅设置 `require = 0` 仍可能在准备阶段引发启动崩溃。Fabric 和 NeoForge 的配置都须注册 `VanillaSectionSelector`，在目标选择阶段排除已经标记 `MixinMerged` 的方法。保留原版方法中的缓存处理，不按模组 ID、版本或优先级猜测所有权。
+
+回归时分别验证普通安装和运行中加载。26.2 Fabric 的复现组合为 Fabric Loader 0.20.1、Fabric API 0.161.1+26.2、Sodium 0.9.2+mc26.2，另用 0.9.4+mc26.2 和无替换渲染器的组合对照。普通启动必须越过 `LevelRenderer` 初始化并识别已安装状态，热加载必须收到播放器的真实首帧。
+
 已分别核对本树 Fabric Loader 0.19.3 与 API 0.158.0+26.2、NeoForge 26.2.0.72 的实际编译依赖。LevelRenderer.prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender; 在一次提取中只读同一形参，循环内 Matrix4f(Matrix4fc) 生成的快照只交给 DynamicUniforms.ChunkSectionInfo。DynamicUniformStorage.writeUniforms 通过 GpuBufferSlice.map 映射当前缓冲，在返回前调用 ChunkSectionInfo.write。Std140Builder.putMat4f 只读矩阵写入 ByteBuffer。@Share 将副本限制在本次调用，禁止借给后一次相机或阴影提取。只复用第二个 ChunkSectionLayer.values() 只读循环的枚举数组。draw 在原始槽位 19，缺失时原版跳至同一循环末尾，保留自定义分发器的 getRenderSectionSlice 查询。
 
 两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。跟随 Vulkan 的 LyricDevice 只在最多四槽的普通墨迹与平面管线上启用 LYRIC_FOUR_PAGES，其余模式保留完整采样器布局。独立 Windows HUD 使用各自的录制与回放路径。

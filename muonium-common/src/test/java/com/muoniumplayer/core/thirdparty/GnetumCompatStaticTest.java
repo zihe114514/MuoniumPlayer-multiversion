@@ -18,7 +18,7 @@ class GnetumCompatStaticTest {
 
     /** 26.3 从原版 HUD 外层驱动，其余现代树在播放器 HUD 回调内接入。 */
     private static final String[] TREES = {
-            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4"};
+            "1.20.1 recode", "1.21.1", "1.21.10", "1.21.11 recode", "26.1.2", "26.2", "26.3", "26.4", "26.4.1"};
 
     public static final class FakeGnetum {
         public static boolean rendering;

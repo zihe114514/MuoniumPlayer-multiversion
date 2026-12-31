@@ -139,6 +139,8 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/mixin/SectionDrawMixin.java",
             "com/muoniumplayer/mixin/SectionMeshMixin.java",
             "com/muoniumplayer/compat/mc/SectionDrawCache.java",
+            // 26.3 uses RenderPearl's single-key cache. 26.4+ also keys by subpass.
+            "com/muoniumplayer/compat/mc/RuntimePipelines.java",
             // --- 通透模式：果冻压缩注入点两代不同形 —— 26.x extract/submit 状态架构，
             //     1.20.1~1.21.11 的 EntityRenderDispatcher.render(...)（暂仅 26.3）---
             "com/muoniumplayer/mixin/TransparentEntityMixin.java",
@@ -333,6 +335,14 @@ class SharedLayoutStaticTest {
     void versionMainRootOnlyHoldsRetainedFiles() throws IOException {
         checkOnlyExpected(ProjectPaths.versionJava(), "src/main/java",
                 union(REQUIRED_MAIN_JAVA, OPTIONAL_MAIN_JAVA));
+    }
+
+    @Test
+    @DisplayName("单键管线缓存的运行期适配只属于 26.3")
+    void runtimePipelineAdapterBelongsToItsRenderPearlVersion() {
+        Path adapter = ProjectPaths.versionJava().resolve("com/muoniumplayer/compat/mc/RuntimePipelines.java");
+        assertEquals("26.3".equals(ProjectPaths.versionRoot().getFileName().toString()),
+                Files.isRegularFile(adapter), adapter.toString());
     }
 
     @Test

@@ -27,7 +27,7 @@ public final class RuntimeChat {
         var handles=new MethodHandle[6];
         String version=com.muoniumplayer.MuoniumPlayerClient.MC_VERSION;
         if(!version.equals("1.21.1") && !version.equals("1.20.1")){
-            if(version.equals("26.3")||version.equals("26.4")){
+            if(version.equals("26.3")||version.equals("26.4") || version.equals("26.4.1")){
                 var atlas=client.getClassLoader().loadClass(
                         "com.muoniumplayer.irc.atomchat.ui.runtime.client.render.item.VulkanItemAtlas");
                 handles[5]=lookup.findStatic(atlas,"colorUsage",MethodType.methodType(int.class,int.class));

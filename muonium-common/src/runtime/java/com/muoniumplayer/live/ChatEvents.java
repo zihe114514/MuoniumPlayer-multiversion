@@ -32,14 +32,15 @@ public final class ChatEvents {
         boolean mapped=Type.getInternalName(ChatComponent.class).equals("net/minecraft/class_338");
         boolean forge=RuntimeHost.packMethod().equals("m_10525_");
         boolean current=version.startsWith("26.");
-        boolean modernGui=version.equals("26.3")||version.equals("26.4");
+        boolean singleChatOffset=version.equals("26.4")||version.equals("26.4.1");
+        boolean modernGui=version.equals("26.3")||singleChatOffset;
         split=buffer!=null;
         legacy=!current;
         guiStart=current && !version.equals("26.1.2");
         chatName=forge?"m_280165_":mapped?(version.equals("1.21.11")?"method_75804":"method_1805"):
                 current?"extractRenderState":"render";
         String prefix="("+Type.getDescriptor(graphics);
-        if(current)chatArgs=prefix+"Lnet/minecraft/client/gui/Font;"+(version.equals("26.4")?"I":"III")+
+        if(current)chatArgs=prefix+"Lnet/minecraft/client/gui/Font;"+(singleChatOffset?"I":"III")+
                 "Lnet/minecraft/client/gui/components/ChatComponent$DisplayMode;Z)V";
         else if(version.equals("1.21.11"))chatArgs=prefix+Type.getDescriptor(net.minecraft.client.gui.Font.class)+"IIIZZ)V";
         else chatArgs=prefix+(version.equals("1.20.1")?"III)V":"IIIZ)V");

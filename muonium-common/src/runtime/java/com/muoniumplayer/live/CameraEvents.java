@@ -97,6 +97,32 @@ public final class CameraEvents {
         boolean gui=gate!=null && type==Gui.class;
         boolean manager=type==layer;
         boolean legacy=oldest && type==GameRenderer.class;
+        // Resolve only the instructions inside a wrapper. HEAD, TAIL and
+        // return-value callbacks still belong to the public entry.
+        RenderBody.Anchor height=(op,owner,method,args)->owner.equals(CAMERA)
+                && method.equals(position) && args.equals("(DDD)V") ? 1 : 0;
+        RenderBody.Anchor roll=(op,owner,method,args)->{
+            if(owner.equals(CAMERA)&&method.equals(rotation)&&args.equals("(FFF)V"))return 1;
+            if(owner.equals("org/joml/Quaternionf")&&method.equals("rotationYXZ")
+                    &&args.equals("(FFF)Lorg/joml/Quaternionf;"))return 2;
+            return 0;
+        };
+        RenderBody alignBody=camera?RenderBody.resolve(source,setup,setupArgs,1,height):null;
+        RenderBody rollBody=camera?RenderBody.resolve(source,rotation,"(FF)V",1,
+                (op,owner,method,args)->roll.mask(op,owner,method,args)==0?0:1):null;
+        RenderBody frameBody=gui?RenderBody.resolve(source,"extractRenderState",
+                "(Lnet/minecraft/client/DeltaTracker;ZZ)V",1,(op,owner,method,args)->
+                    owner.equals(Type.getInternalName(hud)) && method.equals(hudRender) && args.equals(hudArgs)?1:0):null;
+        RenderBody layerBody=manager?RenderBody.resolve(source,"render",hudArgs,1,(op,owner,method,args)->
+                owner.equals(source.getClassName()) && method.equals("renderInner") && args.equals(hudArgs)?1:0):null;
+        Class<?> angles=layerRotationEvent;
+        RenderBody.Anchor level=(op,owner,method,args)->{
+            if(angles==null)return owner.equals(CAMERA)&&method.equals(xRot)&&args.equals("()F")?1:0;
+            return method.equals("onCameraSetup")
+                    && args.equals("(L"+source.getClassName()+";L"+CAMERA+";F)"+Type.getDescriptor(angles))?1:0;
+        };
+        RenderBody worldBody=legacy?RenderBody.resolve(source,renderWorld,
+                "(FJ"+Type.getDescriptor(PoseStack.class)+")V",1,level):null;
         Matches matches=new Matches();
         // @At("TAIL") means only the last return, including in a method with early exits.
         int[] tails={0,0};
@@ -114,13 +140,15 @@ public final class CameraEvents {
             @Override public MethodVisitor visitMethod(int access,String name,String desc,String signature,String[] exceptions) {
                 var out=super.visitMethod(access,name,desc,signature,exceptions);
                 boolean align=camera&&name.equals(setup)&&desc.equals(setupArgs);
-                boolean rotate=camera&&name.equals(rotation)&&desc.equals("(FF)V");
+                boolean adjust=alignBody!=null && alignBody.matches(name,desc);
+                boolean rotate=rollBody!=null && rollBody.matches(name,desc);
                 boolean zoom=lens&&name.equals(fov)&&desc.equals(fovArgs);
                 boolean overlay=type==hud&&name.equals(hudRender)&&desc.equals(hudArgs);
-                boolean frame=gui&&name.equals("extractRenderState")&&desc.equals("(Lnet/minecraft/client/DeltaTracker;ZZ)V");
+                boolean frame=frameBody!=null && frameBody.matches(name,desc);
                 boolean layers=manager&&name.equals("render")&&desc.equals(hudArgs);
-                boolean world=legacy&&name.equals(renderWorld)&&desc.equals("(FJ"+Type.getDescriptor(PoseStack.class)+")V");
-                if(!align&&!rotate&&!zoom&&!overlay&&!frame&&!layers&&!world)return out;
+                boolean layerDraw=layerBody!=null && layerBody.matches(name,desc);
+                boolean world=worldBody!=null && worldBody.matches(name,desc);
+                if(!align&&!adjust&&!rotate&&!zoom&&!overlay&&!frame&&!layers&&!layerDraw&&!world)return out;
                 return new MethodVisitor(ASM9,out) {
                     private void call(String event,String signature){
                         super.visitMethodInsn(INVOKESTATIC,BRIDGE,event,signature,false);
@@ -134,8 +162,8 @@ public final class CameraEvents {
                     // the site if an optimizer actually reuses one of those slots.
                     private Object required(int slot) {
                         if(modern)return null;
-                        if((align||rotate) && slot==0)return CAMERA;
-                        if(align && slot==5 || zoom && slot==2)return FLOAT;
+                        if((align||adjust||rotate) && slot==0)return CAMERA;
+                        if((align||adjust) && slot==5 || zoom && slot==2)return FLOAT;
                         if(zoom && slot==3)return INTEGER;
                         return null;
                     }
@@ -149,9 +177,9 @@ public final class CameraEvents {
                         super.visitVarInsn(opcode,slot);
                     }
                     @Override public void visitFrame(int kind,int n,Object[] locals,int size,Object[] stack){
-                        if(modern || !(align||rotate||zoom)){super.visitFrame(kind,n,locals,size,stack);return;}
+                        if(modern || !(align||adjust||rotate||zoom)){super.visitFrame(kind,n,locals,size,stack);return;}
                         if(kind!=F_NEW)throw new IllegalStateException("Expected an expanded camera frame");
-                        int minimum=align?6:zoom?4:1;
+                        int minimum=(align||adjust)?6:zoom?4:1;
                         int count=Math.max(n,minimum);
                         Object[] stable=Arrays.copyOf(locals,count);
                         Arrays.fill(stable,n,count,TOP);
@@ -186,31 +214,29 @@ public final class CameraEvents {
                         super.visitInsn(op);
                     }
                     @Override public void visitMethodInsn(int op,String owner,String method,String args,boolean itf){
-                        boolean degrees=owner.equals(CAMERA)&&method.equals(rotation)&&args.equals("(FFF)V");
-                        boolean radians=owner.equals("org/joml/Quaternionf")&&method.equals("rotationYXZ")
-                                &&args.equals("(FFF)Lorg/joml/Quaternionf;");
-                        if(rotate && (degrees||radians)) {
-                            super.visitVarInsn(ALOAD,0);super.visitInsn(degrees?ICONST_1:ICONST_0);
+                        int unit=rotate?roll.mask(op,owner,method,args):0;
+                        if(unit!=0) {
+                            super.visitVarInsn(ALOAD,0);super.visitInsn(unit==1?ICONST_1:ICONST_0);
                             call("cineRoll",ROLL);matches.roll++;
                         }
                         boolean boundary=frame && owner.equals(Type.getInternalName(hud))&&method.equals(hudRender)&&args.equals(hudArgs);
                         if(boundary)canceled(false);
-                        if(layers && owner.equals(source.getClassName())&&method.equals("renderInner")&&args.equals(hudArgs)) {
+                        if(layerDraw && owner.equals(source.getClassName())&&method.equals("renderInner")&&args.equals(hudArgs)) {
                             canceled(false);matches.accept++;
                         }
-                        if(world&&owner.equals(CAMERA)&&method.equals(xRot)&&args.equals("()F")&&layerRotationEvent==null){
+                        boolean levelAngle=world && level.mask(op,owner,method,args)==1;
+                        if(levelAngle && angles==null){
                             super.visitVarInsn(ALOAD,4);
                             call("cineLevel",LEVEL);matches.world++;
                         }
                         super.visitMethodInsn(op,owner,method,args,itf);
-                        if(align && matches.height==0 && owner.equals(CAMERA)&&method.equals(position)&&args.equals("(DDD)V")){
+                        if(adjust && matches.height==0 && height.mask(op,owner,method,args)==1){
                             super.visitVarInsn(ALOAD,0);super.visitVarInsn(FLOAD,modern?1:5);
                             super.visitLdcInsn(setPosition);
                             call("eyeHeight",HEIGHT);matches.height++;
                         }
                         if(boundary){call("playerHud","()V");matches.frame++;}
-                        if(world && layerRotationEvent!=null && method.equals("onCameraSetup")
-                                && args.equals("(L"+source.getClassName()+";L"+CAMERA+";F)"+Type.getDescriptor(layerRotationEvent))) {
+                        if(levelAngle && angles!=null) {
                             super.visitInsn(DUP);call("cineLevel",LEVEL);matches.world++;
                         }
                     }
