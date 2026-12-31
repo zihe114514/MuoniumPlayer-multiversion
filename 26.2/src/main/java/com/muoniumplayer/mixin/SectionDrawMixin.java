@@ -21,8 +21,8 @@ import org.spongepowered.asm.mixin.injection.Redirect;
  */
 @Mixin(value = LevelRenderer.class, priority = 800)
 abstract class SectionDrawMixin {
-    @Unique private static final String muonium$prepare = "prepareChunkRenders(Lorg/joml/Matrix4fc;)"
-            + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;";
+    @Unique private static final String muonium$prepare = "@muonium:vanillasection(prepareChunkRenders(Lorg/joml/Matrix4fc;)"
+            + "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;)";
     @Unique private static final boolean muonium$reuse =
             Boolean.parseBoolean(System.getProperty("muonium.performance.sectionCache", "true"));
     @Unique private static final boolean muonium$verify = Boolean.getBoolean("muonium.performance.verifySections");

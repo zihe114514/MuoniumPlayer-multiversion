@@ -21,7 +21,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 /** Optional vanilla terrain fast path. A replacement renderer can own any or all of these sites. */
 @Mixin(value = LevelRenderer.class, priority = 800)
 abstract class SectionDrawMixin {
-    @Unique private static final String muonium$extract = "extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I";
+    @Unique private static final String muonium$extract =
+            "@muonium:vanillasection(extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I)";
     @Unique private static final boolean muonium$reuse =
             Boolean.parseBoolean(System.getProperty("muonium.performance.sectionCache", "true"));
     @Unique private SectionDrawCache muonium$draws;
