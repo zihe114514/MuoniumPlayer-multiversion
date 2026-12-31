@@ -51,6 +51,7 @@ error-report-*/
 
 # Codex 临时上游源码参考（不参与项目构建）
 .codex-reference/
+/.codex/environments/environment.toml
 
 # 会话草稿区：解包上游 api-enhanced zip 供对照参数用，仅查阅、随时可重解包，不参与构建
 /.scratch/
