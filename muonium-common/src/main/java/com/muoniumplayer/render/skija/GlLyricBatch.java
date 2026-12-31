@@ -139,6 +139,31 @@ public final class GlLyricBatch {
     private float spread;
     private int program, matrix, fbo, vao, planeVao, vbo, ebo, sampler, sheet, indexCapacity;
 
+    private static final boolean STREAM = Boolean.parseBoolean(
+            System.getProperty("muonium.performance.lyricStream", "true"));
+    private final UploadRange stream = new UploadRange();
+
+    // The ordinary and flower VAOs share one buffer, with different vertex strides.
+    // A zero offset always starts a new store. No in-flight byte range is overwritten.
+    static final class UploadRange {
+        static final int QUADS = 8192;
+        private int stride, next;
+
+        int reserve(int count, int bytesPerQuad) {
+            if (count > QUADS) {
+                stride = next = 0;
+                return -1;
+            }
+            if (stride != bytesPerQuad || count > QUADS - next) {
+                stride = bytesPerQuad;
+                next = 0;
+            }
+            int start = next;
+            next += count;
+            return start;
+        }
+    }
+
     private GlLyricBatch(DirectContext owner) {
         this.owner = owner;
     }
@@ -264,7 +289,7 @@ public final class GlLyricBatch {
         if (program != 0) return;
         if (glGetInteger(GL_MAX_TEXTURE_IMAGE_UNITS) < LyricDrawList.UNITS)
             throw new IllegalStateException("Insufficient fragment texture units");
-        program = SkijaTrailRenderer.linkProgram(VS, FS);
+        program = linkInk();
         glUseProgram(program);
         matrix = glGetUniformLocation(program, "mvp");
         linearLight = glGetUniformLocation(program, "linearLight");
@@ -279,7 +304,7 @@ public final class GlLyricBatch {
         fbo = glGenFramebuffers();
         configure(vao, LyricDrawList.VERTEX_BYTES, 3);
         configure(planeVao, LyricDrawList.PLANE_VERTEX_BYTES, 2);
-        indices(2048);
+        indices(STREAM ? UploadRange.QUADS : 2048);
         sampler = glGenSamplers();
         glSamplerParameteri(sampler, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glSamplerParameteri(sampler, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
@@ -297,6 +322,9 @@ public final class GlLyricBatch {
             if (unpack != 0) glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
         }
     }
+
+    // Keep one stable program and attribute layout across single rows and page rollover.
+    static int linkInk() { return SkijaTrailRenderer.linkProgram(VS, FS); }
 
     private void configure(int array, int stride, int dimensions) {
         glBindVertexArray(array);
@@ -338,20 +366,7 @@ public final class GlLyricBatch {
         try {
             if (glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
                 throw new IllegalStateException("Incomplete lyric framebuffer");
-            glDisable(GL_DEPTH_TEST);
-            glDisable(GL_CULL_FACE);
-            glDisable(GL_STENCIL_TEST);
-            glDisable(GL_COLOR_LOGIC_OP);
-            glDisable(GL_PRIMITIVE_RESTART);
-            glDisable(GL_RASTERIZER_DISCARD);
-            glDisable(GL_FRAMEBUFFER_SRGB);
-            glEnable(GL_SCISSOR_TEST);
-            glScissor(box[0], box[1], box[2] - box[0], box[3] - box[1]);
-            glViewport(0, 0, width, height);
-            glEnablei(GL_BLEND, 0);
-            glColorMaski(0, true, true, true, false);
-            GlLyricState.equation(GL_FUNC_ADD, GL_FUNC_ADD);
-            GlLyricState.factors(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+            state.beginWorld(width, height, box);
             if (hdr) bloom.begin(box, width, height, spread);
             emit(scene.list());
             if (hdr) bloom.finish(fbo, width, height, sampler, bloomColor, fixed, scene.bloomPower());
@@ -359,6 +374,21 @@ public final class GlLyricBatch {
             glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
             glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
         }
+    }
+
+    /** Called with our VAO and VBO bound. Return a quad index into the shared element buffer. */
+    private int upload(LyricDrawList list) {
+        int count = list.quads();
+        int bytes = 4 * (list.local() ? LyricDrawList.PLANE_VERTEX_BYTES : LyricDrawList.VERTEX_BYTES);
+        int first = STREAM ? stream.reserve(count, bytes) : -1;
+        if (first < 0) {
+            glBufferData(GL_ARRAY_BUFFER, list.uploadView(), GL_STREAM_DRAW);
+            indices(count);
+            return 0;
+        }
+        if (first == 0) glBufferData(GL_ARRAY_BUFFER, (long) UploadRange.QUADS * bytes, GL_STREAM_DRAW);
+        glBufferSubData(GL_ARRAY_BUFFER, (long) first * bytes, list.uploadView());
+        return first;
     }
 
     private void emit(LyricDrawList list) {
@@ -373,8 +403,7 @@ public final class GlLyricBatch {
         glUniform1i(linearLight, hdr ? 1 : 0);
         glBindVertexArray(list.local() ? planeVao : vao);
         glBindBuffer(GL_ARRAY_BUFFER, vbo);
-        glBufferData(GL_ARRAY_BUFFER, list.vertices(), GL_STREAM_DRAW);
-        indices(list.quads());
+        int first = upload(list);
         for (int run = 0; run < list.runs(); run++) {
             if (list.end(run) == list.start(run)) continue;
             if (list.local()) {
@@ -391,7 +420,7 @@ public final class GlLyricBatch {
                 glBindTexture(GL_TEXTURE_2D, texture);
             }
             glDrawElements(GL_TRIANGLES, (list.end(run) - list.start(run)) * 6,
-                    GL_UNSIGNED_INT, list.start(run) * 6L * Integer.BYTES);
+                    GL_UNSIGNED_INT, (first + list.start(run)) * 6L * Integer.BYTES);
             if (group) {
                 bloom.finish(fbo, targetWidth, targetHeight, sampler, 0, false, list.opacity(run));
                 glUseProgram(program);

@@ -107,6 +107,11 @@ public final class Mouse {
      */
     private static final boolean[] PRESSED_BUTTONS = new boolean[16];
 
+    public static void resetSessionInput() {
+        java.util.Arrays.fill(PRESSED_BUTTONS, false);
+        synchronized (LOCK) { accumulatedWheel = 0; }
+    }
+
     /** {@code MouseButtonStateMixin} 的投喂口；action 语义与原版 onButton 一致：1=按下。 */
     public static void setButtonPressed(int lwjgl2Button, boolean pressed) {
         if (lwjgl2Button >= 0 && lwjgl2Button < PRESSED_BUTTONS.length) {

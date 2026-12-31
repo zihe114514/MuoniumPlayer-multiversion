@@ -181,6 +181,25 @@ public final class CrossSourceSwitcher {
 
     public static long accessRevision() { return accessRevision; }
 
+    public static List<MusicPlatform> switchPlatforms() {
+        return List.of(CANDIDATE_ORDER);
+    }
+
+    public static MusicPlatform preferredPlatform() {
+        String name = com.muoniumplayer.core.settings.HudConfig.preferredSwitchPlatform;
+        for (MusicPlatform platform : CANDIDATE_ORDER) {
+            if (platform.name().equals(name)) return platform;
+        }
+        return null;
+    }
+
+    public static void preferPlatform(MusicPlatform platform) {
+        if (platform != null && !switchPlatforms().contains(platform)) return;
+        if (preferredPlatform() == platform) return;
+        com.muoniumplayer.core.settings.HudConfig.preferredSwitchPlatform = platform == null ? "" : platform.name();
+        invalidateAccess();
+    }
+
     private CrossSourceSwitcher() {
     }
 
@@ -601,7 +620,7 @@ public final class CrossSourceSwitcher {
         List<MusicPlatform> platforms = candidatePlatforms(current.getSource());
         if (platforms.isEmpty()) return new SwitchPipeline.Outcome(null, true);
         return new SwitchPipeline(SEARCHES, CHECKS, SOURCE_SEARCH_TIMEOUT_MILLIS, CHECK_MILLIS,
-                PIPELINE_DEADLINE_MILLIS).run(platforms, duration, valid,
+                PIPELINE_DEADLINE_MILLIS, preferredPlatform()).run(platforms, duration, valid,
                 platform -> scoreCandidates(current, TrackMatching.searchPlatform(platform, keyword, title, artist),
                         platform, duration, title, artist),
                 candidate -> tryPlayable(candidate, requested));

@@ -3,10 +3,11 @@ package com.muoniumplayer.core.viper;
 import com.muoniumplayer.core.settings.ConfigPaths;
 
 import java.io.File;
-import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
+import java.net.URISyntaxException;
+import java.util.zip.ZipFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 
@@ -81,7 +82,7 @@ public final class ViperBuiltin {
             }
             try {
                 provision(ConfigPaths.VIPER_DIR, BUNDLE_VERSION);
-                provisioned = true;
+                provisioned = readVersion(new File(ConfigPaths.VIPER_DIR, BUNDLE_MARKER)) >= BUNDLE_VERSION;
             } catch (Throwable failure) {
                 System.out.println("[MuoniumPlayer/ViPER] 内置预设铺设失败：" + failure);
             }
@@ -101,8 +102,51 @@ public final class ViperBuiltin {
         }
         int copied = copyAll(KERNELS, new File(viperDir, "kernels"), RES_KERNELS);
         copied += copyAll(PRESETS, new File(viperDir, "presets"), RES_PRESETS);
-        writeVersion(marker, version);
+        if (complete(new File(viperDir, "kernels"), KERNELS) && complete(new File(viperDir, "presets"), PRESETS)) {
+            writeVersion(marker, version);
+        }
         return copied;
+    }
+
+    private static boolean complete(File directory, String[] names) {
+        for (String name : names) if (!new File(directory, name).isFile()) return false;
+        return true;
+    }
+
+    /** Some module loaders construct a jar: URI without escaping the spaces in
+     * an entry name. Use the exact archive that defined this class in that case. */
+    private static InputStream bundled(String resource) throws IOException {
+        try {
+            InputStream input = ViperBuiltin.class.getResourceAsStream(resource);
+            if (input != null) return input;
+        } catch (IllegalArgumentException invalidJarUri) {
+            // A plain ZIP entry lookup below does not interpret the name as a URL.
+        }
+        var source = ViperBuiltin.class.getProtectionDomain().getCodeSource();
+        if (source == null || source.getLocation() == null || !"file".equals(source.getLocation().getProtocol()))
+            return null;
+        File file;
+        try {
+            file = new File(source.getLocation().toURI());
+        } catch (URISyntaxException invalid) {
+            throw new IOException("Invalid player archive location", invalid);
+        }
+        if (!file.isFile()) return null;
+        ZipFile jar = new ZipFile(file);
+        boolean streaming = false;
+        try {
+            var entry = jar.getEntry(resource.substring(1));
+            if (entry == null || entry.isDirectory()) return null;
+            var result = new FilterInputStream(jar.getInputStream(entry)) {
+                @Override public void close() throws IOException {
+                    try { super.close(); } finally { jar.close(); }
+                }
+            };
+            streaming = true;
+            return result;
+        } finally {
+            if (!streaming) jar.close();
+        }
     }
 
     private static int copyAll(final String[] names, final File targetDir, final String resDir) {
@@ -116,7 +160,7 @@ public final class ViperBuiltin {
                 System.out.println("[MuoniumPlayer/ViPER] 内置目录创建失败：" + targetDir);
                 return copied;
             }
-            try (InputStream in = ViperBuiltin.class.getResourceAsStream(resDir + name)) {
+            try (InputStream in = bundled(resDir + name)) {
                 if (in == null) {
                     System.out.println("[MuoniumPlayer/ViPER] 内置资源缺失（打包不完整？）：" + resDir + name);
                     continue;
@@ -131,12 +175,13 @@ public final class ViperBuiltin {
     }
 
     private static void copy(final InputStream in, final File target) throws IOException {
-        try (OutputStream out = new FileOutputStream(target)) {
-            final byte[] buffer = new byte[8192];
-            int read;
-            while ((read = in.read(buffer)) != -1) {
-                out.write(buffer, 0, read);
-            }
+        var staged = Files.createTempFile(target.getParentFile().toPath(), ".viper-", ".part");
+        try {
+            try (var out = Files.newOutputStream(staged)) { in.transferTo(out); }
+            // No replacement. A file supplied by the user during the copy wins.
+            Files.move(staged, target.toPath());
+        } finally {
+            Files.deleteIfExists(staged);
         }
     }
 

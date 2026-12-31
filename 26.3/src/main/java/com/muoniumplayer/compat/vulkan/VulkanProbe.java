@@ -24,14 +24,16 @@ public final class VulkanProbe implements AutoCloseable {
     }
 
     public void frame(VulkanCommandEncoder encoder, GpuTextureView color) {
-        if (finished) return;
+        // Auto-exit may otherwise destroy the device while resourceLoad is compiling pipelines.
+        if (finished || !Minecraft.getInstance().isGameLoadFinished()) return;
         if (submitted == FRAMES) {
             if (checked == FRAMES) {
                 finished = true;
                 close();
                 boolean pass = mismatches == 0 && presented == FRAMES && (!RESIZE || resized);
                 System.out.println(TAG + (pass ? "PASS" : "FAIL") + " checked=" + checked
-                        + " mismatches=" + mismatches + " presented=" + presented + " resized=" + resized);
+                        + " mismatches=" + mismatches + " presented=" + presented + " resized=" + resized
+                        + " rotations=" + layer.rotations());
                 if (Boolean.getBoolean("muonium.vulkan.probe.exit")) Minecraft.getInstance().stop();
             }
             return;
@@ -63,6 +65,7 @@ public final class VulkanProbe implements AutoCloseable {
     public void afterPresent() {
         if (!awaitingPresent) return;
         awaitingPresent = false;
+        layer.windowPresented();
         if (++presented == FRAMES / 2 && RESIZE) {
             Minecraft.getInstance().getWindow().setWindowed(firstWidth == 960 ? 800 : 960, 540);
         }

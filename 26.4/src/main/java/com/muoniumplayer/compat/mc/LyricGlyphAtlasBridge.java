@@ -24,7 +24,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
     static int glTexture(Object page) {
         var texture = ((PageHandle) page).texture.getTexture();
-        return ((com.muoniumplayer.mixin.GlTextureAccessor) texture).muonium$glId();
+        return com.muoniumplayer.compat.gl.GL11.textureId(texture);
     }
 
     @Override public boolean acceptsBorrowedPixels() { return true; }
@@ -75,7 +75,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         try {
             var texture = target.getTexture();
             if (SkijaImages.usesRasterTextures()) return VulkanLyricCanvas.renderGlow(glow, texture, x, y);
-            int glId = ((com.muoniumplayer.mixin.GlTextureAccessor) texture).muonium$glId();
+            int glId = com.muoniumplayer.compat.gl.GL11.textureId(texture);
             return SkijaTrailRenderer.renderGlow(glow, glId, x, y, texture.getWidth(0), texture.getHeight(0));
         } catch (RuntimeException | LinkageError failure) {
             GpuTextGlow.disable(failure);

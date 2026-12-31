@@ -1,0 +1,82 @@
+import groovy.json.JsonOutput
+
+// Keep the loader's catalog in the signed mod, sourced from the same pins that
+// the in-game download manager validates. Fail the release if a declaration drifts.
+def sourceRoot = rootProject.file('../muonium-common/src/main/java/com/muoniumplayer')
+def providersById = [
+    skija: 'render/skija/SkijaCompanionDownload',
+    fonts: 'core/management/FontAssetDownload',
+    zstd: 'core/ncm/netease/ZstdNativeDownload',
+    closure: 'core/ncm/lxsource/ClosureCompilerDownload',
+    qishui: 'core/ncm/qishui/QishuiCompanionDownload',
+    folia: 'automix/model/FoliaModelManager'
+].collectEntries { name, path -> [ (name): new File(sourceRoot, path + '.java') ] }
+def generated = layout.buildDirectory.dir('generated/loader')
+def catalog = tasks.register('runtimeResourceCatalog') {
+    inputs.files(providersById.values())
+    outputs.file(generated.map { it.file('META-INF/muonium/runtime-resources.json') })
+    doLast {
+        def entries = []
+        def add = { id, name, length, sha, mirrors, extra ->
+            def urls = mirrors.collect { it + name }
+            if (!urls || !urls.every { it.startsWith('https://') } || !(sha ==~ /[a-f0-9]{64}/))
+                throw new GradleException("Invalid runtime resource: $id")
+            entries << [id:id, name:name, size:length.replace('_','').toLong(), sha256:sha, urls:urls, extra:extra]
+        }
+        def match = { text, pattern, id ->
+            def result = text =~ pattern
+            if (result.count != 1) throw new GradleException("Check runtime resource declaration: $id")
+            result[0]
+        }
+        def urls = { block -> (block =~ /"(https:\/\/[^"]+\/)"/).collect { it[1] } }
+        providersById.each { id, file ->
+            String text = file.getText('UTF-8')
+            if (id == 'folia') {
+                def main = urls(match(text, /(?s)String\[\] MIRRORS\s*=\s*\{(.*?)\}/, id)[1])
+                def six = urls(match(text, /(?s)if \(name\.equals\(Kind\.HTDEMUCS_6S\.file\)\)\s*\{(.*?)\}/, id)[1])
+                def win = match(text, /new RuntimeEntry\("(folia-runtime-win32-x64\.zip)",\s*([\d_]+)L,\s*"([a-f0-9]{64})"/, id)
+                def backup = match(text, /"(https:\/\/[^"]+\/folia-runtime-v1\/)"/, id)[1]
+                add('folia-runtime', win[1], win[2], win[3], [main.first(), backup], true)
+                def models = text =~ /(BEAT_THIS|HTDEMUCS|HTDEMUCS_6S)\("[^"]+",\s*"([^"]+)",\s*([\d_]+)L,\s*"([a-f0-9]{64})"/
+                if (models.count != 3) throw new GradleException('Check Folia model catalog')
+                models.each { row ->
+                    add('folia-' + row[1].toLowerCase(Locale.ROOT), row[2], row[3], row[4],
+                            row[1] == 'HTDEMUCS_6S' ? six : main, true)
+                }
+            } else {
+                def mirrors = urls(match(text, /(?s)MIRRORS\s*=\s*List\.of\((.*?)\);/, id)[1])
+                if (id in ['closure','zstd']) {
+                    add(id, match(text, /String FILE_NAME\s*=\s*"([^"]+)"/, id)[1],
+                            match(text, /long BYTES\s*=\s*([\d_]+)L/, id)[1],
+                            match(text, /String SHA256\s*=\s*"([a-f0-9]{64})"/, id)[1], mirrors, false)
+                } else {
+                    def packs = text =~ /new Pack\((?:"windows\/x64",\s*)?"([^"\/]+)",\s*([\d_]+)L,\s*"([a-f0-9]{64})"/
+                    if (packs.count != (id == 'fonts' ? 2 : 1)) throw new GradleException("Check runtime resource packs: $id")
+                    packs.each { row -> add(id, row[1], row[2], row[3], mirrors, id == 'qishui') }
+                }
+            }
+        }
+        def file = generated.get().file('META-INF/muonium/runtime-resources.json').asFile
+        file.parentFile.mkdirs()
+        file.setText(JsonOutput.toJson([schema:1, platform:'windows-x64', files:entries]), 'UTF-8')
+    }
+}
+// Opted into only by the modern version roots. This source set stays outside
+// the 1.7.10 compatibility build and compiles with each host's own mappings.
+subprojects { host ->
+    plugins.withId('java') {
+        afterEvaluate {
+            sourceSets.main.java.srcDir(rootProject.file('../muonium-common/src/runtime/java'))
+        }
+        tasks.named('jar', Jar).configure {
+            manifest.attributes('Agent-Class': 'com.muoniumplayer.live.PlayerAgentV2',
+                    'Can-Retransform-Classes': 'true',
+                    'Muonium-Minecraft': rootProject.minecraft_version,
+                    'Muonium-Loader': host.name,
+                    'Muonium-Runtime': '2',
+                    'Muonium-Resource-API': '1')
+            dependsOn catalog
+            from(generated) { include 'META-INF/muonium/runtime-resources.json' }
+        }
+    }
+}

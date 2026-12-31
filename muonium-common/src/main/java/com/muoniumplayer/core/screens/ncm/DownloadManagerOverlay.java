@@ -7,57 +7,89 @@ import com.muoniumplayer.core.download.DownloadCatalog.Group;
 import com.muoniumplayer.core.download.DownloadCatalog.Item;
 import com.muoniumplayer.core.download.DownloadCatalog.Status;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.rendering.GlassLook;
-import com.muoniumplayer.party.ui.PartyIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
-import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsMotion;
+import com.muoniumplayer.render.skija.SkijaShapes;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Download inventory and controls for managed runtime components. */
+import static com.muoniumplayer.core.screens.ncm.SPlayerStyle.*;
+
+/** 下载管理只消费后台发布的清单，宿主关闭不取消正在运行的组件任务。 */
 public final class DownloadManagerOverlay extends NCMPanel {
-    private static final double SIDE = 24.0;
-    private static final double MAX_WIDTH = 700.0;
-    private static final double MAX_HEIGHT = 680.0;
-    private static final double HEADER = 122.0;
-    private static final double FILTERS_HEIGHT = 92.0;
-    private static final double ROW_HEIGHT = 88.0;
-    private static final String[] FILTER_LABELS = {"全部", "已安装", "待安装", "任务"};
-
-    private final SheetClock clock = new SheetClock();
+    private static final String[] STATES = {"全部", "已安装", "待安装", "任务"};
+    private static final String[] CATEGORIES = {"全部", "图形", "字体", "音频", "模型", "工具"};
+    private static final Group[] GROUPS = {null, Group.GRAPHICS, Group.FONTS, Group.AUDIO, Group.AUTOMIX, Group.TOOLS};
+    private final SheetClock clock = SheetClock.cascade();
     private final NcmExpressiveLayout layout = new NcmExpressiveLayout();
-    private boolean closing;
-    private double presentation;
-    private int filter;
-    private Group selectedGroup;
-    private long refreshAt;
-    private String renderedSignature = "";
-    private ScrollPanel rowsHost;
-    private ScrollPanel scroller;
+    private final DownloadMotion.Filter filter = new DownloadMotion.Filter();
+    private final Map<String, DownloadManagerRow> rows = new HashMap<>();
+    private final List<DownloadManagerRow> visible = new ArrayList<>();
+    private final Ribbon categories = new Ribbon(true);
+    private final Ribbon states = new Ribbon(false);
+    private final SPlayerSettingsMotion.Press pulse = new SPlayerSettingsMotion.Press();
+    private final AtomicBoolean loading = new AtomicBoolean();
     private List<Item> snapshot = List.of();
     private volatile List<Item> incoming;
-    private final java.util.concurrent.atomic.AtomicBoolean loading = new java.util.concurrent.atomic.AtomicBoolean();
     private volatile String pendingId = "";
+    private volatile String feedback = "";
+    private volatile long feedbackUntil;
+
+    private volatile boolean closing;
+    private volatile boolean unavailable;
     private String confirmation = "";
     private long confirmUntil;
+    private long now, refreshAt, arrived;
+    private boolean polled, received, wide, holding;
+    private String displayedMessage = "";
+    private long messageStart;
+    private double scrollHeight;
+    private double presentation, pad;
+    private Panel dialog, header, footer, empty;
+    private ScrollPanel scroller;
+    private AnnouncementButton closeButton;
+    private int installed, supported, active;
+    private final int[] counts = new int[STATES.length];
+    private final int[] totals = new int[GROUPS.length];
+    private String summary = "正在读取组件清单…";
 
-    private String actionText(Item item) {
+    boolean interactive() { return !closing && filter.interactive(); }
+
+    boolean confirming(Item item) {
+        return item.id().equals(confirmation) && confirmUntil - System.nanoTime() > 0;
+    }
+
+    double confirmRemaining() {
+        return Math.max(0, Math.min(1, (confirmUntil - System.nanoTime()) / 5_000_000_000.0));
+    }
+
+    String actionText(Item item) {
         if (item == null) return "";
         if (pendingId.equals(item.id())) return "处理中";
         if (ComponentTransfers.active(item.id())) return "取消下载";
         if (item.disabled()) return item.pendingRemoval() ? "撤销卸载" : "重新启用";
-        if (item.removable()) return item.id().equals(confirmation) && System.nanoTime() < confirmUntil ? "确认卸载" : "卸载";
-        return item.canStart() ? item.actionLabel() : "";
+        if (item.removable()) return confirming(item) ? "确认卸载" : "卸载";
+        if (!item.canStart()) return "";
+        return item.status() == Status.FAILED ? "重试" : item.actionLabel();
     }
 
-    private void manage(Item item) {
-        if (item == null || closing || !pendingId.isEmpty()) return;
-        if (ComponentTransfers.cancel(item.id())) { notice("正在取消，已保留下载断点"); return; }
+    void manage(Item item) {
+        if (item == null || !interactive()) return;
+        if (!pendingId.isEmpty()) { notice("正在处理上一项操作，请稍候"); return; }
+        if (ComponentTransfers.active(item.id())) {
+            if (ComponentTransfers.cancel(item.id())) notice("正在取消下载，已保留断点");
+            return;
+        }
         if (!item.disabled() && !item.removable()) { install(item); return; }
-        if (!item.disabled() && (!item.id().equals(confirmation) || System.nanoTime() >= confirmUntil)) {
+        if (!item.disabled() && !confirming(item)) {
             confirmation = item.id();
             confirmUntil = System.nanoTime() + 5_000_000_000L;
             notice("影响共享此组件的实例 · 再次点击确认，全部退出后下次启动卸载");
@@ -74,22 +106,21 @@ public final class DownloadManagerOverlay extends NCMPanel {
             } finally { pendingId = ""; refresh(); }
         });
     }
-    private volatile String feedback = "";
-    private volatile long feedbackUntil;
-    private final NcmPromptMotion installedShare = new NcmPromptMotion(0);
-    private final NcmPromptMotion statusTab = new NcmPromptMotion(0);
-    private final NcmPromptMotion groupTab = new NcmPromptMotion(0);
 
     private void refresh() {
-        if (!loading.compareAndSet(false, true)) return;
+        if (closing || !loading.compareAndSet(false, true)) return;
         com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil.runAsync(() -> {
-            try { incoming = DownloadCatalog.snapshot(); }
-            catch (RuntimeException | LinkageError failure) { notice("无法读取组件状态，请检查目录权限"); }
+            try {
+                List<Item> next = DownloadCatalog.snapshot();
+                if (!closing) { incoming = next; unavailable = false; }
+            }
+            catch (RuntimeException | LinkageError failure) { unavailable = true; notice("无法读取组件状态，请检查目录权限"); }
             finally { loading.set(false); }
         });
     }
 
     private void notice(String message) {
+        if (closing) return;
         feedback = message;
         feedbackUntil = System.nanoTime() + 3_000_000_000L;
     }
@@ -108,228 +139,293 @@ public final class DownloadManagerOverlay extends NCMPanel {
         });
     }
 
-    private double readyFraction() {
-        int available = 0, installed = 0;
-        for (Item item : snapshot) {
-            if (item.status() == Status.UNSUPPORTED) continue;
-            available++;
-            if (item.status() == Status.INSTALLED || item.status() == Status.RESTART_REQUIRED) installed++;
-        }
-        return installedShare.update(available == 0 ? 0 : (double) installed / available, 145, SPlayerStyle.frameNanos());
-    }
-
-    @Override
-    public void onInit() {
-        RoundedRectWidget scrim = new RoundedRectWidget();
-        addChild(scrim);
-        scrim.setClickable(false).setColor(0x000000);
-        scrim.setBeforeRenderCallback(() -> {
-            scrim.setMargin(0);
-            scrim.setAlpha((float) (presentation * .46));
-        });
-        setBeforeRenderCallback(() -> {
-            presentation = TransitionCurveCache.MOTION.at(clock.tick());
-            if (incoming != null && !closing) snapshot = incoming;
-            if (System.currentTimeMillis() >= refreshAt) {
-                refresh();
-                refreshAt = System.currentTimeMillis() + 1000L;
-            }
-        });
-        setOnClickCallback((x, y, button) -> {
-            if (button == 0) close();
-            return true;
-        });
-
-        Panel dialog = new Panel();
-        addChild(dialog);
-        dialog.setOnClickCallback((x, y, button) -> true);
-        dialog.setBeforeRenderCallback(() -> layoutDialog(dialog));
-        RoundedRectWidget surface = NcmExpressive.surface(dialog, 0, 0, dialog::getWidth, dialog::getHeight,
-                NcmExpressive.DIALOG_RADIUS, () -> NcmExpressivePalette.live().surface());
-        surface.setGlassSheet(GlassLook.Surface.PLAYER);
-        surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1));
-
-        NcmExpressive.medallion(dialog, PartyIcons.FOLDER_OPEN, () -> 54, () -> 40, () -> 48,
-                () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(dialog, () -> "Muonium  /  组件中心", FontManager.pf25,
-                () -> 92, () -> 24, () -> Math.max(1, dialog.getWidth() - 160),
-                () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.label(dialog, () -> "下载管理", FontManager.pf40bold,
-                () -> 92, () -> 60, () -> Math.max(1, dialog.getWidth() - SIDE * 2 - 54),
-                () -> NcmExpressivePalette.live().text());
-        NcmExpressive.hitSurface(dialog, () -> dialog.getWidth() - 66, () -> 16, () -> 42, () -> 42, 21,
-                () -> NcmExpressivePalette.live().container(), this::close);
-        NcmExpressive.icon(dialog, PartyIcons.CLOSE, NcmSheet.ICON_M,
-                () -> dialog.getWidth() - 45, () -> 37, () -> NcmExpressivePalette.live().muted());
-
-        LabelWidget summary = new LabelWidget(this::summaryText, FontManager.pf25);
-        dialog.addChild(summary);
-        summary.setClickable(false).setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-        summary.setBeforeRenderCallback(() -> summary
-                .setColor(NcmExpressivePalette.live().muted())
-                .setMaxWidth(Math.max(1, dialog.getWidth() - SIDE * 2))
-                .setPosition(SIDE, HEADER - 14));
-
-        NcmExpressive.progress(dialog, () -> SIDE, () -> 79, () -> dialog.getWidth() - 2 * SIDE,
-                this::readyFraction, () -> false);
-        addFilters(dialog);
-        scroller = new ScrollPanel();
+    @Override public void onInit() {
+        setBeforeRenderCallback(this::frame);
+        dialog = NcmExpressive.shell(this, 900, () -> 650, () -> presentation, this::close);
+        useClickBounds();
+        dialog.useClickBounds();
+        dialog.setBeforeRenderCallback(this::measure);
+        header = new Panel() {
+            @Override public void onRender(double mx, double my) { drawHeader(); }
+        };
+        dialog.addChild(header);
+        header.setClickable(false).setTooltip(() -> summary);
+        closeButton = new AnnouncementButton(dialog, NcmExpressive::labelFont, AnnouncementButton.Style.CLOSE,
+                SPlayerIcons.CLOSE, () -> "", this::close);
+        closeButton.setTooltip("关闭");
+        dialog.addChild(categories, states);
+        scroller = new ScrollPanel() {
+            @Override protected boolean acceptsTouchInput() { return interactive(); }
+        };
         dialog.addChild(scroller);
-        scroller.setSpacing(7).setScrollStrength(32).setIndicatorInsideViewport();
-        scroller.setBeforeRenderCallback(() -> {
-            scroller.setBounds(dialog.getWidth() - SIDE * 2,
-                    Math.max(1, dialog.getHeight() - HEADER - FILTERS_HEIGHT - 43));
-            scroller.setPosition(SIDE, HEADER + FILTERS_HEIGHT);
-            rebuildRowsIfNeeded(scroller);
-        });
-        NcmExpressive.label(dialog, () -> networkLine(), FontManager.pf25,
-                () -> SIDE, () -> dialog.getHeight() - 23,
-                () -> Math.max(1, dialog.getWidth() - SIDE * 2),
-                () -> DownloadCatalog.waitingTasks() > 0
-                        ? NcmExpressivePalette.live().warning() : NcmExpressivePalette.live().muted());
+        scroller.setAlignment(ScrollPanel.Alignment.VERTICAL).setSpacing(9).setScrollStrength(48)
+                .setIndicatorInsideViewport().setIndexedVerticalLayout();
+        empty = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                var p = NcmExpressivePalette.live();
+                boolean wait = !received && !unavailable;
+                double cx = getX() + getWidth() / 2, cy = getY() + getHeight() / 2 - 15;
+                circle(cx, cy, 27, a(p.primary(), .11, getAlpha()));
+                SPlayerIcons.draw(wait ? SPlayerIcons.CLOCK : SPlayerIcons.FOLDER, cx, cy, 24,
+                        a(p.primary(), 1, getAlpha()));
+                String message = wait ? "正在读取组件清单…" : unavailable ? "暂时无法读取组件清单"
+                        : filter.current() % 4 == 3 ? "暂无进行中或失败的任务" : "没有符合筛选条件的组件";
+                if (FontManager.pf28bold != null) textCentered(FontManager.pf28bold, message, getX(), cy + 49,
+                        getWidth(), a(p.muted(), 1, getAlpha()));
+            }
+        };
+        empty.setClickable(false);
+        dialog.addChild(empty);
+        footer = new Panel() {
+            @Override public void onRender(double mx, double my) { drawFooter(); }
+        };
+        footer.setClickable(false).setTooltip(this::networkLine);
+        dialog.addChild(footer);
     }
 
-    private void addFilters(Panel dialog) {
-        for (int index = 0; index < FILTER_LABELS.length; index++) {
-            final int slot = index;
-            NcmExpressive.action(dialog, "", () -> FILTER_LABELS[slot] + "  " + count(slot), NcmExpressive.ActionStyle.TONAL,
-                    () -> SIDE + slot * ((dialog.getWidth() - SIDE * 2) / FILTER_LABELS.length),
-                    () -> HEADER + 4,
-                    () -> Math.max(1, (dialog.getWidth() - SIDE * 2) / FILTER_LABELS.length - 4),
-                    () -> 34.0, () -> { filter = slot; scroller.scrollToOffsetImmediately(0); });
+    private void frame() {
+        now = frameNanos();
+        presentation = TransitionCurveCache.MOTION.at(clock.tick());
+        if (closing) return;
+        List<Item> latest = incoming;
+        boolean changed = latest != null && latest != snapshot;
+        if (changed) {
+            snapshot = latest;
+            if (!received) arrived = now;
+            received = true;
+            updateInventory();
         }
-
-        NcmExpressive.surface(dialog, () -> SIDE + statusTab.update(filter, 80, SPlayerStyle.frameNanos())
-                * ((dialog.getWidth() - SIDE * 2) / FILTER_LABELS.length) + 12, () -> HEADER + 39,
-                () -> Math.max(2, (dialog.getWidth() - SIDE * 2) / FILTER_LABELS.length - 28), () -> 3, 1.5,
-                () -> NcmExpressivePalette.live().primary());
-        String[] labels = {"全部", "图形", "字体", "音频", "模型", "工具"};
-        Group[] groups = {null, Group.GRAPHICS, Group.FONTS, Group.AUDIO, Group.AUTOMIX, Group.TOOLS};
-        for (int index = 0; index < labels.length; index++) {
-            final int slot = index;
-            int column = slot;
-            NcmExpressive.action(dialog, "", () -> labels[slot], NcmExpressive.ActionStyle.NEUTRAL,
-                    () -> SIDE + column * ((dialog.getWidth() - SIDE * 2) / labels.length),
-                    () -> HEADER + 51,
-                    () -> Math.max(1, (dialog.getWidth() - SIDE * 2) / labels.length - 4),
-                    () -> 30.0, () -> { selectedGroup = groups[slot]; scroller.scrollToOffsetImmediately(0); });
+        boolean switched = filter.tick(now);
+        if (changed || switched || holding) rebuild(switched);
+        if (!polled || now - refreshAt >= 0) {
+            polled = true;
+            refreshAt = now + 1_000_000_000L;
+            refresh();
         }
-        NcmExpressive.surface(dialog, () -> SIDE + groupTab.update(java.util.Arrays.asList(groups).indexOf(selectedGroup),
-                80, SPlayerStyle.frameNanos()) * ((dialog.getWidth() - SIDE * 2) / labels.length) + 14,
-                () -> HEADER + 82, () -> Math.max(2, (dialog.getWidth() - SIDE * 2) / labels.length - 32),
-                () -> 2.5, 1.25, () -> NcmExpressivePalette.live().primary());
     }
 
-    private void rebuildRowsIfNeeded(ScrollPanel host) {
-        StringBuilder signature = new StringBuilder().append(filter).append(':').append(selectedGroup).append('|');
-        for (Item item : snapshot) signature.append(item.id()).append('=').append(item.status()).append(';');
-        String next = signature.toString();
-        if (next.equals(renderedSignature) && rowsHost == host) return;
-        renderedSignature = next;
-        rowsHost = host;
-        double offset = host.targetScrollOffset;
-        host.getChildren().clear();
-        List<Item> visible = filteredItems();
-        if (visible.isEmpty()) {
-            Panel empty = new Panel();
-            host.addChild(empty);
-            empty.setBounds(Math.max(1, host.getWidth()), 70);
-            NcmExpressive.label(empty, () -> snapshot.isEmpty() ? "正在读取组件清单…" : "没有符合筛选条件的组件", FontManager.pf32,
-                    () -> 12, () -> 35, () -> Math.max(1, empty.getWidth() - 24),
-                    () -> NcmExpressivePalette.live().muted());
-        } else {
-            for (Item item : visible) addRow(host, item);
+    private void updateInventory() {
+        java.util.Arrays.fill(totals, 0);
+        installed = supported = active = 0;
+        long bytes = 0;
+        for (Item item : snapshot) {
+            rows.computeIfAbsent(item.id(), id -> new DownloadManagerRow(this)).bind(item, now);
+            totals[0]++;
+            totals[groupIndex(item.group())]++;
+            if (DownloadMotion.ready(item.status())) installed++;
+            if (item.status() != Status.UNSUPPORTED) supported++;
+            if (item.running()) active++;
+            bytes += item.footprint();
         }
-        host.scrollToOffsetImmediately(offset);
+        summary = "已就绪 " + installed + " / " + supported + "   ·   已统计 " + MediaCache.size(bytes)
+                + (active > 0 ? "   ·   " + active + " 个任务进行中" : "");
     }
 
-    private void addRow(ScrollPanel host, Item item) {
-        Panel row = new Panel();
-        host.addChild(row);
-        row.setBounds(Math.max(1, host.getWidth()), ROW_HEIGHT);
-        RoundedRectWidget card = new RoundedRectWidget();
-        row.addChild(card);
-        card.setClickable(false).setRadius(NcmExpressive.CARD_RADIUS);
-        card.setBeforeRenderCallback(() -> {
-            card.setMargin(0);
-            card.setBounds(row.getWidth(), row.getHeight());
-            card.setColor(NcmExpressivePalette.live().container());
-        });
+    private void rebuild(boolean switched) {
+        Group group = GROUPS[filter.current() / 4];
+        java.util.Arrays.fill(counts, 0);
+        List<DownloadManagerRow> next = new ArrayList<>();
+        holding = false;
+        for (Item item : snapshot) {
+            if (group != null && group != item.group()) continue;
+            for (int i = 0; i < STATES.length; i++) if (matches(item, i)) counts[i]++;
+            DownloadManagerRow row = rows.get(item.id());
+            boolean finishing = filter.current() % 4 == 3 && row.finishing(now);
+            holding |= finishing;
+            if (finishing || matches(item, filter.current() % 4)) next.add(row);
+        }
+        if (switched) scroller.scrollToOffsetImmediately(0);
+        if (visible.equals(next)) return;
+        visible.clear();
+        visible.addAll(next);
+        scroller.getChildren().clear();
+        for (DownloadManagerRow row : visible) scroller.addChild(row);
+        scroller.invalidateLayout();
+    }
 
-        NcmExpressive.medallion(row, statusGlyph(item.status()),
-                () -> 30, () -> 39, () -> 30,
-                () -> NcmExpressivePalette.live().primaryContainer(),
-                () -> statusColor(currentStatus(item)));
-        LabelWidget title = new LabelWidget(item.name(), FontManager.pf28bold);
-        row.addChild(title);
-        title.setClickable(false).setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-        title.setBeforeRenderCallback(() -> title
-                .setColor(NcmExpressivePalette.live().containerInk())
-                .setMaxWidth(Math.max(1, row.getWidth() - (item.canStart() ? 210 : 92)))
-                .setPosition(54, 17));
+    private void measure() {
+        double width = Math.max(1, Math.min(900, getWidth() - 32));
+        double height = Math.max(1, Math.min(650, getHeight() - 30));
+        wide = width >= 704 && height >= 436;
+        pad = width < 485 ? 14 : 23;
+        double inner = width - 2 * pad;
+        double rail = wide ? 160 : 0;
+        double heading = height < 420 ? 60 : 79;
+        double bottom = height < 420 ? 36 : 46;
+        double top = heading + (wide ? 49 : 89);
+        dialog.setBounds(width, height);
+        dialog.center();
+        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + (1 - presentation) * 20);
+        dialog.setAlpha((float) presentation);
+        header.setBounds(pad, 0, inner - 44, heading);
+        closeButton.place(now, width - pad - 34, heading / 2 - 17, 34, 34);
+        categories.setBounds(pad, heading, wide ? rail - 16 : inner, wide ? 6 * 45 : 36);
+        states.setBounds(pad + rail, heading + (wide ? 0 : 40), inner - rail, 37);
+        categories.setAlpha((float) clock.layer(.03, .58));
+        states.setAlpha((float) clock.layer(.07, .62));
+        scroller.setBounds(pad + rail, top, inner - rail + 9, Math.max(1, height - top - bottom));
+        scroller.setAlpha((float) filter.alpha());
+        double rowWidth = inner - rail;
+        double total = 0;
+        for (int i = 0; i < visible.size(); i++) {
+            DownloadManagerRow row = visible.get(i);
+            row.layout(i, rowWidth, now, filter.current() % 4 == 3);
+            total += row.getHeight() + (i == 0 ? 0 : 9);
+        }
+        if (scrollHeight != total) {
+            scrollHeight = total;
+            scroller.invalidateLayout();
+        }
+        empty.setHidden(!visible.isEmpty());
+        empty.setAlpha((float) filter.alpha());
+        empty.setBounds(pad + rail, top, rowWidth, scroller.getHeight());
+        footer.setBounds(pad, height - bottom, inner, bottom);
+        footer.setAlpha((float) clock.layer(.12, .79));
+    }
 
-        LabelWidget detail = new LabelWidget(() -> {
-            Item current = currentItem(item.id());
-            Item value = current == null ? item : current;
-            return value.pendingRemoval() ? "等待全部实例退出后卸载" : value.disabled() ? "已停用 · 不再自动下载" : value.detail();
-        }, FontManager.pf25);
-        row.addChild(detail);
-        detail.setClickable(false).setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-        detail.setBeforeRenderCallback(() -> {
-            Item current = currentItem(item.id());
-            detail.setColor(NcmExpressivePalette.live().muted())
-                    .setMaxWidth(Math.max(1, row.getWidth() - 176)).setPosition(54, 42);
-        });
-        detail.setTooltip(() -> {
-            Item current = currentItem(item.id());
-            if (current != null && current.status() == Status.FAILED && !current.message().isBlank())
-                return com.muoniumplayer.core.utils.logging.PrivateData.redact(current.message());
-            return item.location() == null ? "" : item.location();
-        });
+    double reveal(int index) {
+        double delay = Math.min(index, 4) * .055;
+        return clock.layer(.10 + delay, .73 + delay) * NcmPromptMotion.reveal(arrived, now, 175);
+    }
 
-        NcmExpressive.label(row, () -> {
-            Item current = currentItem(item.id());
-            Item value = current == null ? item : current;
-            String percent = value.running() && value.progress() >= 0 ? "  " + value.progress() + "%" : "";
-            return statusText(value.status()) + percent + (value.footprint() > 0 ? "  ·  " + MediaCache.size(value.footprint()) : detailSuffix(value))
-                    + (value.scope().isEmpty() ? "" : "  ·  " + value.scope());
-        }, FontManager.pf25, () -> 54, () -> 65, () -> Math.max(1, row.getWidth() - 176),
-                () -> statusColor(currentStatus(item)));
-        NcmExpressive.progress(row, () -> 54, () -> row.getHeight() - 5,
-                () -> currentStatus(item) == Status.DOWNLOADING || currentStatus(item) == Status.WAITING_NETWORK
-                        || currentStatus(item) == Status.INSTALLING ? Math.max(1, row.getWidth() - 70) : 0,
-                () -> {
-                    Item current = currentItem(item.id());
-                    int progress = current == null ? item.progress() : current.progress();
-                    return progress < 0 ? -1 : progress / 100.0;
-                }, () -> currentStatus(item) == Status.DOWNLOADING || currentStatus(item) == Status.WAITING_NETWORK);
+    private void drawHeader() {
+        var p = NcmExpressivePalette.live();
+        double x = header.getX(), y = header.getY(), cy = y + header.getHeight() / 2;
+        float alpha = header.getAlpha();
+        double beat = pulse.value(now);
+        double r = (pad < 20 ? 18 : 22) + beat * 1.5;
+        fill(x, cy - r, 2 * r, 2 * r, 13, a(p.primary(), .15, alpha));
+        SPlayerIcons.draw(SPlayerIcons.DOWNLOAD, x + r, cy - 4 * beat, r * 1.04, a(p.primary(), 1, alpha));
+        double start = pad < 20 ? 46 : 58;
+        if (FontManager.pf40bold == null) return;
+        text(FontManager.pf40bold, "下载管理", x + start, cy - 10, header.getWidth() - start, a(p.text(), 1, alpha));
+        text(FontManager.pf25, summary, x + start, cy + 13, header.getWidth() - start,
+                a(p.muted(), 1, alpha));
+    }
 
-        NcmExpressive.action(row, "", () -> {
-                    Item current = currentItem(item.id());
-                    return actionText(current);
-                }, NcmExpressive.ActionStyle.TONAL,
-                () -> row.getWidth() - 112, () -> 19,
-                () -> {
-                    Item current = currentItem(item.id());
-                    return actionText(current).isEmpty() ? 0.0 : 96.0;
-                }, () -> 40.0, () -> {
-                    Item current = currentItem(item.id());
-                    manage(current);
+    private void drawFooter() {
+        var p = NcmExpressivePalette.live();
+        double x = footer.getX(), y = footer.getY(), w = footer.getWidth(), cy = y + footer.getHeight() / 2;
+        float alpha = footer.getAlpha();
+        if (!visible.isEmpty()) {
+            double overflow = scrollHeight - scroller.getHeight();
+            int clear = p.surface() & 0xFFFFFF;
+            double offset = scroller.actualScrollOffset;
+            if (offset > 0) SkijaShapes.roundedRectGradient(scroller.getX(), scroller.getY(),
+                    scroller.getWidth() - 9, 13, 0, a(clear, Math.min(1, offset / 13), alpha), clear, false);
+            if (offset < overflow) SkijaShapes.roundedRectGradient(scroller.getX(), y - 21,
+                    scroller.getWidth() - 9, 21, 0, clear, a(clear, Math.min(1, (overflow - offset) / 21), alpha), false);
+        }
+        fill(x, y, w, 1, 0, a(p.text(), .08, alpha));
+        String message = networkLine();
+        if (!message.equals(displayedMessage)) {
+            displayedMessage = message;
+            messageStart = now;
+        }
+        double rise = NcmPromptMotion.reveal(messageStart, now, 155);
+        alpha *= (float) rise;
+        cy += (1 - rise) * 5;
+        boolean recent = System.nanoTime() < feedbackUntil;
+        int ink = recent ? p.primary() : DownloadCatalog.waitingTasks() > 0 ? p.warning() : p.muted();
+        SPlayerIcons.draw(recent ? SPlayerIcons.INFO : SPlayerIcons.CLOUD, x + 9, cy, 16, a(ink, 1, alpha));
+        if (FontManager.pf25 != null) text(FontManager.pf25, displayedMessage, x + 25, cy, w - 25, a(ink, 1, alpha));
+    }
+
+    static String icon(Group group) {
+        if (group == null) return SPlayerIcons.LAYOUT_GRID;
+        return switch (group) {
+            case GRAPHICS -> SPlayerIcons.MONITOR;
+            case FONTS -> SPlayerIcons.TYPE;
+            case AUDIO -> SPlayerIcons.AUDIO_LINES;
+            case AUTOMIX -> SPlayerIcons.WAND;
+            case TOOLS -> SPlayerIcons.SETTINGS;
+        };
+    }
+
+    private static int groupIndex(Group group) {
+        for (int i = 1; i < GROUPS.length; i++) if (GROUPS[i] == group) return i;
+        throw new IllegalArgumentException("Unknown download group " + group);
+    }
+
+    /** 两条筛选带共用选中状态，宽窗口左栏与窄窗口横排使用相同的命中坐标。 */
+    private final class Ribbon extends Panel {
+        private final boolean category;
+        private final String[] labels;
+        private final Choice[] choices;
+        private final EffectsMotion.Spring position = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+
+        Ribbon(boolean category) {
+            this.category = category;
+            labels = category ? CATEGORIES : STATES;
+            choices = new Choice[labels.length];
+            setClickable(false);
+            for (int i = 0; i < labels.length; i++) addChild(choices[i] = new Choice(i));
+        }
+
+        private int target() { return category ? filter.target() / 4 : filter.target() % 4; }
+
+        @Override public void onRender(double mx, double my) {
+            boolean column = category && wide;
+            double stride = (column ? getHeight() : getWidth()) / labels.length;
+            double width = column ? getWidth() - 6 : stride;
+            double height = column ? stride - 5 : getHeight();
+            position.retarget(target(), now, .77);
+            double at = position.value(now) * stride;
+            var p = NcmExpressivePalette.live();
+            if (!category) fill(getX(), getY(), getWidth(), getHeight(), 12, a(p.text(), .038, getAlpha()));
+            double x = getX() + (column ? 0 : at), y = getY() + (column ? at : 0);
+            fill(x, y, width, height, 12, a(p.primary(), .15, getAlpha()));
+            if (column) fill(x, y + 12, 3, height - 24, 1.5, a(p.primary(), 1, getAlpha()));
+            for (int i = 0; i < choices.length; i++) {
+                choices[i].setBounds(column ? 0 : i * stride, column ? i * stride : 0, width, height);
+            }
+        }
+
+        private final class Choice extends Panel {
+            private final int index;
+            private final Tween hover = new Tween(0, 135, SettingsMotion.EASE_OUT);
+            private final Tween ink = new Tween(0, 170, SettingsMotion.CSS_EASE);
+            private final SPlayerSettingsMotion.Press press = new SPlayerSettingsMotion.Press();
+
+            Choice(int index) {
+                this.index = index;
+                ink.jump(index == 0 ? 1 : 0);
+                useClickBounds();
+                setShouldOverrideMouseCursor(true);
+                setOnClickCallback((x, y, button) -> {
+                    if (button != 0 || closing) return false;
+                    press.trigger(frameNanos());
+                    pulse.trigger(frameNanos());
+                    confirmation = "";
+                    filter.select(category ? index * 4 + filter.target() % 4 : filter.target() / 4 * 4 + index);
+                    return true;
                 });
-    }
+            }
 
-    private Item currentItem(String id) {
-        for (Item item : snapshot) if (item.id().equals(id)) return item;
-        return null;
-    }
-
-    private Status currentStatus(Item item) {
-        Item current = currentItem(item.id());
-        return current == null ? item.status() : current.status();
-    }
-
-    private static String detailSuffix(Item item) {
-        return item.optional() ? "  ·  按需" : "  ·  基础";
+            @Override public void onRender(double mx, double my) {
+                var p = NcmExpressivePalette.live();
+                double hot = hover.update(testHovered(mx, my) ? 1 : 0, now);
+                double focus = ink.update(index == target() ? 1 : 0, now);
+                double d = press.value(now);
+                float alpha = getAlpha();
+                double x = getX(), y = getY(), w = getWidth(), h = getHeight(), cy = y + h / 2 + d - hot * .6;
+                int color = mix(p.muted(), p.primary(), Math.max(focus, hot * .64));
+                fill(x + d * 2, y + d, w - d * 4, h - d * 2, 12,
+                        a(p.primary(), .07 * hot * (1 - focus) + .11 * d, alpha));
+                if (FontManager.pf28bold == null) return;
+                if (category && wide) {
+                    SPlayerIcons.draw(icon(GROUPS[index]), x + 20, cy, 17 + hot, a(color, 1, alpha));
+                    text(FontManager.pf28bold, labels[index], x + 37, cy, w - 74, a(color, 1, alpha));
+                    textCentered(FontManager.pf25, Integer.toString(totals[index]), x + w - 34,
+                            cy, 27, a(color, .9, alpha));
+                } else {
+                    String label = labels[index];
+                    if (!category && w >= 80) label += "  " + counts[index];
+                    textCentered(w < 80 ? FontManager.pf25bold : FontManager.pf28bold,
+                            label, x, cy, w, a(color, 1, alpha));
+                }
+            }
+        }
     }
 
     private static boolean matches(Item item, int slot) {
@@ -341,47 +437,6 @@ public final class DownloadManagerOverlay extends NCMPanel {
         };
     }
 
-    private int count(int slot) {
-        int count = 0;
-        for (Item item : snapshot) if ((selectedGroup == null || item.group() == selectedGroup) && matches(item, slot)) count++;
-        return count;
-    }
-
-    private List<Item> filteredItems() {
-        List<Item> visible = new ArrayList<Item>();
-        for (Item item : snapshot) {
-            if (selectedGroup != null && selectedGroup != item.group()) continue;
-            if (matches(item, filter)) visible.add(item);
-        }
-        return visible;
-    }
-
-    private void layoutDialog(Panel dialog) {
-        double width = NcmExpressive.dialogWidth(this, MAX_WIDTH);
-        double height = NcmExpressive.dialogHeight(this, MAX_HEIGHT);
-        dialog.setBounds(width, height);
-        dialog.center();
-        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + (1 - presentation) * 12);
-        dialog.setAlpha((float) presentation);
-    }
-
-    private String summaryText() {
-        int installed = 0, active = 0;
-        for (Item item : snapshot) {
-            if (item.status() == Status.INSTALLED || item.status() == Status.RESTART_REQUIRED) installed++;
-
-            if (item.status() == Status.DOWNLOADING || item.status() == Status.WAITING_NETWORK
-                    || item.status() == Status.INSTALLING) active++;
-        }
-        if (snapshot.isEmpty()) return "正在读取组件清单…";
-        long bytes = 0;
-        for (Item item : snapshot) bytes += item.footprint();
-        int supported = 0;
-        for (Item item : snapshot) if (item.status() != Status.UNSUPPORTED) supported++;
-        return "已就绪 " + installed + " / " + supported + "    ·    已统计 " + MediaCache.size(bytes)
-                + (active == 0 ? "    ·    按需安装" : "    ·    " + active + " 个任务进行中");
-    }
-
     private String networkLine() {
         if (System.nanoTime() < feedbackUntil) return feedback;
         int queued = ComponentTransfers.queued();
@@ -391,38 +446,6 @@ public final class DownloadManagerOverlay extends NCMPanel {
         String failure = DownloadCatalog.lastNetworkFailure();
         return failure == null || failure.isEmpty() ? "共享组件只需安装一次 · 悬停查看位置"
                 : "最近网络异常：" + failure;
-    }
-
-    private static String statusText(Status status) {
-        switch (status) {
-            case INSTALLED: return "已就绪";
-            case DOWNLOADING: return "正在下载";
-            case WAITING_NETWORK: return "等待网络";
-            case INSTALLING: return "校验 / 安装中";
-            case RESTART_REQUIRED: return "重启生效";
-            case FAILED: return "需要处理";
-            case UNSUPPORTED: return "平台不支持";
-            default: return "未安装";
-        }
-    }
-
-    private static String statusGlyph(Status status) {
-        if (status == Status.INSTALLED) return PartyIcons.CHECK;
-        if (status == Status.FAILED) return PartyIcons.WARNING;
-        if (status == Status.RESTART_REQUIRED) return PartyIcons.SYNC;
-        if (status == Status.DOWNLOADING || status == Status.WAITING_NETWORK || status == Status.INSTALLING) {
-            return PartyIcons.SYNC;
-        }
-        return PartyIcons.INFO;
-    }
-
-    private static int statusColor(Status status) {
-        if (status == Status.INSTALLED) return NcmExpressivePalette.live().success();
-        if (status == Status.FAILED) return NcmExpressivePalette.live().error();
-        if (status == Status.RESTART_REQUIRED || status == Status.WAITING_NETWORK) {
-            return NcmExpressivePalette.live().warning();
-        }
-        return NcmExpressivePalette.live().muted();
     }
 
     private void close() {
@@ -448,7 +471,7 @@ public final class DownloadManagerOverlay extends NCMPanel {
     public void renderWidget(double mouseX, double mouseY, int dWheel) {
         layout.render(this, mouseX, mouseY, dWheel, (x, y, wheel) -> {
             super.renderWidget(x, y, 0);
-            if (wheel != 0 && !isDismissing()) super.onDWheelReceived(x, y, wheel);
+            if (wheel != 0 && interactive()) super.onDWheelReceived(x, y, wheel);
         });
     }
 
@@ -460,6 +483,7 @@ public final class DownloadManagerOverlay extends NCMPanel {
 
     @Override
     public void onDWheelReceived(double mouseX, double mouseY, int dWheel) {
+        if (!interactive()) return;
         layout.dispatch(this, mouseX, mouseY, dWheel,
                 (x, y, input) -> super.onDWheelReceived(x, y, input));
     }

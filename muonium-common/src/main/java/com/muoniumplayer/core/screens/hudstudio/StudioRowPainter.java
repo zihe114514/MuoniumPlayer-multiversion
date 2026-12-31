@@ -34,9 +34,9 @@ final class StudioRowPainter {
                 continue;
             }
             card(row, edit, tweens, alpha, now, pointer && row.box.contains(mouseX, mouseY));
-            boolean usable = row.interactive;
-            label(row, titleFont, usable ? alpha : alpha * .5f);
-            description(row, descFont, usable ? alpha : alpha * .35f);
+            double dim = tweens.lock(row.entry, !row.interactive, now);
+            label(row, titleFont, alpha * (float) (1 - .48 * dim));
+            description(row, descFont, alpha * (float) (1 - .40 * dim));
             StudioControls.paint(row, tweens, edit, mouseX, pointer && row.interactive && row.hitBox().contains(mouseX, mouseY), alpha, now);
         }
     }
@@ -54,17 +54,22 @@ final class StudioRowPainter {
         StudioDraw.stroke(row.box, SettingsMetrics.ROW_RADIUS, 1,
                 StudioSkin.a(StudioSkin.mix(StudioSkin.colors().outlineVariant(), StudioSkin.colors().primary(), hovered),
                         .15 + .55 * hovered, alpha));
-        if (hovered > .001) {
+        double touch = tweens.pulse(row.entry, now);
+        if (hovered > .001 || touch > .001) {
             StudioDraw.fill(row.box, SettingsMetrics.ROW_RADIUS,
-                    StudioSkin.a(StudioSkin.colors().primary(), .085 * hovered, alpha));
+                    StudioSkin.a(StudioSkin.colors().primary(), .085 * hovered + .08 * touch, alpha));
         }
     }
 
     /** 标签：在自己的 CSS 行盒（24 高）里按墨迹居中。 */
     private static void label(StudioPanel.Row row, CFontRenderer font, float alpha) {
         double lineHeight = StudioSkin.u(SettingsMetrics.BODY_LINE);
-        StudioDraw.text(font, row.entry.getLabel(), row.label.x, row.label.y + lineHeight * .5,
-                row.label.width, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
+        double indent = row.interactive ? 0 : StudioSkin.u(16);
+        if (indent > 0) com.muoniumplayer.core.rendering.SPlayerIcons.draw(
+                com.muoniumplayer.core.rendering.SPlayerIcons.LOCK, row.label.x + StudioSkin.u(6),
+                row.label.y + lineHeight * .5, StudioSkin.u(12), StudioSkin.a(StudioSkin.colors().onSurface(), .82, alpha));
+        StudioDraw.text(font, row.entry.getLabel(), row.label.x + indent, row.label.y + lineHeight * .5,
+                row.label.width - indent, StudioSkin.a(StudioSkin.colors().onSurface(), 1, alpha));
     }
 
     /** 说明：折行后逐行画，行盒 20 高，与标签隔 2px。折行走与量高同一个度量，画出来的行数才对得上。 */
@@ -73,9 +78,9 @@ final class StudioRowPainter {
         double lineHeight = StudioSkin.u(SettingsMetrics.BODY_LINE);
         double lineHeightSmall = StudioSkin.u(SettingsMetrics.SMALL_LINE);
         double y = row.label.y + lineHeight + StudioSkin.u(2);
-        for (String line : StudioText.wrap(row.entry.description, row.label.width, SettingsMetrics.SMALL, false)) {
+        for (String line : row.lines) {
             StudioDraw.text(font, line, row.label.x, y + lineHeightSmall * .5, row.label.width,
-                    StudioSkin.a(StudioSkin.colors().onSurfaceVariant(), .70, alpha));
+                    StudioSkin.a(StudioSkin.muted(), .98, alpha));
             y += lineHeightSmall;
         }
     }

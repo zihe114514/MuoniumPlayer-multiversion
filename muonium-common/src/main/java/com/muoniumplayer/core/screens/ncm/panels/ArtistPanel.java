@@ -112,7 +112,7 @@ public final class ArtistPanel extends NCMPanel {
         this.tailSpacer = null;
         this.trackMenu = new DropdownMenu();
 
-        this.header = new DetailHeader().artistStyle();
+        this.header = new DetailHeader().artistStyle().enterWith(pageEntrance);
         this.addChild(this.header);
 
         // 头像先用搜索结果带来的那一张：数据回来之前页头就是齐的。

@@ -1,10 +1,22 @@
 # 26.4 客户端移植
 
+## 运行期加载约定
+
+本树 Fabric API 0.169.4+26.4 的屏幕提取回调接收 Screen 和 GuiGraphicsExtractor，HUD 只收提取器。NeoForge 26.4.0.34-beta 使用 RenderHudEvent.Post。RuntimeHost 接入 RenderPearl 的 GlSurface、VulkanGpuSurface 和 D3D12GpuSurface。后两个窗口分别持有 device 和 vulkanDevice。 两种入口使用同一个主包。适配变更须按仓库根的运行期维护规则分别核对实际接口和游戏启动。
+
+## 区块绘制与歌词设备（2026-12-29）
+
+已分别核对本树 Fabric Loader 0.20.1 与 API 0.169.4+26.4、NeoForge 26.4.0.34-beta 的实际编译依赖。LevelRenderer.extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I 在 SectionRenderDispatcher 锁内按层生成 DynamicGpuData.ChunkSectionInfo(IIIFII)，两个末尾偏移是 bufferStartOffset 和 bakedBufferOffset。相同位置也必须逐层复核这两个偏移。IndexedDraw(IIIII) 仍逐项核对。两个加载器的原始 sectionMesh 与 draw 局部变量分别在槽位 14 和 20，以类型和序号捕获。只在原版不可变网格的 SOLID 和 CUTOUT 上借用弱切片，上传、关闭、分发器更换或缓冲关闭时失效。保留透明排序和当帧可见性。
+
+两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。跟随 Vulkan 的 LyricDevice 只在最多四槽的普通墨迹与平面管线上启用 LYRIC_FOUR_PAGES，其余模式保留完整采样器布局。独立 Windows HUD 使用各自的录制与回放路径。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 Vulkan 的 `LyricDevice` 通过 `LyricTexture.layout` 选择当前附件格式，创建渲染通道之后才能使用 `activeSubpass()` 取得已编译管线。全屏三角形取 `core/screentriangle`。测试实例要核对实际后端日志，缺少版本号的 options 会经数据迁移还原默认图形后端。
 
 NeoForge 26.4.0.34-beta 在 `Minecraft.exitWorldAndClose` 开头经 `ClientLifecycleHooks.handleClientStopping` 向 `NeoForge.EVENT_BUS` 投递 `ClientStoppingEvent`。在该回调执行幂等的 `CloudMusic.shutdownPlayback()`，避免 JVM 退出时访问已关闭的加载器。
+
+`Minecraft.close()V` 在关闭 RenderPearl 的 GPU 表面与渲染器后，经 `ClientLifecycleHooks.handleClientStopped` 投递 `ClientStoppedEvent`。在同一游戏总线接收后调用 `ListeningStats.flush()` 等待历史写入完成。该阶段不得重新创建渲染资源。
 
 `WorldLyricsHudDraw` 取 `gameRenderer.mainRenderTarget()`，颜色与字形页通过本树已登记的 `GlTextureAccessor` 获取 GL 名称。保持两个加载器的访问器及 `GameRendererRenderLevelMixin` 注册。仅在本帧世界绘制回调消费数值批次，原有非 OIT 管线和 Vulkan 后端保留。
 
@@ -17,6 +29,8 @@ NeoForge 26.4.0.34-beta 在 `Minecraft.exitWorldAndClose` 开头经 `ClientLifec
 ## 适配边界
 
 ### Vulkan 窗口与 DXGI（2026-12-27，#66）
+
+2026-12-28 增补。Fabric 与 NeoForge 的 SDL3 HWND 由本树 Display 提供。GlSurface.present 进入共享 beginComposite。VulkanGpuSurface 和 D3D12GpuSurface 在真正的 blitFromTexture 回调内进入 SkijaVulkanLayer.renderUi，先处理独立 UI 的交接，再执行本树原有合成与世界歌词。设置只切换模组界面。用 `muonium.dx12.composition.stats=true` 核对 game surface 与 renderer 两个独立字段，分别验证 preferDXGIPresent 开、关和 OpenGL 宿主。
 
 分别核对 Fabric 0.20.1 / API 0.169.4+26.4 和 NeoForge 26.4.0.34-beta 的编译依赖。RenderPearl 的 `VulkanDevice.createSurface(long, BooleanSupplier, boolean)` 在 DXGI 可用且请求开启时创建 `D3D12GpuSurface`，普通路径创建 `VulkanGpuSurface`。两者均在渲染线程由 `Minecraft.renderFrame` 经 `FrontendGpuSurface.blitFromTexture` 进入 `blitFromTexture(CommandEncoderBackend, GpuTextureView): void`。共用 `VulkanSurfaceMixin` 在 HEAD 合成，`present()V` RETURN 计帧，`close()V` HEAD 释放。两端原有 Mixin 配置均已登记此类。
 

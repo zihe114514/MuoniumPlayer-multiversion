@@ -17,6 +17,7 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
     private static final boolean LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN;
     private final float[] pose = new float[9];
     private ByteBuffer data = allocate(1024);
+    private ByteBuffer upload = data.asReadOnlyBuffer().order(data.order());
     private int[] textures = new int[UNITS * 4];
     private int[] starts = new int[4];
     private float[] opacity = new float[4];
@@ -129,6 +130,13 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
         return data.asReadOnlyBuffer().order(data.order()).flip();
     }
 
+    /** Borrowed only through the synchronous GL upload or RenderPearl transient copy. */
+    public ByteBuffer uploadView() {
+        if (data.position() % (local ? PLANE_VERTEX_BYTES * 4 : QUAD_BYTES) != 0)
+            throw new IllegalStateException("Incomplete lyric quad");
+        return upload.clear().limit(data.position());
+    }
+
     private int slot(int id) {
         if (id <= 0) throw new IllegalArgumentException("Missing lyric texture");
         int first = (runs - 1) * UNITS;
@@ -182,20 +190,22 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
 
     public void quad(float l, float t, float r, float b, float cx, float cy,
                      float cos, float sin, float scale, int argb, float u0, float v0, float u1, float v1) {
+        packedQuad(l, t, r, b, cx, cy, cos, sin, scale, argb, coords(u0, v0), coords(u1, v1));
+    }
+
+    void packedQuad(float l, float t, float r, float b, float cx, float cy, float cos, float sin,
+                    float scale, int argb, int lt, int rb) {
         if ((argb >>> 24) == 0) return;
         if (cos == 1 && sin == 0 && scale == 1) {
-            put(l, t, u0, v0, argb);
-            put(l, b, u0, v1, argb);
-            put(r, b, u1, v1, argb);
-            put(r, t, u1, v0, argb);
+            packedPatch(l, t, l, b, r, b, r, t, argb, argb, lt, rb);
             return;
         }
         float lx = (l - cx) * cos, ly = (l - cx) * sin, rx = (r - cx) * cos, ry = (r - cx) * sin;
         float tx = (t - cy) * sin, ty = (t - cy) * cos, bx = (b - cy) * sin, by = (b - cy) * cos;
-        put(cx + (lx - tx) * scale, cy + (ly + ty) * scale, u0, v0, argb);
-        put(cx + (lx - bx) * scale, cy + (ly + by) * scale, u0, v1, argb);
-        put(cx + (rx - bx) * scale, cy + (ry + by) * scale, u1, v1, argb);
-        put(cx + (rx - tx) * scale, cy + (ry + ty) * scale, u1, v0, argb);
+        packedPatch(cx + (lx - tx) * scale, cy + (ly + ty) * scale,
+                cx + (lx - bx) * scale, cy + (ly + by) * scale,
+                cx + (rx - bx) * scale, cy + (ry + by) * scale,
+                cx + (rx - tx) * scale, cy + (ry + ty) * scale, argb, argb, lt, rb);
     }
 
     private void bounds(float px, float py, float pz) {
@@ -207,6 +217,7 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
         ByteBuffer larger = ByteBuffer.allocateDirect(Math.multiplyExact(data.capacity(), 2)).order(data.order());
         larger.put(data.flip());
         data = larger;
+        upload = larger.asReadOnlyBuffer().order(larger.order());
     }
 
     private static int tint(int argb) {
@@ -214,7 +225,7 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
         return LITTLE_ENDIAN ? Integer.reverseBytes(rgba) : rgba;
     }
 
-    private static int coords(float u, float v) {
+    static int coords(float u, float v) {
         int uv = (Math.round(u * 65535f) << 16) | Math.round(v * 65535f);
         return LITTLE_ENDIAN ? Integer.rotateLeft(uv, 16) : uv;
     }
@@ -226,24 +237,56 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
             top = Math.min(y, top); bottom = Math.max(y, bottom);
             data.putFloat(x).putFloat(y);
         } else {
-            float px = pose[0] * x + pose[3] * y + pose[6];
-            float py = pose[1] * x + pose[4] * y + pose[7];
-            float pz = pose[2] * x + pose[5] * y + pose[8];
-            bounds(px, py, pz);
             if (data.remaining() < VERTEX_BYTES) grow();
-            data.putFloat(px).putFloat(py).putFloat(pz);
+            worldVertex(x, y, tint(argb), coords(u, v), LITTLE_ENDIAN ? material : Integer.reverseBytes(material));
+            return;
         }
         data.putInt(tint(argb)).putInt(coords(u, v)).putInt(LITTLE_ENDIAN ? material : Integer.reverseBytes(material));
+    }
+
+    /** A ribbon join has identical pose, UVs, ink, material and bounds on both segments. */
+    @Override public boolean repeatEdge() {
+        int stride = local ? PLANE_VERTEX_BYTES : VERTEX_BYTES;
+        int end = data.position();
+        if (end < stride * 4 || end % (stride * 4) != 0) return false;
+        if (data.remaining() < stride * 2) grow();
+        copyVertex(end - stride);
+        copyVertex(end - 2 * stride);
+        return true;
+    }
+
+    private void copyVertex(int at) {
+        data.putLong(data.getLong(at)).putLong(data.getLong(at + 8));
+        if (local) data.putInt(data.getInt(at + 16));
+        else data.putLong(data.getLong(at + 16));
+    }
+
+    private void worldVertex(float x, float y, int rgba, int uv, int type) {
+        float px = pose[0] * x + pose[3] * y + pose[6];
+        float py = pose[1] * x + pose[4] * y + pose[7];
+        float pz = pose[2] * x + pose[5] * y + pose[8];
+        bounds(px, py, pz);
+        data.putFloat(px).putFloat(py).putFloat(pz).putInt(rgba).putInt(uv).putInt(type);
     }
 
     /** Two colors, one material and one UV rectangle for an entire ribbon segment or sprite. */
     void patch(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
                int first, int second, float l, float t, float r, float b) {
+        packedPatch(ax, ay, bx, by, cx, cy, dx, dy, first, second, coords(l, t), coords(r, b));
+    }
+
+    private void packedPatch(float ax, float ay, float bx, float by, float cx, float cy, float dx, float dy,
+                             int first, int second, int lt, int rb) {
+        int a = tint(first), c = first == second ? a : tint(second);
+        int m = LITTLE_ENDIAN ? material : Integer.reverseBytes(material);
+        int lb = LITTLE_ENDIAN ? (lt & 0xffff) | (rb & 0xffff0000) : (lt & 0xffff0000) | (rb & 0xffff);
+        int rt = lt ^ rb ^ lb;
         if (!local) {
-            put(ax, ay, l, t, first);
-            put(bx, by, l, b, second);
-            put(cx, cy, r, b, second);
-            put(dx, dy, r, t, first);
+            if (data.remaining() < QUAD_BYTES) grow();
+            worldVertex(ax, ay, a, lt, m);
+            worldVertex(bx, by, c, lb, m);
+            worldVertex(cx, cy, c, rb, m);
+            worldVertex(dx, dy, a, rt, m);
             return;
         }
         if (data.remaining() < PLANE_VERTEX_BYTES * 4) grow();
@@ -251,12 +294,10 @@ public final class LyricDrawList implements HuiguangRibbon.Vertex {
         right = Math.max(right, Math.max(Math.max(ax, bx), Math.max(cx, dx)));
         top = Math.min(top, Math.min(Math.min(ay, by), Math.min(cy, dy)));
         bottom = Math.max(bottom, Math.max(Math.max(ay, by), Math.max(cy, dy)));
-        int a = tint(first), c = tint(second), m = LITTLE_ENDIAN ? material : Integer.reverseBytes(material);
-        int lt = coords(l, t), rb = coords(r, b);
         data.putFloat(ax).putFloat(ay).putInt(a).putInt(lt).putInt(m);
-        data.putFloat(bx).putFloat(by).putInt(c).putInt(t == b ? lt : coords(l, b)).putInt(m);
+        data.putFloat(bx).putFloat(by).putInt(c).putInt(lb).putInt(m);
         data.putFloat(cx).putFloat(cy).putInt(c).putInt(rb).putInt(m);
-        data.putFloat(dx).putFloat(dy).putInt(a).putInt(t == b ? rb : coords(r, t)).putInt(m);
+        data.putFloat(dx).putFloat(dy).putInt(a).putInt(rt).putInt(m);
     }
 
     /** Lower-left origin. Project all eight corners conservatively, including eye-plane crossings. */

@@ -312,9 +312,19 @@ java {
     withSourcesJar()
 }
 
+// LegacyForge supplies the named -> SRG mapping and packages the generated refmap.
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+}
+
+mixin {
+    add sourceSets.main, 'muonium.refmap.json'
+    config 'muonium.startup.mixins.json'
+    config 'muonium.mixins.json'
+}
+
 jar {
-    // Forge 47 discovers only this dedicated SRG-aware startup hook via the manifest.
-    manifest.attributes('MixinConfigs': 'muonium.startup.mixins.json')
+    manifest.attributes('MixinConfigs': 'muonium.startup.mixins.json,muonium.mixins.json')
     from(rootProject.file('LICENSE.txt')) {
         rename { "${it}_${project.archives_base_name}" }
     }

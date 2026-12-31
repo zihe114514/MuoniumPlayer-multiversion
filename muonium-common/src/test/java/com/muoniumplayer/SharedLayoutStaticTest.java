@@ -62,6 +62,8 @@ class SharedLayoutStaticTest {
             //     「取当前界面」「打开界面」从 26.2 起改了名（26.3、26.2 用 gui.screen()/gui.setScreen，
             //     26.1.2 及更早用 screen/setScreen）。共享的 HudSettingsModel 只调这里的三个名字，七树各一份 ---
             "com/muoniumplayer/compat/mc/SettingsHostAccess.java",
+            // Screen、主目标提交和窗口关闭的版本接口。会话与主包解析只在共享运行期源根保留一份。
+            "com/muoniumplayer/compat/mc/RuntimeHost.java",
             // --- 3D 世界歌词：相机/公告牌/桥全是 MC 触点，各树一份（共享层只放语义）---
             "com/muoniumplayer/compat/mc/CameraAccess.java",
             "com/muoniumplayer/compat/mc/WorldBillboard.java",
@@ -94,9 +96,7 @@ class SharedLayoutStaticTest {
 
     /** 只在部分树存在的（mixin 注入点、各树网络通道、光影期直画通路）。 */
     private static final Set<String> OPTIONAL_MAIN_JAVA = new LinkedHashSet<String>(Arrays.asList(
-            // --- 播放快捷键：六树用 KeyboardHandler#keyPress 注入；1.20.1 的 Forge 生产环境
-            //     不加载本树 mixin（Forge 47 不读 mods.toml 的 [[mixins]]、发布 jar 无
-            //     MixinConfigs 清单属性），那棵树改用 compat/mc/MusicKeyPolling 键态轮询 ---
+            // 1.20.1 两端保留 MusicKeyPolling，不能同时启用 MusicKeybindMixin。
             "com/muoniumplayer/mixin/MusicKeybindMixin.java",
             "com/muoniumplayer/compat/mc/MusicKeyPolling.java",
             "com/muoniumplayer/mixin/FramebufferMixin.java",
@@ -135,6 +135,10 @@ class SharedLayoutStaticTest {
             //     create(String,RenderSetup) 不同形，无法与上一行共用一份（仅 1.21.10）---
             "com/muoniumplayer/mixin/RenderTypeCreateAccessor.java",
             "com/muoniumplayer/mixin/ProjectionMatrixBufferMixin.java",
+            // 26.1.2 / 26.2 的视图矩阵局部复用，26.3 / 26.4 的区块命令缓存。
+            "com/muoniumplayer/mixin/SectionDrawMixin.java",
+            "com/muoniumplayer/mixin/SectionMeshMixin.java",
+            "com/muoniumplayer/compat/mc/SectionDrawCache.java",
             // --- 通透模式：果冻压缩注入点两代不同形 —— 26.x extract/submit 状态架构，
             //     1.20.1~1.21.11 的 EntityRenderDispatcher.render(...)（暂仅 26.3）---
             "com/muoniumplayer/mixin/TransparentEntityMixin.java",
@@ -187,6 +191,8 @@ class SharedLayoutStaticTest {
             "com/muoniumplayer/compat/mc/LyricPresentRendererUploadTest.java",
             "com/muoniumplayer/compat/d3d12/DxInteropTest.java",
             "com/muoniumplayer/compat/mc/WorldBillboardCanvasPixelsTest.java",
+            // 26.3 的按区块记录和 26.4 的按层记录需要分别核对 DynamicGpuData。
+            "com/muoniumplayer/compat/mc/SectionDrawCacheTest.java",
             // 26.3 树内字形图集页的像素/上传守卫：直接构造原版 NativeImage，并钉住 26.x
             // writeToTexture 子矩形重载的调用形态；NativeImage 接口与各树的 Bridge 实现都不同，
             // 只在主开发树运行。2026-12-11 文件已入库但漏登记，守卫一直红；2026-12-12 补登。
@@ -451,6 +457,45 @@ class SharedLayoutStaticTest {
         Set<String> all = new LinkedHashSet<String>(a);
         all.addAll(b);
         return all;
+    }
+
+    @Test
+    @DisplayName("运行期的共享入口、资源清单和两个宿主必须同时接入")
+    void runtimeEntryFollowsTheMainJar() throws IOException {
+        Path version = ProjectPaths.versionRoot();
+        Path repo = ProjectPaths.repoRoot();
+        Path runtime = repo.resolve("muonium-common/src/runtime/java");
+        assertTrue(Files.readString(version.resolve("build.gradle")).contains("../gradle/player-runtime.gradle"));
+        String build = Files.readString(repo.resolve("gradle/player-runtime.gradle"));
+        for (String required : List.of("muonium-common/src/runtime/java", "Muonium-Minecraft",
+                "Muonium-Loader", "Agent-Class", "META-INF/muonium/runtime-resources.json")) {
+            assertTrue(build.contains(required), required);
+        }
+        for (String name : List.of("live/PlayerAgent", "live/WindowEvents", "live/WorldEvents", "live/ControlEvents",
+                "live/CameraEvents", "live/EntityEvents", "compat/mc/RuntimeCamera", "compat/mc/RuntimePlayer",
+                "compat/mc/RuntimeControls", "compat/mc/RuntimeAssets")) {
+            String path = "com/muoniumplayer/" + name + ".java";
+            assertTrue(Files.isRegularFile(runtime.resolve(path)), path);
+            assertFalse(Files.exists(ProjectPaths.sharedJava().resolve(path)), path);
+            assertFalse(Files.exists(ProjectPaths.versionJava().resolve(path)), path);
+        }
+        for (Path source : filesUnder(runtime)) {
+            if (!source.toString().endsWith(".java")) continue;
+            String code = Files.readString(source);
+            for (String symbol : LOADER_SYMBOLS) assertFalse(code.contains(symbol), source + " -> " + symbol);
+        }
+        for (Path platform : List.of(ProjectPaths.fabric(), ProjectPaths.loaderDir())) {
+            String entry = switch (platform.getFileName().toString()) {
+                case "fabric" -> "FabricLivePlayer";
+                case "neoforge" -> "NeoForgeLivePlayer";
+                case "forge" -> "ForgeLivePlayer";
+                default -> throw new AssertionError(platform);
+            };
+            Path file = platform.resolve("src/main/java/com/muoniumplayer/live/" + entry + ".java");
+            String code = Files.readString(file);
+            assertTrue(code.contains("RuntimePlayer.prepare("), file.toString());
+            assertTrue(code.contains("RuntimePlayer.control("), file.toString());
+        }
     }
 
     private static Set<Path> filesUnder(Path root) throws IOException {

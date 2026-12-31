@@ -39,6 +39,29 @@ public final class LyricRequests {
         MISSES.remove(key);
     }
 
+    /** 不清单曲手选或时间偏移。切换来源后，前一次的未命中记录不再适用。 */
+    public static synchronized void changeDefaultSource(int source) {
+        int next = LyricSourceMemory.clamp(source);
+        if (com.muoniumplayer.core.settings.HudConfig.defaultLyricSource == next) return;
+        com.muoniumplayer.core.settings.HudConfig.defaultLyricSource = next;
+        refreshAutomatic();
+    }
+
+    public static synchronized void changePriority(LyricPriority next) {
+        if (com.muoniumplayer.core.settings.HudConfig.lyricPriority.equals(next)) return;
+        com.muoniumplayer.core.settings.HudConfig.lyricPriority = next;
+        refreshAutomatic();
+    }
+
+    private static void refreshAutomatic() {
+        MISSES.clear();
+        Music music = CloudMusic.currentlyPlaying;
+        PlaybackSession session = CloudMusic.currentSession;
+        if (!matches(session, music) || music.isCloudSong()) return;
+        if (LyricSelection.source(music) == LyricSourceMemory.AUTO && LyricSelection.pinned(music) == null)
+            request(music, session, null);
+    }
+
     public static synchronized void request(Music music, PlaybackSession session, File playbackFile) {
         if (!matches(session, music)) return;
         LyricCacheStore.cancelObsoletePrefetch(session.trackKey);

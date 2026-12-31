@@ -15,7 +15,6 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -82,26 +81,26 @@ public final class DifmPanel extends NCMPanel {
         cardWidgets.clear();
         pendingCards = null;
 
-        LabelWidget title = new LabelWidget("DIFM 电台", SPlayerStyle.text2xl());
+        LabelWidget title = new LabelWidget("DIFM 电台", SPlayerStyle.pageTitle());
         addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
                 .setColor(this.primaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, MARGIN));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER) + PlayerEntrance.lift(title.getWidgetAlpha())));
 
         LabelWidget subtitle = new LabelWidget(
-                () -> status.isEmpty() ? "左键开播 · 右键收藏频道" : status, FontManager.pf12);
+                () -> status.isEmpty() ? "左键开播 · 右键收藏频道" : status, SPlayerStyle.pageMeta());
         addChild(subtitle);
         subtitle.setClickable(false);
-        subtitle.setBeforeRenderCallback(() -> subtitle
+        subtitle.setBeforeRenderCallback(() -> subtitle.setAlpha(pageEntrance.label(true))
                 .setColor(this.secondaryTextColor)
                 .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, 39));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57)) + PlayerEntrance.lift(subtitle.getWidgetAlpha())));
 
-        RoundedButtonWidget btnBack = new RoundedButtonWidget(FontelloIcons.BACK, FontManager.fontello18);
+        RadioChips.Button btnBack = new RadioChips.Button(FontelloIcons.BACK, FontManager.fontello18);
         addChild(btnBack);
         btnBack.setShouldOverrideMouseCursor(true);
         btnBack.setGlassPlate(GlassLook.Surface.PLAYER)
@@ -112,7 +111,7 @@ public final class DifmPanel extends NCMPanel {
             btnBack.setRadius(btnBack.getHeight() * .5);
             // SPlayer tertiary 圆钮：bg-on-surface/5，悬停 /10。
             btnBack.setColor(SPlayerStyle.onSurface());
-            btnBack.setFillAlpha(btnBack.isHovering() ? .10f : .05f);
+            btnBack.setFillAlpha(btnBack.feedbackAlpha(.05f));
             btnBack.setTextColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
         });
         btnBack.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -129,7 +128,7 @@ public final class DifmPanel extends NCMPanel {
         // 来源 chips + 我的收藏：收藏 chip 与来源 chip 互斥，选中其一。
         final double[] cursor = {MARGIN};
         for (final String[] source : SOURCES) {
-            RoundedButtonWidget chip = new RoundedButtonWidget(source[1], FontManager.pf12);
+            RadioChips.Button chip = new RadioChips.Button(source[1]);
             this.chipsHost.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
@@ -144,10 +143,10 @@ public final class DifmPanel extends NCMPanel {
             chip.setBeforeRenderCallback(() -> {
                 RadioChips.layout(chip, source[1], cursor, RadioChips.CHIP_HEIGHT + 4.0 + MARGIN);
                 RadioChips.paint(chip, !showCollected && source[0].equals(selectedSource),
-                        this.accentColor, this.hoverColor);
+                        this.accentColor);
             });
         }
-        RoundedButtonWidget collectedChip = new RoundedButtonWidget("我的收藏", FontManager.pf12);
+        RadioChips.Button collectedChip = new RadioChips.Button("我的收藏");
         this.chipsHost.addChild(collectedChip);
         collectedChip.setShouldOverrideMouseCursor(true);
         collectedChip.setOnClickCallback((x, y, button) -> {
@@ -160,7 +159,7 @@ public final class DifmPanel extends NCMPanel {
         });
         collectedChip.setBeforeRenderCallback(() -> {
             RadioChips.layout(collectedChip, "我的收藏", cursor, RadioChips.CHIP_HEIGHT + 4.0 + MARGIN);
-            RadioChips.paint(collectedChip, showCollected, this.accentColor, this.hoverColor);
+            RadioChips.paint(collectedChip, showCollected, this.accentColor);
         });
 
         this.contentSlot = new SPlayerContentSlot();

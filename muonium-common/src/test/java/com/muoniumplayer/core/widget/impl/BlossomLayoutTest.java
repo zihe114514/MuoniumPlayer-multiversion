@@ -14,6 +14,37 @@ import java.util.Random;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BlossomLayoutTest {
+    @Test void sweepTimingAndCoordinatesFollowWrapAlignmentAndTheLifetimeOfAnIndependentFrame() {
+        var row = new BlossomLayout.Row(new float[]{8, 12, 15, 7}, false, 23, 20, 19);
+        var words = List.of(new LyricLine.Word("A", 90, 10), new LyricLine.Word("B", 110, 5),
+                new LyricLine.Word("C", 140, 7), new LyricLine.Word("D", 140, 40));
+        BlossomLyricStyle.placeWords(row, 30, 23);
+        var first = row.timeline(0, words, 180);
+        var second = row.timeline(1, words, 180);
+        assertArrayEquals(new int[]{0, 0, 1, 1}, row.physicalRow);
+        assertEquals(110, first.get(0).end());
+        assertEquals(140, first.get(1).end());
+        assertEquals(141, second.get(0).end());
+        assertEquals(180, second.get(1).end());
+        assertEquals(8, first.get(1).left() - first.get(0).left());
+        assertThrows(UnsupportedOperationException.class, () -> first.clear());
+        BlossomLyricStyle.placeWords(row, 30, 23);
+        assertSame(first, row.timeline(0, words, 180));
+        assertSame(second, row.timeline(1, words, 180));
+        double originalX = first.get(0).left();
+        BlossomLyricStyle.placeWords(row, 41, 23);
+        assertEquals(originalX + 11, row.timeline(0, words, 180).get(0).left());
+        assertEquals(originalX, first.get(0).left());
+        var prev = row.timeline(0, words, 180);
+        BlossomLyricStyle.placeWords(row, 41, 31);
+        assertNotSame(prev, row.timeline(0, words, 180));
+        var align = com.muoniumplayer.core.settings.DesktopLyricSetting.get();
+        var left = com.muoniumplayer.core.settings.DesktopLyricSetting.Align.LEFT;
+        var right = com.muoniumplayer.core.settings.DesktopLyricSetting.Align.RIGHT;
+        assertFalse(row.place(41, 31, align));
+        assertTrue(row.place(41, 31, align == left ? right : left));
+    }
+
     @Test void scaleUpdatesFollowAllOutstandingTargetsButNeverScanUnmarkedRows() {
         SpringParams params = new SpringParams(2, 25, 100, false);
         SpringAnimation[] sparse = new SpringAnimation[500];

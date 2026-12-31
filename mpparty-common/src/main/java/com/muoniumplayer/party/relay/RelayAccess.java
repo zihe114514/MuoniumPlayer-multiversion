@@ -35,6 +35,36 @@ public final class RelayAccess {
 
     private RelayAccess() {}
 
+    /** The optional mod owns its screens, permissions and image cache. */
+    private record RoomUi(Function<Boolean,String> issue, java.util.function.Consumer<String> open,
+                          java.util.function.BiFunction<String,String,Object> image) {}
+    private static volatile RoomUi ui;
+
+    public static void registerRoomUi(Function<Boolean,String> issue, java.util.function.Consumer<String> open,
+                                      java.util.function.BiFunction<String,String,Object> image) {
+        ui = issue == null || open == null || image == null ? null : new RoomUi(issue, open, image);
+    }
+
+    public static boolean hasUi() { return ui != null; }
+
+    public static String roomIssue(boolean host) {
+        RoomUi current = ui;
+        return current == null ? "" : current.issue.apply(host);
+    }
+
+    public static boolean openUi(String action) {
+        RoomUi current = ui;
+        if (current == null) return false;
+        current.open.accept(action);
+        return true;
+    }
+
+    static Object avatar(String account, String asset) {
+        RoomUi current = ui;
+        if (current == null || account == null || account.isBlank()) return null;
+        return current.image.apply(account, asset);
+    }
+
     public static void register(Supplier<String> endpoint, Function<String, CompletableFuture<String>> ticket) {
         login = null;
         provider = endpoint == null || ticket == null ? null : new Provider(endpoint, ticket);

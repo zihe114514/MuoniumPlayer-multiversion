@@ -25,7 +25,10 @@ class StatisticsArtistUiStaticTest {
         assertTrue(screen.contains("this.keepAliveStats = stats;"));
         assertTrue(motion.contains("key.equals(\"nav:stats\")"));
         assertTrue(panel.contains("ListeningStats.requestLoad"));
-        assertTrue(panel.contains("近 90 天") && panel.contains("无可靠格式记录"));
+        String charts = read("screens", "ncm", "panels", "StatisticsCharts.java");
+        assertTrue(panel.contains("charts.update(next)") && charts.contains("近 90 天"));
+        assertTrue(charts.contains("近 7 天收听") && charts.contains("data.daily.get(index).listenedSeconds"));
+        assertTrue(!charts.contains("音频格式") && !charts.contains("getQuality("));
     }
 
     @Test

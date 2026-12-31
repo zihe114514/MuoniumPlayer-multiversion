@@ -211,10 +211,10 @@ final class LocalAudioMetadata {
                 break;
             }
             if (type == 0 && length >= 18) {
-                // STREAMINFO：第 10 字节起是 33bit 总采样数（20 bit）+ 采样率（20 bit）。
-                byte[] block = new byte[length];
-                input.readFully(block);
-                applyFlacStreamInfo(result, block);
+                long start = input.getFilePointer();
+                input.seek(start + 10);
+                result.durationMillis = flacDuration(input.readLong());
+                input.seek(start + length);
             } else if (type == 4 && length <= MAX_TAG_BYTES) {
                 byte[] block = new byte[length];
                 input.readFully(block);
@@ -233,17 +233,22 @@ final class LocalAudioMetadata {
         return result.hasAny() ? result : null;
     }
 
-    private static void applyFlacStreamInfo(Result result, byte[] block) {
-        try {
-            long sampleRate = ((block[10] & 0xFF) << 12) | ((block[11] & 0xFF) << 4)
-                    | ((block[12] & 0xF0) >> 4);
-            long totalSamples = ((block[13] & 0xFF) << 16)
-                    | ((block[14] & 0xFF) << 8) | (block[15] & 0xFF);
-            if (sampleRate > 0L && totalSamples > 0L) {
-                result.durationMillis = totalSamples * 1000L / sampleRate;
-            }
-        } catch (ArrayIndexOutOfBoundsException ignored) {
-            // STREAMINFO 比预期短：时长读不到就算了，标题歌手照常从 Vorbis 注释拿。
+    // RFC 9639 §8.2，STREAMINFO 的第 10～17 字节依次为采样率、声道、位深、总样本数。
+    private static long flacDuration(long packed) {
+        long sampleRate = packed >>> 44;
+        long totalSamples = packed & 0xF_FFFF_FFFFL;
+        return sampleRate == 0 ? 0 : totalSamples * 1000L / sampleRate;
+    }
+
+    /** 旧索引只重读文件头，避免再次加载整张封面和歌词。非原生 FLAC 保留已有时长。 */
+    static long refreshFlacDuration(File file, long previous) throws IOException {
+        try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
+            if (input.length() < 26 || input.readInt() != 0x664C6143) return previous;
+            int header = input.readInt();
+            int length = header & 0x00FF_FFFF;
+            if ((header & 0x7F00_0000) != 0 || length < 18 || 8L + length > input.length()) return previous;
+            input.seek(18L);
+            return flacDuration(input.readLong());
         }
     }
 

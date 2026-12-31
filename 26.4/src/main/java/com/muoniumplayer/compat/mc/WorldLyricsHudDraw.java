@@ -57,6 +57,17 @@ public final class WorldLyricsHudDraw {
     private static boolean tracedCapture;
     private static int diagFrame;
 
+    /** Drop the previous camera, the pending present and references borrowed from the host. */
+    static void endSession() {
+        awaitingPresent = snapValid = snapBobConjValid = liveProjFresh = batchTarget = false;
+        levelBufferInstance = null;
+        levelBufferSearched = false;
+        presentMisses = 0;
+        bobConjStampNanos = 0;
+        projSrc = "-";
+        LyricPresentRenderer.reset();
+    }
+
     private WorldLyricsHudDraw() {
     }
 
@@ -133,6 +144,14 @@ public final class WorldLyricsHudDraw {
     /** level 实例缓存（惰性取一次；取不到 = mixin 环境异常，恒走 crs 兜底）。 */
     private static Object levelBufferInstance;
     private static boolean levelBufferSearched;
+
+    // The live entry captures the receiver at the validated levelProjectionMatrixBuffer
+    // call site. It has the same identity as the startup GameRendererAccessor result.
+    static void noteRuntimeLevelProjection(Object buffer, Object projection) {
+        levelBufferInstance = buffer;
+        levelBufferSearched = true;
+        noteLevelProjection(buffer, (Matrix4f) projection);
+    }
     /** 诊断：最近一帧快照的投影来源。 */
     private static volatile String projSrc = "-";
 
@@ -327,11 +346,11 @@ public final class WorldLyricsHudDraw {
                     if (batchTarget && LyricDevice.INSTANCE.pending())
                         LyricDevice.INSTANCE.draw(proj.get(MATRICES.projection), view.get(MATRICES.view),
                                 output, target.width, target.height);
-                } else if (color instanceof com.muoniumplayer.mixin.GlTextureAccessor gl && !color.isClosed()) {
+                } else if (com.muoniumplayer.compat.gl.GL11.isTexture(color) && !color.isClosed()) {
                     batchTarget = true;
                     if (com.muoniumplayer.render.skija.GlLyricBatch.pending())
                         com.muoniumplayer.render.skija.GlLyricBatch.draw(proj.get(MATRICES.projection),
-                                view.get(MATRICES.view), gl.muonium$glId(), target.width, target.height);
+                                view.get(MATRICES.view), com.muoniumplayer.compat.gl.GL11.textureId(color), target.width, target.height);
                 }
             }
         } catch (Throwable t) {

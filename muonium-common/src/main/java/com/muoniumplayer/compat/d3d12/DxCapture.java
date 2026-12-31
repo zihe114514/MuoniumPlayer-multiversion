@@ -14,13 +14,31 @@ import io.github.humbleui.types.Rect;
 public final class DxCapture implements AutoCloseable {
     public static final int HUD = 1, MAIN = 2;
     private final PictureRecorder recorder = new PictureRecorder();
+    private final boolean composition;
+    private final com.muoniumplayer.render.skija.SkijaGfx.InkRecorder ink =
+            new com.muoniumplayer.render.skija.SkijaGfx.InkRecorder();
+    private final CompositionCanvas.EmptyHud emptyHud;
+    private final WordInk wordInk;
+    private CompositionCanvas timed;
+    private CompositionCanvas.Frame timedHud, timedMain;
     private Picture hud, main;
     private Canvas original;
     private boolean recordingHud, pinned, mainOnGl, hudDirty, hudOnGl, needsInput;
+    private boolean hostLayer;
     private int width, height;
 
+    public DxCapture() { this(false); }
+    public DxCapture(boolean composition) {
+        this.composition = composition;
+        wordInk = composition ? new WordInk() : null;
+        emptyHud = composition ? new CompositionCanvas.EmptyHud() : null;
+    }
+
     public Canvas begin(Canvas destination, int w, int h, boolean isHud, boolean eligible) {
-        if (isHud) clearHud();
+        if (isHud) {
+            if (eligible) dropHudFrame();
+            else clearHud();
+        }
         if (w != width || h != height) {
             clearHud();
             endPresent();
@@ -28,7 +46,14 @@ public final class DxCapture implements AutoCloseable {
             height = h;
         }
         if (!eligible || (!isHud && mainOnGl)) {
+            hostLayer = true;
             if (!isHud) {
+                if (timedMain != null) {
+                    destination.clear(0);
+                    timedMain.replay(destination);
+                    timedMain.close();
+                    timedMain = null;
+                }
                 if (main != null) {
                     destination.clear(0);
                     destination.drawPicture(main);
@@ -39,7 +64,8 @@ public final class DxCapture implements AutoCloseable {
             }
             return destination;
         }
-        Canvas canvas = recorder.beginRecording(Rect.makeWH(w, h));
+        Rect bounds = Rect.makeWH(w, h);
+        Canvas canvas = recorder.beginRecording(bounds);
         if (!isHud && main != null) {
             canvas.drawPicture(main);
             main.close();
@@ -49,12 +75,20 @@ public final class DxCapture implements AutoCloseable {
         pinned = false;
         original = destination;
         SkijaImages.recordPortable(true);
+        if (composition) return timed = new CompositionCanvas(recorder, canvas, bounds, ink,
+                isHud ? wordInk : null);
         return canvas;
     }
 
     public void pinToGl() {
-        if (original != null) pinned = needsInput = true;
+        if (original != null) {
+            pinned = needsInput = true;
+            hostLayer = true;
+        }
     }
+
+    // Immediate hosts have already composited these pixels by the time they submit.
+    boolean drewOnHost() { return hostLayer; }
 
     public boolean needsInput() { return needsInput; }
 
@@ -64,6 +98,23 @@ public final class DxCapture implements AutoCloseable {
         Canvas fallback = original;
         original = null;
         SkijaImages.recordPortable(false);
+        if (timed != null) {
+            CompositionCanvas.Frame result = timed.finish(recordingHud ? null : timedMain, emptyHud);
+            timed = null;
+            if (!recordingHud) timedMain = null;
+            if (pinned) {
+                try (result) {
+                    fallback.clear(0);
+                    result.replay(fallback);
+                }
+                if (!recordingHud) mainOnGl = true;
+            } else if (recordingHud) {
+                timedHud = result;
+                if (result.empty()) wordInk.close();
+                hudDirty = true;
+            } else timedMain = result;
+            return !pinned;
+        }
         Picture result = recorder.finishRecordingAsPicture();
         if (pinned) {
             try (result) {
@@ -81,10 +132,28 @@ public final class DxCapture implements AutoCloseable {
     }
 
     boolean canSubmit(int layers) {
+        if (composition) return ((layers & HUD) == 0 || timedHud != null)
+                && ((layers & MAIN) == 0 || timedMain != null);
         return ((layers & HUD) == 0 || hud != null) && ((layers & MAIN) == 0 || main != null);
     }
 
-    boolean changed(int layers) { return (layers & MAIN) != 0 || hudDirty; }
+    /** A later pinned pass may already have replayed an earlier screen into the game. */
+    public int available(int layers) {
+        return layers & ((timedHud != null ? HUD : 0) | (timedMain != null ? MAIN : 0));
+    }
+
+    CompositionCanvas.Frame acquire(int mask, int layer) {
+        if ((mask & layer) == 0) return null;
+        return (layer == HUD ? timedHud : timedMain).retain();
+    }
+
+    int visible(int layers) {
+        if ((layers & HUD) != 0 && timedHud.empty()) layers &= ~HUD;
+        if ((layers & MAIN) != 0 && timedMain.empty()) layers &= ~MAIN;
+        return layers;
+    }
+
+    boolean changed(int layers) { return (layers & MAIN) != 0 || ((layers & HUD) != 0 && hudDirty); }
     void submitted() { hudDirty = false; }
 
     Picture copy(int layers, int w, int h) {
@@ -95,10 +164,20 @@ public final class DxCapture implements AutoCloseable {
     }
 
     public boolean needsReplay(int layers) {
-        return ((layers & HUD) != 0 && hud != null && !hudOnGl) || ((layers & MAIN) != 0 && main != null);
+        return ((layers & HUD) != 0 && (hud != null || timedHud != null) && !hudOnGl)
+                || ((layers & MAIN) != 0 && (main != null || timedMain != null));
     }
 
     public void replay(int layers, Surface hudTarget, Surface mainTarget) {
+        if ((layers & HUD) != 0 && timedHud != null && !hudOnGl) {
+            hudTarget.getCanvas().clear(0);
+            timedHud.replay(hudTarget.getCanvas());
+            hudOnGl = true;
+        }
+        if ((layers & MAIN) != 0 && timedMain != null) {
+            mainTarget.getCanvas().clear(0);
+            timedMain.replay(mainTarget.getCanvas());
+        }
         if ((layers & HUD) != 0 && hud != null && !hudOnGl) {
             hudTarget.getCanvas().clear(0);
             hudTarget.getCanvas().drawPicture(hud);
@@ -111,13 +190,23 @@ public final class DxCapture implements AutoCloseable {
     }
 
     public void clearHud() {
+        dropHudFrame();
+        if (wordInk != null) wordInk.close();
+    }
+
+    private void dropHudFrame() {
+        if (timedHud != null) timedHud.close();
+        timedHud = null;
         if (hud != null) hud.close();
         hud = null;
         hudDirty = hudOnGl = false;
     }
 
     public void endPresent() {
+        if (timedMain != null) timedMain.close();
+        timedMain = null;
         needsInput = false;
+        hostLayer = false;
         mainOnGl = false;
         if (main != null) main.close();
         main = null;
@@ -125,8 +214,11 @@ public final class DxCapture implements AutoCloseable {
 
     @Override public void close() {
         SkijaImages.recordPortable(false);
+        if (timed != null) timed.abort();
+        timed = null;
         endPresent();
         clearHud();
+        ink.close();
         recorder.close();
     }
 }

@@ -13,6 +13,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -21,7 +22,7 @@ import java.util.List;
 
 /** Search and disambiguate artist names before opening a provider-backed artist profile. */
 public final class ArtistSearchPanel extends NCMPanel {
-    private static final double MARGIN = SPlayerStyle.px(18);
+    private static final double MARGIN = SPlayerStyle.PAGE_INSET;
     private MusicPlatform platform;
     private final String keyword;
     private final ScrollPanel results = new ScrollPanel();
@@ -135,7 +136,7 @@ public final class ArtistSearchPanel extends NCMPanel {
         for (ArtistCatalogService.ArtistRef artist : this.artists) this.results.addChild(new ArtistRow(artist));
     }
 
-    private static final class Label extends Panel {
+    private final class Label extends Panel {
         private final java.util.function.Supplier<String> text;
         private final boolean bold;
 
@@ -144,19 +145,21 @@ public final class ArtistSearchPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            SPlayerStyle.text(this.bold ? SPlayerStyle.textXl() : SPlayerStyle.textSm(false), this.text.get(),
+            pageEntrance.advance();
+            pageEntrance.line(this.bold ? SPlayerStyle.pageTitle() : SPlayerStyle.pageMeta(), this.text.get(),
                     this.getX(), this.getY() + this.getHeight() * .5, this.getWidth(),
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+                    SPlayerStyle.onSurface(), getAlpha(), bold ? 0 : .2, bold ? .68 : .95);
         }
     }
 
     private static final class ArtistRow extends Panel {
         private final ArtistCatalogService.ArtistRef artist;
         private final RoundedImageWidget cover;
-        private float hover;
+        private final ActionFeedback feedback = new ActionFeedback();
 
         ArtistRow(ArtistCatalogService.ArtistRef artist) {
             this.artist = artist;
+            useClickBounds();
             this.setShouldOverrideMouseCursor(true);
             Location location = ArtistPanel.imageLocation(artist.platform, artist.id, artist.cover);
             this.cover = new RoundedImageWidget(() -> location, 0, 0, 0, 0);
@@ -168,6 +171,7 @@ public final class ArtistSearchPanel extends NCMPanel {
             this.setBeforeRenderCallback(() -> this.setBounds(this.getParentWidth(), SPlayerStyle.px(58)));
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
+                feedback.click();
                 NCMScreen.getInstance().setCurrentPanel(new ArtistPanel(artist));
                 return true;
             });
@@ -175,9 +179,9 @@ public final class ArtistSearchPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, this.isHovering() ? 1f : 0f);
+            feedback.update(testHovered(mouseX, mouseY));
             SPlayerStyle.fill(this.getX(), this.getY(), this.getWidth(), this.getHeight(), SPlayerStyle.RADIUS_LG,
-                    SPlayerStyle.a(SPlayerStyle.onSurface(), .05 * this.hover, this.getAlpha()));
+                    SPlayerStyle.a(SPlayerStyle.primary(), .08 * feedback.hover() + .12 * feedback.press(), getAlpha()));
             double size = SPlayerStyle.px(42);
             double left = SPlayerStyle.px(10);
             this.cover.setBounds(left, (this.getHeight() - size) * .5, size, size);
@@ -191,8 +195,8 @@ public final class ArtistSearchPanel extends NCMPanel {
             SPlayerStyle.text(meta, "歌曲 " + this.artist.songCount + "  ·  专辑 " + this.artist.albumCount,
                     textX, this.getHeight() * .5 + SPlayerStyle.px(9), maxWidth,
                     SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .65, this.getAlpha()));
-            SPlayerIcons.draw(SPlayerIcons.CHEVRON_RIGHT, this.getX() + this.getWidth() - SPlayerStyle.px(16),
-                    this.getY() + this.getHeight() * .5, SPlayerStyle.px(14),
+            SPlayerIcons.draw(SPlayerIcons.CHEVRON_RIGHT, this.getX() + this.getWidth() - SPlayerStyle.px(16 - 3 * feedback.hover()),
+                    this.getY() + this.getHeight() * .5, SPlayerStyle.px(14) * feedback.scale(),
                     SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .55, this.getAlpha()));
         }
     }

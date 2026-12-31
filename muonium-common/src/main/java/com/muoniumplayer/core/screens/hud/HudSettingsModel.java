@@ -1,5 +1,8 @@
 package com.muoniumplayer.core.screens.hud;
 
+import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
+import com.muoniumplayer.core.ncm.music.MusicPlatform;
+
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
@@ -58,6 +61,44 @@ public final class HudSettingsModel {
         INFO
     }
 
+    /** 需要用示意图解释选项的控件。选择和值仍走 CHOICE 原有契约。 */
+    public enum Preview { ISLAND, ANCHOR, SPECTRUM, LYRICS, SONG_CARD }
+
+    /** 示意图只消费条目当前值。播放小样不触发设置写入、播放或游戏动作。 */
+    public enum MotionSample {
+        PLAYER, PAGE, WINDOW, FEED, MIX, TRANSITION, CUE, DUCK,
+        LYRICS, WORDS, FULLSCREEN, BACKGROUND, WORLD, AURORA,
+        ISLAND, EXPAND, SPINNER, COVER, TAGS, SPECTRUM, COLOR, GLASS,
+        SQUASH, SPIN, HEAD, CINEMA, BARS, ROOM, WATER, ECHO, RAIN;
+
+        static MotionSample forSlider(HudSetting setting) {
+            return switch (setting) {
+                case OSD_WIDTH, OSD_HEIGHT, CURRENT_LINE_SCALE, NORMAL_OPACITY, NORMAL_SCALE,
+                        NORMAL_SPACING, SCROLL_SMOOTHNESS, EDGE_FADE, SECONDARY_OPACITY,
+                        BLOSSOM_LINES, OSD_DUET_SPREAD -> LYRICS;
+                case CURRENT_WORD_SCALE, CURRENT_GLOW, FULLSCREEN_GLOW, NORMAL_GLOW, LYRIC_GLOW_SPREAD,
+                        LYRIC_FONT_SCALE, OSD_TRANSITION, OSD_PULSE, OSD_SMOOTHNESS -> WORDS;
+                case WORLD_LYRICS_DISTANCE, WORLD_LYRICS_DISTANCE_MIN, WORLD_LYRICS_DISTANCE_MAX,
+                        WORLD_LYRICS_SCALE, WORLD_LYRICS_SPREAD, WORLD_LYRICS_GLOW_STRENGTH,
+                        WORLD_LYRICS_GLOW_SPREAD -> WORLD;
+                case DYNAMIC_ISLAND_SCALE, DYNAMIC_ISLAND_Y, DYNAMIC_ISLAND_TEXT_SCALE,
+                        DYNAMIC_ISLAND_MAX_WIDTH, DYNAMIC_ISLAND_PROGRESS_HEIGHT,
+                        ISLAND_MUSIC_CAPSULE_MAX_WIDTH -> ISLAND;
+                case DYNAMIC_ISLAND_ENTRANCE_DURATION, DYNAMIC_ISLAND_OVERSHOOT,
+                        DYNAMIC_ISLAND_EXPAND_SPEED, DYNAMIC_ISLAND_COLLAPSE_SPEED,
+                        DYNAMIC_ISLAND_CONTENT_SPEED, ISLAND_MINI_CARD_SCALE -> EXPAND;
+                case DYNAMIC_ISLAND_SPINNER_SPEED -> SPINNER;
+                case SPECTRUM_BAR_COUNT_CUSTOM, SPECTRUM_HEIGHT, SPECTRUM_OPACITY -> SPECTRUM;
+                case BLOSSOM_BLUR, BLOSSOM_OPACITY, BLOSSOM_BORDER,
+                        GLASS_BLUR, GLASS_TINT, GLASS_EDGE_GLOW, GLASS_BLUR_ISLAND, GLASS_BLUR_PLAYER,
+                        GLASS_BLUR_LYRIC, GLASS_BLUR_EDITORS -> GLASS;
+                case TRANSPARENT_COMPRESSION, TRANSPARENT_WIDTH -> SQUASH;
+                case SPIN_STEP, SPIN_BASE_SPEED -> SPIN;
+                default -> null;
+            };
+        }
+    }
+
     /** 颜色条目的身份。取色器要知道自己在编辑哪一个，才能把 HSB 写回正确的字段。 */
     public enum ColorTarget {
         NONE,
@@ -102,7 +143,65 @@ public final class HudSettingsModel {
         public final boolean inlineButton;
         /** CHOICE 每个选项各自的一句话说明，与 {@link #choices} 同序；没有时为空数组。 */
         private final String[] choiceHints;
+        private String onlyChoice;
+        private String choiceLimitHint;
         private Boolean defaultToggleState;
+        private Supplier<String> actionLabel;
+        private MusicPlatform platform;
+        private LyricPriority.Order priority;
+
+        Entry priority(LyricPriority.Order order) {
+            priority = order;
+            return this;
+        }
+
+        public LyricPriority.Order priority() { return priority; }
+        public int itemAt(int position) { return priority.itemAt(HudConfig.lyricPriority, position); }
+        public void moveItem(int position, int destination) {
+            if (!isLocked()) com.muoniumplayer.core.ncm.music.lyrics.LyricRequests.changePriority(
+                    priority.place(HudConfig.lyricPriority, position, destination));
+        }
+
+        Entry platform(MusicPlatform value) {
+            platform = value;
+            return this;
+        }
+
+        public MusicPlatform platform() { return platform; }
+        private Preview preview;
+        private MotionSample sample;
+
+        Entry sample(MotionSample type) {
+            sample = type;
+            return this;
+        }
+
+        public MotionSample motionSample() {
+            return sample != null || setting == null ? sample : MotionSample.forSlider(setting);
+        }
+
+        Entry illustrate(Preview style) {
+            preview = style;
+            return this;
+        }
+
+        public Preview preview() { return preview; }
+
+        Entry caption(String text) {
+            return caption(() -> text);
+        }
+
+        Entry caption(Supplier<String> text) {
+            actionLabel = text;
+            return this;
+        }
+
+        /** 动作按钮标题来自条目本身。存储管理沿用原有的动态确认文案。 */
+        public String actionText() {
+            if (actionLabel != null) return actionLabel.get();
+            String current = getValueText();
+            return current.isBlank() ? "打开" : current;
+        }
 
         private Entry(Kind kind, Supplier<String> label, String description, HudSetting setting,
                       BooleanSupplier state, Runnable action, Supplier<String> value,
@@ -157,6 +256,20 @@ public final class HudSettingsModel {
          * 会让人以为改了有用。置灰画在渲染层，这里的 {@link #isLocked()} 是行为闸。</p>
          */
         private BooleanSupplier lockedWhen;
+        private String lockedHint = "";
+        private boolean glass, unsupportedGlass;
+
+        Entry lockedWhen(BooleanSupplier when, String hint) {
+            lockedHint = hint;
+            return lockedWhen(when);
+        }
+
+        /** 锁定说明和锁定条件在同一处声明。材质前提优先于单个表面开关。 */
+        public String lockedHint() {
+            if (unsupportedGlass) return "当前渲染器不支持真玻璃";
+            if (glass && !NCMTheme.isTrueGlass()) return "先选择「液态玻璃」或「琉璃」主题";
+            return lockedHint;
+        }
 
         /** 链式标记本行为条件锁死；返回自身便于构建处内联包裹。 */
         public Entry lockedWhen(BooleanSupplier when) {
@@ -281,9 +394,23 @@ public final class HudSettingsModel {
             return choiceHints != null && choiceHints.length > 0;
         }
 
+        /** 保留完整选项列表和当前可用项，供菜单说明其余选项的限制。 */
+        Entry restrictTo(String available, String hint) {
+            onlyChoice = available;
+            choiceLimitHint = hint;
+            return this;
+        }
+
+        public boolean isChoiceEnabled(String option) {
+            return onlyChoice == null || onlyChoice.equals(option);
+        }
+
+        public boolean hasChoiceLimit() { return onlyChoice != null; }
+        public String choiceLimitHint() { return choiceLimitHint; }
+
         /** 外部 UI 直写 CHOICE；没有直写实现时沿用循环动作。 */
         public void setChoice(String selected) {
-            if (isLocked()) return;
+            if (isLocked() || !isChoiceEnabled(selected)) return;
             if (choiceSetter != null) {
                 try {
                     choiceSetter.accept(selected);
@@ -301,7 +428,7 @@ public final class HudSettingsModel {
          * 一次点击失败不该把设置界面整个带崩。</p>
          */
         public void activate() {
-            if (isLocked() || action == null) return;
+            if (isLocked() || action == null || onlyChoice != null) return;
             try {
                 action.run();
             } catch (RuntimeException ignored) {
@@ -688,7 +815,8 @@ public final class HudSettingsModel {
             public String get() {
                 return "配色预设";
             }
-        }, "点击色卡立即切换；左上角是页面底色，中间是强调色。", null, null, null, null, ColorTarget.NONE);
+        }, "点选缩略图切换主题", null, null, null, NCMTheme::getCurrentName, ColorTarget.NONE,
+                themeChoices(), HudSettingsModel::setThemeChoice);
     }
 
     static Entry action(final String label, String description, Runnable run) {
@@ -863,6 +991,8 @@ public final class HudSettingsModel {
             for (Group group : category.groups) {
                 if (!"真玻璃材质".equals(group.title)) continue;
                 for (Entry entry : group.entries) {
+                    entry.glass = true;
+                    entry.unsupportedGlass = mobileHardDisabled;
                     if (mobileHardDisabled) {
                         entry.alsoLockedWhen(new BooleanSupplier() {
                             public boolean getAsBoolean() {
@@ -911,13 +1041,13 @@ public final class HudSettingsModel {
     static String updateStateLabel() {
         switch (UpdateChecker.state()) {
             case UpdateChecker.STATE_UP_TO_DATE:
-                return "已是最新版本 · 点一下重新检查";
+                return "已是最新版本";
             case UpdateChecker.STATE_OUTDATED: {
                 String latest = UpdateChecker.latestVersion();
-                return (latest == null || latest.isEmpty() ? "有新版本" : "有新版本 " + latest) + " · 点一下打开下载页";
+                return latest == null || latest.isEmpty() ? "有新版本" : "有新版本 " + latest;
             }
             case UpdateChecker.STATE_CHECK_FAILED:
-                return "连不上更新服务器 · 点一下重试";
+                return "暂时无法连接更新服务器";
             default:
                 return "正在检查更新…";
         }
@@ -984,7 +1114,7 @@ public final class HudSettingsModel {
             "娱乐",          // 整活特效集中页
             "场景声学",
             "模板与缓存",
-            "账号安全",
+            "账号与音源",
             "关于",
     };
 
@@ -1024,14 +1154,14 @@ public final class HudSettingsModel {
     }
 
     static Entry diskSummary() {
-        Entry entry = storageRow(CacheSettings::disk, "磁盘可用空间仅供参考，不计入缓存额度。",
+        Entry entry = storageRow(CacheSettings::disk, "磁盘剩余空间不计入缓存额度",
                 () -> "刷新", CacheSettings::refresh);
 
         return entry;
     }
 
     static Entry storageSummary() {
-        Entry entry = storageRow(CacheSettings::summary, "点击色块或图例查看明细。不设上限时显示已用构成。",
+        Entry entry = storageRow(CacheSettings::summary, "点色块查看明细，不限额时显示各类占比",
                 () -> "刷新", CacheSettings::refresh);
         entry.cacheSummary = true;
         return entry;
@@ -1045,15 +1175,15 @@ public final class HudSettingsModel {
     }
 
     static Entry detailHeader() {
-        Entry entry = storageRow(CacheSettings::pages, "点击分类标签或切换分类。按使用时间排序时，旧缓存回退到文件时间。", () -> "换分类", CacheSettings::cycle);
+        Entry entry = storageRow(CacheSettings::pages, "切换缓存分类。没有使用记录时按文件时间排序", () -> "换分类", CacheSettings::cycle);
         entry.detailTarget = true;
         return entry;
     }
 
     static Entry trackRow(int row) {
-        return storageRow(() -> CacheSettings.song(row), "本页第 " + (row + 1) + " 项 · 仅移除此项缓存，使用中的文件会保留。",
+        return storageRow(() -> CacheSettings.song(row), "第 " + (row + 1) + " 项 · 仅清除此项，保留使用中的文件",
                 () -> CacheSettings.button(MediaCache.Kind.AUDIO, row),
-                () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row));
+                () -> CacheSettings.clear(MediaCache.Kind.AUDIO, row)).lockedWhen(() -> CacheSettings.empty(row), "这里还没有缓存文件");
     }
 
     static String[] blossomStyleChoices() {
@@ -1076,7 +1206,7 @@ public final class HudSettingsModel {
      */
     static Entry osdAlignChoice() {
         return choice("桌面歌词对齐",
-                "每行歌词在歌词框里靠哪边。经典与 Blossom 卡片都适用；对唱行仍按左右分列。",
+                "调整整行位置，对唱仍按左右分列",
                 new Supplier<String>() {
                     public String get() {
                         return DesktopLyricSetting.label();
@@ -1195,6 +1325,10 @@ public final class HudSettingsModel {
     }
 
     private static long modelRemovalDeadline;
+
+    static String deleteModelsCaption() {
+        return modelRemovalDeadline != 0 && System.nanoTime() < modelRemovalDeadline ? "确认卸载" : "卸载";
+    }
 
     static void deleteModels() {
         long now = System.nanoTime();
@@ -1463,38 +1597,18 @@ public final class HudSettingsModel {
         DownloadDynamicIsland.showTheme(preset == null ? NCMTheme.getCurrentName() : preset.getDisplayName());
     }
 
-    static boolean infoEnabled() {
-        try {
-            return MuoniumPlayerExtension.getInstance().musicInfo.isEnabled();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
+    static boolean infoEnabled() { return HudVisibility.INFO.enabled(); }
 
     static void setInfoEnabled(boolean enabled) {
-        try {
-            MuoniumPlayerExtension.getInstance().musicInfo.setEnabled(enabled);
-            HudConfig.musicInfoEnabled = enabled;
-            saveNow();
-        } catch (Throwable ignored) {
-        }
+        HudVisibility.INFO.set(enabled);
+        saveNow();
     }
 
-    static boolean lyricsEnabled() {
-        try {
-            return MuoniumPlayerExtension.getInstance().musicLyrics.isEnabled();
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
+    static boolean lyricsEnabled() { return HudVisibility.LYRICS.enabled(); }
 
     static void setLyricsEnabled(boolean enabled) {
-        try {
-            MuoniumPlayerExtension.getInstance().musicLyrics.setEnabled(enabled);
-            HudConfig.musicLyricsEnabled = enabled;
-            saveNow();
-        } catch (Throwable ignored) {
-        }
+        HudVisibility.LYRICS.set(enabled);
+        saveNow();
     }
 
     // ==================== 数值格式化 ====================
@@ -1538,6 +1652,7 @@ public final class HudSettingsModel {
             case DYNAMIC_ISLAND_ENTRANCE_DURATION:
                 return Math.round(value) + " ms";
             case PLAYER_FADE_SPEED:
+            case PLAYER_UI_SWITCH_SPEED:
             case DYNAMIC_ISLAND_EXPAND_SPEED:
             case DYNAMIC_ISLAND_COLLAPSE_SPEED:
             case DYNAMIC_ISLAND_CONTENT_SPEED:

@@ -20,7 +20,7 @@ class PlayerTransformerTest {
             var calls = new HashMap<String,Integer>();
             try (var file = new JarFile(Path.of(System.getProperty("legacy.rfg"),jar).toFile())) {
                 for (String target : List.of("renderer/EntityRenderer","renderer/entity/RenderManager",
-                        "renderer/entity/RendererLivingEntity","entity/EntityClientPlayerMP")) {
+                        "renderer/entity/RendererLivingEntity","entity/EntityClientPlayerMP","Minecraft")) {
                     String owner = "net/minecraft/client/" + target;
                     byte[] input = file.getInputStream(file.getJarEntry(owner+".class")).readAllBytes();
                     byte[] out = transformer.transform(null,owner.replace('/','.'),input);
@@ -31,6 +31,13 @@ class PlayerTransformerTest {
                         boolean changed = false;
                         for (var ins : m.instructions.toArray()) {
                             if (ins instanceof MethodInsnNode call && call.owner.endsWith("/PlayerEffects")) {
+                                if (call.name.equals("releaseUi")) {
+                                    assertTrue(m.name.equals("shutdownMinecraftApplet") || m.name.equals("func_71405_e"));
+                                    assertEquals("()V", m.desc);
+                                    assertEquals("()V", call.desc);
+                                    for (var prior = ins.getPrevious(); prior != null; prior = prior.getPrevious())
+                                        assertTrue(prior.getOpcode() < 0, "Release UI before vanilla shutdown");
+                                }
                                 calls.merge(call.name,1,Integer::sum);
                                 changed = true;
                             }
@@ -40,7 +47,7 @@ class PlayerTransformerTest {
                 }
             }
             assertEquals(Map.of("camera",1,"cameraHeight",1,"fov",2,"render",1,
-                    "headPitch",1,"headYaw",1,"packetPitch",5,"packetYaw",5),calls,jar);
+                    "headPitch",1,"headYaw",1,"packetPitch",5,"packetYaw",5,"releaseUi",1),calls,jar);
         }
     }
 }

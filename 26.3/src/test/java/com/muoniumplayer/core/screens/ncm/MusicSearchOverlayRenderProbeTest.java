@@ -1,6 +1,14 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
+import com.muoniumplayer.core.screens.ncm.panels.NavigateBar;
+import com.muoniumplayer.core.screens.ncm.panels.IconGesture;
+import com.muoniumplayer.core.screens.ncm.panels.PlayerEntrance;
+import com.muoniumplayer.core.screens.ncm.panels.DropdownMenu;
+import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.api.features.ExtensionScreen;
@@ -113,6 +121,115 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     @Test
+    void pageNavigationSelectsExactlyOneFixedSidebarRowWithoutAPointerClick() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        var rows = (java.util.Map<?, ?>) get(get(bar, "transitions"), "sidebarRows");
+        NCMPanel destination = new NCMPanel() {
+            @Override public void onInit() {}
+        };
+        for (String key : List.of("nav:stats", "nav:library", "nav:home", "nav:stats")) {
+            destination.setNavigationKey(key);
+            bar.selectCurrentPanel(destination);
+            assertTrue(rows.containsKey(key));
+            for (var entry : rows.entrySet()) {
+                assertEquals(key.equals(entry.getKey()), get(entry.getValue(), "selected"), key);
+            }
+        }
+    }
+
+    @Test
+    void likedSidebarHeartIsHollowUntilSelectedAndReversesOnExit() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar bar = new NavigateBar();
+        var rows = (java.util.Map<?, ?>) get(get(bar, "transitions"), "sidebarRows");
+        var liked = (AbstractWidget<?>) rows.get("nav:liked");
+        assertEquals(SPlayerIcons.HEART, get(liked, "splayerIcon"));
+        ((AbstractWidget<?>) get(bar, "playlistPanel")).setBounds(0, 0, 144, 64);
+        liked.setPosition(0, 0);
+        liked.setTransformations(null);
+        liked.setAlpha(1);
+        NCMPanel page = new NCMPanel() {
+            @Override public void onInit() {}
+        };
+        try (Surface surface = Surface.makeRasterN32Premul(432, 90); Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(432, 90));
+            // 顶栏负责推进侧栏共用的入场时间线，单画一行会使图标一直处在首帧。
+            var header = bar.getHeaderLayer();
+            header.setBounds(0, 0, 570, SPlayerStyle.HEADER_HEIGHT);
+            header.beginOpening(1);
+            for (int frame = 0; frame <= 90; frame++) {
+                if (frame < 24) paintFrame(surface.getCanvas(), header, frame, -100, -100);
+                if (frame == 30 || frame == 60) {
+                    page.setNavigationKey(frame == 30 ? "nav:liked" : "nav:home");
+                    bar.selectCurrentPanel(page);
+                }
+                paintFrame(surface.getCanvas(), liked, frame, -100, -100);
+                if (frame == 35) assertTrue(((IconGesture) get(liked, "gesture")).moving());
+                if (frame == 29 || frame == 59 || frame == 90) {
+                    assertTrue(surface.readPixels(pixels, 0, 0));
+                    int x = (int) Math.round((liked.getX() + SPlayerStyle.px(22)) * 3);
+                    int y = (int) Math.round((liked.getY() + liked.getHeight() * .5) * 3);
+                    int background = pixels.getColor(x + 26, y);
+                    assertTrue(pixels.getColor(x - 12, y) != background || pixels.getColor(x - 14, y) != background,
+                            "爱心的轮廓应始终可见");
+                    assertEquals(frame == 59, pixels.getColor(x, y) != background, "frame " + frame);
+                }
+            }
+        }
+    }
+
+    @Test
+    void acceptedTapDrivesTheGlyphAfterPointerExitAndRestoresItsOriginalPixels() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        try (Surface surface = Surface.makeRasterN32Premul(96, 96)) {
+            for (String glyph : List.of(SPlayerIcons.DICES, SPlayerIcons.HISTORY, SPlayerIcons.CALENDAR_DAYS,
+                    SPlayerIcons.RADIO, SPlayerIcons.SLIDERS, SPlayerIcons.DOWNLOAD, SPlayerIcons.VOLUME_2,
+                    SPlayerIcons.CAPTIONS, SPlayerIcons.LIST_MUSIC, SPlayerIcons.SETTINGS, SPlayerIcons.SKIP_FORWARD)) {
+                SPlayerButton button = SPlayerButton.icon(glyph, SPlayerButton.Variant.GHOST);
+                button.setBounds(0, 0, 32, 32);
+                int[] calls = {0};
+                button.onPrimaryClick(() -> calls[0]++);
+                IconGesture pose = (IconGesture) get(button, "activation");
+                paintFrame(surface.getCanvas(), button, 0, 16, 16);
+                assertFalse(pose.moving());
+                assertFalse(button.onMouseClicked(16, 16, 1));
+                button.disabled(() -> true);
+                assertFalse(button.onMouseClicked(16, 16, 0));
+                assertFalse(pose.moving());
+                button.disabled(() -> false);
+                assertTrue(button.onMouseClicked(16, 16, 0));
+                assertTrue(pose.moving());
+                paintFrame(surface.getCanvas(), button, 1, -100, -100);
+                byte[] initial = glyphPixels(surface, pose, glyph);
+                for (int frame = 2; frame <= 9; frame++) paintFrame(surface.getCanvas(), button, frame, -100, -100);
+                assertFalse(Arrays.equals(initial, glyphPixels(surface, pose, glyph)), glyph);
+                for (int frame = 10; frame <= 26; frame++) paintFrame(surface.getCanvas(), button, frame, -100, -100);
+                assertFalse(pose.moving());
+                assertEquals(1, calls[0]);
+                assertTrue(Arrays.equals(glyphPixels(surface, new IconGesture(), glyph), glyphPixels(surface, pose, glyph)), glyph);
+            }
+        }
+    }
+
+    // 只采样图标，避免按钮涟漪、背景或悬停变化让断言误通过。
+    private static byte[] glyphPixels(Surface surface, IconGesture pose, String glyph) {
+        assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
+            surface.getCanvas().clear(0);
+            pose.paint(glyph, 48, 48, 64, 0xff65418a, false);
+        }));
+        try (Image image = surface.makeImageSnapshot(); Data data = EncoderPNG.encode(image)) {
+            return data.getBytes();
+        }
+    }
+
+    @Test
     void sourceDropdownUsesPaintedRowsAndRoutesManagementSeparately() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         seedApi();
@@ -120,10 +237,14 @@ class MusicSearchOverlayRenderProbeTest {
         Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
         Files.createDirectories(output);
         SourceDropdown menu = new SourceDropdown();
+        PlayerEntrance opening = new PlayerEntrance();
+        Method advance = PlayerEntrance.class.getDeclaredMethod("advance", long.class, double.class);
+        advance.setAccessible(true);
+        for (int frame = 0; frame <= 20; frame++) advance.invoke(opening, frame * 20_000_000L, 3.0);
         var constructor = Class.forName("com.muoniumplayer.core.screens.ncm.panels.SidebarAccountPill")
-                .getDeclaredConstructor();
+                .getDeclaredConstructor(PlayerEntrance.class);
         constructor.setAccessible(true);
-        AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance();
+        AbstractWidget<?> account = (AbstractWidget<?>) constructor.newInstance(opening);
         // Match SidebarHeader's first frame: bind the account identity before measuring and painting.
         Method refresh = account.getClass().getDeclaredMethod("refresh");
         refresh.setAccessible(true);
@@ -167,100 +288,296 @@ class MusicSearchOverlayRenderProbeTest {
     }
 
     @Test
-    void switchingCenterTabsAndResizingKeepsContentSource() throws Exception {
+    void searchHeadingKeepsAStableFieldAndCloseNeverSubmits() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         seedApi();
         FontManager.loadFonts();
-        Path output = ProjectPaths.versionRoot().resolve("build/account-source-probe");
+        var overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        overlay.setBounds(7, 5, 500, 350);
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        rebuild(overlay);
+        try (Surface surface = Surface.makeRasterN32Premul(1550, 1080)) {
+            for (int i = 0; i < 22; i++) paintFrame(surface.getCanvas(), overlay, i, -1, -1);
+            var input = (TextFieldWidget) get(overlay, "searchField");
+            double y = input.getY();
+            double cx = (double) get(overlay, "closeX"), cy = (double) get(overlay, "closeY");
+            assertTrue(cy < y && cx < overlay.getX() + overlay.getWidth());
+            input.setText("晚风");
+            set(overlay, "prefetchedQuery", "晚风");
+            for (int i = 22; i < 42; i++) paintFrame(surface.getCanvas(), overlay, i, cx, cy);
+            assertEquals(y, input.getY(), .01);
+            overlay.onMouseClickReceived(cx, cy, 0);
+            assertTrue(overlay.isDismissing());
+            assertEquals(null, overlay.consumePendingPanel());
+        }
+    }
+
+    @Test
+    void narrowSearchStacksPairsAndClearsTheQueryWithoutClosing() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+        overlay.setBounds(0, 0, SPlayerStyle.px(390), SPlayerStyle.px(690));
+        overlay.setAlpha(1);
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
         Files.createDirectories(output);
-        var current = com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform();
-        AccountManagerOverlay center = new AccountManagerOverlay();
-        center.onInit();
-        try (Surface surface = Surface.makeRasterN32Premul(900, 620)) {
-            center.setAlpha(1f);
-            center.setBounds(0, 0, 900, 620);
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "账号概览"));
-            assertTrue(hasVisibleLabel(center, "我的平台"));
-            write(surface, output.resolve("accounts.png"));
-            LabelWidget first = visibleLabel(center, "网易云");
-            LabelWidget second = visibleLabel(center, "QQ音乐");
-            LabelWidget last = visibleLabel(center, "Apple Music");
-            assertTrue(first != null && second != null && last != null);
-            assertEquals(first.getY(), second.getY(), 1);
-            assertTrue(second.getX() > first.getX() && last.getY() > first.getY());
-            clickCenterLabel(surface, center, "Apple Music");
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "导入 cookies.txt"));
-            assertFalse(hasVisibleLabel(center, "播放解析 · 独立于内容来源"));
-            assertEquals(current, com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform());
-            clickCenterLabel(surface, center, "音源选择");
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "音源与解析"));
-            assertTrue(hasVisibleLabel(center, "内容来源"));
-            assertFalse(hasVisibleLabel(center, "我的平台"));
-            write(surface, output.resolve("sources.png"));
-            // 先缩窄再选择，覆盖只有列表、只有详情两种布局。
-            center.setBounds(0, 0, 410, 500);
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "音源与解析"));
-            assertFalse(hasVisibleLabel(center, "内容来源"));
-            clickCenterLabel(surface, center, "网易云");
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "内容来源"));
-            assertFalse(hasVisibleLabel(center, "音源与解析"));
-            write(surface, output.resolve("detail.png"));
-            center.handleEscape();
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "音源与解析"));
-            assertFalse(hasVisibleLabel(center, "内容来源"));
-            write(surface, output.resolve("list.png"));
-            center.openPlatform(com.muoniumplayer.core.ncm.music.MusicPlatform.YOUTUBE);
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "YouTube · 登录"));
-            center.handleEscape();
-            renderCenter(surface, center, -1, -1);
-            assertTrue(hasVisibleLabel(center, "音源与解析"));
-            assertFalse(center.isDismissing());
-            assertEquals(current, com.muoniumplayer.core.ncm.music.MusicServices.getCurrentPlatform());
-        } finally {
-            center.dispose();
-        }
-    }
-
-    private static boolean hasVisibleLabel(AbstractWidget<?> widget, String expected) {
-        return visibleLabel(widget, expected) != null;
-    }
-
-    private static LabelWidget visibleLabel(AbstractWidget<?> widget, String expected) {
-        if (widget.isHidden()) return null;
-        if (widget instanceof LabelWidget label && expected.equals(label.getLabel())) return label;
-        for (AbstractWidget<?> child : widget.getChildren()) {
-            LabelWidget match = visibleLabel(child, expected);
-            if (match != null) return match;
-        }
-        return null;
-    }
-
-    private static void clickCenterLabel(Surface surface, AccountManagerOverlay center, String text) {
-        LabelWidget label = visibleLabel(center, text);
-        if (label == null) throw new AssertionError("找不到可见标签 " + text);
-        int x = (int) Math.round(label.getX() + label.getWidth() / 2);
-        int y = (int) Math.round(label.getY() + label.getHeight() / 2);
-        // 控件树按上一绘制帧的悬停状态分发点击。缩放后重新取实际绘制坐标。
-        renderCenter(surface, center, x, y);
-        center.onMouseClickReceived(x, y, 0);
-    }
-
-    private static void renderCenter(Surface surface, AccountManagerOverlay center, int x, int y) {
-        Canvas canvas = surface.getCanvas();
-        assertTrue(SkijaGfx.renderTo(canvas, () -> {
-            for (int frame = 0; frame < SETTLE_FRAMES; frame++) {
-                canvas.clear(0xFF17171A);
-                center.renderWidget(x, y, 0);
-                sleep();
+        try (Surface surface = Surface.makeRasterN32Premul(702, 1242)) {
+            Canvas canvas = surface.getCanvas();
+            for (int i = 0; i < 24; i++) paintFrame(canvas, overlay, i, -1, -1);
+            var tags = sections(overlay).get(1).getChildren();
+            for (int index = 1; index < tags.size(); index++) {
+                AbstractWidget<?> previous = tags.get(index - 1), tag = tags.get(index);
+                if (previous.getY() == tag.getY()) {
+                    assertEquals(SPlayerStyle.px(6), tag.getX() - previous.getX() - previous.getWidth(), .01);
+                }
             }
-        }));
+            AbstractWidget<?> pair = sections(overlay).get(3);
+            AbstractWidget<?> first = pair.getChildren().get(0), second = pair.getChildren().get(1);
+            assertEquals(first.getX(), second.getX(), .01);
+            assertEquals(first.getY() + first.getHeight(), second.getY(), .01);
+            assertFalse(overlap(first, second));
+            write(surface, output.resolve("search-compact.png"));
+            TextFieldWidget input = (TextFieldWidget) get(overlay, "searchField");
+            input.setText("late night");
+            for (int i = 24; i < 35; i++) paintFrame(canvas, overlay, i, -1, -1);
+            double size = (double) get(overlay, "clearSize");
+            double x = (double) get(overlay, "clearX") + size * .5;
+            double y = (double) get(overlay, "clearY") + size * .5;
+            assertTrue(input.getX() + input.getWidth() <= x - size * .5 + .01);
+            overlay.onMouseClickReceived(x, y, 0);
+            assertEquals("", input.getText());
+            assertTrue(input.isFocused());
+            assertFalse(overlay.isDismissing());
+            assertEquals("搜索历史", text(sections(overlay).get(0)));
+        }
+    }
+
+    @Test
+    void firstReverseJumpRevealsTheEntireLastHotCellEvenBeforeItHasPainted() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        try (Surface surface = Surface.makeRasterN32Premul(1200, 900)) {
+            for (int width : new int[]{390, 680, 960}) {
+                MusicSearchOverlay overlay = new MusicSearchOverlay();
+                overlay.onInit();
+                set(overlay, "history", Arrays.asList(HISTORY));
+                set(overlay, "hotWords", hotWords());
+                Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+                rebuild.setAccessible(true);
+                rebuild.invoke(overlay);
+                overlay.setBounds(0, 0, SPlayerStyle.px(width), SPlayerStyle.px(480));
+                overlay.setAlpha(1);
+                for (int i = 0; i < 14; i++) paintFrame(surface.getCanvas(), overlay, i, -1, -1);
+                ScrollPanel scroll = (ScrollPanel) get(overlay, "entries");
+                var rows = sections(overlay);
+                AbstractWidget<?> last = rows.get(rows.size() - 1).getChildren().get(1);
+                assertTrue(last.getY() > scroll.getY() + scroll.getHeight());
+                assertEquals(SPlayerStyle.px(44), last.getHeight(), .01);
+                assertTrue(overlay.onKeyTypedReceived('\0', Keyboard.KEY_UP));
+                assertEquals(HISTORY.length + HOT.length - 1, get(overlay, "activeIndex"));
+                scroll.scrollToOffsetImmediately(scroll.targetScrollOffset);
+                paintFrame(surface.getCanvas(), overlay, 14, -1, -1);
+                assertTrue(last.getY() >= scroll.getY());
+                assertTrue(last.getY() + last.getHeight() <= scroll.getY() + scroll.getHeight() + .01);
+            }
+        }
+    }
+
+    @Test
+    void deletingHistoryRetargetsPaintedPositionsAndShrinksTheEmptyGroup() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        MusicSearchOverlay overlay = new MusicSearchOverlay();
+        overlay.onInit();
+        set(overlay, "history", Arrays.asList(HISTORY));
+        set(overlay, "hotWords", hotWords());
+        Method rebuild = MusicSearchOverlay.class.getDeclaredMethod("rebuildEntries");
+        rebuild.setAccessible(true);
+        rebuild.invoke(overlay);
+        Method change = MusicSearchOverlay.class.getDeclaredMethod("changeHistory", List.class);
+        change.setAccessible(true);
+        overlay.setBounds(0, 0, 510, 340);
+        overlay.setAlpha(1);
+        long[] now = {1_000_000_000L};
+        SPlayerSettingsMotion.clock(() -> now[0]);
+        try (Surface surface = Surface.makeRasterN32Premul(1530, 1020)) {
+            Canvas canvas = surface.getCanvas();
+            paintFrame(canvas, overlay, 0, -1, -1);
+            now[0] += 400_000_000L;
+            paintFrame(canvas, overlay, 20, -1, -1);
+            double oldX = sections(overlay).get(1).getChildren().get(1).getX();
+            double left = sections(overlay).get(1).getChildren().get(0).getX();
+            change.invoke(overlay, Arrays.asList(HISTORY).subList(1, HISTORY.length));
+            paintFrame(canvas, overlay, 20, -1, -1);
+            var tags = sections(overlay).get(1).getChildren();
+            assertEquals(HISTORY.length - 1, tags.size());
+            assertEquals(oldX, tags.get(0).getX(), .01);
+            now[0] += 80_000_000L;
+            paintFrame(canvas, overlay, 24, -1, -1);
+            assertTrue(tags.get(0).getX() > left && tags.get(0).getX() < oldX);
+            double interrupted = tags.get(1).getX();
+            change.invoke(overlay, Arrays.asList(HISTORY).subList(2, HISTORY.length));
+            paintFrame(canvas, overlay, 24, -1, -1);
+            assertEquals(interrupted, sections(overlay).get(1).getChildren().get(0).getX(), .01);
+            now[0] += 250_000_000L;
+            paintFrame(canvas, overlay, 37, -1, -1);
+            assertEquals(left, sections(overlay).get(1).getChildren().get(0).getX(), .01);
+            double originalY = sections(overlay).get(2).getY() + SPlayerStyle.px(16);
+            change.invoke(overlay, List.of());
+            now[0] += 80_000_000L;
+            paintFrame(canvas, overlay, 41, -1, -1);
+            double middleY = sections(overlay).get(1).getY();
+            assertTrue(middleY < originalY);
+            assertTrue(sections(overlay).get(0).getChildren().isEmpty());
+            now[0] += 200_000_000L;
+            paintFrame(canvas, overlay, 51, -1, -1);
+            assertEquals("热搜榜", text(sections(overlay).get(0)));
+            assertTrue(sections(overlay).get(0).getY() < middleY);
+        } finally {
+            SPlayerSettingsMotion.clock(null);
+        }
+    }
+
+    @Test
+    void retiringSubmenuStopsHandlingInputAndReopeningRestoresIt() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Panel host = new Panel();
+        host.setBounds(0, 0, 410, 230);
+        DropdownMenu menu = new DropdownMenu();
+        host.addChild(menu);
+        int[] calls = {0};
+        DropdownMenu.Items items = () -> List.of(
+                DropdownMenu.Item.item(SPlayerIcons.PLAY, "播放", () -> calls[0] += 10),
+                DropdownMenu.Item.submenu(SPlayerIcons.ELLIPSIS, "更多操作",
+                        DropdownMenu.Item.item(SPlayerIcons.COPY, "复制歌曲名称", () -> calls[0]++)));
+        try (Surface surface = Surface.makeRasterN32Premul(1230, 690)) {
+            Canvas canvas = surface.getCanvas();
+            SPlayerStyle.beginFrame(1_000_000_000L);
+            try {
+                menu.showAtScreen(items, null, 36, 36);
+            } finally {
+                SPlayerStyle.endFrame();
+            }
+            for (int i = 1; i <= 20; i++) paintFrame(canvas, host, i, 62, 68);
+            assertEquals(1, get(menu, "submenuIndex"));
+            double childX = (double) get(menu, "submenuX") + 12;
+            double childY = (double) get(menu, "submenuY") + 12;
+            paintFrame(canvas, host, 21, childX, childY);
+            paintFrame(canvas, host, 22, 40, 43);
+            assertEquals(-1, get(menu, "submenuIndex"));
+            assertEquals(1, get(menu, "retiringSubmenu"));
+            Method hit = DropdownMenu.class.getDeclaredMethod("submenuAt", double.class, double.class);
+            hit.setAccessible(true);
+            assertEquals(-1, hit.invoke(menu, childX, childY));
+            for (int i = 23; i <= 33; i++) paintFrame(canvas, host, i, 62, 68);
+            assertEquals(0, hit.invoke(menu, childX, childY));
+            assertTrue(menu.onMouseClicked(childX, childY, 0));
+            assertEquals(1, calls[0]);
+            assertFalse(menu.isOpen());
+            assertFalse(menu.onMouseClicked(childX, childY, 0));
+            assertEquals(1, calls[0]);
+        }
+    }
+
+    @Test
+    void quickClickTargetsTheNewButtonAndNeverReusesHiddenOrPooledBounds() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        Panel root = new Panel();
+        root.setBounds(0, 0, 200, 80);
+        int[] clicks = new int[2];
+        SPlayerButton left = SPlayerButton.icon(SPlayerIcons.SEARCH, SPlayerButton.Variant.GHOST);
+        SPlayerButton right = SPlayerButton.icon(SPlayerIcons.ELLIPSIS, SPlayerButton.Variant.GHOST);
+        left.setBounds(0, 0, 30, 30);
+        right.setBounds(50, 0, 30, 30);
+        left.onPrimaryClick(() -> clicks[0]++);
+        right.onPrimaryClick(() -> clicks[1]++);
+        root.addChild(left, right);
+        try (Surface surface = Surface.makeRasterN32Premul(600, 240)) {
+            root.onMouseClickReceived(60, 10, 0);
+            assertEquals(0, clicks[1]);
+            paintFrame(surface.getCanvas(), root, 0, 60, 10);
+            root.onMouseClickReceived(12, 10, 0);
+            assertEquals(1, clicks[0]);
+            assertEquals(0, clicks[1]);
+            left.setHidden(true);
+            left.setHidden(false);
+            right.resetForReuse();
+            root.onMouseClickReceived(12, 10, 0);
+            root.onMouseClickReceived(60, 10, 0);
+            assertEquals(1, clicks[0]);
+            assertEquals(0, clicks[1]);
+        }
+    }
+
+    @Test
+    void headerOpensInOrderAndSupportsMenuKeyboardNavigation() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        seedApi();
+        FontManager.loadFonts();
+        NavigateBar.HeaderLayer header = new NavigateBar().getHeaderLayer();
+        header.beginOpening(1);
+        header.setBounds(0, 0, 570, SPlayerStyle.HEADER_HEIGHT);
+        Path output = ProjectPaths.versionRoot().resolve("build/music-search-probe");
+        Files.createDirectories(output);
+        try (Surface surface = Surface.makeRasterN32Premul(1710, 750)) {
+            Canvas canvas = surface.getCanvas();
+            for (int frame = 0; frame < 24; frame++) {
+                paintFrame(canvas, header, frame, -1, -1);
+                if (frame == 4) {
+                    assertTrue(header.getChildren().get(0).getWidgetAlpha() > header.getChildren().get(6).getWidgetAlpha());
+                    write(surface, output.resolve("header-enter.png"));
+                }
+            }
+            AbstractWidget<?> settings = header.getChildren().get(6);
+            assertEquals(1, settings.getWidgetAlpha(), .001);
+            // 指针上帧还在顶栏之外，不依赖上一帧的 hovering。
+            header.onMouseClickReceived(settings.getX() + 5, settings.getY() + 5, 0);
+            assertTrue(header.isMenuOpen());
+            assertTrue(header.onKeyTypedReceived('\0', Keyboard.KEY_DOWN));
+            for (int frame = 24; frame < 42; frame++) paintFrame(canvas, header, frame, -1, -1);
+            write(surface, output.resolve("header-menu.png"));
+            assertTrue(header.onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE));
+            assertFalse(header.isMenuOpen());
+            header.beginOpening(1);
+            paintFrame(canvas, header, 42, -1, -1);
+            assertEquals(1, settings.getWidgetAlpha(), .001);
+            header.beginOpening(2);
+            paintFrame(canvas, header, 43, -1, -1);
+            assertTrue(settings.getWidgetAlpha() < .5);
+        }
+    }
+
+    private static void paintFrame(Canvas canvas, AbstractWidget<?> widget, int index, double x, double y) {
+        SPlayerStyle.beginFrame(1_000_000_000L + index * 20_000_000L);
+        try {
+            assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                canvas.clear(0xFF17171A);
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.scale(3, 3);
+                    widget.renderWidget(x, y, 0);
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+            }));
+        } finally {
+            SPlayerStyle.endFrame();
+        }
     }
 
     @Test

@@ -27,6 +27,18 @@ final class StorageManager {
                 System.getProperty("muonium.storage.modelsParent", stored.modelsParent()));
     }
 
+    // Launchers can alias the game directory. Only resolve that alias, never a link inside the pack.
+    static Path instanceStorage(Path game) throws IOException {
+        Path dir = game.toRealPath();
+        for (String name : new String[]{"config", "muonium", "storage"}) {
+            dir = dir.resolve(name);
+            if (!Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)
+                    && (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || !dir.equals(dir.toRealPath())))
+                throw new IOException("Unsafe instance storage directory");
+        }
+        return dir;
+    }
+
     StorageManager(Path system, Path game, Mode mode, boolean local, String runtimeParent, String modelsParent) {
         this.mode = mode;
         this.system = system;

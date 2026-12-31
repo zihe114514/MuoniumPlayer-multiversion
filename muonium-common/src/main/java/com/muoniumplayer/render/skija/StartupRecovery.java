@@ -63,7 +63,9 @@ public final class StartupRecovery {
         var status = SkijaNatives.status();
         return "MuoniumPlayer / Skija " + status.pinnedVersion() + " (" + status.mappedPlatform() + ")\n"
                 + status.expectedPackageName() + "\n" + SkijaNatives.NATIVE_DOWNLOAD_PAGE + "\n"
-                + status.expectedDirectory() + "\n解压后，完全退出游戏并通过启动器重新进入。";
+                + status.expectedDirectory() + (com.muoniumplayer.core.update.GameRestart.isSessionOnly()
+                ? "\n请在加载器中校验资源后重试。当前游戏将保持运行。"
+                : "\n解压后，完全退出游戏并通过启动器重新进入。");
     }
 
     public static int buttonsY(int height) { return Math.min(height - 25, height / 2 + 62); }
@@ -77,7 +79,9 @@ public final class StartupRecovery {
         if (status.loaded()) {
             rescue = new SkijaNatives.Rescue("检测到旧版 MuoniumConfig", List.of(
                     "播放器已内置全局设置，旧版配置模组可能干扰快捷键。",
-                    "请退出游戏，从 mods 文件夹移除 MuoniumConfig 的 JAR。",
+                    com.muoniumplayer.core.update.GameRestart.isSessionOnly()
+                            ? "可以仅在本次使用播放器，也可以取消此次加载。"
+                            : "请退出游戏，从 mods 文件夹移除 MuoniumConfig 的 JAR。",
                     "保留 MuoniumPlayer 和配置文件。也可以本次继续启动。"), false, 0, 0xFFFFCB82);
         } else if (rescue == null) {
             rescue = new SkijaNatives.Rescue("Skija 原生库加载失败", List.of(

@@ -11,6 +11,7 @@ import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.render.skija.SkijaTrailRenderer;
 
 import net.minecraft.client.Minecraft;
+import com.muoniumplayer.compat.d3d12.DxGpu;
 import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
@@ -109,7 +110,9 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
 
     @Override
     public boolean drawGpuGlow(Object page, int x, int y, GpuTextGlow glow) {
-        return page instanceof PageHandle handle && renderGlow(handle.texture, x, y, glow);
+        if (!(page instanceof PageHandle handle)) return false;
+        handle.texture.changing();
+        return renderGlow(handle.texture, x, y, glow);
     }
 
     // GPU cells are regenerated on page eviction and font changes. The CPU page mirror
@@ -171,6 +174,12 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
         }
     }
 
+    static DxGpu.PageVersion dxVersion(AbstractTexture texture) {
+        if (!(texture instanceof PageTexture page)) return null;
+        if (page.version == null) page.version = new DxGpu.PageVersion();
+        return page.version;
+    }
+
     /**
      * 一页 = RGBA8 动态纹理（构造器完成 GpuDevice.createTexture 整页分配）、
      * 强制 LINEAR 采样 + CLAMP_TO_EDGE、单级分配（无 mip 链）。
@@ -184,6 +193,21 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
      * 与特效贴图同期出现发黑，正是这个根因。</p>
      */
     private static final class PageTexture extends DynamicTexture {
+        private DxGpu.PageVersion version;
+
+        void changing() {
+            if (version != null) version.changed();
+        }
+
+        @Override public void upload() {
+            changing();
+            super.upload();
+        }
+
+        @Override public void close() {
+            changing();
+            super.close();
+        }
 
         PageTexture(int width, int height) {
             // (String, int, int, boolean) 构造：内部 NativeImage(w,h,true) +
@@ -222,6 +246,7 @@ final class LyricGlyphAtlasBridge implements LyricGlyphAtlas.Host {
             RenderSystem.assertOnRenderThread();
             NativeImage pageImage = this.getPixels();
             if (pageImage == null || this.getTexture() == null) return;
+            changing();
             try (NativeImage cell = new NativeImage(w, h, false)) {
                 writePagePixels(pageImage, cell, x, y, pixelsArgb);
                 RenderSystem.getDevice().createCommandEncoder()

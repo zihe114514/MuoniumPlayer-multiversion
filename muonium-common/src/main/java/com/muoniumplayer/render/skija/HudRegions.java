@@ -50,6 +50,18 @@ public final class HudRegions {
         r.include(r.transform.get(), x, y, w, h, padding);
     }
 
+    /** Replaying a sealed island writes its original device-space footprint regardless of the host CTM. */
+    public static void recordedItem(HudRegions footprint) {
+        HudRegions r = active;
+        if (r == null || r.full) return;
+        if (r.inside || r.generation.getAsInt() != r.checkpoint) {
+            r.full = true;
+            return;
+        }
+        r.inside = true;
+        r.union(footprint);
+    }
+
     public static void endItem() {
         HudRegions r = active;
         if (r != null && r.inside) {
@@ -74,7 +86,7 @@ public final class HudRegions {
         transform = null;
     }
 
-    void include(float[] m, double x, double y, double w, double h, int pad) {
+    public void include(float[] m, double x, double y, double w, double h, int pad) {
         if (m == null || m.length != 9 || !(w > 0 && h > 0) || pad < 0
                 || m[1] != 0 || m[3] != 0 || m[6] != 0 || m[7] != 0 || m[8] != 1
                 || !(m[0] > 0 && m[4] > 0)) {

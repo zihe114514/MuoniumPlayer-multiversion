@@ -101,6 +101,15 @@ public final class GameRestart {
         return new File(new File("config", "muonium"), "restart");
     }
 
+    // Set before the temporary player's first native lookup. This static belongs
+    // to its isolated player class loader, never to a normally installed copy.
+    private static volatile boolean sessionOnly;
+    public static boolean isSessionOnly() { return sessionOnly; }
+
+    public static void disableForLiveSession() {
+        sessionOnly = true;
+    }
+
     /** 是否已经布防（救援文案据此切换措辞）。 */
     public static boolean armed() {
         return stage == Stage.ARMED;
@@ -108,6 +117,7 @@ public final class GameRestart {
 
     /** 救援文案的一行状态；不需要说话时返回 null。由 SkijaNatives.nativeMissingLines 拼接。 */
     public static String statusLine() {
+        if (sessionOnly) return "临时模式不会退出游戏，请在加载器中重新检查资源";
         switch (stage) {
             case ARMED:
                 long remaining = countdownEndNanos == 0L ? -1L
@@ -133,6 +143,7 @@ public final class GameRestart {
 
     /** 渲染层加载成功的那一刻（SkijaNatives.adopt 的任何 TRUE 跃迁都会调）：删掉重启标记。 */
     public static void onNativesLoaded() {
+        if (sessionOnly) return;
         try {
             Files.deleteIfExists(markerFile().toPath());
         } catch (Throwable ignored) {
@@ -152,6 +163,7 @@ public final class GameRestart {
      * @param idle   当前是否安全（没有世界可被掐：{@code mc.level == null}）
      */
     public static void tick(Runnable stop, boolean idle) {
+        if (sessionOnly) return;
         try {
             // ① 仅 Skija 渲染伴生包安装后需要自动重启。
             if (stage == Stage.NONE && SkijaNatives.companionRestartPending()) {

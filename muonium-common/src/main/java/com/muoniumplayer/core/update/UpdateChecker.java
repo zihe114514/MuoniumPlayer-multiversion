@@ -156,6 +156,7 @@ public final class UpdateChecker {
             "qq.com",
             "afdian.com",
             "afdian.net",
+            "mcmod.cn",
     };
 
     private static final Object LOCK = new Object();

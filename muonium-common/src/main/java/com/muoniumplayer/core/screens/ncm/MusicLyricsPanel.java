@@ -20,6 +20,8 @@ import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.render.skija.SkijaEffects;
 import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.compat.d3d12.CompositionPlayback;
+import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.widgets.IconWidget;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -1012,34 +1014,26 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                     double layerTop = rowRenderY - 2.0 - glowPad;
                     double layerBottom = rowRenderY + fontHeight + 6.0 + glowPad;
                     io.github.humbleui.skija.Canvas ktvCanvas = SkijaGfx.canvas();
-                    int ktvLayer = ktvCanvas == null ? -1 : ktvCanvas.saveLayer(
-                            io.github.humbleui.types.Rect.makeLTRB(
-                                    (float) layerLeft, (float) layerTop,
-                                    (float) layerRight, (float) layerBottom), null);
-                    try {
-                        for (int wordIndex = first; wordIndex <= last; wordIndex++) {
-                            LyricLine.Word word = words.get(wordIndex);
-                            String[] glyphs = placement.glyphs[wordIndex];
-                            double[] advances = placement.charAdvances[wordIndex];
-                            double x = placement.x[wordIndex];
-                            for (int charIndex = 0; charIndex < glyphs.length; charIndex++) {
-                                double y = rowRenderY - word.emphasizes[Math.min(charIndex, word.emphasizes.length - 1)]
-                                        - qplayerWordRibbonLift(word, songProgress, activeK);
-                                String glyph = glyphs[charIndex];
-                                FontManager.pf65bold.drawString(glyph, x, y + 2.0,
-                                        hexColor(0, 0, 0, alpha * qBaseAlpha * .48f));
-                                FontManager.pf65bold.drawString(glyph, x, y, qplayerTextColor(alpha * qBaseAlpha));
-                                x += advances[charIndex];
+                    var area = io.github.humbleui.types.Rect.makeLTRB(
+                            (float) layerLeft, (float) layerTop, (float) layerRight, (float) layerBottom);
+                    boolean deferred = !progressBarDragging && CompositionLyrics.near(songProgress,
+                            words.get(first).timestamp, words.get(last).timestamp + Math.max(0, words.get(last).duration))
+                            && deferQplayerRow(words, placement, first, last, rowRenderY, songProgress, activeK,
+                            alpha * qBaseAlpha, area, rowLeft, rowRight);
+                    if (!deferred) {
+                        int ktvLayer = ktvCanvas == null ? -1 : ktvCanvas.saveLayer(area, null);
+                        try {
+                            drawQplayerInk(words, placement, first, last, rowRenderY, songProgress,
+                                    activeK, alpha * qBaseAlpha);
+                            if (ktvCanvas != null) {
+                                double sweepX = qplayerSweepX(words, placement, first, last,
+                                        rowLeft, rowRight, songProgress);
+                                applyQplayerSweepMask(ktvCanvas, sweepX, layerLeft, layerRight,
+                                        layerTop, layerBottom - layerTop, activeK);
                             }
+                        } finally {
+                            if (ktvLayer >= 0) ktvCanvas.restoreToCount(ktvLayer);
                         }
-                        if (ktvCanvas != null) {
-                            double sweepX = qplayerSweepX(words, placement, first, last,
-                                    rowLeft, rowRight, songProgress);
-                            applyQplayerSweepMask(ktvCanvas, sweepX, layerLeft, layerRight,
-                                    layerTop, layerBottom - layerTop, activeK);
-                        }
-                    } finally {
-                        if (ktvLayer >= 0) ktvCanvas.restoreToCount(ktvLayer);
                     }
 
                     // 副歌强调：整行的持续音发光更足。曲线由段号（bar/circle/beam）决定，
@@ -1242,6 +1236,45 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         return placement;
     }
 
+    private void drawQplayerInk(List<LyricLine.Word> words, LyricWordPlacement placement, int first, int last,
+                                double rowRenderY, double songProgress, float activeK, float opacity) {
+        for (int wordIndex = first; wordIndex <= last; wordIndex++) {
+            LyricLine.Word word = words.get(wordIndex);
+            String[] glyphs = placement.glyphs[wordIndex];
+            double[] advances = placement.charAdvances[wordIndex];
+            double x = placement.x[wordIndex];
+            for (int charIndex = 0; charIndex < glyphs.length; charIndex++) {
+                double y = rowRenderY - word.emphasizes[Math.min(charIndex, word.emphasizes.length - 1)]
+                        - qplayerWordRibbonLift(word, songProgress, activeK);
+                String glyph = glyphs[charIndex];
+                FontManager.pf65bold.drawString(glyph, x, y + 2.0, hexColor(0, 0, 0, opacity * .48f));
+                FontManager.pf65bold.drawString(glyph, x, y, qplayerTextColor(opacity));
+                x += advances[charIndex];
+            }
+        }
+    }
+
+    private boolean deferQplayerRow(List<LyricLine.Word> words, LyricWordPlacement placement, int first, int last,
+                                    double y, double position, float activeK, float opacity,
+                                    io.github.humbleui.types.Rect bounds, double left, double right) {
+        var spans = new java.util.ArrayList<CompositionLyrics.Span>(last - first + 1);
+        for (int i = first; i <= last; i++) {
+            LyricLine.Word word = words.get(i);
+            long start = word.timestamp;
+            long end = word.duration > 0 ? start + word.duration : i < last ? words.get(i + 1).timestamp : start + 1;
+            spans.add(new CompositionLyrics.Span(start, Math.max(start + 1, end),
+                    placement.x[i], placement.x[i] + placement.widths[i]));
+        }
+        return CompositionLyrics.row(position, spans, bounds, left - 32, right + 32, 16, 8,
+                0xffffffff, qplayerDarkMask(activeK), false,
+                () -> drawQplayerInk(words, placement, first, last, y, position, activeK, opacity));
+    }
+
+    private static int qplayerDarkMask(float activeK) {
+        float maskAlpha = 1f - (1f - .36f) * Math.max(0f, Math.min(1f, activeK));
+        return ((int) (maskAlpha * 255f) << 24) | 0x00FFFFFF;
+    }
+
     /** qplayer 的行扫光前沿。在该行之外偏移两个羽化宽度。 */
     private static double qplayerSweepX(List<LyricLine.Word> words, LyricWordPlacement placement,
                                         int first, int last, double rowLeft, double rowRight,
@@ -1276,8 +1309,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     private static void applyQplayerSweepMask(io.github.humbleui.skija.Canvas canvas,
                                               double sweepX, double layerLeft, double layerRight,
                                               double layerTop, double layerHeight, float activeK) {
-        float maskAlpha = 1f - (1f - .36f) * Math.max(0f, Math.min(1f, activeK));
-        int dark = ((int) (maskAlpha * 255f) << 24) | 0x00FFFFFF;
+        int dark = qplayerDarkMask(activeK);
         try (io.github.humbleui.skija.Shader gradient = io.github.humbleui.skija.Shader.makeLinearGradient(
                 (float) (sweepX - 8.0), (float) layerTop,
                 (float) (sweepX + 8.0), (float) layerTop,
@@ -1744,13 +1776,19 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         // 播放进度条填充：MC 1.8.9 主 framebuffer 无 stencil，stencil 裁剪失效，改为按 perc 直接画 partial 宽度圆角矩形。
         double fillWidth = progressBarWidth * perc;
         if (presentation.preparing) {
-            double travel = .5 - .5 * Math.cos(System.nanoTime() / 440_000_000.0 * Math.PI * 2);
+            double phase = System.nanoTime() / 440_000_000.0;
+            double travel = .5 - .5 * Math.cos(phase * Math.PI * 2);
             double span = progressBarWidth * .22;
-            roundedRect(elementsXOffset + (progressBarWidth - span) * travel,
-                    progressBarYOffset - progressBarHeight * .5, span, progressBarHeight,
-                    Math.min(2.5, progressBarHeight * .5),
-                    reAlpha(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), alpha * .85f));
-        } else if (fillWidth > 0) {
+            int waiting = reAlpha(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), alpha * .85f);
+            if (!CompositionPlayback.loading(elementsXOffset, progressBarYOffset, progressBarWidth,
+                    progressBarHeight, 2.5, span, waiting, phase, .44)) {
+                roundedRect(elementsXOffset + (progressBarWidth - span) * travel,
+                        progressBarYOffset - progressBarHeight * .5, span, progressBarHeight,
+                        Math.min(2.5, progressBarHeight * .5), waiting);
+            }
+        } else if ((!clockReady || progressBarDragging || !CompositionPlayback.progress(snapshot, elementsXOffset,
+                progressBarYOffset, progressBarWidth, progressBarHeight, progressBarHeight * .3125,
+                hexColor(1, 1, 1, alpha))) && fillWidth > 0) {
             roundedRect(elementsXOffset, progressBarYOffset - progressBarHeight * .5, fillWidth,
                     progressBarHeight, Math.min((this.progressBarHeight / 8.0f) * 2.5, fillWidth * .5),
                     hexColor(1, 1, 1, alpha));

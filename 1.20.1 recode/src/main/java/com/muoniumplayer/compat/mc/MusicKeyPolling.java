@@ -18,15 +18,8 @@ import java.util.Set;
 /**
  * 1.20.1 的播放快捷键触发：每 tick 读一次硬件键态，按下沿交给共享 {@link MusicKeybindDispatch}。
  *
- * <p><b>为什么这棵树不用 {@code MusicKeybindMixin}（其余六棵树都用）。</b>
- * 1.20.1 Forge 47 的 fmlloader 不读 {@code mods.toml} 的 {@code [[mixins]]} 段
- * （那是 NeoForge 语法），发布 jar 也没有 {@code MixinConfigs} 清单属性，所以本树全部
- * mixin 在 Forge 生产环境根本不加载 —— 用户实测主菜单按键无反应，Forge {@code debug.log}
- * 里本 mod 的容器只走到 {@code MixinPlatformAgentDefault}，没有任何 mixin 配置注册行；
- * 而 Embeddium 的配置能注册，靠的正是清单里的 {@code MixinConfigs}。叠加 Forge 生产环境
- * 是 SRG 方法名、本仓库不为 Forge 生成 refmap，注入目标名也对不上。与其给一侧特供一条
- * 永远不走的路，不如用两个加载器都成立的轮询（Fabric 侧对应的 mixin 也一并撤掉，
- * 避免两条路径同时命中造成每 tick 双触发）。</p>
+ * <p>两端保留同一条轮询路径。Forge 已登记核心 Mixin，仍须排除 MusicKeybindMixin，
+ * 以免同一次按键既在事件回调又在 tick 触发。</p>
  *
  * <p>{@link InputConstants#isKeyDown(long, int)} 直接问 GLFW 当前键态，与是否打开界面无关，
  * 主菜单 / 暂停菜单 / 设置页都拿得到；原版 {@code Screen#hasControlDown()} 等判断走的正是

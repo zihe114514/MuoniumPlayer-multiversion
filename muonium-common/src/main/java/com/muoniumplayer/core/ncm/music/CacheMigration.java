@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.settings.ConfigPaths;
+import com.muoniumplayer.core.settings.MediaCacheSpace;
 import com.muoniumplayer.core.settings.MediaStorage;
 import java.io.IOException;
 import java.nio.channels.FileChannel;
@@ -11,7 +12,6 @@ import java.util.function.Consumer;
 
 /** Copy recognized files only, compare bytes before publishing, never replace a conflicting destination. */
 final class CacheMigration {
-    private static final long RESERVE = 256L << 20;
     private final Consumer<String> update;
     private long copied, redundant, processed, size;
     private int skipped;
@@ -84,8 +84,7 @@ final class CacheMigration {
     }
 
     static void requireSpace(Path dir, long bytes) throws IOException {
-        long free = Files.getFileStore(dir).getUsableSpace();
-        if (bytes > free - RESERVE) throw new IOException("Insufficient free space for media cache");
+        MediaCacheSpace.require(dir, bytes);
     }
 
     void transfer(Path source, Path target, boolean reclaim) throws IOException {

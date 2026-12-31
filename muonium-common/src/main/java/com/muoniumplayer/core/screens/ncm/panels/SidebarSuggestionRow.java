@@ -20,6 +20,8 @@ final class SidebarSuggestionRow extends Panel {
     private final SidebarSearch search;
 
     private final int index;
+    private float active;
+    private SearchSuggestService.Suggestion displayed;
 
     SidebarSuggestionRow(SidebarSearch search, int index) {
         this.search = search;
@@ -34,8 +36,14 @@ final class SidebarSuggestionRow extends Panel {
         highlight.setBeforeRenderCallback(() -> {
             highlight.setMargin(0);
             highlight.setRadius(SPlayerStyle.RADIUS_MD);
-            highlight.setColor(SPlayerStyle.onSurface());
-            highlight.setAlpha(this.isActive() ? .10f : 0f);
+            SearchSuggestService.Suggestion next = current();
+            if (next != displayed) {
+                displayed = next;
+                active = 0;
+            }
+            active = SPlayerStyle.approach(active, isActive() ? 1 : 0);
+            highlight.setColor(SPlayerStyle.primary());
+            highlight.setAlpha(.13f * active);
         });
 
         LabelWidget kind = new LabelWidget(this::kindText, FontManager.pf14);
@@ -52,9 +60,9 @@ final class SidebarSuggestionRow extends Panel {
         name.setClickable(false);
         name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
         name.setBeforeRenderCallback(() -> {
-            name.setColor(SPlayerStyle.onSurface());
+            name.setColor(SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), active));
             name.centerVertically();
-            name.setPosition(6, name.getRelativeY());
+            name.setPosition(6 + SPlayerStyle.px(3) * active, name.getRelativeY());
             name.setMaxWidth(Math.max(1, this.getWidth() - 6 - kind.getWidth() - 10));
         });
 

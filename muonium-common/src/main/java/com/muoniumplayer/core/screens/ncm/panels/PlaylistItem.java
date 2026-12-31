@@ -1,11 +1,11 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.HeartModeManager;
-import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
@@ -14,7 +14,6 @@ import com.muoniumplayer.core.rendering.MusicBrandIcons;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
@@ -72,6 +71,16 @@ final class PlaylistItem extends Panel {
     /** 「点＋新建」「登录后加载」这类提示行：没有图标，文字压暗一档。 */
     private final boolean hint;
     private float hover;
+    private final IconGesture gesture = new IconGesture();
+    private IconGesture heartBeat;
+    private PlayerEntrance opening;
+    private double delay;
+
+    void onOpening(PlayerEntrance entrance, int order) {
+        opening = entrance;
+        delay = .045 + Math.min(order, 12) * .031;
+    }
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
     private boolean coverRequested;
 
     PlaylistItem(String icon, Supplier<String> label, Runnable onClick) {
@@ -99,6 +108,7 @@ final class PlaylistItem extends Panel {
                          Supplier<String> label, Runnable onClick,
                          String lucideIcon) {
         this.label = label;
+        useClickBounds();
         this.onClick = onClick;
         this.hint = "·".equals(icon);
         this.splayerIcon = splayerIconFor(icon, lucideIcon);
@@ -158,6 +168,8 @@ final class PlaylistItem extends Panel {
             return true;
         }
         if (mouseButton == 0) {
+            feedback.click();
+            if (splayerIcon != null && !showsCover() && !hint) gesture.fire();
             this.selected = true;
 
             this.onClick.run();
@@ -168,6 +180,7 @@ final class PlaylistItem extends Panel {
             // 点击可能重建侧栏，失效当前实例的选中缓存。
             NCMScreen.getInstance().getPlaylistsPanel().invalidateSelectionCache();
         } else if (mouseButton == 1 && this.onSecondaryClick != null) {
+            feedback.click();
             this.onSecondaryClick.run();
         }
 
@@ -203,12 +216,15 @@ final class PlaylistItem extends Panel {
 
     /** 进入 / 退出心动模式。进行中时按钮点亮，再点一次退出；进入要走一次网络，期间防连点。 */
     private void toggleHeartMode() {
-        if (CloudMusic.isHeartModeActive()) {
+        boolean active = CloudMusic.isHeartModeActive();
+        if (!active && HeartModeManager.isRequesting()) return;
+        if (heartBeat == null) heartBeat = new IconGesture();
+        heartBeat.fire();
+        if (active) {
             CloudMusic.exitHeartMode();
             DownloadDynamicIsland.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
             return;
         }
-        if (HeartModeManager.isRequesting()) return;
         DownloadDynamicIsland.showModelOperationResult("心动模式", "正在根据你的红歌曲目准备推荐…", true);
         HeartModeManager.enterAsync(null, result ->
                 DownloadDynamicIsland.showModelOperationResult("心动模式", result.message, result.success));
@@ -251,7 +267,7 @@ final class PlaylistItem extends Panel {
     }
 
     boolean hoverActive() {
-        return hover != 0f || heartHover != 0f;
+        return gesture.moving() || (heartBeat != null && heartBeat.moving()) || hover != 0f || heartHover != 0f || feedback.press() != 0;
     }
 
     boolean idleRow() {
@@ -292,13 +308,18 @@ final class PlaylistItem extends Panel {
     }
 
     private ReversibleProgress activeProgress;
+    private boolean paintedSelection;
     private double highlightOffset;
 
     private float advanceActiveProgress() {
         if (activeProgress == null) {
             activeProgress = new ReversibleProgress(220.0, 220.0, 64.0);
             activeProgress.jump(selected);
+        } else if (selected && !paintedSelection && splayerIcon != null && !hint && !showsCover()
+                && !gesture.moving()) {
+            gesture.fire();
         }
+        paintedSelection = selected;
         return (float) activeProgress.update(selected, SPlayerStyle.frameNanos(), 1);
     }
 
@@ -311,16 +332,13 @@ final class PlaylistItem extends Panel {
         PlayList list = this.playlist;
         Location location = list.getCoverLocation();
         this.coverRequested = true;
-        if (TextureManager.getInstance().getTexture(location) != null) return;
-        String secureUrl = list.getCoverUrl().replace("http://", "https://");
-        String requestUrl = list.getPlatform() == MusicPlatform.QQ || list.getPlatform() == MusicPlatform.QISHUI
-                || list.isSearchMode() ? secureUrl : secureUrl + "?param=256y256";
-        Textures.downloadTextureAndLoadAsync(requestUrl, location);
+        PlaylistWidget.requestCover(list, location);
     }
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+        feedback.update(testHovered(mouseX, mouseY));
+        this.hover = feedback.hover();
         float activeT = this.advanceActiveProgress();
         float alpha = this.getAlpha();
         double x = this.getX();
@@ -342,6 +360,11 @@ final class PlaylistItem extends Panel {
             SPlayerStyle.fill(x, top + inset, bar, Math.max(0, height - inset * 2),
                     bar * .5, SPlayerStyle.a(primary, 1.0, alpha));
         }
+        if (feedback.press() > 0) {
+            double inset = SPlayerStyle.px(2) * feedback.press();
+            SPlayerStyle.fill(x + inset, y + inset, width - inset * 2, height - inset * 2, SPlayerStyle.RADIUS_LG,
+                    SPlayerStyle.a(SPlayerStyle.primary(), .13 * feedback.press(), alpha));
+        }
         int ink = this.inkColor(activeT);
         double left = x + SPlayerStyle.px(12);
         double textX;
@@ -359,7 +382,15 @@ final class PlaylistItem extends Panel {
         } else {
             double iconBox = SPlayerStyle.px(20);
             if (this.splayerIcon != null) {
-                SPlayerIcons.draw(this.splayerIcon, left + iconBox * .5, centerY, iconBox, ink);
+                float mark = opening == null ? 1 : opening.phase(delay, delay + .41);
+                double cx = left + iconBox * .5, cy = centerY + PlayerEntrance.lift(mark);
+                double side = iconBox * (.76 + .24 * mark);
+                int tint = fadeInk(ink, mark);
+                if (SPlayerIcons.HEART.equals(splayerIcon)) {
+                    IconParts.likedMusic(gesture, cx, cy, side, tint, activeT, hover, feedback.press());
+                } else {
+                    gesture.draw(splayerIcon, cx, cy, side, tint, hover, feedback.press());
+                }
             }
             textX = left + iconBox + SPlayerStyle.px(12);
         }
@@ -370,6 +401,8 @@ final class PlaylistItem extends Panel {
             // 标签来自异步快照（账号名、歌单名），一次读失败不能带崩整列侧栏；下一帧再读。
             text = "";
         }
+        float caption = opening == null ? 1 : opening.phase(delay + .095, delay + .58);
+        textX += SPlayerStyle.px(2 * hover - feedback.press()) + PlayerEntrance.lift(caption);
         double textLimit = x + width - SPlayerStyle.px(12) - textX;
         if (this.heartModeTrailing) {
             double[] button = this.heartButton();
@@ -377,7 +410,8 @@ final class PlaylistItem extends Panel {
             paintedHeart = active;
             boolean over = testHovered(mouseX, mouseY) && this.inHeartButton(mouseX - x, mouseY - y);
             this.heartHover = SPlayerStyle.approach(this.heartHover, over ? 1f : 0f);
-            float inkAlpha = active || over ? 1f : .55f + .45f * this.heartHover;
+            float inkAlpha = active ? 1f : .55f + .45f * this.heartHover;
+            alpha *= caption;
             if (active || this.heartHover > .01f) {
                 // SButton tertiary：点亮时 primary/16 的圆底，悬停 on-surface/8。
                 SPlayerStyle.fill(x + button[0], y + button[1], button[2], button[2], button[2] * .5,
@@ -385,15 +419,20 @@ final class PlaylistItem extends Panel {
                                 ? SPlayerStyle.a(SPlayerStyle.primary(), .16 + .10 * this.heartHover, alpha)
                                 : SPlayerStyle.a(SPlayerStyle.onSurface(), .08 * this.heartHover, alpha));
             }
-            SPlayerIcons.draw(SPlayerIcons.HEART_MODE, x + button[0] + button[2] * .5, centerY,
-                    SPlayerStyle.px(16), active
+            if (heartBeat == null) heartBeat = new IconGesture();
+            heartBeat.draw(SPlayerIcons.HEART_MODE, x + button[0] + button[2] * .5, centerY,
+                    SPlayerStyle.px(16 + 1.8 * heartHover), active
                             ? SPlayerStyle.a(SPlayerStyle.primary(), 1.0, alpha)
                             : SPlayerStyle.a(SPlayerStyle.onSurface(), inkAlpha, alpha));
             // 文字止于按钮左侧，不让歌单名压到按钮上。
             textLimit = x + button[0] - SPlayerStyle.px(6) - textX;
         }
         SPlayerStyle.text(SPlayerStyle.textSm(false), text, textX, centerY,
-                Math.max(0.0, textLimit), ink);
+                Math.max(1, textLimit), fadeInk(ink, caption));
+    }
+
+    private static int fadeInk(int ink, float level) {
+        return level == 1 ? ink : (ink & 0xffffff) | (Math.round((ink >>> 24) * level) << 24);
     }
 
     private static final double RETIRE_SLIDE_X = 12.0;

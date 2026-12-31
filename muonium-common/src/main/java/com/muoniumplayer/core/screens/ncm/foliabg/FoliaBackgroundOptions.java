@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.foliabg;
 
+import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 
 import java.io.File;
@@ -643,9 +644,8 @@ public final class FoliaBackgroundOptions {
         int clamped = clampKind(kind);
         FoliaBackgroundConfig.backgroundKind = clamped;
         if (isQPlayer(clamped)) {
-            if (hudBridge != null) {
-                hudBridge.setBackgroundMode(clamped == KIND_QPLAYER_BLUR ? 1 : 0);
-            }
+            HudConfig.fullscreenLyricBackgroundMode = clamped == KIND_QPLAYER_BLUR ? 1 : 0;
+            HudConfig.save();
         } else {
             FoliaBackgroundConfig.mode = FoliaBackgroundMode
                     .byIndex(clamped - KIND_FOLIA_FIRST).storedId();
@@ -656,32 +656,23 @@ public final class FoliaBackgroundOptions {
     /** 某一档在界面上显示的名字。QPlayer 流体那一档带当前算法名，信息量更大。 */
     public static String kindLabel(int kind) {
         int clamped = clampKind(kind);
-        if (clamped == KIND_QPLAYER_FLUID && hudBridge != null) {
-            String style = hudBridge.fluidStyleName();
-            if (style != null && !style.isEmpty()) return KIND_LABELS[clamped] + " · " + style;
-        }
-        return KIND_LABELS[clamped];
+        return clamped == KIND_QPLAYER_FLUID ? KIND_LABELS[clamped] + " · " + fluidName() : KIND_LABELS[clamped];
     }
 
-    /**
-     * 读 / 写 QPlayer 那两个字段的钩子。
-     *
-     * <p>不让本类直接 import {@code HudConfig}：那个类是<b>按版本分叉</b>的
-     * （见 {@code SHARE-MANIFEST.md}），共享层直接引用会让老树编译不过。由
-     * {@code LyricStyleQuickPanel} 在类初始化时登记实现。</p>
-     */
-    public interface HudBridge {
-        void setBackgroundMode(int mode);
+    private static final String[] FLUID_NAMES = {"Pixi 四层", "AMLL 网格", "Classic warp"};
 
-        int backgroundMode();
+    public static String[] fluidNames() { return FLUID_NAMES.clone(); }
 
-        String fluidStyleName();
+    public static int fluidIndex() {
+        int style = HudConfig.fullscreenLyricFluidStyle;
+        return style >= 0 && style < FLUID_NAMES.length ? style : 0;
     }
 
-    private static HudBridge hudBridge;
+    public static String fluidName() { return FLUID_NAMES[fluidIndex()]; }
 
-    public static void installHudBridge(HudBridge value) {
-        hudBridge = value;
+    public static void selectFluid(int index) {
+        HudConfig.fullscreenLyricFluidStyle = Math.floorMod(index, FLUID_NAMES.length);
+        HudConfig.save();
     }
 
     /** 某一档下面要显示哪些参数行 —— 「切换即换配置项」就靠它。 */

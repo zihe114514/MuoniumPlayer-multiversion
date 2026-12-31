@@ -63,11 +63,17 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 - 并行用户的 `26.3/src/test/.../WorldBillboardCanvasPictureCacheTest.java` 只引用本树包可见内部 API `WorldBillboard.CanvasPictureCache`；其他六树当前未定义该类型。该测试检查 Picture/纹理对象身份、像素尺寸和失效规则，按版本差异测试登记 OPTIONAL_TEST；不是直接调用原版 MC 新 API 的证据。本轮只读确认归属，未执行或改动测试，不计入设置中心验证成果。
 
+2026-12-28 补充。全局设置的分组索引和主题、样式、速度预览均在共享 `core/screens/ncm`。控件按条目模型给出的可见性、锁定原因与可选值绘制。标题和开关借用音效工作台的绘制逻辑，各弹层独立持有画笔、派生字体和时钟。退出或宿主关闭时释放，不让上一页继续响应输入。当前约定见[全局设置弹层](../docs/实现约定-内置Skija设置中心.md)的首节。
+
 ### 3.2 播放队列与封面流（2026-12-13）
 
 - `PlayNextLedger` 以插入副本区分每次排队，编辑范围仅限当前曲目之后的连续待播段。显示角标才按音源身份或换源配对匹配。换源时每个待播位置独立迁移，不能让多个位置共用一个替身对象。
 - `CoverflowOverlay` 与 `CoverflowAlbums` 由共享根提供。封面流和主播放器各自只将 `playerFadeSpeed` 用于整屏转场。屏幕回调、键鼠与绘制仍走版本桥。后台完成分组后在客户端校验本次加载，关屏和重新打开都作废旧结果。
 - `AnimationSpeedStaticTest`、`PlayerFadeSpeedProbeTest` 已收为共享测试。调整职责时同步检查这两组、`SharedLayoutStaticTest` 和相关行为测试。
+
+### 可选运行期入口
+
+`src/runtime/java` 只由现代树通过 `gradle/player-runtime.gradle` 挂载到主包。此目录仍遵守 Java 17、零加载器符号和唯一归属。它负责已启动实例的会话、主包类环境和窗口回调交接。实际事件、映射和不同游戏版本的屏幕调用分别在外壳和 RuntimeHost。验证与移植规则见仓库根的「主包运行期接入与版本维护」。
 
 ## 4. 新文件与归属变更
 
@@ -137,9 +143,9 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 - 新增可下载组件通过 ComponentManager 登记目录提供者。默认网络传输传入与下载页一致的组件 ID，复用统一队列、断点和镜像校验。耗时校验只在后台运行，锁内复核现有文件后才可下载。受管文件删除须验证归属，不能递归清理用户选择的目录。
 - 新增媒体类型时同步 MediaCache 分类、CacheManager 回收保护和 CacheGuard 使用锁测试。诊断结果不得直接授权删除。组件、凭据、个人配置和本地原曲不进入媒体缓存额度。
 
-### 存储设置界面（2026-12-24）
+### 存储设置界面（2026-12-29）
 
-- 入口保持 PresetsHudSection 的 presets 分类。配置模式和外部组件路径经 StoragePreferences 存在用户根的实例偏好文件中。禁止从整合包自动采纳可执行组件路径。诊断与目录访问在后台执行，设置页只消费统计结果。用户主动选择的模式与目录下次启动生效。
+- 入口保持 PresetsHudSection 的 presets 分类。配置模式和外部组件路径经 StoragePreferences 存在用户根的实例偏好文件中。安卓等系统用户目录不可用的环境只在实例的 `config/muonium/storage/mode-v1.json` 保存存储模式，账号读写仍停用。禁止从整合包自动采纳可执行组件路径。诊断与目录访问在后台执行，设置页只消费统计结果。用户主动选择的模式与目录下次启动生效。
 
 ## 7. 验收与交付
 
@@ -152,8 +158,18 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 `test` 不能覆盖另一 loader 编译，`build` 不能证明游戏内渲染、音频或 Mixin 成功。按根规范补运行验证，并逐项列明通过、失败和未运行范围。纯 Markdown 改动只需文档一致性校验。
 
-## DX12 独立界面（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-八树共用 `render/d3d12`（设备协议、原生库与本机偏好）、`compat/d3d12`（Skija 绘制、GL 互通、探针）和 `render/skija/DxSession`（窗口线程帧生命周期）。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。工作线程只接收已封口的 Picture，GL 借用图、窗口底图和可变 UI 不交给工作线程。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
+九树在各自挂载的 MuoniumPlayerExtension.init 中登记本树 Display::getHwnd，调用时再从窗口线程读取实际句柄。设置只切换播放器和 HUD。RenderMode 的 host、dx12、vulkan 是本机键，兼容已有 renderBackend 和 dx12Fps。游戏后端与 UI 后端须分开记录，禁止重建游戏设备来实现界面切换。启动失败或驱动不兼容时保留游戏内路径。
 
-「渲染方式」由 RenderingHudSection 加入 HudSettingsModel。INFO 是只读动态说明。后端与帧率只通过 HudConfig.localSnapshot 保存及本机读档恢复，不写入预设或分享码。库打包和探针见[原生模块说明](../native/d3d12/README.md)。
+只有登记了 HWND 来源的宿主可启用 DirectComposition。DxPresentation 在窗口线程管理代际、回退和关闭，CompositionWorker 独占交换链、Skija 上下文和本地 Fence。DxCapture 发布封口图层和不可变的运镜、播放时间及几何数据。仅在游戏线程访问控件、字体、音频对象和输入。不可拆分的 saveLayer 或路径裁剪保留原始录制。不要把游戏回调、借用的 GPU 图像或录制画布交给独立线程。HudFrameClock 的位置复用仅限当前绘制，独立时钟按速度有界外推。窗口重建、清层、丢帧和退出分别归还持有的图层引用。
+
+OpenGL 游戏窗口的独立 DX12 模式由窗口线程的 DxGpu 采集实时纹理。只交接持有原生引用的 D3DDevice.Layer，独立队列等待生产完成再复制，读取 Fence 完成前 FrameRing 不可复用该槽。发布、覆盖、取消和退出都要归还引用，取消也须保留生产 Fence。单独验证普通录制、实时层、切换和窗口重建。世界歌词的资源与批处理不交给呈现线程。
+
+ABI 4 起的 VulkanOutput 以 DXGI 适配器 LUID 创建独立 Vulkan 1.2 设备，复用三张 D3D12 共享纹理和两条时间线。窗口没有 GL 上下文时禁止读取 GL 设备信息。独立 Vulkan 不借用游戏 Vulkan 设备或队列。上下文的排空、Skia 资源释放、原生对象销毁按所有权顺序进行。GPU 私有纹理的帧若不能跨设备共享，必须退回游戏内合成，设置如实显示。切换时先停止旧代，退出后才对同一 HWND 创建另一个目标。
+
+独立路径共用 `render/d3d12`、`compat/d3d12` 和 `render/skija/DxSession`。宿主保留本树的 SkijaHost、窗口注入或事件、图集适配。延迟合成树用 beginComposite，原本即时合成的树在单个真实帧末用 finishImmediateFrame。Vulkan 宿主先尝试交接封口 UI，再消费游戏侧世界歌词或不适用独立呈现的图层。尺寸变化、切换和退出需撤销外部图像提供者、清理玻璃和 HUD 引用并归还导入资源。
+
+「渲染方式」由 RenderingHudSection 加入 HudSettingsModel。INFO 是只读动态说明。后端与帧率只通过 HudConfig.localSnapshot 保存及本机读档恢复，不写入预设或分享码。dx12Fps 为 -1 时取消独立界面的提交上限，缺失或 0 沿用启动默认值。所有限速点通过 RenderMode.frameIntervalNanos() 取得间隔。ABI 5 的即时提交仍等待交换链可用与上一轮 GPU 完成，静止时必须休眠。库打包和探针见[原生模块说明](../native/d3d12/README.md)。
+
+非 Windows x64 平台只允许「跟随游戏」。渲染菜单保留独立后端名称，置灰并注明平台要求，鼠标、方向键和循环操作都不能选中。启动参数与旧配置同样受 RenderMode 的平台判断约束，游戏自身使用 Vulkan 不影响该判断。

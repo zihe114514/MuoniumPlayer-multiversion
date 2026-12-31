@@ -41,9 +41,11 @@ class DetailPagesStaticTest {
         // size-40 → size-20。
         assertTrue(header.contains("COVER_EXPANDED = SPlayerStyle.px(160)"));
         assertTrue(header.contains("COVER_COLLAPSED = SPlayerStyle.px(80)"));
-        // 标题 text-3xl → text-xl 是连续过渡的：按比例缩放，不在两档字体间瞬切。
+        // 页标题从 28 到 24 连续缩放，普通页和加载页使用同一字体。
         String line = read("DetailTextLine.java");
-        assertTrue(header.contains("CFontRenderer titleFont = SPlayerStyle.text3xl()")
+        assertTrue(header.contains("CFontRenderer titleFont = SPlayerStyle.pageTitle()")
+                && read("DeferredPanel.java").contains("SPlayerStyle.pageTitle()")
+                && header.contains("TITLE_FONT_EXPANDED = 28.0") && header.contains("TITLE_FONT_COLLAPSED = 24.0")
                 && header.contains("titleLine.draw(titleFont, rawTitle")
                 && header.contains("LINE_EXPANDED * scale, scale,")
                 && line.contains("SPlayerStyle.textScaled(font, preview, x, centerY, width, color, scale)")

@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudRegions;
 import java.util.Arrays;
 import com.muoniumplayer.core.ncm.music.AudioSpectrumAnalyzer;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -54,13 +55,24 @@ public final class MusicSpectrumRenderer {
             if(fullWidth) {
                 int barLimit = SpectrumVisualMath.fullWidthBarLimit(
                         HudConfig.spectrumBarCountPreset, HudConfig.spectrumCustomBarCount);
-                FULL.draw(SkijaGfx.canvas(),DISPLAY,0f,width,height,
-                        SpectrumVisualMath.fullHeight(height,heightScale()),opacity()*reveal,colorA,colorB,barLimit);
+                float high = SpectrumVisualMath.fullHeight(height,heightScale());
+                HudRegions.item(0, height-high, width, high, 2);
+                try {
+                    FULL.draw(SkijaGfx.canvas(),DISPLAY,0f,width,height,high,opacity()*reveal,colorA,colorB,barLimit);
+                } finally {
+                    HudRegions.endItem();
+                }
             } else {
                 float high=Math.min(24f,height*.06f)*heightScale();
                 float opacity=opacity()*.82f*reveal;
-                LEFT.draw(SkijaGfx.canvas(),DISPLAY,0,BANDS/2,16f,height-7f,wing,high,opacity,colorA,colorB);
-                RIGHT.draw(SkijaGfx.canvas(),DISPLAY,BANDS/2,BANDS/2,width-16f-wing,height-7f,wing,high,opacity,colorB,colorA);
+                // One clipped band leaves room for the card, lyrics and island in the same HUD.
+                HudRegions.item(0, height-high-9, width, high+4, 2);
+                try {
+                    LEFT.draw(SkijaGfx.canvas(),DISPLAY,0,BANDS/2,16f,height-7f,wing,high,opacity,colorA,colorB);
+                    RIGHT.draw(SkijaGfx.canvas(),DISPLAY,BANDS/2,BANDS/2,width-16f-wing,height-7f,wing,high,opacity,colorB,colorA);
+                } finally {
+                    HudRegions.endItem();
+                }
             }
         } catch(Throwable failure) { fail(failure); }
         finally {

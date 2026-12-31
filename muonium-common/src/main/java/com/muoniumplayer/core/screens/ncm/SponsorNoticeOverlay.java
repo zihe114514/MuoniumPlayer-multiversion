@@ -12,6 +12,9 @@ import com.muoniumplayer.core.update.SponsorNotice;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.other.BrowserUtils;
 import com.muoniumplayer.party.ui.PartyIcons;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.types.Rect;
 
@@ -27,7 +30,7 @@ public final class SponsorNoticeOverlay extends NCMPanel {
     public static final String AFDIAN_IMAGE = "/assets/muonium/textures/sponsor/afdian-qr.png";
     public static final String WECHAT_IMAGE = "/assets/muonium/textures/sponsor/wechat-qr.jpg";
     private static final double INSET = 24;
-    private static final double HEADER = 98;
+    private static final double HEADER = 82;
     private static final double GAP = 16;
     private static final String BODY = "MuoniumPlayer 是纯公益、免费的音乐 MOD。\n如果它让你的游戏时光更好听，可以自愿支持开发与日常维护。";
 
@@ -54,6 +57,8 @@ public final class SponsorNoticeOverlay extends NCMPanel {
     private boolean released;
     private boolean initialized;
     private int enlarged = -1;
+    private int requested = -1;
+    private final Tween page = new Tween(1, 165, SettingsMotion.CSS_EASE);
     private String status = "不赞助，功能一个都不少。谢谢你愿意听到这里～";
     private String[] bodyLines = new String[0];
     private CFontRenderer wrappedFont;
@@ -87,9 +92,8 @@ public final class SponsorNoticeOverlay extends NCMPanel {
     public boolean shouldClose() { return clock.isGone(); }
 
     public void handleEscape() {
-        if (enlarged >= 0 && !closing) {
-            enlarged = -1;
-            viewport.scrollToOffsetImmediately(0);
+        if ((enlarged >= 0 || requested >= 0) && !closing) {
+            requested = -1;
         } else {
             dismiss(false);
         }
@@ -144,7 +148,7 @@ public final class SponsorNoticeOverlay extends NCMPanel {
                 (x, y, input) -> super.onDWheelReceived(x, y, input));
     }
 
-    private boolean acceptsInput() { return !closing && phase == 1; }
+    private boolean acceptsInput() { return !closing && phase == 1 && enlarged == requested && page.value() == 1; }
 
     @Override
     public void onInit() {
@@ -152,20 +156,19 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         initialized = true;
         setBeforeRenderCallback(() -> {
             presentation = TransitionCurveCache.MOTION.at(phase = clock.tick());
+            long now = SPlayerStyle.frameNanos();
+            if (!closing && page.update(enlarged == requested ? 1 : 0, now) == 0 && enlarged != requested) {
+                enlarged = requested;
+                viewport.scrollToOffsetImmediately(0);
+                page.update(1, now);
+            }
         });
         dialog = NcmExpressive.shell(this, 820, () -> 660, () -> presentation, () -> dismiss(false));
         dialog.setBeforeRenderCallback(this::measure);
-        NcmExpressive.medallion(dialog, PartyIcons.VIP, () -> 46, () -> 34, () -> 44,
-                () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(dialog, () -> "让喜欢的音乐，继续陪伴", NcmExpressive::captionFont,
-                () -> 80, () -> 34, () -> dialog.getWidth() - 164, () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.label(dialog, () -> enlarged < 0 ? "谢谢你和 Muonium 一起听歌" : channels[enlarged].title + " · 放大查看",
-                NcmExpressive::dialogTitleFont, () -> INSET, () -> 77,
-                () -> dialog.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().text());
-        NcmExpressive.hitSurface(dialog, () -> dialog.getWidth() - 66, () -> 13, () -> 42, () -> 42, 21,
-                () -> NcmExpressivePalette.live().container(), () -> dismiss(false));
-        NcmExpressive.icon(dialog, PartyIcons.CLOSE, NcmSheet.ICON_M, () -> dialog.getWidth() - 45,
-                () -> 34, () -> NcmExpressivePalette.live().muted());
+        new PlayerPromptHeader(dialog, () -> HEADER, SPlayerIcons.HEART,
+                () -> enlarged < 0 ? "支持 MuoniumPlayer" : channels[enlarged].title + " · 放大查看",
+                () -> "自愿赞助  ·  已陪伴你启动游戏 " + launches + " 次",
+                () -> NcmExpressivePalette.live().primary(), () -> dismiss(false));
 
         viewport = new ScrollPanel() {
             @Override protected boolean acceptsTouchInput() { return acceptsInput(); }
@@ -179,7 +182,7 @@ public final class SponsorNoticeOverlay extends NCMPanel {
             viewport.setBounds(dialog.getWidth(), Math.max(1, dialog.getHeight() - HEADER - footerHeight() - readReserve()));
             viewport.setPosition(0, HEADER);
             content.setBounds(dialog.getWidth(), contentHeight);
-            viewport.setAlpha((float) clock.layer(.10, .82));
+            viewport.setAlpha((float) (clock.layer(.10, .82) * page.value()));
         });
         content = new Panel() {
             @Override protected boolean shouldClickChildren(double x, double y) {
@@ -188,10 +191,9 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         };
         viewport.addChild(content);
         content.setClickable(false).setBeforeRenderCallback(() -> content.setBounds(dialog.getWidth(), contentHeight));
-        NcmExpressive.surface(content, () -> INSET, () -> 0, () -> innerWidth(), () -> introHeight, 20,
-                () -> NcmExpressivePalette.live().primaryContainer());
-        NcmExpressive.label(content, () -> enlarged < 0 ? "已经累计启动游戏 " + launches + " 次了～" : "扫码前，请确认收款方为心事抱抱",
-                NcmExpressive::labelFont, () -> INSET + 18, () -> 25,
+
+        NcmExpressive.label(content, () -> enlarged < 0 ? "感谢你和我们一起听歌" : "扫码前，请确认收款方为心事抱抱",
+                NcmExpressive::labelFont, () -> INSET, () -> 13,
                 () -> innerWidth() - 36, () -> NcmExpressivePalette.live().containerInk());
         for (Channel channel : channels) buildChannel(channel);
 
@@ -219,14 +221,14 @@ public final class SponsorNoticeOverlay extends NCMPanel {
                 NcmExpressive.ActionStyle.NEUTRAL, () -> INSET,
                 () -> dialog.getHeight() - footerHeight() - 32, () -> needsReadControls() ? 94 : 0,
                 () -> needsReadControls() ? 28 : 0, () -> {
-                    if (enlarged >= 0) { enlarged = -1; viewport.scrollToOffsetImmediately(0); }
+                    if (enlarged >= 0) requested = -1;
                     else viewport.scrollToOffsetImmediately(viewport.targetScrollOffset - viewport.getHeight() * .8);
                 });
         NcmExpressive.action(dialog, PartyIcons.CHEVRON_RIGHT, () -> "下翻",
                 NcmExpressive.ActionStyle.NEUTRAL, () -> dialog.getWidth() - INSET - 94,
                 () -> dialog.getHeight() - footerHeight() - 32,
-                () -> needsReadControls() && enlarged < 0 ? 94 : 0,
-                () -> needsReadControls() && enlarged < 0 ? 28 : 0,
+                () -> canPageDown() ? 94 : 0,
+                () -> canPageDown() ? 28 : 0,
                 () -> viewport.scrollToOffsetImmediately(viewport.targetScrollOffset + viewport.getHeight() * .8));
     }
 
@@ -241,12 +243,18 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         channel.plate.setOnClickCallback((x, y, button) -> true);
         channel.plate.setBeforeRenderCallback(() -> {
             boolean zoom = enlarged == index;
+            double enter = clock.layer(.12 + .09 * index, .79 + .09 * index);
+            channel.plate.setAlpha((float) enter);
             channel.plate.setBounds(zoom ? innerWidth() : cardWidth, cardHeight);
             channel.plate.setPosition(INSET + (stacked || zoom ? 0 : index * (cardWidth + GAP)),
-                    cardsTop + (stacked && !zoom ? index * (cardHeight + GAP) : 0));
+                    cardsTop + (1 - enter) * 16 + (1 - page.value()) * 11 + (stacked && !zoom ? index * (cardHeight + GAP) : 0));
         });
-        NcmExpressive.surface(channel.plate, 0, 0, channel.plate::getWidth, channel.plate::getHeight, 24,
-                () -> NcmExpressivePalette.live().container());
+        NcmExpressive.surface(channel.plate, 0, 0, channel.plate::getWidth, channel.plate::getHeight, 16,
+                () -> {
+                    var p = NcmExpressivePalette.live();
+                    double hover = channel.hover.update(channel.image.isHovering() ? 1 : 0, SPlayerStyle.frameNanos());
+                    return NcmExpressivePalette.mix(p.container(), p.primary(), .085 * hover);
+                });
         NcmExpressive.label(channel.plate, () -> channel.title, NcmExpressive::labelFont,
                 () -> 18, () -> 26, () -> channel.plate.getWidth() - 36,
                 () -> NcmExpressivePalette.live().containerInk());
@@ -264,10 +272,11 @@ public final class SponsorNoticeOverlay extends NCMPanel {
             channel.image.setBounds(imageSize, imageSize);
             channel.image.setPosition((channel.plate.getWidth() - imageSize) * .5, 48);
         });
+        channel.image.setShouldOverrideMouseCursor(true);
+        channel.image.setTooltip(() -> enlarged < 0 ? "点击放大" : "返回赞助方式");
         channel.image.setOnClickCallback((x, y, button) -> {
             if (button != 0) return false;
-            enlarged = index;
-            viewport.scrollToOffsetImmediately(0);
+            requested = enlarged == index ? -1 : index;
             return true;
         });
         NcmExpressive.surface(channel.image, 0, 0, channel.image::getWidth, channel.image::getHeight, 14,
@@ -293,38 +302,41 @@ public final class SponsorNoticeOverlay extends NCMPanel {
                 () -> channel.plate.getWidth() * .5, () -> imageSize + 66,
                 () -> channel.plate.getWidth() - 32, () -> NcmExpressivePalette.live().muted());
         NcmExpressive.action(channel.plate, PartyIcons.LINK, () -> index == 0 ? "前往爱发电" : "打开微信赞助说明",
-                index == 0 ? NcmExpressive.ActionStyle.PRIMARY : NcmExpressive.ActionStyle.TONAL,
-                () -> 16, () -> cardHeight - 60, () -> channel.plate.getWidth() - 32, () -> 44,
+                NcmExpressive.ActionStyle.TONAL,
+                () -> Math.max(16, (channel.plate.getWidth() - 312) / 2), () -> cardHeight - 60,
+                () -> Math.min(312, channel.plate.getWidth() - 32), () -> 44,
                 () -> openLink(channel.url));
     }
 
     private void measure() {
-        double width = Math.max(1, Math.min(820, getWidth() - 40));
+        double width = Math.max(1, Math.min(752, getWidth() - 32));
         dialog.setBounds(width, dialog.getHeight());
         stacked = innerWidth() < 580;
         cardWidth = stacked ? innerWidth() : (innerWidth() - GAP) * .5;
-        imageSize = enlarged >= 0 ? Math.max(1, Math.min(400, innerWidth() - 40))
-                : Math.max(1, Math.min(220, cardWidth - 36));
-        cardHeight = imageSize + 146;
-        String source = enlarged < 0 ? BODY : "爱发电二维码打开赞助页；微信请使用扫一扫识别赞赏码。\n赞助金额由你决定，继续免费使用同样欢迎。";
+        imageSize = Math.max(1, Math.min(220, cardWidth - 36));
+        String source = enlarged < 0 ? BODY : "";
         CFontRenderer font = NcmExpressive.bodyFont();
         long revision = font == null ? -1 : font.metricsRevision();
         double textWidth = Math.max(1, innerWidth() - 36);
         if (font != wrappedFont || revision != wrappedRevision || textWidth != wrappedWidth
                 || !source.equals(wrappedSource) || font == null || !font.areGlyphsLoaded(source)) {
-            bodyLines = NcmExpressive.wrap(font, source, textWidth);
+            bodyLines = source.isEmpty() ? new String[0] : NcmExpressive.wrap(font, source, textWidth);
             wrappedFont = font;
             wrappedRevision = revision;
             wrappedWidth = textWidth;
             wrappedSource = source;
         }
-        introHeight = 52 + bodyLines.length * lineHeight();
-        if (!stacked && enlarged < 0) {
-            double availableArt = getHeight() - 32 - HEADER - introHeight - GAP - 146 - 18 - 124;
-            imageSize = Math.min(imageSize, Math.max(160, availableArt));
-            cardHeight = imageSize + 146;
+        introHeight = 35 + bodyLines.length * lineHeight();
+        cardsTop = introHeight + (enlarged < 0 ? GAP : 0);
+        // 放大时渠道说明已在二维码下方，为完整二维码和操作按钮留出空间。
+        double availableArt = getHeight() - 32 - HEADER - cardsTop - 146 - 18 - footerHeight();
+        if (enlarged >= 0) {
+            double limit = Math.min(400, innerWidth() - 40);
+            imageSize = Math.max(1, Math.min(limit, Math.max(232, availableArt - readReserve())));
+        } else if (!stacked) {
+            imageSize = Math.min(imageSize, Math.max(158, availableArt));
         }
-        cardsTop = introHeight + GAP;
+        cardHeight = imageSize + 146;
         contentHeight = cardsTop + cardHeight * (stacked && enlarged < 0 ? 2 : 1)
                 + (stacked && enlarged < 0 ? GAP : 0) + 18;
         for (int i = 0; i < channels.length; i++) channels[i].plate.setHidden(enlarged >= 0 && enlarged != i);
@@ -336,8 +348,8 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         while (bodyLabels.size() < bodyLines.length) {
             int index = bodyLabels.size();
             bodyLabels.add(NcmExpressive.label(content, () -> index < bodyLines.length ? bodyLines[index] : "",
-                    NcmExpressive::bodyFont, () -> INSET + 18, () -> 47 + (index + .5) * lineHeight(),
-                    () -> innerWidth() - 36, () -> NcmExpressivePalette.live().containerInk()));
+                    NcmExpressive::bodyFont, () -> INSET, () -> 32 + (index + .5) * lineHeight(),
+                    () -> innerWidth() - 36, () -> NcmExpressivePalette.live().muted()));
         }
         for (int i = 0; i < bodyLabels.size(); i++) bodyLabels.get(i).setHidden(i >= bodyLines.length);
     }
@@ -347,6 +359,9 @@ public final class SponsorNoticeOverlay extends NCMPanel {
     private double footerHeight() { return 124; }
     private double readReserve() { return needsReadControls() ? 36 : 0; }
     private double footerActionWidth() { return repeat ? (innerWidth() - 12) * .5 : innerWidth(); }
+    private boolean canPageDown() {
+        return needsReadControls() && contentHeight > viewport.getHeight() + 1;
+    }
     private boolean needsReadControls() {
         return enlarged >= 0 || (dialog != null && contentHeight > Math.max(1, getHeight() - 32 - HEADER - 124));
     }
@@ -387,6 +402,7 @@ public final class SponsorNoticeOverlay extends NCMPanel {
         AbstractWidget<?> loading;
         LabelWidget hint;
         AnnouncementImageCache.State state = AnnouncementImageCache.State.EMPTY;
+        final Tween hover = new Tween(0, 165, SettingsMotion.CSS_EASE);
         long arrived;
         Channel(String title, String detail, String resource, String url) {
             this.title = title; this.detail = detail; this.resource = resource; this.url = url;

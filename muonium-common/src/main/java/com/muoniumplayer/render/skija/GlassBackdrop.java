@@ -105,6 +105,8 @@ public final class GlassBackdrop {
         Image image;
         long captures;
         final BlurCache blur = new BlurCache();
+        final int[] colorMask = new int[4];
+        final float[] clearColor = new float[4];
     }
 
     // Render-thread demand, including requests before a first image is available.
@@ -386,10 +388,10 @@ public final class GlassBackdrop {
 
         int previousRead = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int previousDraw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
-        int previousTexture = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
-        int[] previousColorMask = new int[4];
+        // ensureTarget restores its own texture binding. This pass only changes FBO state.
+        int[] previousColorMask = destination.colorMask;
         GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, previousColorMask);
-        float[] previousClearColor = new float[4];
+        float[] previousClearColor = destination.clearColor;
         GL11.glGetFloatv(GL11.GL_COLOR_CLEAR_VALUE, previousClearColor);
         boolean previousScissor = GL11.glGetBoolean(GL11.GL_SCISSOR_TEST);
         // 先把自己欠下的错误清干净：glGetError 是「取走并清零」，别处的残留会被下面的检查
@@ -406,6 +408,8 @@ public final class GlassBackdrop {
             // only appears while the world is running. Select the correct buffer explicitly.
             GL11.glReadBuffer(sourceFramebuffer == 0 ? GL11.GL_BACK : GL30.GL_COLOR_ATTACHMENT0);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, destination.framebufferId);
+            // Scissor affects the blit as well as the alpha-only clear below.
+            if (previousScissor) GL11.glDisable(GL11.GL_SCISSOR_TEST);
             GL11.glDrawBuffer(GL30.GL_COLOR_ATTACHMENT0);
             GL30.glBlitFramebuffer(0, 0, sourceWidth, sourceHeight,
                     0, 0, targetWidth, targetHeight,
@@ -419,16 +423,11 @@ public final class GlassBackdrop {
             GL11.glReadBuffer(sourceReadBuffer);
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, previousRead);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, previousDraw);
-            GL11.glBindTexture(GL11.GL_TEXTURE_2D, previousTexture);
             GL30.glColorMaski(0, previousColorMask[0] != 0, previousColorMask[1] != 0,
                     previousColorMask[2] != 0, previousColorMask[3] != 0);
             GL11.glClearColor(previousClearColor[0], previousClearColor[1],
                     previousClearColor[2], previousClearColor[3]);
-            if (previousScissor) {
-                GL11.glEnable(GL11.GL_SCISSOR_TEST);
-            } else {
-                GL11.glDisable(GL11.GL_SCISSOR_TEST);
-            }
+            if (previousScissor) GL11.glEnable(GL11.GL_SCISSOR_TEST);
         }
 
         int error = GL11.glGetError();
@@ -475,8 +474,6 @@ public final class GlassBackdrop {
      * {@link #captureNow(int, int, int)} 的 finally 统一还回去。</p>
      */
     private static void forceOpaqueAlpha() {
-        // glClear 受 scissor 裁剪：MC 游戏内常留着 scissor，不关会把整张图刷漏。
-        GL11.glDisable(GL11.GL_SCISSOR_TEST);
         GL30.glColorMaski(0, false, false, false, true);
         GL11.glClearColor(0f, 0f, 0f, 1f);
         GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
@@ -515,6 +512,7 @@ public final class GlassBackdrop {
                 cache.bloomChildImage = null;
                 cache.source = image;
                 cache.bloomBuiltAtCapture = -1;
+                GlassLiquidSurface.discardSnapshot(baseTarget.image);
                 baseTarget.image.close();
             } else releaseTarget(baseTarget);
             baseTarget.image = image;
@@ -571,6 +569,7 @@ public final class GlassBackdrop {
 
     static void endExternalTopmost() {
         topmostAvailable = false;
+        GlassLiquidSurface.discardSnapshot(topmostTarget.image);
         if (topmostTarget.image != null) topmostTarget.image.close();
         topmostTarget.image = null;
         // Keep allocated filter surfaces, never retain a shader bound to an expired snapshot.
@@ -813,7 +812,7 @@ public final class GlassBackdrop {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(),
+            com.muoniumplayer.compat.gl.GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(),
                     backdropWidth(), backdropHeight(), 0, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE,
                     (java.nio.ByteBuffer) null);
             GL30.glBindFramebuffer(GL30.GL_DRAW_FRAMEBUFFER, target.framebufferId);
@@ -868,6 +867,7 @@ public final class GlassBackdrop {
 
     private static void releaseBlurTarget(BlurSlot target) {
         if (target.image != null) {
+            GlassLiquidSurface.discardSnapshot(target.image);
             target.image.close();
             target.image = null;
         }
@@ -1330,7 +1330,7 @@ public final class GlassBackdrop {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_MAG_FILTER, GL11.GL_LINEAR);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_S, GL12.GL_CLAMP_TO_EDGE);
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL11.GL_TEXTURE_WRAP_T, GL12.GL_CLAMP_TO_EDGE);
-            GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), width, height, 0,
+            com.muoniumplayer.compat.gl.GL11.glTexImage2D(GL11.GL_TEXTURE_2D, 0, internalFormat(), width, height, 0,
                     GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, (java.nio.ByteBuffer) null);
 
             target.framebufferId = GL30.glGenFramebuffers();
@@ -1355,6 +1355,7 @@ public final class GlassBackdrop {
     private static void releaseTarget(CaptureTarget target) {
         releaseBlurCache(target.blur);
         if (target.image != null) {
+            GlassLiquidSurface.discardSnapshot(target.image);
             target.image.close();
             target.image = null;
         }

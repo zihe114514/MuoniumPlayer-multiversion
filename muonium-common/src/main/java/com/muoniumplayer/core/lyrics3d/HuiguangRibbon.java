@@ -15,6 +15,9 @@ public final class HuiguangRibbon {
     @FunctionalInterface
     public interface Vertex {
         void put(float x, float y, float u, float v, int argb);
+
+        /** The next segment begins at vertices 3 and 2 of the previous one, in that order. */
+        default boolean repeatEdge() { return false; }
     }
 
     private final float x, y;
@@ -103,6 +106,7 @@ public final class HuiguangRibbon {
         int ink = argb | 0xff000000;
         float px = tx, py = ty, nx = 0, ny = 0, ox = 0, oy = 0;
         float left = 0, right = 0;
+        boolean hasEdge = false;
         int next = start;
         for (int i = start; ; i = next) {
             float cx = paths[i], cy = paths[i + 1];
@@ -131,8 +135,11 @@ public final class HuiguangRibbon {
             float spread = sx * ax + sy * ay;
             float l = unit(center + spread) * peak, r = unit(center - spread) * peak;
             if (i != start) {
-                put(out, px + ox, py + oy, 0, left, ink);
-                put(out, px - ox, py - oy, 1, right, ink);
+                if (!hasEdge || !out.repeatEdge()) {
+                    put(out, px + ox, py + oy, 0, left, ink);
+                    put(out, px - ox, py - oy, 1, right, ink);
+                }
+                hasEdge = true;
                 put(out, cx - sx, cy - sy, 1, r, ink);
                 put(out, cx + sx, cy + sy, 0, l, ink);
             }

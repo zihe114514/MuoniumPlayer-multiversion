@@ -258,7 +258,7 @@ class StudioDragTest {
         assertEquals(390 - 5 * .35, after, .5);
         // 吸附发生的那一帧要给出一条竖直参考线（横跨整个屏幕高）。
         assertEquals(1, drag.guides().size());
-        assertEquals(385, drag.guides().get(0)[0], .01);
+        assertEquals(W / 2, drag.guides().get(0)[0], .01, "参考线穿过屏幕中心，不能画在卡片左沿");
         assertEquals(H, drag.guides().get(0)[3], .01);
         frames(false, 0, 390 + 50, 120);
         // 松手后的下一帧不再画参考线。
@@ -475,38 +475,113 @@ class StudioDragTest {
     }
 
     @Test
-    @DisplayName("信息卡不能拖把手改宽高：它的把手只用于整体缩放")
-    void infoCardHasNoResizeHandles() {
+    @DisplayName("信息卡只在四角等比缩放，边上的其余位置仍是移动")
+    void infoCornersScaleButEdgesStillMove() {
         drag.select(HudItem.INFO);
+        placeInfo(100, 150);
         Rect r = bounds.of(HudItem.INFO);
-        // 四角与四边都判成「移动」：信息卡没有可拖的把手。
-        assertEquals(Zone.MOVE, drag.hoverZone(r.right(), r.bottom(), bounds));
+        assertEquals(Zone.SE, drag.hoverZone(r.right(), r.bottom(), bounds));
         assertEquals(Zone.MOVE, drag.hoverZone(r.x, r.y + r.height * .5, bounds));
-        // 按在角上拖：按整体移动处理。先挪到 (100, 150)：离任何吸附线都远，
-        // 这样下面的位移期望才是纯位移，不掺吸附。
-        HudConfig.infoX = 100f / (float) (W - 230);
-        HudConfig.infoY = 150f / (float) (H - 56);
-        r = bounds.of(HudItem.INFO);
-        frames(true, 0, r.right(), r.bottom());
-        frames(true, 0, r.right() + 40, r.bottom() + 20);
-        frames(false, 0, r.right() + 40, r.bottom() + 20);
-        assertEquals(1f, HudConfig.infoScale, 0f, "缩放不变");
-        assertEquals(140, left(HudConfig.infoX, 230), .5, "整块右移 40");
-        assertEquals(170, top(HudConfig.infoY, 56), .5, "整块下移 20");
+        frames(true, 0, r.x, r.y + 28);
+        frames(true, 0, r.x + 40, r.y + 48);
+        frames(false, 0, r.x + 40, r.y + 48);
+        assertEquals(1f, HudConfig.infoScale, 0f);
+        assertEquals(140, left(HudConfig.infoX, 230), .5);
+        assertEquals(170, top(HudConfig.infoY, 56), .5);
+
+        Rect moved = bounds.of(HudItem.INFO);
+        frames(true, 0, moved.right() - 3, moved.bottom() + 2);
+        frames(true, 0, moved.right() + 112, moved.bottom() + 30);
+        assertEquals(1.5, HudConfig.infoScale, .0001);
+        assertEquals(140, bounds.of(HudItem.INFO).x, .001);
+        assertEquals(170, bounds.of(HudItem.INFO).y, .001);
+        assertTrue(frames(false, 0, moved.right() + 112, moved.bottom() + 30));
+    }
+
+    @Test
+    void scaleFromNorthWestKeepsOppositeCornerAndEscapeRestoresSnapshot() {
+        placeInfo(230, 120);
+        drag.select(HudItem.INFO);
+        Rect origin = bounds.of(HudItem.INFO);
+        frames(true, 0, origin.x, origin.y, origin.x - 115, origin.y - 28);
+        var changed = bounds.of(HudItem.INFO);
+        assertEquals(origin.right(), changed.right(), .001);
+        assertEquals(origin.bottom(), changed.bottom(), .001);
+        assertTrue(drag.cancel());
+        assertFalse(drag.isPressed());
+        assertEquals(1, HudConfig.infoScale);
+        assertEquals(origin.x, bounds.of(HudItem.INFO).x, .001);
+        assertEquals(origin.y, bounds.of(HudItem.INFO).y, .001);
+        assertFalse(frames(false, 0, 0, 0));
+    }
+
+    @Test
+    void rightAndBottomEdgesSnapAlongWithTheContactLine() {
+        // 歌词卡右沿 650、下沿 400。信息卡接近这两条线时应匹配尾端而非起点。
+        frames(true, 0, 50, 20, 471, 365);
+        assertTrue(drag.lockedX() && drag.lockedY());
+        assertEquals(650, bounds.of(HudItem.INFO).right(), .001);
+        assertEquals(400, bounds.of(HudItem.INFO).bottom(), .001);
+        assertEquals(650, drag.guides().get(0)[0], .001);
+        assertEquals(400, drag.guides().get(1)[1], .001);
+        frames(true, 0, 474, 368);
+        assertTrue(drag.lockedX() && drag.lockedY(), "已吸附后微小手抖不脱离");
+        drag.freeMove(true);
+        frames(true, 0, 474, 368);
+        assertEquals(654, bounds.of(HudItem.INFO).right(), .001);
+        assertEquals(404, bounds.of(HudItem.INFO).bottom(), .001);
+        assertTrue(drag.guides().isEmpty());
+        assertFalse(drag.lockedX() || drag.lockedY());
+    }
+
+    @Test
+    void preciseAlignmentNudgeAndHistoryUseTheSameGeometry() {
+        var history = new StudioLayoutHistory();
+        drag.select(HudItem.INFO);
+        assertTrue(drag.align(1, bounds));
+        assertTrue(drag.align(4, bounds));
+        assertEquals(.5f, HudConfig.infoX);
+        assertEquals(.5f, HudConfig.infoY);
+        assertTrue(history.record(null, 0));
+        assertTrue(drag.nudge(1, -1, bounds));
+        assertEquals(386, bounds.of(HudItem.INFO).x, .001);
+        assertEquals(271, bounds.of(HudItem.INFO).y, .001);
+        assertTrue(history.record(HudItem.INFO, 100));
+        assertTrue(history.restore(false));
+        assertTrue(history.available(true));
+        assertEquals(.5f, HudConfig.infoX);
+        assertTrue(history.restore(true));
+        assertEquals(386, bounds.of(HudItem.INFO).x, .001);
+        drag.select(HudItem.SPECTRUM);
+        assertFalse(drag.nudge(3, 3, bounds));
+        assertFalse(drag.align(1, bounds));
+    }
+
+    @Test
+    void islandKeepsItsRealTopMarginDuringAWheelBurst() {
+        HudConfig.dynamicIslandY = 42;
+        var island = bounds.of(HudItem.ISLAND);
+        double y = island.y + island.height / 2;
+        assertTrue(frames(false, 2, 500, y));
+        assertEquals(1.1, HudConfig.dynamicIslandScale, .001);
+        assertEquals(y, bounds.of(HudItem.ISLAND).y + bounds.of(HudItem.ISLAND).height / 2, .001);
+        assertTrue(frames(false, -2, 500, y));
+        assertEquals(42, HudConfig.dynamicIslandY, .001);
+        assertEquals(0, StudioGeometry.handleRects(bounds.of(HudItem.SPECTRUM), 10, HudItem.SPECTRUM).size());
     }
 
     @Test
     @DisplayName("靠近另一块的中心线时会吸过去：弱磁吸，不是硬跳")
     void snapsToOtherItemCenterLine() {
-        // 灵动岛中心 y = 6 + 31.68/2 ≈ 21.84。把信息卡拖到上沿 = 24（离它 2.16 像素，阈值内）。
-        double islandCenterY = bounds.of(HudItem.ISLAND).y + bounds.of(HudItem.ISLAND).height * .5;
-        double target = 24;
-        assertTrue(Math.abs(target - islandCenterY) < StudioDrag.SNAP_THRESHOLD, "夹具前提：确实在吸附范围内");
+        HudConfig.dynamicIslandY = 150;
+        Rect island = bounds.of(HudItem.ISLAND);
+        double islandCenterY = island.y + island.height / 2;
+        double target = islandCenterY - 28 + 4;
+        assertEquals(4, target + 28 - islandCenterY, .001);
         frames(true, 0, 50, 20);
         drag.update(true, 0, 50 + 300, 20 + target, bounds);
         double after = top(HudConfig.infoY, 56);
-        // 朝岛中心走 35%。
-        assertEquals(target + (islandCenterY - target) * .35, after, .5);
+        assertEquals(target + (islandCenterY - target - 28) * .35, after, .01);
         // 吸附发生在纵向，所以画的是一条横跨屏幕的横线：{0, y, 屏宽, 线宽}。
         // 横向拖了 300，离中心线（385）和任何块的边都远，不该同时出现竖线。
         assertEquals(1, drag.guides().size(), "只该有一条参考线");
@@ -530,5 +605,23 @@ class StudioDragTest {
         frames(false, 0, r.right() + 50, r.bottom());
         assertEquals(400f, HudConfig.lyricWidth, .5f, "未缩放宽度 300 → 400");
         assertEquals(.5f, HudConfig.lyricScale, 0f, "拖把手不改缩放");
+    }
+
+    @Test
+    void releaseBetweenFramesPreservesTheFinalDelta() {
+        frames(true, 0, 50, 20);
+        assertTrue(frames(false, 0, 150, 120));
+        assertEquals(100, bounds.of(HudItem.INFO).x, .001);
+        assertEquals(100, bounds.of(HudItem.INFO).y, .001);
+        assertFalse(frames(false, 0, 155, 120));
+    }
+
+    @Test
+    void fractionalWheelTicksScaleProportionallyWithoutBreakingThePivot() {
+        placeInfo(250, 180);
+        for (int i = 0; i < 4; i++) assertTrue(drag.update(false, .25, 310, 200, bounds));
+        assertEquals(1.05f, HudConfig.infoScale, .00001f);
+        assertEquals(310, bounds.of(HudItem.INFO).x + 60 * HudConfig.infoScale, .001);
+        assertEquals(200, bounds.of(HudItem.INFO).y + 20 * HudConfig.infoScale, .001);
     }
 }

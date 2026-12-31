@@ -52,6 +52,10 @@ final class StudioLayoutHistory {
         return true;
     }
 
+    boolean available(boolean forward) {
+        return !(forward ? redo : undo).isEmpty();
+    }
+
     boolean restore(boolean forward) {
         record(null, 0);
         Deque<Layout> source = forward ? redo : undo;

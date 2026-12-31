@@ -62,14 +62,25 @@ public class MusicWidget extends RoundedRectWidget {
     private float rowHover, actions, batchReveal, waveMotion;
     private float checkLevel = -1f;
     private long lastOver, clickedAt;
+    private long contextRevision = -1;
+    private float contextLevel, queuedLevel = -1;
 
     @Override
     public void onRender(double mouseX, double mouseY) {
         if (like != null) like.syncPermissions();
         super.onRender(mouseX, mouseY);
         // 父行的 isHovering 在按钮接管鼠标时为 false。用整行矩形保持操作区连续。
-        boolean over = testHovered(mouseX, mouseY);
+        boolean over = testHovered(mouseX, mouseY) && (contextMenuHost == null || !contextMenuHost.isOpen());
         long now = SPlayerStyle.frameNanos();
+        boolean menuOwner = contextMenuHost != null && contextMenuHost.isOpen()
+                && contextRevision == contextMenuHost.revision();
+        contextLevel = SPlayerStyle.approach(contextLevel, menuOwner ? 1 : 0);
+        if (contextLevel > 0) {
+            double inset = SPlayerStyle.px(1.5);
+            SPlayerStyle.stroke(getX() + inset, getY() + inset, getWidth() - inset * 2,
+                    getHeight() - inset * 2, SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1.2),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .55 * contextLevel, getAlpha()));
+        }
         if (over) lastOver = now;
         rowHover = SPlayerStyle.approach(rowHover, over ? 1f : 0f);
         actions = SPlayerStyle.approach(actions, over || (lastOver != 0 && now - lastOver < 65_000_000L) ? 1f : 0f);
@@ -81,7 +92,7 @@ public class MusicWidget extends RoundedRectWidget {
     }
 
     float actionOpacity() {
-        return .72f + .28f * actions;
+        return .72f + .28f * Math.max(actions, contextLevel);
     }
     private double selectionEmphasis;
     private long feedbackNanos;
@@ -123,6 +134,7 @@ public class MusicWidget extends RoundedRectWidget {
 
     /** 由页面在建行之后调用，把这一行的右键接到页面的菜单上。 */
     public void setContextMenuHost(DropdownMenu host) {
+        if (contextMenuHost != host) contextRevision = -1;
         this.contextMenuHost = host;
     }
 
@@ -133,6 +145,7 @@ public class MusicWidget extends RoundedRectWidget {
     MusicWidget(Music initialMusic, PlayList playList, int initialIndex, RowLayout layout) {
         super(0, 0, 0, 30);
         this.music = initialMusic;
+        useClickBounds();
         this.index = initialIndex;
         this.playList = playList;
         this.style = RowStyle.of(music, playList);
@@ -231,7 +244,7 @@ public class MusicWidget extends RoundedRectWidget {
         });
 
         this.setOnClickCallback((x, y, i) -> {
-            if (i == 0) clickedAt = SPlayerStyle.frameNanos();
+            if (i == 0 || i == 1 || i == 2) clickedAt = SPlayerStyle.frameNanos();
 
             // 批量模式下整行点击是「勾选 / 取消勾选」，不是播放；右键与中键保持原样。
             if (i == 0 && this.batch != null && this.batch.isActive()) {
@@ -258,6 +271,7 @@ public class MusicWidget extends RoundedRectWidget {
                 // 从歌单移除 / 换源 / 同名搜索 / 喜欢 / 复制。原先独占右键的「换源」现在是其中一项。
                 if (this.contextMenuHost != null) {
                     TrackMenu.showOnRow(this.contextMenuHost, this.music, playList, index, this, x, y);
+                    if (contextMenuHost.isOpen()) contextRevision = contextMenuHost.revision();
                 } else {
                     CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
                 }
@@ -318,8 +332,13 @@ public class MusicWidget extends RoundedRectWidget {
                 float alpha = this.getAlpha();
                 if (rowHover > 0f && !displaySelected && batchReveal < 1f) {
                     double cx = compactRow ? TRACK_INDEX_CENTER : (coverLeftInset - 4) * .5;
-                    SPlayerIcons.draw(SPlayerIcons.PLAY, getX() + cx, getY() + getHeight() * .5,
-                            Math.min(11, coverLeftInset - 4), SPlayerStyle.a(SPlayerStyle.primary(),
+                    double cy = getY() + getHeight() * .5;
+                    double size = Math.min(11, coverLeftInset - 4);
+                    double over = rowHover * (1 - selectionEmphasis) * (1 - batchReveal);
+                    SPlayerStyle.circle(getX() + cx, cy, Math.min(size * .78, cx - 1) * over,
+                            SPlayerStyle.a(SPlayerStyle.primary(), .13 * over, alpha));
+                    SPlayerIcons.draw(SPlayerIcons.PLAY, getX() + cx + .35 * rowHover, cy,
+                            size * (.68 + .32 * rowHover), SPlayerStyle.a(SPlayerStyle.primary(),
                                     rowHover * (1 - selectionEmphasis) * (1 - batchReveal), alpha), true);
                 }
                 if (batch == null || batchReveal <= 0) return;
@@ -443,13 +462,17 @@ public class MusicWidget extends RoundedRectWidget {
         IconWidget btnAddToPlaylist = PlayerQueueIcons.newAddToPlaylistButton(20);
         this.addChild(btnAddToPlaylist);
         btnAddToPlaylist.setShouldOverrideMouseCursor(true);
+        btnAddToPlaylist.useClickBounds();
+        btnAddToPlaylist.setTooltip("加入歌单");
         btnAddToPlaylist.setHidden(!playlistAddable);
         btnAddToPlaylist.setClickable(playlistAddable);
         btnAddToPlaylist.setBeforeRenderCallback(() -> {
             btnAddToPlaylist.setAlpha(actionOpacity());
             btnAddToPlaylist.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             btnAddToPlaylist.centerVertically();
-            btnAddToPlaylist.setPosition(like.getRelativeX() - ACTION_GAP - btnAddToPlaylist.getWidth(),
+            // 未登录时红心不参与绘制，隐藏控件的坐标可能仍为零。
+            double right = like.isLikeable() ? like.getRelativeX() : actionsAnchorX(lblMusicDuration);
+            btnAddToPlaylist.setPosition(right - ACTION_GAP - btnAddToPlaylist.getWidth(),
                     btnAddToPlaylist.getRelativeY());
         });
         btnAddToPlaylist.setOnClickCallback((x, y, button) -> {
@@ -472,11 +495,15 @@ public class MusicWidget extends RoundedRectWidget {
         IconWidget btnPlayNext = PlayerQueueIcons.newPlayNextButton(20);
         this.addChild(btnPlayNext);
         btnPlayNext.setShouldOverrideMouseCursor(true);
+        btnPlayNext.useClickBounds();
+        btnPlayNext.setTooltip(() -> queuedLevel >= .5f ? "已在待播队列中" : "下一首播放");
         btnPlayNext.setBeforeRenderCallback(() -> {
             boolean queued = CloudMusic.isQueuedNext(music);
-            btnPlayNext.setAlpha(queued ? 1f : actionOpacity());
-            btnPlayNext.setColor(queued ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT)
-                    : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
+            float target = queued ? 1f : 0f;
+            queuedLevel = queuedLevel < 0 ? target : SPlayerStyle.approach(queuedLevel, target);
+            btnPlayNext.setAlpha(Math.max(queuedLevel, actionOpacity()));
+            btnPlayNext.setColor(SPlayerStyle.mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), queuedLevel));
             btnPlayNext.centerVertically();
             // 图标列从右往左是「时长槽位 ← 收藏 ← 加入歌单 ← 下一首」。取最靠右那个可见控件当锚点：
             // 隐藏的控件位置不可靠（B 站就只有收藏没有加入歌单，全不支持的源两个都没有），
@@ -485,11 +512,20 @@ public class MusicWidget extends RoundedRectWidget {
                     : like.isLikeable() ? like.getRelativeX()
                     : actionsAnchorX(lblMusicDuration);
             btnPlayNext.setPosition(anchorX - ACTION_GAP - btnPlayNext.getWidth(), btnPlayNext.getRelativeY());
+            if (queuedLevel > 0) {
+                double size = btnPlayNext.getWidth();
+                double radius = size * (.33 + .12 * queuedLevel);
+                SPlayerStyle.circle(btnPlayNext.getX() + size * .5, btnPlayNext.getY() + btnPlayNext.getHeight() * .5,
+                        radius, SPlayerStyle.a(SPlayerStyle.primary(), .13 * queuedLevel, getAlpha()));
+            }
         });
         btnPlayNext.setOnClickCallback((x, y, button) -> {
             if (button != 0)
                 return false;
-            CloudMusic.playNext(music);
+            if (CloudMusic.playNextResult(music) == CloudMusic.PlayNextResult.QUEUED) {
+                NCMScreen.getInstance().flyToQueue(btnPlayNext.getX() + btnPlayNext.getWidth() * .5,
+                        btnPlayNext.getY() + btnPlayNext.getHeight() * .5);
+            }
             return true;
         });
 
@@ -498,6 +534,8 @@ public class MusicWidget extends RoundedRectWidget {
             LucideIconWidget btnRemoveFromList = new LucideIconWidget(() -> FoliaLucideIcons.CLOSE,
                     () -> "✕", FontManager.pf14bold, 0, 0, ACTION_ICON_SIZE, ACTION_ICON_SIZE);
             this.addChild(btnRemoveFromList);
+            btnRemoveFromList.setTooltip("从歌单移除");
+            btnRemoveFromList.useClickBounds();
             btnRemoveFromList.setBeforeRenderCallback(() -> {
                 btnRemoveFromList.setAlpha(actionOpacity());
                 btnRemoveFromList.centerVertically();
@@ -531,7 +569,9 @@ public class MusicWidget extends RoundedRectWidget {
                     music.isQishui() && music.hasVipRestriction(), music.isApple(), music.isCloudSong(),
                     music.isDolbyAtmos(), music.isInstrumental(), music.getHighestQualityLabel(),
                     music.isGd() ? GdStudioMusicService.displayName(music.getGdPlatform()) : "",
-                    LikeButton.canFavourite(music), canAddToPlaylist(music), canRemoveFromPlaylist(list));
+                    LikeButton.canFavourite(music) && (list == null || !list.isReadOnlySelection()),
+                    canAddToPlaylist(music) && (list == null || !list.isReadOnlySelection()),
+                    canRemoveFromPlaylist(list));
         }
     }
 
@@ -583,6 +623,9 @@ public class MusicWidget extends RoundedRectWidget {
         checkLevel = -1f;
         batchReveal = batch != null && batch.isActive() ? 1f : 0f;
         lastOver = clickedAt = 0;
+        contextRevision = -1;
+        contextLevel = 0;
+        queuedLevel = -1;
         selectionMotion = new TrackSelectionMotion();
         rrHoverIndicator.setAlpha(0f);
         rrPlayingIndicator.setAlpha(0f);
@@ -612,6 +655,7 @@ public class MusicWidget extends RoundedRectWidget {
 
     /** 包内可见：歌曲右键菜单与行上的「✕」共用这一条能力判定。 */
     static boolean canRemoveFromPlaylist(PlayList playlist) {
+        if (playlist != null && playlist.isReadOnlySelection()) return false;
         if (playlist == null) return false;
         if (playlist.isLocalPlaylist()) return true;
         return playlist.getPlatform() == MusicPlatform.BODIAN
@@ -670,6 +714,9 @@ public class MusicWidget extends RoundedRectWidget {
     public void onViewportExit() {
         rowHover = actions = waveMotion = 0f;
         lastOver = clickedAt = 0;
+        contextRevision = -1;
+        contextLevel = 0;
+        queuedLevel = -1;
         if (!this.entrance.isFinished()) {
             this.finishEntranceAnimation();
         }
@@ -734,7 +781,9 @@ public class MusicWidget extends RoundedRectWidget {
         double slot = durationSlotWidth(this.music.getDuration() >= ONE_HOUR_MILLIS);
         // 「下一首」人人都有，另外几枚按各自的开关数。之前这里写死成 isNetease() ? 3 : 1，
         // 于是酷狗/B 站画了三枚却只留一枚的宽度，长标题会滑到图标底下。
-        int iconCount = 1 + (canAddToPlaylist(this.music) ? 1 : 0) + (LikeButton.canFavourite(this.music) ? 1 : 0)
+        boolean readOnly = this.playList != null && this.playList.isReadOnlySelection();
+        int iconCount = 1 + (!readOnly && canAddToPlaylist(this.music) ? 1 : 0)
+                + (!readOnly && LikeButton.canFavourite(this.music) ? 1 : 0)
                 + (canRemoveFromPlaylist(this.playList) ? 1 : 0);
         return DURATION_RIGHT_MARGIN + slot + iconCount * (ACTION_GAP + ACTION_ICON_SIZE);
     }

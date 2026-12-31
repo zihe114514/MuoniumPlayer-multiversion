@@ -259,6 +259,8 @@ def tagLwjgl3Aware = tasks.register('tagLwjgl3Aware') {
             if (!rel.startsWith('com/muoniumplayer/')) return
             boolean ircRenderer = withLegacyChat && rel.startsWith('com/muoniumplayer/irc/')
             boolean routeRawGl = ircRenderer || rel.startsWith('com/muoniumplayer/render/skija/GlassBackdrop') ||
+                    rel.startsWith('com/muoniumplayer/compat/d3d12/GlExchange') ||
+                    rel.startsWith('com/muoniumplayer/render/skija/DxSession') ||
                     rel.startsWith('com/muoniumplayer/render/skija/GlLyric') ||
                     rel.startsWith('com/muoniumplayer/render/skija/GlFlowerAtlas') ||
                     rel.startsWith('com/muoniumplayer/render/skija/GlGlyphWorker') ||

@@ -376,6 +376,7 @@ public final class SkijaHost {
      * <p>只清跨距与跳过量，并把 {@code GL_UNPACK_ALIGNMENT} 恢复成 GL 默认值 4。
      */
     private static void resetPixelUnpackLayout() {
+        GlPixelTransfer.prepareClientMemory();
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
@@ -442,6 +443,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -652,12 +655,13 @@ public final class SkijaHost {
 
     /** Explicit destination for the whole composite, including both glass captures. */
     public static void compositeFrame(int targetFbo) {
-        if (!DxSession.active() || DEBUG_DRAW_DIRECT) {
+        if (!DxSession.needsFrame() || DEBUG_DRAW_DIRECT) {
             composeLayers(targetFbo);
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
-        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null);
+        postCompositeOverlay = DxSession.beginComposite(w.getWidth(), w.getHeight(), targetFbo,
+                postCompositeOverlay, false);
         try {
             composeLayers(targetFbo);
         } finally {
@@ -677,7 +681,7 @@ public final class SkijaHost {
         frameCleared = false;
         // 渲染层停用时没有 Skija 界面也没有玻璃采集，歌词直画照旧独立执行
         //（保持停用前的行为）；渲染层活着时它插在玻璃采集之后、合成之前。
-        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.liveUi() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
             return;
         }
@@ -694,13 +698,14 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
-        if (DxSession.ready()) {
+        if (DxSession.liveUi()) {
             topHudCacheValid = false;
             frameGuiWidth = window.getGuiScaledWidth();
             frameGuiHeight = window.getGuiScaledHeight();
             frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
-            DxSession.present(client.screen != null, hadHudContent, hadContent,
-                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
+            DxSession.presentWindow(targetFbo, client.screen != null, true, hadHudContent, hadContent,
+                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentComposite,
+                    com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
             return;
         }
         GlassBackdrop.captureNow(targetFbo, window.getWidth(), window.getHeight(),
@@ -934,6 +939,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
@@ -1222,6 +1229,7 @@ public final class SkijaHost {
         private int unpackSkipPixels;
         private int unpackSkipRows;
         private int unpackAlignment;
+        private final GlPixelTransfer pixels = new GlPixelTransfer();
 
         void capture() {
             valid = false;
@@ -1321,6 +1329,7 @@ public final class SkijaHost {
             unpackAlignment = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT);
 
+            pixels.capture();
             valid = true;
         }
 
@@ -1328,6 +1337,7 @@ public final class SkijaHost {
             if (!valid) {
                 return;
             }
+            pixels.restore();
             org.lwjgl.opengl.GL20.glUseProgram(program);
             // Restoring the VAO restores its EBO without rebinding a retired buffer name.
             org.lwjgl.opengl.GL30.glBindVertexArray(vertexArray);
@@ -1633,6 +1643,19 @@ public final class SkijaHost {
 
     public static boolean inFrame() {
         return inFrame;
+    }
+
+    public static boolean hasPlayerFrame() { return !disabled && pendingComposite; }
+
+    /** Keep the active window and shared font resources alive for the next session. */
+    public static void suspendSession() {
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        postCompositeFromHud = topHudCacheValid = false;
+        postCompositeOverlay = null;
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        closeOffscreen();
+        GgtuFrame.release();
     }
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */

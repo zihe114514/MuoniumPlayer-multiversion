@@ -19,11 +19,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>原版只在<b>没有任何界面打开</b>时调用 {@code KeyMapping.click}，tick 里轮询
  * {@code consumeClick()} 在主菜单 / 暂停菜单 / 设置页永远拿不到按键。现在的形状是：
- * 六棵树各一枚 {@code MusicKeybindMixin} 挂 {@code KeyboardHandler#keyPress} 的 HEAD,
- * 把原始按键的键名交给共享 {@link MusicKeybindDispatch}；1.20.1 例外 —— Forge 47 不读
- * {@code mods.toml} 的 {@code [[mixins]]}、发布 jar 也没有 {@code MixinConfigs} 清单属性，
- * 整树 mixin 在 Forge 生产环境不加载（用户实测主菜单按键无反应，Forge {@code debug.log}
- * 里本 mod 的容器没有注册任何 mixin 配置），所以那里改由树内 {@code MusicKeyPolling}
+ * 通常由 {@code MusicKeybindMixin} 将原始按键交给共享 {@link MusicKeybindDispatch}。
+ * 1.20.1 两端保留树内 {@code MusicKeyPolling}，
  * 每 tick 读硬件键态、取按下沿。绑定注册在各树 {@code MuoniumPlayerClient.createKeyMappings()}。
  * 这里钉住三件容易在移植时丢掉的事：各树触发路径正确、九条动作每树都注册、旧 tick 轮询不再残留。</p>
  */
@@ -140,8 +137,7 @@ class MusicKeybindStaticTest {
                             tree + "/" + loader + " 的 mixin 配置必须且只能注册一次 MusicKeybindMixin");
                 } else {
                     assertEquals(0, registrations,
-                            tree + "/" + loader + " 不能用 mixin：Forge 47 不读 mods.toml 的 [[mixins]]，"
-                                    + "注册了在 Forge 生产环境也不会加载（用户实测主菜单按键无反应）");
+                            tree + "/" + loader + " 已轮询按键，不能重复登记 MusicKeybindMixin");
                 }
             }
 
@@ -194,9 +190,7 @@ class MusicKeybindStaticTest {
     @Test
     @DisplayName("1.20.1 用键态轮询替代 mixin：按下沿触发、不连发、不干扰打字")
     void legacyTreePollsHardwareKeyState() throws IOException {
-        // 这棵树是唯一不用 mixin 的：Forge 47 不读 mods.toml 的 [[mixins]]，发布 jar 没有
-        // MixinConfigs 清单属性，mixin 在 Forge 生产环境不加载。轮询直接问 GLFW 当前键态，
-        // 两个加载器都成立。守卫钉住「按下沿」与「文字框抑制」两处容易写丢的语义。
+        // 两端均轮询 GLFW 键态，守住按下沿与文字框抑制。
         assertFalse(Files.exists(treeFile("1.20.1 recode",
                         "src/main/java/com/muoniumplayer/mixin/MusicKeybindMixin.java")),
                 "1.20.1 不应再有 MusicKeybindMixin：它在 Forge 生产环境是死代码");

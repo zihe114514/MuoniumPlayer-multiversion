@@ -9,9 +9,14 @@ import io.github.humbleui.skija.PathBuilder;
 import io.github.humbleui.skija.Shader;
 import io.github.humbleui.types.Rect;
 
-/** One batched path / two bounded draws. Paint and gradient live for the ribbon's lifetime. */
+/** Resolve the rounded stroke and halo together or replay both strokes from the same path. */
 final class SpectrumRibbon implements AutoCloseable {
+    private static final boolean SHADER = Boolean.parseBoolean(
+            System.getProperty("muonium.performance.gpuWings", "true"));
+    private final SpectrumCoverage coverage = new SpectrumCoverage(true);
+    private final SpectrumBarPath batch = new SpectrumBarPath(false);
     private Paint paint;
+    private PathBuilder builder;
     private Shader shader;
     private int cachedA,cachedB;
     private float cachedX,cachedWidth;
@@ -32,8 +37,20 @@ final class SpectrumRibbon implements AutoCloseable {
         float step=width/count;
         float stroke=Math.max(.8f,Math.min(2.8f,step*.43f));
         canvas.save();
-        try (PathBuilder builder=new PathBuilder()) {
+        try {
             canvas.clipRect(Rect.makeXYWH(x-1f,baseline-maxHeight-2f,width+2f,maxHeight+4f));
+            if (batch.enabled()) {
+                if (SHADER && coverage.draw(canvas, shader, values, first, length, count, stroke,
+                        step, x, width, baseline, maxHeight, opacity)) return;
+                Path ready = batch.update(values, first, length, count, x, step, stroke, baseline, maxHeight);
+                if (ready != null) {
+                    drawStrokes(canvas, ready, opacity, stroke);
+                    return;
+                }
+            }
+            if (builder == null) builder = new PathBuilder();
+            else builder.reset();
+            builder.incReserve(count * 2);
             for(int bar=0;bar<count;bar++) {
                 int from=first+bar*length/count, to=first+(bar+1)*length/count;
                 float value=0f;
@@ -46,18 +63,25 @@ final class SpectrumRibbon implements AutoCloseable {
                 builder.lineTo(cx,baseline-h+stroke*.5f);
             }
             try(Path path=builder.snapshot()) {
-                paint.setShader(shader);
-                paint.setColor(0xFFFFFFFF);
-                paint.setAlphaf(SpectrumVisualMath.finite01(opacity)*.08f);
-                paint.setStrokeWidth(stroke+1.4f);
-                canvas.drawPath(path,paint);
-                paint.setAlphaf(SpectrumVisualMath.finite01(opacity));
-                paint.setStrokeWidth(stroke);
-                canvas.drawPath(path,paint);
+                drawStrokes(canvas, path, opacity, stroke);
             }
         } finally { canvas.restore(); }
     }
+    private void drawStrokes(Canvas canvas, Path path, float opacity, float stroke) {
+        paint.setShader(shader);
+        paint.setColor(0xFFFFFFFF);
+        paint.setAlphaf(SpectrumVisualMath.finite01(opacity)*.08f);
+        paint.setStrokeWidth(stroke+1.4f);
+        canvas.drawPath(path,paint);
+        paint.setAlphaf(SpectrumVisualMath.finite01(opacity));
+        paint.setStrokeWidth(stroke);
+        canvas.drawPath(path,paint);
+    }
+
     @Override public void close() {
+        coverage.close();
+        batch.close();
+        if (builder != null) { builder.close(); builder = null; }
         if(paint!=null) {paint.setShader(null);paint.close();paint=null;}
         if(shader!=null) {shader.close();shader=null;}
     }

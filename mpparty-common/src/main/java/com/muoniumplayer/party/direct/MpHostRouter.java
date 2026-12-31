@@ -31,6 +31,11 @@ public final class MpHostRouter implements MpHost {
         return router;
     }
 
+    /** Unpublish only the router created for the session being stopped. */
+    public static synchronized void release(MpHost expected) {
+        if (router == expected) router = null;
+    }
+
     private final MpHost mcHost;
     /** 直连会话（成员侧）；null = 直连未活跃，帧走 MC 通道。由 {@link DirectClient} 换绑。 */
     private volatile MpHost directHost;
@@ -98,6 +103,12 @@ public final class MpHostRouter implements MpHost {
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    @Override
+    public boolean canProbe() {
+        MpHost selected = current();
+        return selected != null && selected.canProbe();
     }
 
     @Override

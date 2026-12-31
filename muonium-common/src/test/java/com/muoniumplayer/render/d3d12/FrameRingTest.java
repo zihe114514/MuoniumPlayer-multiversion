@@ -4,6 +4,42 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class FrameRingTest {
+    @Test void abandoningAReservedPanelStillWaitsForItsCommands() {
+        FrameRing ring = new FrameRing();
+        var first = ring.acquire(0, 0);
+        ring.discard(first, 7);
+        assertFalse(ring.hasPending());
+        assertNull(ring.take());
+        assertNotNull(ring.acquire(0, 0));
+        assertNotNull(ring.acquire(0, 0));
+        assertNull(ring.acquire(100, 6, 100));
+        assertSame(first, ring.acquire(0, 7, 0));
+        assertThrows(IllegalArgumentException.class, () -> ring.discard(first, 7));
+    }
+
+    @Test void displayCopiesAndGlReturnsCannotReleaseEachOther() {
+        FrameRing ring = new FrameRing();
+        FrameRing.Slot first = ring.acquire(0, 0, 0);
+        ring.submit(first, 4, 1);
+        ring.publish(4);
+        ring.releaseLayer(ring.take(), 12);
+        assertNotNull(ring.acquire(0, 0, 0));
+        assertNotNull(ring.acquire(0, 0, 0));
+        assertNull(ring.acquire(100, 4, 11));
+        assertNull(ring.acquire(100, 3, 12));
+        assertSame(first, ring.acquire(0, 4, 12));
+        ring.submit(first, 5, 2);
+        ring.publish(5);
+        ring.release(ring.take(), 22);
+        assertNull(ring.acquire(21, 5, 100));
+        assertSame(first, ring.acquire(22, 5, 12));
+        ring.submit(first, 6, 3);
+        ring.publish(6);
+        ring.releaseLayer(ring.take(), 0);
+        assertNull(ring.acquire(22, 5, 12));
+        assertSame(first, ring.acquire(22, 6, 12));
+    }
+
     @Test void windowProducerRequiresBothFencesBeforeReplayingTransitionLists() {
         FrameRing ring = new FrameRing();
         for (int i = 1; i <= 3; i++) {

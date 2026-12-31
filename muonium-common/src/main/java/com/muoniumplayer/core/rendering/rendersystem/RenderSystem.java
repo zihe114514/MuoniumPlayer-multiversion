@@ -64,19 +64,22 @@ public class RenderSystem implements SharedConstants {
         return scaleFactor;
     }
 
-    static {
-        api.registerEvent(new EventHandler() {
-            @Override
-            public void onRender2D(EventRender2D event) {
-                WindowResolution wr = event.getWindowResolution();
+    private static final EventHandler RESOLUTION = new EventHandler() {
+        @Override
+        public void onRender2D(EventRender2D event) {
+            WindowResolution wr = event.getWindowResolution();
+            scaleFactor = wr.getScaleFactor();
+            width = wr.getWidth();
+            height = wr.getHeight();
+        }
+    };
 
-                scaleFactor = wr.getScaleFactor();
-                width = wr.getWidth();
-                height = wr.getHeight();
-            }
-        });
+    static { api.registerEvent(RESOLUTION); }
+
+    public static boolean tracksResolution(EventHandler handler) {
+        return handler == RESOLUTION;
     }
-    
+
     public static boolean FIXED_SCALE = false;
 
     /**

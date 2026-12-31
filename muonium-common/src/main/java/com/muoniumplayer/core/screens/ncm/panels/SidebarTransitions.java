@@ -154,6 +154,9 @@ final class SidebarTransitions {
 
     void addSidebarSection(String key, AbstractWidget<?> widget) {
         key = SidebarLayoutMotion.rowKey(key, this.sourceIdentity);
+        if (widget instanceof NavigateBar.SectionHeader section) {
+            section.onOpening(bar.getHeaderLayer().entrance, sidebarRows.size());
+        }
         this.sidebarSections.put(key, widget);
         this.sidebarEntries.put(key, widget);
         this.armRelocation(key, widget, true);
@@ -202,6 +205,7 @@ final class SidebarTransitions {
         // 精确恢复这一个高亮条，而不是按 instanceof 猜成“主页”。
         final Runnable originalAction = item.onClick;
         item.onClick = () -> NCMScreen.getInstance().runSidebarAction(navigationKey, originalAction);
+        item.onOpening(bar.getHeaderLayer().entrance, sidebarRows.size());
         this.sidebarRows.put(key, item);
         this.sidebarEntries.put(key, item);
         item.setBounds(Math.max(1, bar.getWidth() - SPlayerStyle.px(24)), item.rowHeight());

@@ -1,6 +1,8 @@
 package com.muoniumplayer.render.skija;
 
 import com.muoniumplayer.core.utils.network.HttpDownloadRace;
+import com.muoniumplayer.core.utils.network.MirrorSource;
+import com.muoniumplayer.core.download.ComponentStorage;
 
 import java.io.BufferedInputStream;
 import java.io.File;
@@ -74,6 +76,18 @@ final class SkijaCompanionDownload {
     static final List<String> MIRRORS = List.of(
             "https://file.melodifymc.cc.cd/skija-companion/",
             "https://gh-proxy.com/https://raw.githubusercontent.com/zihe114514/MuoniumPlayer-updates/main/skija-companion/");
+
+    /** 国内镜像已上传的平台包；其余平台保持原有镜像链。 */
+    private static final java.util.Set<String> MIRRORED_PLATFORMS = java.util.Set.of("windows/x64", "android/arm64", "android/x64");
+
+    /** 某个平台包的镜像顺序：国内镜像在前，原有镜像链兜底。 */
+    static List<String> mirrorsFor(Pack pack) {
+        if (!MIRRORED_PLATFORMS.contains(pack.platform())) return MIRRORS;
+        List<String> mirrors = new ArrayList<String>(MIRRORS.size() + 1);
+        mirrors.add(MirrorSource.directory("skija-companion"));
+        mirrors.addAll(MIRRORS);
+        return mirrors;
+    }
 
     /** 关闭自动下载的开关（默认开，只有显式 {@code =false} 才关）。包级可见：静态测试要读它。 */
     static final String PROP_ENABLED = "muonium.skija.autoDownload";
@@ -214,6 +228,38 @@ final class SkijaCompanionDownload {
         return null;
     }
 
+    /** The same companion can be prepared before startup or loading a running client.
+     * Authenticate the archive and compare every extracted native file before the first JNI call. */
+    static File preparedDirectory(String platform) {
+        if (!"windows/x64".equals(platform)) return null;
+        Pack pack = packFor(platform);
+        if (pack == null) return null;
+        Path archive = ComponentStorage.prepared(pack.sha256());
+        if (archive == null) return null;
+        try {
+            if (!ComponentStorage.verified(archive, pack.bytes(), pack.sha256())) return null;
+            Path dir = archive.resolveSibling(pack.sha256() + ".d").resolve(platform);
+            try (var zip = new java.util.zip.ZipFile(archive.toFile())) {
+                for (String name : List.of("skija.dll", "skija.version", "icudtl.dat")) {
+                    var entry = zip.getEntry(platform + "/" + name);
+                    if (entry == null || entry.getSize() <= 0 || entry.getSize() > 32L * 1024 * 1024) return null;
+                    MessageDigest sha = MessageDigest.getInstance("SHA-256");
+                    try (var input = zip.getInputStream(entry)) {
+                        byte[] buffer = new byte[65536];
+                        for (int n; (n = input.read(buffer)) > 0; ) sha.update(buffer, 0, n);
+                    }
+                    if (!ComponentStorage.verified(dir.resolve(name), entry.getSize(),
+                            java.util.HexFormat.of().formatHex(sha.digest()))) return null;
+                }
+            }
+            if (SkijaNatives.PINNED_SKIJA_VERSION.equals(Files.readString(dir.resolve("skija.version")).trim()))
+                return dir.toFile();
+        } catch (IOException | NoSuchAlgorithmException | RuntimeException unavailable) {
+            // Preserve the regular in-game companion discovery and recovery path.
+        }
+        return null;
+    }
+
     /** 自动下载是否启用：默认启用，只有显式设成 false 才关。 */
     static boolean enabled() {
         String value = System.getProperty(PROP_ENABLED);
@@ -321,9 +367,10 @@ final class SkijaCompanionDownload {
             Files.copy(local.toPath(), archive.toPath(), StandardCopyOption.REPLACE_EXISTING);
             return;
         }
+        List<String> sources = mirrorsFor(pack);
         if (HttpDownloadRace.enabled()) {
-            List<String> urls = new ArrayList<String>(MIRRORS.size());
-            for (String mirror : MIRRORS) {
+            List<String> urls = new ArrayList<String>(sources.size());
+            for (String mirror : sources) {
                 urls.add(mirror + pack.fileName());
             }
             HttpDownloadRace.fetch("skija", urls, pack.bytes(), pack.sha256(), archive, percent ->
@@ -332,7 +379,7 @@ final class SkijaCompanionDownload {
             return;
         }
         Exception last = null;
-        for (String mirror : MIRRORS) {
+        for (String mirror : sources) {
             try {
                 // 同镜像先续传重试（最多 3 次，download 内部按 archive 已收字节挂 Range）：
                 // gh-proxy 这类代理对大文件常在中途截断但支持 Range 续传，接着拉就能拿全。
@@ -428,7 +475,7 @@ final class SkijaCompanionDownload {
         if (depth > 6) {
             throw new IOException("重定向过多");
         }
-        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        HttpURLConnection connection = MirrorSource.open(url);
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(20_000);
         connection.setReadTimeout(60_000);

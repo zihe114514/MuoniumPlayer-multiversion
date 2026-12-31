@@ -72,6 +72,37 @@ class CFontRendererCacheTest {
         }
     }
 
+    @Test void positionedLabelsKeepTheirOwnAdvanceAndDoNotKernAcrossWords() throws Exception {
+        try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk);
+             Surface target = Surface.makeRasterN32Premul(864, 144); Bitmap pixels = new Bitmap()) {
+            assertTrue(pixels.allocPixels(ImageInfo.makeN32Premul(864, 144)));
+            String[] words = {"A", "V", "字形", "AV 1", "晨", "交", "接", "12.36", "两行"};
+            double[] left = {3.125, 16.625, 38.375, 88.625, 153.25, 174.25, 198.5, 240.125, 314.75};
+            try (var group = font.buildPositionedLabels(0, words.length, i -> words[i], i -> left[i])) {
+                assertNotNull(group);
+                for (float scale : new float[]{1, 1.25f, 2, 2.375f}) {
+                    Canvas c = target.getCanvas();
+                    int save = c.save();
+                    c.scale(scale,scale);
+                    c.clear(0xff143239);
+                    assertTrue(SkijaGfx.renderTo(c, () -> {
+                        for (int i = 0; i < words.length; i++)
+                            font.paintLabel(words[i], left[i], 12.875, 0xbf83dd56, false);
+                    }));
+                    assertTrue(target.readPixels(pixels, 0, 0));
+                    byte[] expected = pixels.readPixels();
+                    c.clear(0xff143239);
+                    c.drawTextBlob(group, 0, 10.875f, SkijaGfx.fill(0xbf83dd56));
+                    assertTrue(target.readPixels(pixels, 0, 0));
+                    assertArrayEquals(expected, pixels.readPixels());
+                    c.restoreToCount(save);
+                }
+            }
+            for (String unsupported : new String[]{"§a文字","a\nb","\ud83d\ude80","a\u0301"})
+                assertNull(font.buildPositionedLabels(0, 1, i -> unsupported, i -> 0));
+        }
+    }
+
     @Test void cachedLayoutMatchesUncachedPathAtPixelLevel() throws Exception {
         try (CFontRenderer font = new CFontRenderer(latin, 18f, cjk)) {
             for (String text : new String[]{"AV Music 2026", "网易云 Music（1）・", "First line\n第二行", "\nleading\n"}) {
@@ -81,6 +112,63 @@ class CFontRendererCacheTest {
                 boolean visible = false;
                 for (byte value : cached) if (value != 0) { visible = true; break; }
                 assertTrue(visible, "no text was rendered");
+            }
+        }
+    }
+
+    @Test void ordinaryLabelsKeepTheirStringAndFormattedRunsSkipExactlyOneCodeUnit() {
+        String text = new String("云沿着光移动 12:30");
+        assertSame(text, CFontRenderer.stripControlCodes(text));
+        assertEquals("", CFontRenderer.stripControlCodes("§"));
+        assertEquals("red 3", CFontRenderer.stripControlCodes("§cred§r §z3§"));
+        assertEquals("ABC", CFontRenderer.stripControlCodes("A§§B§rC"));
+        String alphabet = "a中9§aX\n\ud83d\ude80";
+        var random = new java.util.Random(13);
+        for (int i = 0; i < 1200; i++) {
+            var input = new StringBuilder();
+            for (int n = random.nextInt(70); n > 0; n--)
+                input.append(alphabet.charAt(random.nextInt(alphabet.length())));
+            var old = new StringBuilder();
+            for (int j = 0; j < input.length(); j++) {
+                if (input.charAt(j) == '§') j++;
+                else old.append(input.charAt(j));
+            }
+            assertEquals(old.toString(), CFontRenderer.stripControlCodes(input.toString()));
+        }
+    }
+
+    @Test void measuredAndPrelaidOutLabelsSharePixelsIncludingShadowAndFormatting() throws Exception {
+        try (var font = new CFontRenderer(latin, 28, cjk);
+             var surface = Surface.makeRasterN32Premul(360, 110);
+             var pixels = new Bitmap()) {
+            assertTrue(pixels.allocN32Pixels(360, 110));
+            var canvas = surface.getCanvas();
+            SkijaGfx.setBlendMode(BlendMode.SRC_OVER);
+            for (String text : new String[]{"A光B7（音）", "R §aX§r阳光", "two\nlines", "e\u0301", "·   ", "23:59"}) {
+                for (boolean shadow : new boolean[]{false, true}) {
+                    for (int tint : new int[]{0x004080ef, 0x01773f51, 0x739ee040, 0xff2043f7}) {
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                            if (shadow) font.drawString(CFontRenderer.stripControlCodes(text),
+                                    11.25, 12.75, 0f, 0f, 0f, (tint >>> 24) / 255f);
+                            font.drawString(text, 10.25, 11.75, (tint >>> 16 & 255) / 255f,
+                                    (tint >>> 8 & 255) / 255f, (tint & 255) / 255f, (tint >>> 24) / 255f);
+                        }));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        byte[] expected = pixels.readPixels();
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> font.paintLabel(text, 10.25, 11.75, tint, shadow)));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        assertArrayEquals(expected, pixels.readPixels(), text);
+                        canvas.clear(0x60402510);
+                        assertTrue(SkijaGfx.renderTo(canvas, () -> {
+                            if (shadow) assertEquals(font.getStringWidth(text), font.drawStringWithShadow(text, 10.25, 11.75, tint));
+                            else assertEquals((float)font.getStringWidthD(text), font.drawString(text, 10.25, 11.75, tint));
+                        }));
+                        assertTrue(surface.readPixels(pixels, 0, 0));
+                        assertArrayEquals(expected, pixels.readPixels(), "returning overload " + text);
+                    }
+                }
             }
         }
     }

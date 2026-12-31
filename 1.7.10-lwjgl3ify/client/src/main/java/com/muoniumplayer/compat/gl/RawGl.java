@@ -649,6 +649,10 @@ public final class RawGl {
                 void.class, int.class, int.class);
         static final MethodHandle GL_BLEND_FUNC_SEPARATEI = bind("GL40", "glBlendFuncSeparatei",
                 void.class, int.class, int.class, int.class, int.class, int.class);
+        static final MethodHandle GL_BUFFER_DATA_BYTES = bind("GL15", "glBufferData",
+                void.class, int.class, long.class, int.class);
+        static final MethodHandle GL_BUFFER_SUB_DATA_BUFFER = bind("GL15", "glBufferSubData",
+                void.class, int.class, long.class, ByteBuffer.class);
         static final MethodHandle GL_BUFFER_DATA_BUFFER = bind("GL15", "glBufferData",
                 void.class, int.class, ByteBuffer.class, int.class);
         static final MethodHandle GL_BUFFER_DATA_ARRAY = bind("GL15", "glBufferData",
@@ -747,6 +751,16 @@ public final class RawGl {
 
     public static void glBlendFuncSeparatei(int index, int source, int dest, int sourceAlpha, int destAlpha) {
         try { LyricCalls.GL_BLEND_FUNC_SEPARATEI.invokeExact(index, source, dest, sourceAlpha, destAlpha); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBufferData(int target, long size, int usage) {
+        try { LyricCalls.GL_BUFFER_DATA_BYTES.invokeExact(target, size, usage); }
+        catch (Throwable t) { throw rethrow(t); }
+    }
+
+    public static void glBufferSubData(int target, long offset, ByteBuffer data) {
+        try { LyricCalls.GL_BUFFER_SUB_DATA_BUFFER.invokeExact(target, offset, data); }
         catch (Throwable t) { throw rethrow(t); }
     }
 

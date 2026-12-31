@@ -69,11 +69,37 @@ class SteadyPlaybackTest {
         assertEquals(List.of("a", "b", "out", "a", "out"), order);
     }
 
-    @Test void queuedDisconnectReleasesRegistrationAndAllowsImmediateReplay() throws Exception {
+    @Test void exitStopsTheExistingSynthWithoutStartingAnUnusedDevice() throws Exception {
+        var singleton = Engine.class.getDeclaredField("singleton");
+        singleton.setAccessible(true);
+        Object prior = singleton.get(null);
+        try {
+            singleton.set(null, null);
+            Engine.shutdownOutput();
+            assertFalse(Engine.isCreated());
+            Engine active = uninitializedEngine();
+            var synth = new SynthesisEngine(null) {
+                int stops;
+                @Override public synchronized void stop() { stops++; }
+            };
+            active.synth = synth;
+            singleton.set(null, active);
+            Engine.shutdownOutput();
+            assertEquals(1, synth.stops);
+        } finally {
+            singleton.set(null, prior);
+        }
+    }
+
+    private static Engine uninitializedEngine() throws Exception {
         // Bypass physical device discovery, like the existing deck handover fixtures.
         var access = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
         access.setAccessible(true);
-        Engine engine = (Engine) ((sun.misc.Unsafe) access.get(null)).allocateInstance(Engine.class);
+        return (Engine) ((sun.misc.Unsafe) access.get(null)).allocateInstance(Engine.class);
+    }
+
+    @Test void queuedDisconnectReleasesRegistrationAndAllowsImmediateReplay() throws Exception {
+        Engine engine = uninitializedEngine();
         var synth = new SynthesisEngine(OpenALAudioDevice.createIfAvailable());
         synth.setRealTime(false);
         synth.start(48000, -1, 0, -1, 2);

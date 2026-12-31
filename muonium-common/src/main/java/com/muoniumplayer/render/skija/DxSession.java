@@ -12,17 +12,67 @@ import io.github.humbleui.skija.Surface;
 import io.github.humbleui.types.IRect;
 import java.util.function.Consumer;
 
-/** One GL window, owned by its render thread. Only sealed Pictures go to the worker. */
+/** One game window, owned by its render thread. The worker receives sealed scenes only. */
 public final class DxSession {
     private DxSession() {}
     private static DxOverlay dx;
+    private static DxPresentation output;
+    private static boolean pendingCine;
+    private static boolean overlayError;
+
+    /** Only hosts with a verified HWND supplier opt into the independent presentation path. */
+    public static void registerWindow(java.util.function.LongSupplier handle) {
+        if (output == null && RenderMode.independent()) {
+            output = new DxPresentation(handle);
+            SkijaImages.switchCache(true);
+        }
+    }
+
+    static boolean deferCine(boolean hasIsland) { return output != null && output.deferCine(hasIsland); }
+
+    /** The actual value is sampled at the frame boundary. Never enqueue a mutable callback. */
+    public static boolean queueCine() {
+        if (output == null || !RenderMode.eligible()) return false;
+        pendingCine = true;
+        return output.recording(width, height);
+    }
+
+    static boolean canAppendOverlay(int width, int height, int targetFbo) {
+        return output != null && live == null && RenderMode.eligible() && output.recording(width, height)
+                && (targetFbo == 0 || targetFbo == GgtuFrame.destination()) && !GlassBackdrop.wanted();
+    }
+
+    /** Append a non-refracting island/notification to the main recording on its owner thread. */
+    static boolean appendOverlay(Runnable draw, int w, int h, int destination) {
+        if (draw == null || !canAppendOverlay(w, h, destination) || SkijaHost.inFrame()
+                || SkijaHost.beginFrame() == null) return false;
+        try {
+            draw.run();
+            overlayError = false;
+        } catch (RuntimeException | LinkageError failure) {
+            if (!overlayError) System.err.println("[Muonium/DComp] Overlay recording failed: " + failure);
+            overlayError = true;
+        } finally {
+            SkijaHost.endFrame();
+        }
+        return true;
+    }
+
+    /** Deferred OpenGL hosts call this once on the actual game frame, before their local blend. */
+    static Runnable beginComposite(int w, int h, int destination, Runnable overlay, boolean cine) {
+        if (appendOverlay(overlay, w, h, destination)) overlay = null;
+        before(w, h, overlay != null || cine, destination);
+        return overlay;
+    }
     private static DxCapture capture;
     private static DxGpu live;
     private static boolean drawing, presenting, requestLive, world, used, loggedGlass;
     private static long lastLiveUse;
     private static int width, height, displayed, immediateLayers;
 
-    public static boolean ready() { return live != null; }
+    /** World lyrics never enter the independent UI plane, even with glass enabled. */
+    public static boolean ready() { return output == null && live != null; }
+    static boolean liveUi() { return live != null; }
 
     /** Only the live main canvas can replay device-local player pixels. Never the portable recorder. */
     public static DirectContext playerContext() {
@@ -37,13 +87,34 @@ public final class DxSession {
                 || bounds.getRight() <= bounds.getLeft() || bounds.getBottom() <= bounds.getTop()) return null;
         return live.main().makeImageSnapshot(bounds);
     }
-    public static boolean active() { return dx != null || RenderMode.eligible() || DxOverlay.PROBE; }
-    public static void requestWorld() { if (RenderMode.eligible()) world = true; }
+
+    /** The legacy ChatHost borrows the surface paired with the current canvas. */
+    static Surface borrowedSurface(Canvas current, Surface fallback) {
+        if (drawing && live != null) {
+            if (live.main() != null && live.main().getCanvas() == current) return live.main();
+            if (live.hud() != null && live.hud().getCanvas() == current) return live.hud();
+        }
+        if (capture != null) capture.pinToGl();
+        return fallback;
+    }
+    /**
+     * Whether DX12 takes part in GL resource hand-off. World rendering and the IRC
+     * pre-composite use this guard. An independent visual owns no game textures.
+     */
+    public static boolean active() {
+        return output == null && (dx != null || RenderMode.eligible() || DxOverlay.PROBE);
+    }
+
+    /** Includes a disabled session until the last recorded layer has been handed back. */
+    public static boolean needsFrame() {
+        return output == null ? active() : output.active() || RenderMode.eligible();
+    }
+    public static void requestWorld() { if (output == null && RenderMode.eligible()) world = true; }
 
     public static boolean page(io.github.humbleui.skija.Picture picture,
                                com.muoniumplayer.core.rendering.font.GpuTextGlow glow,
                                int texture, int x, int y, int w, int h) {
-        if (SkijaHost.inFrame() || !RenderMode.eligible()) return false;
+        if (output != null || SkijaHost.inFrame() || !RenderMode.eligible()) return false;
         requestWorld();
         return live != null && live.renderPage(picture, glow, texture, x, y, w, h);
     }
@@ -54,9 +125,22 @@ public final class DxSession {
 
     /** The caller pairs this with end() even when no layers were drawn. */
     public static void before(int w, int h, boolean top) {
+        before(w, h, top, GgtuFrame.destination());
+    }
+
+    public static void before(int w, int h, boolean top, int target) {
         presenting = true;
         width = w;
         height = h;
+        if (output != null) {
+            if (live != null && (live.width != w || live.height != h || !output.recording(w, h))) closeLive();
+            // Avoid allocating a device and a swap chain on a blank loading screen.
+            if (!output.active() && !used && !top && !pendingCine && immediateLayers == 0 && capture == null) return;
+            output.begin(w, h, top || pendingCine, target);
+            if (pendingCine) output.deferCine(top);
+            requestLive = top;
+            return;
+        }
         if (dx == null && !DxOverlay.PROBE && !world && !used && !top) return;
         if (dx == null) {
             dx = new DxOverlay();
@@ -70,9 +154,25 @@ public final class DxSession {
 
     public static void end(int destination) {
         presenting = false;
-        used = world = false;
+        if (output != null) {
+            boolean sampled = (capture != null && capture.needsInput()) || (live != null && live.hasSamples());
+            requestLive = sampled || (used || requestLive) && GlassBackdrop.wanted();
+        }
+        used = world = pendingCine = false;
         immediateLayers = 0;
         if (capture != null) capture.endPresent();
+        if (output != null) {
+            output.end();
+            if (!RenderMode.eligible()) close(true);
+            else {
+                try { maintainInput(); }
+                catch (RuntimeException | LinkageError failure) {
+                    closeLive();
+                    output.disableInput(failure);
+                }
+            }
+            return;
+        }
         if (dx == null) return;
         if (DxOverlay.PROBE) {
             dx.probeBeforeSwap(destination);
@@ -93,7 +193,25 @@ public final class DxSession {
         }
     }
 
-    public static void afterSwap() { if (dx != null && DxOverlay.PROBE) dx.afterSwap(); }
+    private static void maintainInput() {
+        if (RenderMode.gameVulkan() || RenderMode.vulkan()) return;
+        if (live != null) live.endFrame();
+        if (!output.recording(width, height)) {
+            closeLive();
+            return;
+        }
+        if (requestLive) {
+            lastLiveUse = System.nanoTime();
+            if (live == null && output.inputAdapter() != 0) openLive();
+        } else if (live != null && System.nanoTime() - lastLiveUse > 1_000_000_000L) {
+            closeLive();
+        }
+    }
+
+    public static void afterSwap() {
+        if (output != null) output.afterSwap();
+        if (dx != null && DxOverlay.PROBE) dx.afterSwap();
+    }
 
     private static void reset() {
         com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
@@ -109,14 +227,15 @@ public final class DxSession {
         try {
             if (capture != null) capture.close();
             capture = null;
-            dx.pauseWorker();
+            if (dx != null) dx.pauseWorker();
             reset();
-            live = new DxGpu(DxLibrary.ready(), width, height);
+            live = new DxGpu(DxLibrary.ready(), width, height, output == null ? 0 : output.inputAdapter());
             SkijaImages.setExternalSource(live::texture);
-            RenderMode.running(width, height, true);
+            if (output == null) RenderMode.running(width, height, true);
             System.out.println("[Muonium/DX12] Live " + width + "x" + height);
         } catch (RuntimeException | LinkageError failure) {
-            fail(failure);
+            if (output != null) output.disableInput(failure);
+            else fail(failure);
         }
     }
 
@@ -131,23 +250,46 @@ public final class DxSession {
             reset();
         } finally {
             try { old.close(); }
-            catch (RuntimeException | LinkageError failure) { dx.failGpu(failure); }
+            catch (RuntimeException | LinkageError failure) {
+                if (output != null) output.disableInput(failure);
+                else dx.failGpu(failure);
+            }
         }
     }
 
     public static void close() {
+        close(false);
+    }
+
+    private static void close(boolean switching) {
+        if (output != null) {
+            if (switching) {
+                output.suspend();
+                SkijaImages.suspendMirrors();
+            } else {
+                output.close();
+                SkijaImages.mirrorUploads(false);
+            }
+        }
         closeLive();
         if (capture != null) capture.close();
         capture = null;
         if (dx != null) dx.close();
         dx = null;
-        presenting = drawing = requestLive = used = world = false;
+        presenting = drawing = requestLive = used = world = pendingCine = overlayError = false;
         immediateLayers = displayed = 0;
         SkijaHudCache.invalidate();
         RenderMode.stopped();
     }
 
     static void fail(Throwable failure) {
+        if (output != null && output.active()) {
+            closeLive();
+            output.fail(failure == null ? new IllegalStateException("Skija draw failed") : failure);
+            if (capture != null) capture.close();
+            capture = null;
+            return;
+        }
         if (dx == null) return;
         closeLive();
         if (capture != null) capture.close();
@@ -164,11 +306,19 @@ public final class DxSession {
     static void clearHud() { if (capture != null) capture.clearHud(); }
 
     static Canvas begin(Canvas target, int w, int h, boolean hud, boolean clear) {
-        if (presenting || DxOverlay.PROBE || !active()) return target;
+        if (presenting || DxOverlay.PROBE || !needsFrame()) return target;
         used = true;
-        if (live != null && (live.width != w || live.height != h)) closeLive();
+        if (live != null && (live.width != w || live.height != h || output != null && !output.recording(w, h))) closeLive();
+        if (output != null && live == null) {
+            if (!output.recording(w, h) || !RenderMode.eligible()) {
+                if (hud) clearHud();
+                return target;
+            }
+            if (capture == null) capture = new DxCapture(true);
+            return capture.begin(target, w, h, hud, !GlassBackdrop.wanted());
+        }
         if (live != null) {
-            Canvas gpu = live.begin(hud, clear);
+            Canvas gpu = live.begin(hud, clear && (hud || output == null || (immediateLayers & DxCapture.MAIN) == 0));
             drawing = true;
             SkijaImages.recordPortable(true);
             return gpu;
@@ -194,9 +344,11 @@ public final class DxSession {
 
     static boolean composite(int w, int h, boolean hud, boolean main, Surface hudTarget, Surface mainTarget,
                              DirectContext gl) {
-        if (capture == null || dx == null) return false;
+        if (capture == null) return false;
         int layers = (hud ? DxCapture.HUD : 0) | (main ? DxCapture.MAIN : 0);
-        if (dx.ready(w, h) && dx.composite(capture, layers, GgtuFrame.destination())) return true;
+        if (output != null) {
+            if (output.submit(capture, layers)) return true;
+        } else if (dx != null && dx.ready(w, h) && dx.composite(capture, layers, GgtuFrame.destination())) return true;
         if (capture.needsReplay(layers)) {
             SkijaHost.renderOffscreen(() -> {
                 capture.replay(layers, hudTarget, mainTarget);
@@ -208,9 +360,15 @@ public final class DxSession {
         return false;
     }
 
-    // Immediate hosts must composite into the framebuffer active at the original call site.
+    // On immediate hosts, queue all independent layers until the single real-frame boundary.
     static boolean immediate(boolean hud, int fbo, Surface target) {
         int layer = hud ? DxCapture.HUD : DxCapture.MAIN;
+        if (output != null) {
+            if (!output.recording(target.getWidth(), target.getHeight())) return false;
+            if (live == null && (capture == null || capture.available(layer) == 0)) return false;
+            immediateLayers |= layer;
+            return true;
+        }
         immediateLayers |= layer;
         if (live != null) {
             live.destination(fbo);
@@ -230,6 +388,42 @@ public final class DxSession {
         } finally {
             if (capture.needsInput()) world = true;
             if (!hud) capture.endPresent();
+        }
+    }
+
+    /** RenderTarget tails and Forge END events still own the host FBO for compatibility mode. */
+    public static void finishImmediateFrame(int w, int h, int hostFbo) {
+        if (!needsFrame()) return;
+        before(w, h, false, 0);
+        try {
+            if (output == null || !output.recording(w, h)) return;
+            if (live != null) {
+                present(false, (immediateLayers & DxCapture.HUD) != 0,
+                        (immediateLayers & DxCapture.MAIN) != 0, true, null, null);
+            } else if (capture != null) {
+                output.submit(capture, capture.available(immediateLayers));
+            }
+        } finally {
+            end(hostFbo);
+            afterSwap();
+        }
+    }
+
+    /** The game Vulkan context retains all game-owned images and the world's render pass. */
+    static boolean offerVulkan(int w, int h, boolean hud, boolean main, boolean top, boolean cine,
+                               Surface hudTarget, Surface mainTarget) {
+        if (output == null || !needsFrame()) return false;
+        int layers = (hud ? DxCapture.HUD : 0) | (main ? DxCapture.MAIN : 0);
+        before(w, h, top || cine, 0);
+        try {
+            boolean portable = !top && (layers == 0 || capture != null && capture.available(layers) == layers);
+            boolean movedCine = portable && cine && output.deferCine(false);
+            boolean submitted = output.submit(capture, layers);
+            if (submitted || movedCine && layers == 0) return true;
+            if (capture != null && capture.needsReplay(layers)) capture.replay(layers, hudTarget, mainTarget);
+            return false;
+        } finally {
+            end(0);
         }
     }
 
@@ -253,6 +447,29 @@ public final class DxSession {
         }
     }
 
+    static boolean prepareUiInput(int targetFbo, boolean screen, boolean needed) {
+        try {
+            if (needed) backdrop(targetFbo, live.width, live.height, screen);
+            else live.destination(targetFbo);
+            return true;
+        } catch (RuntimeException | LinkageError failure) {
+            closeLive();
+            output.disableInput(failure);
+            return false;
+        }
+    }
+
+    /** Capture a clean backdrop before drawing world lyrics, then place 2D UI above them. */
+    static void presentWindow(int targetFbo, boolean screen, boolean needsBase, boolean hud, boolean main,
+                              boolean redraw, Runnable top, Runnable drawWorld, Consumer<DxGpu> compatWorld) {
+        if (output != null) {
+            boolean inputReady = prepareUiInput(targetFbo, screen, needsBase);
+            if (drawWorld != null) drawWorld.run();
+            if (!inputReady) return;
+        }
+        present(screen, hud, main, redraw, top, output == null ? compatWorld : null);
+    }
+
     private static void snapshot(Canvas out, Surface source) {
         try (Image image = source.makeImageSnapshot()) { out.drawImage(image, 0, 0); }
     }
@@ -260,16 +477,19 @@ public final class DxSession {
     static void present(boolean screen, boolean hud, boolean main, boolean redraw, Runnable top,
                         Consumer<DxGpu> lyricsPass) {
         try {
-            backdrop(GgtuFrame.destination(), live.width, live.height, screen);
+            if (output == null) backdrop(GgtuFrame.destination(), live.width, live.height, screen);
             if (lyricsPass != null) lyricsPass.accept(live);
             Surface lyrics = live.world(), a = hud ? live.hud() : null, b = main ? live.main() : null;
-            int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (lyrics != null ? 8 : 0);
+            boolean hasWorld = lyrics != null || live.hasWindowLyrics();
+            int layers = (a != null ? 1 : 0) | (b != null ? 2 : 0) | (top != null ? 4 : 0) | (hasWorld ? 8 : 0);
             if (layers == 0) {
                 live.hide();
                 displayed = 0;
                 return;
             }
-            if (layers == 1 && displayed == 1 && !redraw && live.repeat()) return;
+            boolean direct = output != null && output.inputAdapter() != 0;
+            if (layers == 1 && displayed == 1 && !redraw
+                    && (direct ? output.repeatLayer() : live.repeat())) return;
             if (top != null) {
                 drawing = true;
                 SkijaImages.recordPortable(true);
@@ -293,17 +513,31 @@ public final class DxSession {
                     finish();
                 }
             }
-            if (live.draw(canvas -> {
+            if (direct && b != null && live.directPanel()) {
+                output.sendLayer(live.publishPanel(a, top == null ? null : live.top()));
+                displayed = layers;
+                return;
+            }
+            Consumer<Canvas> pass = canvas -> {
                 if (lyrics != null) snapshot(canvas, lyrics);
                 if (a != null) snapshot(canvas, a);
                 if (b != null) snapshot(canvas, b);
                 if (top != null) snapshot(canvas, live.top());
-            })) {
+            };
+            if (direct) {
+                var layer = live.drawLayer(pass);
+                output.sendLayer(layer);
+                if (layer != null) displayed = layers;
+            } else if (live.presentWindow(pass)) {
                 if (displayed != layers) System.out.println("[Muonium/DX12] Live layers=" + layers);
                 displayed = layers;
-            } else if (lyrics == null && displayed == layers) live.repeat();
+            } else if (!hasWorld && displayed == layers) live.repeat();
         } catch (RuntimeException | LinkageError failure) {
-            fail(failure);
+            if (output == null) fail(failure);
+            else {
+                closeLive();
+                output.disableInput(failure);
+            }
         }
     }
 

@@ -54,7 +54,9 @@ public final class HomeRequests {
         /** 仅限制新订阅者的等待时间。超时后原请求仍可为其他视图填充缓存。 */
         private void awaitFirstResult(CompletableFuture<Page> request) {
             waiting = request.copy();
-            waiting.orTimeout(FOLLOWER_TIMEOUT_SECONDS, TimeUnit.SECONDS).whenComplete((page, failure) -> {
+            // 冷启动预取的订阅者也应收到账号失败后的公开首页，最多两次首页和两次歌单首屏。
+            long timeout = platform == MusicPlatform.YOUTUBE ? 55 : FOLLOWER_TIMEOUT_SECONDS;
+            waiting.orTimeout(timeout, TimeUnit.SECONDS).whenComplete((page, failure) -> {
                 if (!(failure instanceof java.util.concurrent.TimeoutException)) return;
                 synchronized (HomeRequests.this) {
                     if (slot.request != request || slot.cached != null || !slot.listeners.remove(this)) return;

@@ -28,6 +28,7 @@ final class GlExchange implements AutoCloseable {
     private final float[] clear = new float[4];
     private final int width, height;
     private final FrameRing frames;
+    private final D3DDevice.Exports shared;
     private int written, returned;
     private long lastReturn;
     private FrameRing.Slot current;
@@ -53,13 +54,20 @@ final class GlExchange implements AutoCloseable {
     }
 
     GlExchange(FrameRing ring, int w, int h, D3DDevice.Exports shared) {
+        this(ring, w, h, shared, false);
+    }
+
+    GlExchange(FrameRing ring, int w, int h, D3DDevice.Exports shared, boolean inputOnly) {
         frames = ring;
+        this.shared = shared;
         width = w;
         height = h;
         try {
             written = importFence(shared.ready());
             returned = importFence(shared.returned());
-            for (int i = 0; i < FrameRing.SIZE; i++) importTexture(i, shared.texture(i), w, h);
+            if (!inputOnly) {
+                for (int i = 0; i < FrameRing.SIZE; i++) importTexture(i, shared.texture(i), w, h);
+            }
         } catch (RuntimeException | Error error) {
             close();
             throw error;
@@ -141,15 +149,21 @@ final class GlExchange implements AutoCloseable {
 
     // FBO 0 has its origin at the bottom. Uploaded texture row zero is already at the top.
     long copy(int slot, long prior, int source, int w, int h) {
-        return transfer(slot, prior, source, textures[slot], 0, 0, w, h);
+        return transfer(slot, prior, source, textures[slot], 0, 0, w, h, source == 0);
     }
 
     long store(int slot, long written, int texture, int x, int y, int w, int h) {
         if (texture == 0) throw new IllegalArgumentException("Missing destination page");
-        return transfer(slot, written, textures[slot], texture, x, y, w, h);
+        return transfer(slot, written, textures[slot], texture, x, y, w, h, false);
     }
 
-    private long transfer(int slot, long prior, int source, int destination, int x, int y, int w, int h) {
+    /** Final slots already have the GL orientation. The D3D canvas will flip the overlays once. */
+    long copyWindow(FrameRing.Slot slot) {
+        int index = slot.index();
+        return transfer(index, slot.readyValue(), 0, textures[index], 0, 0, width, height, false);
+    }
+
+    private long transfer(int slot, long prior, int source, int destination, int x, int y, int w, int h, boolean flip) {
         int read = GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING);
         int draw = GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING);
         int previousRead = -1;
@@ -175,8 +189,8 @@ final class GlExchange implements AutoCloseable {
             }
             outputAttached = true;
             attach(GL30.GL_DRAW_FRAMEBUFFER, inputFbo, destination);
-            GL30.glBlitFramebuffer(0, source == 0 ? height : 0, source == 0 ? width : w,
-                    source == 0 ? 0 : h, x, y, x + w, y + h, GL11.GL_COLOR_BUFFER_BIT,
+            GL30.glBlitFramebuffer(0, flip ? height : 0, source == 0 ? width : w,
+                    flip ? 0 : source == 0 ? height : h, x, y, x + w, y + h, GL11.GL_COLOR_BUFFER_BIT,
                     source == 0 ? GL11.GL_LINEAR : GL11.GL_NEAREST);
             if (source == 0) {
                 GL30.glGetIntegeri_v(GL11.GL_COLOR_WRITEMASK, 0, mask);
@@ -219,6 +233,9 @@ final class GlExchange implements AutoCloseable {
         FrameRing.Slot newer = frames.take();
         if (newer != null) {
             release();
+            // A foreign target can request the UI before the normal window present.
+            // Do not allocate GL views of all three outputs just for that exception.
+            if (textures[newer.index()] == 0) importTexture(newer.index(), shared.texture(newer.index()), width, height);
             waitWritten(newer.index(), newer.readyValue());
             current = newer;
         }

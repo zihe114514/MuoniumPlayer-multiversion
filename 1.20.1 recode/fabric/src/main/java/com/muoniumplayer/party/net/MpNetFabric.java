@@ -1,5 +1,8 @@
 package com.muoniumplayer.party.net;
 
+import com.muoniumplayer.compat.mc.RuntimeParty;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+
 import com.muoniumplayer.party.MpHost;
 import com.muoniumplayer.party.MpPartyClient;
 import com.muoniumplayer.party.MpProto;
@@ -26,6 +29,42 @@ public final class MpNetFabric implements MpHost {
     public static final ResourceLocation S2C = new ResourceLocation(MpProto.NAMESPACE, MpProto.S2C_PATH);
 
     private static final MpNetFabric INSTANCE = new MpNetFabric();
+
+    /** Use the same identity and channel types as the installed client. */
+    public static void prepareSession() {
+        RuntimeParty.configure(INSTANCE, MpNetFabric::listen,
+                com.muoniumplayer.party.lan.LanNetFabric1201::platform);
+    }
+
+    private static Runnable listen() {
+        if (!ClientPlayNetworking.registerGlobalReceiver(S2C,
+                (client, handler, buf, sender) -> {
+                    if (buf.readableBytes() > MpProto.MAX_FRAME) return;
+                    byte[] data = new byte[buf.readableBytes()];
+                    buf.readBytes(data);
+                    RuntimeParty.fromServer(data);
+                })) {
+            throw new IllegalStateException("The room client receiver already has an owner");
+        }
+        try {
+            if (!ServerPlayNetworking.registerGlobalReceiver(C2S,
+                    (server, player, handler, buf, sender) -> {
+                        if (buf.readableBytes() > MpProto.MAX_FRAME) return;
+                        byte[] data = new byte[buf.readableBytes()];
+                        buf.readBytes(data);
+                        RuntimeParty.fromPlayer(server, player, data);
+                    })) {
+                throw new IllegalStateException("The LAN receiver already has an owner");
+            }
+        } catch (RuntimeException | LinkageError error) {
+            ClientPlayNetworking.unregisterGlobalReceiver(S2C);
+            throw error;
+        }
+        return () -> {
+            try { ClientPlayNetworking.unregisterGlobalReceiver(S2C); }
+            finally { ServerPlayNetworking.unregisterGlobalReceiver(C2S); }
+        };
+    }
 
     private MpNetFabric() {
     }

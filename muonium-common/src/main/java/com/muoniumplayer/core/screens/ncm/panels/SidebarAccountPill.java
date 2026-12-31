@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicService;
@@ -11,6 +12,7 @@ import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
@@ -23,11 +25,16 @@ final class SidebarAccountPill extends Panel {
     private boolean online, expired;
     private String name = "", badge, letter;
     private double nameWidth, badgeWidth;
-    private float hover, reveal;
+    private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
+    private final IconGesture identity = new IconGesture();
+    private float reveal;
     private final RoundedImageWidget avatar;
     private ITextureObject avatarTexture;
 
-    SidebarAccountPill() {
+    private final PlayerEntrance entrance;
+
+    SidebarAccountPill(PlayerEntrance entrance) {
+        this.entrance = entrance;
         setShouldOverrideMouseCursor(true);
         setTooltip(() -> platform == MusicPlatform.GD ? "GD 音乐台 · " + name + " · 账号管理"
                 : platform.getDisplayName() + " · " + name + " · 右键管理账号");
@@ -45,11 +52,13 @@ final class SidebarAccountPill extends Panel {
         addChild(avatar);
         setOnClickCallback((x, y, button) -> {
             if (button != 0 && button != 1) return false;
+            feedback.click();
+            identity.fire();
             NCMScreen screen = NCMScreen.getInstance();
             screen.openAccountManager(SheetHeroRelay.from(getX(), getY(), getWidth(), getHeight(),
                     getHeight() * .5, platform::getBrandColor));
             if (button == 0 && !online && platform != MusicPlatform.GD) {
-                screen.accountManagerOverlay.openPlatform(platform);
+                screen.openAccountManager(platform);
             }
             return true;
         });
@@ -82,7 +91,7 @@ final class SidebarAccountPill extends Panel {
     }
 
     boolean hoverActive() {
-        return hover > 0;
+        return identity.moving() || feedback.hover() > 0 || feedback.press() > 0;
     }
 
     double preferredWidthFor(double height) {
@@ -91,28 +100,35 @@ final class SidebarAccountPill extends Panel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        hover = SPlayerStyle.approach(hover, testHovered(mouseX, mouseY) ? 1 : 0);
+        feedback.update(testHovered(mouseX, mouseY));
+        if (identity.moving()) identity.advance(SPlayerStyle.frameNanos(), SheetClock.speed());
         reveal = SPlayerStyle.approach(reveal, 1);
         float alpha = getAlpha() * (.6f + .4f * reveal);
         double h = getHeight(), x = getX(), cy = getY() + h * .5;
         double size = Math.max(0, h - SPlayerStyle.px(8));
         int ink = SPlayerStyle.onSurface();
         int brand = platform.getBrandColor();
-        SPlayerStyle.fill(x, getY(), getWidth(), h, h * .5,
-                SPlayerStyle.a(SPlayerStyle.mix(ink, brand, .45), .065 + .065 * hover, alpha));
+        HeaderPill.draw(x, getY(), getWidth(), h, brand, alpha, feedback);
         SPlayerStyle.circle(x + h * .5, cy, size * .5, SPlayerStyle.a(brand, .16, alpha));
+        if (identity.moving()) {
+            double r = size * (.50 + .15 * identity.middle());
+            SPlayerStyle.stroke(x + h * .5 - r, cy - r, 2 * r, 2 * r, r, SPlayerStyle.px(1.5),
+                    SPlayerStyle.a(brand, identity.lead() * .65, alpha));
+        }
         if (online) {
             SPlayerStyle.textCentered(SPlayerStyle.textSm(true), letter, x, cy, h, SPlayerStyle.a(ink, 1, alpha));
         } else {
-            SPlayerIcons.draw(platform == MusicPlatform.GD ? SPlayerIcons.RADIO : SPlayerIcons.USER_ROUND,
-                    x + h * .5, cy, Math.min(size, SPlayerStyle.px(17)), SPlayerStyle.a(ink, .88, alpha));
+            identity.paint(platform == MusicPlatform.GD ? SPlayerIcons.RADIO : SPlayerIcons.USER_ROUND,
+                    x + h * .5, cy, Math.min(size, SPlayerStyle.px(17)), SPlayerStyle.a(ink, .88, alpha), false);
         }
         if (getWidth() <= h) return;
         double cursor = x + h + SPlayerStyle.px(5);
-        SPlayerStyle.text(SPlayerStyle.textSm(false), name, cursor, cy, nameWidth + .5,
-                SPlayerStyle.a(ink, 1, alpha));
+        entrance.line(SPlayerStyle.textSm(false), name, cursor, cy, nameWidth + .5, ink, alpha, .38, .89);
         if (badge != null) {
             cursor += nameWidth + SPlayerStyle.px(8);
+            float label = entrance.phase(.54, 1);
+            alpha *= label;
+            cy += PlayerEntrance.lift(label) * .6;
             double bh = SPlayerStyle.px(16);
             SPlayerStyle.fill(cursor, cy - bh * .5, badgeWidth, bh, bh * .5, SPlayerStyle.a(NcmSheet.VIP_COLOR, .18, alpha));
             SPlayerStyle.textCentered(FontManager.pf12bold, badge, cursor, cy, badgeWidth,

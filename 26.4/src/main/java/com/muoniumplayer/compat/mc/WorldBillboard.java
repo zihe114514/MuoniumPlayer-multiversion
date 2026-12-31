@@ -120,6 +120,16 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private WorldBillboard() {
     }
 
+    /** Client thread, between the last submitted frame and unmounting the resource pack. */
+    static void releaseSessionTextures() {
+        WorldLyricsHudDraw.endSession();
+        LyricDevice.INSTANCE.shutdown();
+        releaseVulkanCanvases();
+        releaseWindowTextures();
+        LyricTexture.closeAll();
+        trailCanvasErrSlot = -1;
+    }
+
     // ==================== 光影包适配：渲染类型单点分发 ====================
 
     /**
@@ -1146,7 +1156,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
             } else if (sonnet && !com.muoniumplayer.render.skija.DxSession.ready()) {
                 trailCanvasPictureCache[slot].invalidate();
                 var gpuTexture = tex.getTexture();
-                int glId = ((com.muoniumplayer.mixin.GlTextureAccessor) gpuTexture).muonium$glId();
+                int glId = com.muoniumplayer.compat.gl.GL11.textureId(gpuTexture);
                 if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
                         gpuTexture, glId, trailCanvasW[slot], trailCanvasH[slot])) return false;
             } else if (picture != null) {
@@ -1155,7 +1165,7 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 if (!cache.matches(picture, gpuTexture, w, h)) {
                     cache.invalidate();
                     if (sonnet) com.muoniumplayer.render.skija.SkijaTrailRenderer.invalidateSonnet();
-                    int glId = ((com.muoniumplayer.mixin.GlTextureAccessor) gpuTexture).muonium$glId();
+                    int glId = com.muoniumplayer.compat.gl.GL11.textureId(gpuTexture);
                     if (!com.muoniumplayer.render.skija.SkijaTrailRenderer.render(picture, w, h,
                                     glId, trailCanvasW[slot], trailCanvasH[slot], slot, gpuTexture)) return false;
                     cache.store(picture, gpuTexture, w, h);

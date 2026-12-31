@@ -16,6 +16,8 @@ allprojects {
     version = project.mod_version
 }
 
+apply from: rootProject.file('../gradle/player-runtime.gradle')
+
 // ==================== 统一产物目录 ====================
 // 四个版本工程是四个独立的 Gradle 构建（各自的 JDK / mappings / 插件都不同，合不成一个
 // 多项目构建），成品原本散在 <版本>/<加载器>/build/libs 下。这里统一复制到仓库根的 dist/，

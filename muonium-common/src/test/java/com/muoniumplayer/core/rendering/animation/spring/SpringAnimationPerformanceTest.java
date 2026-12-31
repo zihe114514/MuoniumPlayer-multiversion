@@ -135,4 +135,46 @@ class SpringAnimationPerformanceTest {
         animation.setParams(new SpringParams(2, 50, 80, false));
         assertEquals(velocity, value(animation, "getV", 0), 1e-10);
     }
+
+    @Test void listBatchMatchesIndividualUpdatesAcrossRetargetsDelaysAndSeeks() {
+        var random = new java.util.Random(263);
+        var group = new SpringAnimation.Batch();
+        var rows = new SpringAnimation[119];
+        var singles = new SpringAnimation[rows.length];
+        SpringParams[] settings = {new SpringParams(1, 11, 100, false), new SpringParams(2, 50, 80, false),
+                new SpringParams(1, 20, 100, false), new SpringParams(1, 10, 70, true)};
+        for (int i = 0; i < rows.length; i++) {
+            rows[i] = new SpringAnimation(settings[0]);
+            singles[i] = new SpringAnimation(settings[0]);
+        }
+        boolean moving = false;
+        for (int frame = 0; frame < 780; frame++) {
+            double dt = frame % 53 == 0 ? 0 : .001 + random.nextDouble() * .045;
+            moving = false;
+            for (int i = 0; i < rows.length; i++) {
+                if (frame < 440 && frame % 71 == 0) {
+                    double target = i * 46.375 - frame;
+                    double delay = (i % 11) * .03125;
+                    var params = settings[(i / 28 + frame) % settings.length];
+                    rows[i].setParams(params, delay / 2);
+                    singles[i].setParams(params, delay / 2);
+                    rows[i].setTargetPosition(target, delay);
+                    singles[i].setTargetPosition(target, delay);
+                }
+                if (frame == 162 && i % 3 == 0) {
+                    rows[i].snapTo(i + .2);
+                    singles[i].snapTo(i + .2);
+                }
+                singles[i].update(dt);
+                moving |= !singles[i].isArrived();
+            }
+            assertEquals(moving, group.update(rows, dt));
+            for (int i = 0; i < rows.length; i++) {
+                assertEquals(Double.doubleToRawLongBits(singles[i].getCurrentPosition()),
+                        Double.doubleToRawLongBits(rows[i].getCurrentPosition()));
+                assertEquals(singles[i].isArrived(), rows[i].isArrived());
+            }
+        }
+        assertFalse(moving);
+    }
 }

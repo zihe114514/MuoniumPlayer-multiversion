@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicSourceIdentity;
@@ -29,7 +30,7 @@ import java.util.List;
  * 本页不再重复放置平台开关。
  */
 public final class MusicSearchResultsPanel extends NCMPanel {
-    private static final double MARGIN = SPlayerStyle.px(18);
+    private static final double MARGIN = SPlayerStyle.PAGE_INSET;
     private static final double GRID_GAP = SPlayerStyle.px(16);
     private static final double MIN_CARD_WIDTH = SPlayerStyle.px(140);
     private static final UnifiedMusicSearchService.Category[] CATEGORIES =
@@ -419,9 +420,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
     private static double gridCardWidth(double viewport) {
         int columns = Math.max(1, (int) Math.floor((viewport + GRID_GAP) / (MIN_CARD_WIDTH + GRID_GAP)));
-        long units = (long) Math.floor(viewport * 64.0);
-        long gapUnits = Math.round(GRID_GAP * 64.0);
-        return Math.max(1.0, ((units - (columns - 1L) * gapUnits) / columns) / 64.0);
+        return GridMetrics.fitWidth(viewport, GRID_GAP, columns);
     }
 
     private static void drawGridPlaceholder(double x, double y, double width, double height, float alpha,
@@ -498,12 +497,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            CFontRenderer title = SPlayerStyle.textXl();
+            pageEntrance.advance();
+            float meta = pageEntrance.phase(.24, .92);
+            CFontRenderer title = SPlayerStyle.pageTitle();
             // 右上角原本是平台开关（NCM/QM/KG）的位置；它已交给统一音源系统，标题可以用满整行。
             double available = Math.max(1, getWidth() - MARGIN * 2);
-            String suffix = "的搜索结果  ·  " + MusicSearchResultsPanel.this.platformLabel()
+            String suffix = "搜索结果  ·  " + MusicSearchResultsPanel.this.platformLabel()
                     + (status == null || status.isEmpty() ? "" : "  ·  " + status);
-            CFontRenderer detail = SPlayerStyle.textSm(false);
+            CFontRenderer detail = SPlayerStyle.pageMeta();
             double gap = SPlayerStyle.px(10);
             double reserve = Math.min(available * .45, detail.getStringWidthD(suffix) + gap);
             if (shown == null || lastBudget != available - reserve || revision != title.metricsRevision()) {
@@ -512,10 +513,10 @@ public final class MusicSearchResultsPanel extends NCMPanel {
                 shown = SPlayerStyle.fitTitle(title, keyword, lastBudget);
             }
             double used = title.getStringWidthD(shown) + gap;
-            SPlayerStyle.text(title, shown, getX() + MARGIN, getY() + SPlayerStyle.px(20),
-                    available, SPlayerStyle.a(SPlayerStyle.onSurface(), 1, getAlpha()));
-            SPlayerStyle.text(detail, suffix, getX() + MARGIN + used, getY() + SPlayerStyle.px(22),
-                    Math.max(1, available - used), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .78, getAlpha()));
+            pageEntrance.heading(title, shown, getX() + MARGIN, getY() + SPlayerStyle.TITLE_CENTER,
+                    available, getAlpha(), 0, .67);
+            SPlayerStyle.text(detail, suffix, getX() + MARGIN + used, getY() + SPlayerStyle.TITLE_CENTER + SPlayerStyle.px(3) + PlayerEntrance.lift(meta),
+                    Math.max(1, available - used), SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .88 * meta, getAlpha()));
         }
     }
 
@@ -524,14 +525,16 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         private double activated;
         private float hover;
         private long activatedStamp;
+        private final ActionFeedback feedback = new ActionFeedback();
 
         CategoryTab(UnifiedMusicSearchService.Category tab) {
             this.tab = tab;
+            useClickBounds();
             this.activated = tab == category ? 1 : 0;
             this.setShouldOverrideMouseCursor(true);
             this.setBeforeRenderCallback(() -> {
                 // STabs type="bar"：inline-flex gap-3，每项 h-8 px-3 text-sm，宽度由文字决定。
-                CFontRenderer font = SPlayerStyle.textSm(true);
+                CFontRenderer font = SPlayerStyle.textBase(true);
                 double width = SPlayerStyle.px(24) + font.getStringWidthD(tab.label);
                 double gap = SPlayerStyle.px(12);
                 this.setBounds(width, SPlayerStyle.px(32));
@@ -544,6 +547,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             });
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
+                feedback.click();
                 selectCategory(tab);
                 return true;
             });
@@ -559,13 +563,14 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             double target = selected ? 1 : 0;
             activated += (target - activated) * (1 - Math.exp(-frameMs / 54));
             if (Math.abs(target - activated) < .004) activated = target;
-            hover = SPlayerStyle.approach(hover, testHovered(mouseX, mouseY) ? 1f : 0f);
-            if (hover > .01f) {
+            feedback.update(testHovered(mouseX, mouseY));
+            hover = feedback.hover();
+            if (hover > .01f || feedback.press() > 0) {
                 SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_MD,
-                        SPlayerStyle.a(SPlayerStyle.primary(), .075 * hover, getAlpha()));
+                        SPlayerStyle.a(SPlayerStyle.primary(), .075 * hover + .12 * feedback.press(), getAlpha()));
             }
             int ink = SPlayerStyle.mix(SPlayerStyle.onSurfaceVariant(), SPlayerStyle.primary(), activated);
-            CFontRenderer font = SPlayerStyle.textSm(activated > .5);
+            CFontRenderer font = SPlayerStyle.textBase(activated > .5);
             SPlayerStyle.text(font, tab.label, this.getX() + SPlayerStyle.px(12), this.getY() + this.getHeight() * .5,
                     this.getWidth() - SPlayerStyle.px(24),
                     SPlayerStyle.a(ink, 1.0, this.getAlpha()));
@@ -617,7 +622,8 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             }
             double t = (now - stamp) / 1_000_000.0 / DURATION_MS;
             center = from + (target - from) * TransitionCurveCache.MOTION_LAGGING.at(Math.max(0.0, Math.min(1.0, t)));
-            double w = SPlayerStyle.px(BAR_WIDTH), h = SPlayerStyle.px(BAR_HEIGHT);
+            double w = SPlayerTabs.movingWidth(SPlayerStyle.px(BAR_WIDTH), center, from, target);
+            double h = SPlayerStyle.px(BAR_HEIGHT);
             // bottom-0.5：容器 pb-1（4px）再往上 2px，条自己的 3px 居中在这段里。
             double y = active.getY() + active.getHeight() + SPlayerStyle.px(4) - SPlayerStyle.px(2) - h;
             SPlayerStyle.fill(MusicSearchResultsPanel.this.getX() + center - w * .5, y, w, h, h * .5,
@@ -637,14 +643,18 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         private double width = MIN_CARD_WIDTH;
         private double hover;
         private boolean coverRequested;
-        private long hoverStamp;
+        private final ActionFeedback feedback = new ActionFeedback();
         private String[] titleLines;
         private long titleRevision;
         private double titleBudget;
         private final String detail;
+        private String shownDetail;
+        private long detailRevision;
+        private CFontRenderer titleFace, detailFace;
 
         CatalogCard(UnifiedMusicSearchService.Item item) {
             this.item = item;
+            useClickBounds();
             this.detail = detailText();
             this.coverLocation = searchImageLocation(item);
             this.cover = new RoundedImageWidget(() -> PlaylistCoverHero.coversYield(this) ? null : this.coverLocation, 0, 0, 1, 1);
@@ -654,6 +664,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             this.setBounds(this.width, this.cardHeight());
             this.setOnClickCallback((x, y, button) -> {
                 if (button != 0) return false;
+                feedback.click();
                 if (this.item.artist != null) {
                     new ArtistPanel(this.item.artist).openFromCard(this, item, coverLocation, cover, results);
                 } else {
@@ -706,14 +717,12 @@ public final class MusicSearchResultsPanel extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             this.loadCover();
-            double targetHover = this.isHovering() ? 1.0 : 0.0;
-            long now = SPlayerStyle.frameNanos();
-            double ms = hoverStamp == 0 ? 0 : Math.min(64, (now - hoverStamp) / 1_000_000.0);
-            hoverStamp = now;
-            this.hover += (targetHover - this.hover) * (1 - Math.exp(-ms / 52));
-            if (Math.abs(this.hover - targetHover) < .004) this.hover = targetHover;
-
-            double inset = -Math.min(2, this.width * .015) * hover;
+            boolean over = testHovered(mouseX, mouseY) && isHovered(mouseX, mouseY,
+                    results.getX(), results.getY(), results.getWidth(), results.getHeight());
+            feedback.update(over);
+            hover = feedback.hover();
+            double inset = -Math.min(2, this.width * .015) * hover
+                    + this.width * (.018 * feedback.press() - .006 * feedback.rebound());
             double coverSize = this.width;
             this.cover.setBounds(inset, inset, coverSize - inset * 2, coverSize - inset * 2);
             this.cover.setRadius(this.item.category == UnifiedMusicSearchService.Category.ARTIST
@@ -729,7 +738,7 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             }
             if (this.hover > .002) {
                 SPlayerStyle.card(this.getX(), this.getY(), this.getWidth(), this.getHeight(),
-                        SPlayerStyle.RADIUS_MD, (float) this.hover, this.getAlpha());
+                        SPlayerStyle.RADIUS_MD, (float) this.hover, (float) (getAlpha() * hover));
             }
 
             CFontRenderer titleFont = SPlayerStyle.textSm(false);
@@ -738,19 +747,31 @@ public final class MusicSearchResultsPanel extends NCMPanel {
             double maxWidth = Math.max(1.0, Math.floor(this.width - SPlayerStyle.px(20)));
             double lineHeight = SPlayerStyle.px(20);
             double textTop = this.getY() + coverSize + TEXT_GAP;
-            if (titleLines == null || titleBudget != maxWidth || titleRevision != titleFont.metricsRevision()) {
+            if (titleLines == null || titleBudget != maxWidth || titleRevision != titleFont.metricsRevision()
+                    || detailRevision != detailFont.metricsRevision() || titleFace != titleFont || detailFace != detailFont) {
                 titleBudget = maxWidth;
+                titleFace = titleFont;
+                detailFace = detailFont;
                 titleRevision = titleFont.metricsRevision();
+                detailRevision = detailFont.metricsRevision();
                 titleLines = wrapTitle(this.item.title, titleFont, maxWidth);
+                shownDetail = compactDetail(detailFont, maxWidth);
             }
             String[] lines = titleLines;
             for (int index = 0; index < lines.length; index++) {
                 SPlayerStyle.text(titleFont, lines[index], textX, textTop + lineHeight * (index + .5), maxWidth,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
             }
-            SPlayerStyle.text(detailFont, detail, textX,
+            SPlayerStyle.text(detailFont, shownDetail, textX,
                     textTop + lineHeight * lines.length + SPlayerStyle.px(10), maxWidth,
-                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .72, this.getAlpha()));
+                    SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .86, this.getAlpha()));
+        }
+
+        private String compactDetail(CFontRenderer font, double width) {
+            if (font.getStringWidthD(detail) <= width) return detail;
+            if (item.category == UnifiedMusicSearchService.Category.ARTIST || item.itemCount <= 0)
+                return SPlayerStyle.fitTitle(font, detail, width);
+            return SPlayerStyle.cardByline(font, item.subtitle, item.itemCount + " 首", width);
         }
 
         @Override
@@ -767,18 +788,21 @@ public final class MusicSearchResultsPanel extends NCMPanel {
 
         @Override
         protected void afterRenderChildren(double mouseX, double mouseY) {
-            if (hover <= .002) return;
+            if (hover <= .002 || PlaylistCoverHero.coversYield(this)) return;
             // 封面子控件最后才画，在它上面叠加悬停反馈，避免图片加载后遮住反馈。
-            SPlayerStyle.fill(getX(), getY(), width, width, cover.getRadius(),
+            SPlayerStyle.fill(cover.getX(), cover.getY(), cover.getWidth(), cover.getHeight(), cover.getRadius(),
                     SPlayerStyle.a(0x000000, .18 * hover, getAlpha()));
             double cx = getX() + width * .5;
             double cy = getY() + width * .5 + SPlayerStyle.px(5) * (1 - hover);
-            SPlayerStyle.circle(cx, cy, SPlayerStyle.px(19), SPlayerStyle.a(0xFFFFFF, .90 * hover, getAlpha()));
-            SPlayerIcons.draw(SPlayerIcons.MUSIC, cx, cy, SPlayerStyle.px(18),
-                    SPlayerStyle.a(0x25252B, hover, getAlpha()));
+            double size = SPlayerStyle.px(19) * (.78 + .22 * hover - .1 * feedback.press());
+            SPlayerStyle.circle(cx, cy, size, SPlayerStyle.a(SPlayerStyle.primary(), .95 * hover, getAlpha()));
+            SPlayerIcons.draw(SPlayerIcons.MUSIC, cx, cy, size,
+                    SPlayerStyle.a(SPlayerStyle.onPrimary(), hover, getAlpha()));
         }
 
         private void finishEntrance() {
+            feedback.reset();
+            hover = 0;
             this.entrance.finishImmediately();
             this.entranceEased = 1.0;
             this.setAlpha(1f);

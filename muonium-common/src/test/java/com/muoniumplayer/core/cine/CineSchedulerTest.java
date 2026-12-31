@@ -82,6 +82,33 @@ class CineSchedulerTest {
     }
 
     @Test
+    void eyeLevelObstacleSelectsAClearBearingWithoutJumpingToIt() {
+        probe.blockFirstDirection = true;
+        activate();
+        CinePose first = session.frame().current();
+        assertTrue(Math.hypot(first.x() - probe.x, first.z() - probe.z) < .26d);
+        seconds(3);
+        CinePose moved = session.frame().current();
+        assertTrue(Math.hypot(moved.x() - probe.x, moved.z() - probe.z) > 1d);
+        assertTrue(probe.rejected > 0);
+        assertTrue(probe.rejected < 8, "keep the alternate bearing instead of jumping each tick");
+        assertTrue(moved.isFinite());
+    }
+
+    @Test
+    void fullyEnclosedCameraNeverCrossesAWallOrRetriesEveryTick() {
+        probe.enclosed = true;
+        activate();
+        int searches = probe.rejected;
+        seconds(3);
+        CinePose pose = session.frame().current();
+        assertTrue(pose.isFinite());
+        assertTrue(Math.hypot(pose.x() - probe.x, pose.z() - probe.z) <= .26d);
+        assertTrue(probe.rejected - searches < 60 * 4, "blocked shots must back off");
+        assertEquals(0d, CineSession.bodyDistanceSquared(0d, probe.y + .2d, 0d, probe.y, probe.playerEyeY()));
+    }
+
+    @Test
     void shotDeckCoversDistinctCompositionsWithoutAdjacentRepeats() {
         CineShots.ShotDeck deck = new CineShots.ShotDeck(73L);
         java.util.Set<CineShots.Shot> shots = new java.util.HashSet<CineShots.Shot>();
@@ -579,6 +606,9 @@ class CineSchedulerTest {
         int lastTrackedId;
         boolean mobPresent = true;
         boolean blockCameraPath;
+        boolean blockFirstDirection, enclosed;
+        double blockedX, blockedZ;
+        int rejected;
         double mobX = 3d;
 
         @Override public Object worldIdentity() { return world; }
@@ -599,6 +629,18 @@ class CineSchedulerTest {
         @Override public boolean playerAlive() { return true; }
         @Override public CineDirector.Vec3Holder clipCamera(double fx, double fy, double fz, double tx, double ty, double tz) {
             clipCalls++;
+            double dx = tx - fx, dz = tz - fz;
+            double range = Math.hypot(dx, dz);
+            if ((enclosed || blockFirstDirection) && range > 1d && fy == playerEyeY()) {
+                if (rejected == 0) {
+                    blockedX = dx / range;
+                    blockedZ = dz / range;
+                }
+                if (enclosed || (blockedX * dx + blockedZ * dz) / range > .93d) {
+                    rejected++;
+                    return new CineDirector.Vec3Holder(fx + .25d * dx / range, fy, fz + .25d * dz / range);
+                }
+            }
             if (blockCameraPath && fy != playerEyeY()) return new CineDirector.Vec3Holder(fx, fy, fz);
             return new CineDirector.Vec3Holder(Math.min(wallX, tx), ty, tz);
         }

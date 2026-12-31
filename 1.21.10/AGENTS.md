@@ -1,8 +1,14 @@
 # 1.21.10 车道补充规范
 
+## 运行期加载约定
+
+Fabric API 0.138.4+1.21.10 的屏幕事件为 afterRender，HUD 接收 DeltaTracker。NeoForge 21.10.64 监听 RenderGuiEvent.Post。主目标 RenderTarget.blitToScreen()V 的 Fabric 正式名是 method_1237。本树在游戏 blit 后调用无参 compositeFrame 和 afterSwap。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
+1.21.10 的 Fabric 运行库中 OSHI 6.6.5 调用 Kernel32.IsProcessorFeaturePresent(int)。两个 JNA 内嵌库与当前实际解析的 5.15.0 保持一致。5.14.0 缺少这个声明，启动时可能抢先于游戏库加载，需在普通安装和运行期两边核对。其他车道独立核查。
+
 ## 3D 歌词世界合批（2026-12-27）
 
-投影是切片。`bobFreeApply` 成功写入当前世界透视时同步保存同一份 `Matrix4f` 的 16 个数，`bobFreeRestore` 清除有效位。保留 `Camera.getXRot()` / `getYRot()` 的根姿态。本树 NeoForge 21.10.64 由入口为主目标和图集借用 `ValidationGpuTexture.getRealTexture()` 返回的底层对象，Fabric 直接读取 `GlTexture.glId()`。禁用验证层不能替代双端实测。
+投影是切片。`bobFreeApply` 成功写入当前世界透视时同步保存同一份 `Matrix4f` 的 16 个数，`bobFreeRestore` 清除有效位。保留 `Camera.getXRot()` / `getYRot()` 的根姿态。本树 NeoForge 21.10.64 由入口为主目标、图集和绘光／商籁画布借用 `ValidationGpuTexture.getRealTexture()` 返回的底层对象，Fabric 直接读取 `GlTexture.glId()`。禁用验证层不能替代双端实测。
 
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 此树是独立车道，不是 1.21.1 或 1.21.11 的目录别名。
@@ -55,6 +61,8 @@
 
 保留 `Port12110StaticTest`、按键与渲染层守卫。GUI/输入变化实测字符输入、组合键、鼠标按住/释放、滚轮和 resize；世界渲染变化检查正确绘制阶段及光影兼容。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端通过 Window.handle() 获取 GLFW 窗口，主 RenderTarget.blitToScreen()V TAIL 走无参数 SkijaHost.compositeFrame()，独立输出使用窗口目标 0。在 Window.close()V HEAD 关闭。保留本树世界渲染与 NeoForge 验证纹理适配。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

@@ -127,6 +127,9 @@ final class CineSession {
     private double motionSeconds;
     private double shotMotionStart;
     private double orbitStartDegrees;
+    private static final double[] CLEARANCE_ANGLES = { 45, -45, 90, -90, 135, -135, 180 };
+    private double clearanceAngle;
+    private long retryClearanceAt;
     private double lastPlayerX, lastPlayerY, lastPlayerZ;
     private double xVelocity, yVelocity, zVelocity, yawVelocity, pitchVelocity, rollVelocity;
     private double fovVelocity;
@@ -457,6 +460,8 @@ final class CineSession {
         shotFovFrom = current == null ? 0f : current.fovOffsetDeg();
         shotFovStartMotion = motionSeconds;
         shotSequence++;
+        clearanceAngle = 0d;
+        retryClearanceAt = 0L;
         shotMotionStart = motionSeconds;
         CineDirector.MobSample candidate = settings.enableMobFocus() && shotSequence > 0 && shotSequence % 2 == 0
                 ? probe.nearestMovingMob(settings.mobFocusRange()) : null;
@@ -501,10 +506,55 @@ final class CineSession {
         return shotFovFrom + (shot.fovOffset - shotFovFrom) * blend;
     }
 
+    // Distance to the entire player column, not just the eye. At knee height the
+    // camera can be a full block from the eye and still be inside the player's body.
+    static double bodyDistanceSquared(double x, double y, double z, double feet, double eye) {
+        double vertical = y < feet ? feet - y : Math.max(0d, y - eye);
+        return x * x + vertical * vertical + z * z;
+    }
+
+    private static double clearance(Scene scene, CineDirector.Vec3Holder camera) {
+        return bodyDistanceSquared(camera.x() - scene.x(), camera.y(), camera.z() - scene.z(),
+                scene.y(), scene.eyeY());
+    }
+
+    private static CineDirector.Vec3Holder clipped(CineDirector.SceneProbe probe, Scene scene,
+                                                  CineDirector.Vec3Holder target, double degrees) {
+        double x = target.x(), z = target.z();
+        if (degrees != 0d) {
+            double angle = Math.toRadians(degrees);
+            double cos = Math.cos(angle), sin = Math.sin(angle);
+            double dx = x - scene.x(), dz = z - scene.z();
+            x = scene.x() + dx * cos - dz * sin;
+            z = scene.z() + dx * sin + dz * cos;
+        }
+        return probe.clipCamera(scene.x(), scene.eyeY(), scene.z(), x, target.y(), z);
+    }
+
+    private CineDirector.Vec3Holder clearPosition(CineDirector.SceneProbe probe, Scene scene,
+                                                  CineDirector.Vec3Holder target) {
+        var original = clipped(probe, scene, target, clearanceAngle);
+        if (clearance(scene, original) >= .64d || clearance(scene, target) < 1d
+                || activeTicks < retryClearanceAt) return original;
+        // An adjacent block can clip a long shot down to a point inside the model.
+        // Keep its height, radius, focus and motion. Every alternate bearing must pass
+        // the same VISUAL rays and the smoothed path is checked again by publishPose.
+        for (double offset : CLEARANCE_ANGLES) {
+            double bearing = (clearanceAngle + offset) % 360d;
+            var candidate = clipped(probe, scene, target, bearing);
+            if (clearance(scene, candidate) >= 1d) {
+                clearanceAngle = bearing;
+                return candidate;
+            }
+        }
+        // In a fully enclosed space stay on the safe side of the wall.
+        retryClearanceAt = activeTicks + 10L;
+        return original;
+    }
+
     private CinePose desiredPose(CineDirector.SceneProbe probe, Scene scene, CineSettings.Snapshot settings) {
         Target target = target(scene, settings);
-        CineDirector.Vec3Holder safe = probe.clipCamera(scene.x(), scene.eyeY(), scene.z(),
-                target.position().x(), target.position().y(), target.position().z());
+        CineDirector.Vec3Holder safe = clearPosition(probe, scene, target.position());
         double dx = target.focus().x() - safe.x();
         double dy = target.focus().y() - safe.y();
         double dz = target.focus().z() - safe.z();

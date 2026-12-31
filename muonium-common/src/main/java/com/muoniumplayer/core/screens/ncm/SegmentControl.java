@@ -85,6 +85,8 @@ public final class SegmentControl {
          * false：轨道只报尺寸，位置交给宿主，否则横向滚过去的那点偏移会被自己写回去。
          */
         public boolean positionsItself = true;
+        /** 设置表单使用低对比轨道与强调色文字，其余宿主沿用实色滑块。 */
+        public boolean settingsStyle;
     }
 
     private final RoundedRectWidget track = new RoundedRectWidget();
@@ -162,7 +164,9 @@ public final class SegmentControl {
             track.setBounds(Math.max(1.0, spec.width), Math.max(1.0, spec.height));
             if (spec.positionsItself) track.setPosition(spec.x, spec.y);
             track.setRadius(spec.radius);
-            track.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
+            track.setColor(spec.settingsStyle
+                    ? NcmSheet.mix(NCMTheme.settingsPalette().surfaceAlt(), NCMTheme.settingsPalette().onSurface(), .06)
+                    : NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
             // 底色压薄，让底下那块搜索框玻璃透上来；不压就是一颗浮在玻璃上的实心深色胶囊。
             track.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
             track.setAlpha((float) presence);
@@ -192,6 +196,7 @@ public final class SegmentControl {
             knob.setPosition(box[0], spec.inset);
             knob.setRadius(knobRadius());
             knob.setColor(colorAt(slide));
+            knob.setFillAlpha(spec.settingsStyle ? .18f : 1f);
             knob.setAlpha((float) knobShow);
             // 按下去往内压一点再弹回。bounds 每帧先重设，所以这个 expand 不会累加。
             knob.expand(-1.2 * press);
@@ -238,7 +243,8 @@ public final class SegmentControl {
         // 所以三格以上不会出现「隔着一段还跟着一起变白」。整组没有选中态时（{@code knobShow}
         // 归零）所有标签一起回到次要色 —— 私人 FM 那四组里只有当前那一组有选中。
         final IntSupplier ink = () -> NcmSheet.mix(
-                NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), 0xFFFFFF,
+                spec.settingsStyle ? NCMTheme.settingsPalette().onSurfaceVariant() : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
+                spec.settingsStyle ? colorAt(index) : 0xFFFFFF,
                 Math.max(0.0, (1.0 - Math.abs(slide - index)) * knobShow));
 
         marks[index] = new LabelWidget(glyphs[index], FontManager.fontello16);

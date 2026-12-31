@@ -56,6 +56,7 @@ public final class MuoniumPlayerForge {
         // ---- 游戏总线（每帧 / 每 tick）----
         IEventBus gameBus = MinecraftForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
+        com.muoniumplayer.render.skija.SkijaHost.usePreBlitDxPresentation();
         gameBus.addListener(this::finishGraphicsFrame);
         gameBus.addListener((net.minecraftforge.event.GameShuttingDownEvent event) -> {
             // Forge can still post a final render tick after Minecraft.stop().
@@ -98,6 +99,10 @@ public final class MuoniumPlayerForge {
     }
 
     private void onRegisterShaders(net.minecraftforge.client.event.RegisterShadersEvent event) {
+        registerSonnet(event);
+    }
+
+    public static void registerSonnet(net.minecraftforge.client.event.RegisterShadersEvent event) {
         try {
             event.registerShader(new net.minecraft.client.renderer.ShaderInstance(event.getResourceProvider(),
                             com.muoniumplayer.compat.mc.WorldBillboard.SONNET_SHADER_ID,
@@ -117,12 +122,12 @@ public final class MuoniumPlayerForge {
 
     // Forge 47 posts END before unbindWrite and the main framebuffer blit.
     private void finishGraphicsFrame(TickEvent.RenderTickEvent event) {
-        if (graphicsClosed || event.phase != TickEvent.Phase.END || !DxSession.active()) return;
+        if (graphicsClosed || event.phase != TickEvent.Phase.END || !DxSession.needsFrame()) return;
         Minecraft client = Minecraft.getInstance();
         var window = client.getWindow();
-        DxSession.before(window.getWidth(), window.getHeight(), false);
-        DxSession.end(client.getMainRenderTarget().frameBufferId);
-        DxSession.afterSwap();
+        // This loader uses the game bus, not the Fabric GameRenderer mixin.
+        if (com.muoniumplayer.core.cine.CineDirector.isActive()) DxSession.queueCine();
+        DxSession.finishImmediateFrame(window.getWidth(), window.getHeight(), client.getMainRenderTarget().frameBufferId);
     }
 
     /**
@@ -154,18 +159,7 @@ public final class MuoniumPlayerForge {
     /**
      * 3D 世界歌词 + 世界声源线框：世界渲染的最后（{@code AFTER_LEVEL}）。
      *
-     * <h2>为什么这里必须调用 worldRenderEnd()（Forge 歌词消失的根因）</h2>
-     * <p>此前一度只依赖树内 {@code LevelRendererLateStageMixin}（注入
-     * {@code renderLevel} RETURN）。但 <b>Forge 47 的 fmlloader 根本不读
-     * {@code mods.toml} 的 {@code [[mixins]]} 段</b> —— 那是 NeoForge 的语法，
-     * 反编译 fmlloader 全 jar 找不到任何 mixin 相关类/字符串。于是该 mixin
-     * 在 Forge 侧是<b>死代码</b>：没有任何人调用 {@code worldRenderEnd()}，
-     * 3D 歌词整体不显示（Fabric 侧靠 fabric.mod.json 的 "mixins" 字段，
-     * 同一个 mixin 是生效的，所以只有 Forge 出问题）。</p>
-     *
-     * <p>重复绘制由 {@code WorldLyricsBridge.worldRenderEnd()} 的帧内时间戳
-     * 守卫兜住（一帧只放行一次），所以这里与 mixin 并存是安全的：
-     * 哪天 Forge 换了 mixin 加载方式，两边也不会叠两遍加色晕。</p>
+     * Forge 只走这个入口。重复注册 Fabric 的 RETURN 钩子会导致慢帧重复绘制。
      */
     private void onRenderLevelStage(RenderLevelStageEvent event) {
         if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;

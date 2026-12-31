@@ -3,34 +3,27 @@ package com.muoniumplayer.core.rendering.animation.spring;
 import lombok.Getter;
 import java.util.function.DoubleUnaryOperator;
 
-/**
- */
+/** Analytic position and derivatives for an animation with optional delayed retargets. */
 public class SpringAnimation {
 
     @Getter
     private double currentPosition;
-    private double targetPosition;
-    private double currentTime = 0.0;
-
+    private double targetPosition, currentTime;
     private SpringParams params = new SpringParams();
-
-    private QueuedParams queueParams = null;
-    private QueuedPosition queuePosition = null;
-
-    private static final DoubleUnaryOperator ZERO = t -> 0.0;
-    private final DoubleUnaryOperator stationarySolver = t -> this.targetPosition;
+    private QueuedParams queueParams;
+    private QueuedPosition queuePosition;
     private boolean settled = true;
+    private boolean critical;
+    private double distance, decay, frequency, residual;
 
-    private DoubleUnaryOperator currentSolver;
-    private DoubleUnaryOperator getV;
-    private DoubleUnaryOperator getV2;
+    // The three evaluators share one coefficient set for the lifetime of the spring.
+    private final DoubleUnaryOperator currentSolver = this::position;
+    private final DoubleUnaryOperator getV = this::velocity;
+    private final DoubleUnaryOperator getV2 = this::acceleration;
 
     public SpringAnimation(double current) {
         this.targetPosition = current;
         this.currentPosition = current;
-        this.currentSolver = this.stationarySolver;
-        this.getV = ZERO;
-        this.getV2 = ZERO;
     }
 
     public SpringAnimation() {
@@ -42,46 +35,70 @@ public class SpringAnimation {
         this.setParams(params);
     }
 
-    private DoubleUnaryOperator solveSpring(double from, double velocity, double to, SpringParams p) {
-        double delta = to - from;
+    private double position(double t) {
+        if (settled) return targetPosition;
+        double displacement = critical ? distance + t * residual
+                : Math.cos(t * frequency) * distance + Math.sin(t * frequency) * residual;
+        return targetPosition - displacement * Math.exp(t * decay);
+    }
 
-        double mass = p.mass;
-        double damping = p.damping;
-        double stiffness = p.stiffness;
-        boolean soft = p.soft;
+    private double velocity(double t) {
+        if (settled) return 0;
+        if (critical) return -(residual + decay * (distance + t * residual)) * Math.exp(t * decay);
+        double cos = Math.cos(t * frequency), sin = Math.sin(t * frequency);
+        return -Math.exp(t * decay) * (decay * (cos * distance + sin * residual)
+                + frequency * (-sin * distance + cos * residual));
+    }
 
-        if (soft || damping >= 2.0 * Math.sqrt(stiffness * mass)) {
-            double angular_freq = -Math.sqrt(stiffness / mass);
-            double leftover = -angular_freq * delta - velocity;
+    private double acceleration(double t) {
+        if (settled) return 0;
+        if (critical) return -(2.0 * decay * residual + decay * decay * (distance + t * residual)) * Math.exp(t * decay);
+        double cos = Math.cos(t * frequency), sin = Math.sin(t * frequency);
+        return -Math.exp(t * decay) * ((decay * decay - frequency * frequency) * (cos * distance + sin * residual)
+                + 2.0 * decay * frequency * (-sin * distance + cos * residual));
+    }
 
-            // Analytical derivatives avoid re-evaluating position 2/4 times for
-            // velocity/acceleration, and retain momentum when the target changes.
-            this.getV = t -> -(leftover + angular_freq * (delta + t * leftover))
-                    * Math.exp(t * angular_freq);
-            this.getV2 = t -> -(2.0 * angular_freq * leftover
-                    + angular_freq * angular_freq * (delta + t * leftover))
-                    * Math.exp(t * angular_freq);
-            return t -> to - (delta + t * leftover) * Math.exp(t * angular_freq);
+    /** Local to one list. Rows started by the same tick usually have identical
+     * exponential and trigonometric arguments, even when their targets differ. */
+    public static final class Batch {
+        private double exponent = Double.NaN, angle = Double.NaN;
+        private double envelope, cos, sin;
+
+        public boolean update(SpringAnimation[] rows, double dt) {
+            boolean moving = false;
+            for (SpringAnimation row : rows) {
+                row.advance(dt, this);
+                if (!row.settled || row.queuePosition != null || row.queueParams != null) moving = true;
+            }
+            return moving;
         }
 
-        double damp_freq = Math.sqrt(4.0 * mass * stiffness - damping * damping);
-        double leftover = (damping * delta - 2.0 * mass * velocity) / damp_freq;
-        double dfm = (0.5 * damp_freq) / mass;
-        double dm = -(0.5 * damping) / mass;
-
-        this.getV = t -> -Math.exp(t * dm) * (
-                dm * (Math.cos(t * dfm) * delta + Math.sin(t * dfm) * leftover)
-                        + dfm * (-Math.sin(t * dfm) * delta + Math.cos(t * dfm) * leftover));
-        this.getV2 = t -> -Math.exp(t * dm) * (
-                (dm * dm - dfm * dfm) * (Math.cos(t * dfm) * delta + Math.sin(t * dfm) * leftover)
-                        + 2.0 * dm * dfm * (-Math.sin(t * dfm) * delta + Math.cos(t * dfm) * leftover));
-        return t -> to - (Math.cos(t * dfm) * delta + Math.sin(t * dfm) * leftover) * Math.exp(t * dm);
+        private double position(SpringAnimation row) {
+            double t = row.currentTime;
+            double power = t * row.decay;
+            if (Double.doubleToRawLongBits(power) != Double.doubleToRawLongBits(exponent) || Double.isNaN(power)) {
+                exponent = power;
+                envelope = Math.exp(power);
+            }
+            if (row.critical) return row.targetPosition - (row.distance + t * row.residual) * envelope;
+            double phase = t * row.frequency;
+            if (Double.doubleToRawLongBits(phase) != Double.doubleToRawLongBits(angle) || Double.isNaN(phase)) {
+                angle = phase;
+                cos = Math.cos(phase);
+                sin = Math.sin(phase);
+            }
+            return row.targetPosition - (cos * row.distance + sin * row.residual) * envelope;
+        }
     }
 
     public void update(double delta) {
+        advance(delta, null);
+    }
+
+    private void advance(double delta, Batch batch) {
         this.currentTime += delta;
-        if (!this.settled) {
-            this.currentPosition = this.currentSolver.applyAsDouble(this.currentTime);
+        if (!settled) {
+            currentPosition = batch == null ? currentSolver.applyAsDouble(currentTime) : batch.position(this);
         }
 
         if (this.queueParams != null) {
@@ -117,15 +134,12 @@ public class SpringAnimation {
         this.currentPosition = position;
         this.currentTime = 0.0;
         this.settled = true;
-        this.currentSolver = this.stationarySolver;
-        this.getV = ZERO;
-        this.getV2 = ZERO;
     }
 
     public void setTargetPosition(double position, double delay) {
 
         // UI layout submits its target every frame. Do not restart an unchanged
-        // spring or allocate new solver lambdas on that hot path.
+        // spring or lose momentum on that hot path.
         if (delay <= 0.0 && position == this.targetPosition && this.queuePosition == null)
             return;
 
@@ -172,6 +186,17 @@ public class SpringAnimation {
         this.currentTime = 0.0;
 
         this.settled = false;
-        this.currentSolver = this.solveSpring(this.currentPosition, v, this.targetPosition, this.params);
+        double mass = params.mass, damping = params.damping, stiffness = params.stiffness;
+        distance = targetPosition - currentPosition;
+        critical = params.soft || damping >= 2.0 * Math.sqrt(stiffness * mass);
+        if (critical) {
+            decay = -Math.sqrt(stiffness / mass);
+            residual = -decay * distance - v;
+        } else {
+            double damped = Math.sqrt(4.0 * mass * stiffness - damping * damping);
+            residual = (damping * distance - 2.0 * mass * v) / damped;
+            frequency = (0.5 * damped) / mass;
+            decay = -(0.5 * damping) / mass;
+        }
     }
 }

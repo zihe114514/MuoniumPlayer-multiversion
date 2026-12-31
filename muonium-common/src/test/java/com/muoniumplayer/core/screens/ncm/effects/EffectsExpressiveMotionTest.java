@@ -1,6 +1,9 @@
 package com.muoniumplayer.core.screens.ncm.effects;
 
+import com.muoniumplayer.core.viper.ViperWorkbenchCatalog.Category;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static com.muoniumplayer.core.screens.ncm.effects.EffectsMotion.Scheme.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -78,6 +81,79 @@ class EffectsExpressiveMotionTest {
         assertThrows(IllegalArgumentException.class, () -> slower.retarget(1, 0, -1));
         assertThrows(IllegalArgumentException.class, () -> slower.retarget(Double.NaN, 0, 1));
         assertThrows(IllegalArgumentException.class, () -> new EffectsMotion.Spring(Double.NaN, DEFAULT_SPATIAL));
+    }
+
+    @Test
+    void longFrameDoesNotExhaustTheWorkbenchsDisplayTime() {
+        long start = 3_000_000_000L;
+        assertEquals(start, EffectsMotion.frameTime(0, 0, start));
+        assertEquals(start + 15_000_000L, EffectsMotion.frameTime(start, start, start + 15_000_000L));
+        assertEquals(start + 80_000_000L, EffectsMotion.frameTime(start, start, start + 2_000_000_000L));
+        assertEquals(start, EffectsMotion.frameTime(start, start, start - 1));
+        var fade = EffectsMotion.fade(0);
+        fade.retarget(1, 0, 240);
+        assertTrue(fade.value(60_000_000) < .25);
+        assertEquals(.5, fade.value(120_000_000), 1e-8);
+        assertEquals(fade.value(165_000_000), fade.copy().value(165_000_000), 0);
+    }
+
+    @Test
+    void waveKeepsItsVelocityWhenReversedButFollowsADragImmediately() {
+        var wave = new EffectsIllustrations.Wave();
+        wave.begin(0, 1, false);
+        assertEquals(0, wave.follow(0, 0), 0);
+        wave.begin(75_000_000, 1, false);
+        double part = wave.follow(0, 1);
+        assertTrue(part > .2 && part < .8);
+        wave.begin(75_000_000, 1, false);
+        assertEquals(part, wave.follow(0, -1), 1e-9);
+        wave.begin(76_000_000, 1, false);
+        assertTrue(wave.follow(0, -1) > part, "换向的头一毫秒应保留原来的速度");
+        wave.begin(775_000_000, 1, false);
+        assertEquals(-1, wave.follow(0, -1), .001);
+        wave.begin(775_000_000, 1, true);
+        assertEquals(.5, wave.follow(0, .5), 0);
+        wave.begin(780_000_000, 0, false);
+        assertEquals(.1, wave.follow(0, .1), 0);
+        wave.clear();
+        wave.begin(781_000_000, 1, false);
+        assertEquals(.9, wave.follow(0, .9), 0);
+    }
+
+    @Test
+    void interruptedFilteringStartsFromTheDisplayedCellsAndSelectionRing() {
+        var grid = new EffectGridMotion();
+        var a = new EffectBrowser.Entry(0, "convolver", "卷积器", Category.SPACE, 0, false);
+        var b = new EffectBrowser.Entry(1, "bass", "低音", Category.BASS, 0, true);
+        var left = new EffectsLayout.Box(5, 10, 195, 46);
+        var right = new EffectsLayout.Box(208, 10, 195, 46);
+        var both = List.of(new EffectGridMotion.Tile(a, left), new EffectGridMotion.Tile(b, right));
+        var one = List.of(new EffectGridMotion.Tile(b, left));
+        grid.begin(List.of(a, b), 0, 0, 0, 1);
+        assertEquals(both, grid.compose(both, 0, 1));
+        assertEquals(right, grid.marker(right, 0, 1));
+        grid.changed(0);
+        double lift = grid.begin(List.of(b), 0, 54, 100_000_000, 1);
+        List<EffectGridMotion.Tile> halfway = grid.compose(one, 100_000_000, 1);
+        var marker = grid.marker(left, 100_000_000, 1);
+        assertTrue(lift > 0 && lift < 54);
+        assertTrue(marker.x() > left.x() && marker.x() < right.x());
+        assertTrue(halfway.get(0).leaving() && !halfway.get(0).interactive());
+        double position = halfway.get(1).box().x();
+        assertTrue(position > left.x() && position < right.x());
+        grid.changed(100_000_000);
+        assertEquals(lift, grid.begin(List.of(a, b), 0, 0, 100_000_000, 1), .001);
+        var reversed = grid.compose(both, 100_000_000, 1);
+        assertEquals(halfway.get(0).alpha(), reversed.get(0).alpha(), .001);
+        assertEquals(position, reversed.get(1).box().x(), .001);
+        assertEquals(marker.x(), grid.marker(right, 100_000_000, 1).x(), .001);
+        grid.begin(List.of(a, b), 0, 0, 1_200_000_000, 1);
+        assertEquals(both, grid.compose(both, 1_200_000_000, 1));
+        assertEquals(right, grid.marker(right, 1_200_000_000, 1));
+        grid.begin(List.of(a, b), 54, 0, 1_225_000_000, 1);
+        assertEquals(right.offset(0, -54), grid.marker(right.offset(0, -54), 1_225_000_000, 1));
+        grid.begin(List.of(b), 0, 54, 1_230_000_000, 0);
+        assertEquals(left, grid.marker(left, 1_230_000_000, 0));
     }
 
     @Test

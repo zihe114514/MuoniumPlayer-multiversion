@@ -19,6 +19,94 @@ class LyricDrawListTest {
         list.quad(-.25f, -.5f, .25f, .5f, 0, 0, 1, 0, 1, color, 0, 0, 1, 1);
     }
 
+    @Test void onlyTheDeviceEncoderSwitchesPlainInkIntoLocalCoordinates() {
+        var gl = new LyricScene();
+        var device = new LyricScene(true);
+        gl.singleBillboard();
+        device.singleBillboard();
+        assertFalse(gl.list().local());
+        assertTrue(device.list().local());
+        device.end();
+        assertFalse(device.list().local());
+        gl.prepareFlowers(1, 2);
+        assertTrue(gl.list().local());
+    }
+
+    @Test void packedPatchesMatchIndividualVerticesAndBorrowedUploadResetsAfterGrowth() {
+        for (boolean local : new boolean[]{false, true}) {
+            var list = new LyricDrawList();
+            var reference = new LyricDrawList();
+            for (var target : new LyricDrawList[]{list, reference}) {
+                target.clear();
+                if (local) target.localPlanes();
+                target.plane(new Matrix4f().get(new float[16]), .5, .2, -.4, 28, -8, .2f);
+            }
+            var initial = list.uploadView();
+            var random = new java.util.Random(1408);
+            for (int i = 0; i < 2049; i++) {
+                int a = random.nextInt(), b = (i & 1) == 0 ? a : random.nextInt();
+                float l = random.nextFloat(), t = random.nextFloat(), r = random.nextFloat(), v = random.nextFloat();
+                int material = glowBasis(random.nextInt() & 0xffffff);
+                list.material(1 + i % 15, material);
+                reference.material(1 + i % 15, material);
+                list.patch(.2f, -.1f, -.8f, .7f, .9f, .2f, 1, 0, a, b, l,t,r,v);
+                reference.put(.2f, -.1f, l,t,a);
+                reference.put(-.8f, .7f, l,v,b);
+                reference.put(.9f, .2f, r,v,b);
+                reference.put(1, 0, r,t,a);
+            }
+            var borrowed = list.uploadView();
+            assertNotSame(initial, borrowed);
+            assertTrue(borrowed.isDirect() && borrowed.isReadOnly());
+            assertEquals(reference.vertices(), borrowed);
+            borrowed.position(borrowed.limit());
+            assertSame(borrowed, list.uploadView());
+            assertEquals(reference.vertices(), borrowed);
+            assertNotSame(borrowed, list.vertices());
+            list.clear();
+            assertEquals(0, list.uploadView().remaining());
+        }
+    }
+
+    @Test void ribbonJoinsMatchOrdinaryVerticesAcrossPlanesMaterialsAndResizes() {
+        var random = new java.util.Random(1119);
+        var brush = new HuiguangRibbon.Brush();
+        float[] xs = new float[HuiguangMotion.TRACK_SAMPLES + 1], ys = xs.clone();
+        for (boolean local : new boolean[]{false, true}) {
+            var mesh = new LyricDrawList();
+            var reference = new LyricDrawList();
+            float[] identity = new Matrix4f().get(new float[16]);
+            for (var target : new LyricDrawList[]{mesh, reference}) {
+                target.clear();
+                if (local) target.localPlanes();
+                assertFalse(target.repeatEdge());
+            }
+            for (int i = 0; i < 180; ++i) {
+                for (var target : new LyricDrawList[]{mesh, reference}) {
+                    if (i % 16 == 0) target.plane(identity, .2, -.1, 0, 31, i - 80, .002f);
+                    target.material(1 + i % 13, SOFT);
+                }
+                for (int j = 0; j < xs.length; ++j) {
+                    xs[j] = j + random.nextFloat();
+                    ys[j] = i % 3 == 0 ? 7f : random.nextFloat() * 38;
+                }
+                if ((i & 1) == 0) {
+                    xs[xs.length - 1] = xs[0];
+                    ys[ys.length - 1] = ys[0];
+                }
+                int rgb = random.nextInt();
+                float alpha = random.nextFloat();
+                brush.draw(mesh, xs, ys, -9, 32, rgb, alpha);
+                brush.draw(reference::put, xs, ys, -9, 32, rgb, alpha);
+            }
+            assertTrue(mesh.quads() > 1024);
+            assertEquals(reference.vertices(), mesh.vertices());
+            int[] a = new int[4], b = new int[4];
+            assertEquals(reference.project(identity, 640, 360, a), mesh.project(identity, 640, 360, b));
+            assertArrayEquals(a, b);
+        }
+    }
+
     @Test void changingBlendRuleNeverBreaksOrderOrRequiresASecondSampler() {
         add(13, INK, 0xBB000000);
         add(42, LIGHT, 0x77778899);

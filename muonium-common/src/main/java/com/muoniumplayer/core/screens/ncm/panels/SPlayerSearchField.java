@@ -8,6 +8,7 @@ import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
 
@@ -49,6 +50,10 @@ public final class SPlayerSearchField extends Panel {
     /** 清空键的淡入程度；有内容才出现。 */
     private float clearShown;
     private float clearHover;
+    private final IconGesture lens = new IconGesture();
+    private final IconGesture erase = new IconGesture();
+    private boolean hadFocus;
+    private final ActionFeedback clearFeedback = new ActionFeedback();
     private boolean pointerDown;
     private boolean enabled = true;
 
@@ -93,6 +98,17 @@ public final class SPlayerSearchField extends Panel {
         return this;
     }
 
+    SPlayerSearchField onSubmit(Consumer<String> submit) {
+        field.setOnKeyTypedCallback((character, key) -> {
+            if (!enabled || !isFocused() || (key != Keyboard.KEY_RETURN && key != Keyboard.KEY_NUMPADENTER))
+                return false;
+            field.setFocused(false);
+            submit.accept(text().strip());
+            return true;
+        });
+        return this;
+    }
+
     public boolean isFocused() {
         return this.field.isFocused();
     }
@@ -134,7 +150,7 @@ public final class SPlayerSearchField extends Panel {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        long now = System.nanoTime();
+        long now = SPlayerStyle.frameNanos();
         double f = this.focus.advance(now);
         double x = this.getX();
         double y = this.getY();
@@ -147,6 +163,8 @@ public final class SPlayerSearchField extends Panel {
         int primary = SPlayerStyle.primary();
         boolean inside = RenderSystem.isHovered(mouseX, mouseY, x, y, w, h);
         boolean focused = this.field.isFocused();
+        if (focused && !hadFocus) lens.fire();
+        hadFocus = focused;
 
         // 点到了外面：这一下多半被别的控件吃掉，到不了文本框自己的失焦逻辑，只能每帧看鼠标。
         boolean down = Mouse.isButtonDown(0);
@@ -157,9 +175,9 @@ public final class SPlayerSearchField extends Panel {
         boolean clearable = !this.field.getText().isEmpty();
         this.clearShown = SPlayerStyle.approach(this.clearShown, clearable ? 1f : 0f);
         double clearLeft = w - PADDING_X - CLEAR_ICON;
-        boolean overClear = clearable && this.clearShown > .5f
-                && RenderSystem.isHovered(mouseX, mouseY, x + clearLeft, y, CLEAR_ICON, h);
-        this.clearHover = SPlayerStyle.approach(this.clearHover, overClear ? 1f : 0f);
+        boolean overClear = enabled && clearable && clearShown > .5f && inside && mouseX >= x + clearLeft - GAP * .5;
+        clearFeedback.update(overClear);
+        clearHover = clearFeedback.hover();
 
         double radius = h * .5;
         // 底色：默认 on-surface/3，悬停 /10；聚焦 on-surface/8。
@@ -177,18 +195,22 @@ public final class SPlayerSearchField extends Panel {
                 SPlayerStyle.a(borderColor, borderAlpha, alpha));
 
         double centerY = y + h * .5;
-        SPlayerIcons.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON,
-                SPlayerStyle.a(onSurfaceVariant, .40, alpha));
+        lens.draw(symbol, x + PADDING_X + ICON * .5, centerY, ICON * (1 + .09 * f),
+                SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, f), .78 + .22 * f, alpha));
         // 占位符：没有内容且未聚焦时才出现；垂直公式与 TextField.getRenderOffsetY 相同。
         if (!focused && this.field.getText().isEmpty() && this.field.isEnabled()) {
             CFontRenderer font = SPlayerStyle.textSm(false);
-            font.drawString(hint, x + PADDING_X + ICON + GAP,
-                    y + h * .5 - font.getFontHeight() * .5,
-                    SPlayerStyle.a(onSurfaceVariant, .40, alpha));
+            double available = w - PADDING_X * 2 - ICON - GAP;
+            if (available > 0) font.drawString(SPlayerStyle.truncate(font, hint, available), x + PADDING_X + ICON + GAP,
+                    centerY - font.getFontHeight() * .5, SPlayerStyle.a(onSurfaceVariant, .85, alpha));
         }
         if (this.clearShown > .01f) {
-            SPlayerIcons.draw(SPlayerIcons.CLOSE, x + clearLeft + CLEAR_ICON * .5, centerY, CLEAR_ICON,
-                    SPlayerStyle.a(onSurfaceVariant, lerp(.50, 1.0, this.clearHover), alpha * this.clearShown));
+            double cx = x + clearLeft + CLEAR_ICON * .5;
+            SPlayerStyle.circle(cx, centerY, CLEAR_ICON * .82 * clearShown,
+                    SPlayerStyle.a(primary, .13 * clearHover + .15 * clearFeedback.press(), alpha * clearShown));
+            erase.draw(SPlayerIcons.CLOSE, cx, centerY, CLEAR_ICON * clearFeedback.scale() * (.7 + .3 * clearShown),
+                    SPlayerStyle.a(SPlayerStyle.mix(onSurfaceVariant, primary, clearHover),
+                            lerp(.60, 1.0, clearHover), alpha * clearShown));
         }
     }
 
@@ -204,6 +226,9 @@ public final class SPlayerSearchField extends Panel {
         double clearLeft = this.getWidth() - PADDING_X - CLEAR_ICON;
         if (clearable && this.clearShown > .5f && relativeX >= clearLeft - GAP * .5) {
             // 只清内容，焦点留给输入框（SInput：mousedown.prevent 保留焦点，宽度不会回缩）。
+            clearFeedback.click();
+            erase.fireBriefly();
+            lens.fire();
             this.requestFocus();
             this.field.setText("");
             return true;

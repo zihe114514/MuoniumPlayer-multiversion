@@ -102,17 +102,9 @@ class LocalAudioMetadataTest {
     @Test
     @DisplayName("FLAC：STREAMINFO 时长 + Vorbis 注释 + PICTURE 封面")
     void flacBlocksRoundTrip() throws IOException {
-        // STREAMINFO：34 字节块体，采样率在 [10..12)，总样本数（33bit）在 [13..18)。
+        // 44.1 kHz、双声道、16 位，恰好 200 秒。
         byte[] streamInfo = new byte[34];
-        int sampleRate = 44100;
-        long totalSamples = 44100L * 200L; // 恰好 200 秒
-        streamInfo[10] = (byte) ((sampleRate >> 12) & 0xFF);
-        streamInfo[11] = (byte) ((sampleRate >> 4) & 0xFF);
-        streamInfo[12] = (byte) (((sampleRate & 0xF) << 4)
-                | ((totalSamples >> 32) & 0x0F));
-        streamInfo[13] = (byte) ((totalSamples >> 16) & 0xFF);
-        streamInfo[14] = (byte) ((totalSamples >> 8) & 0xFF);
-        streamInfo[15] = (byte) (totalSamples & 0xFF);
+        java.nio.ByteBuffer.wrap(streamInfo).putLong(10, 44100L << 44 | 1L << 41 | 15L << 36 | 44100L * 200);
 
         ByteArrayOutputStream comments = new ByteArrayOutputStream();
         comments.write(int4le(0)); // vendor 长度 0
@@ -138,20 +130,37 @@ class LocalAudioMetadataTest {
         body.write(0x00); // 块头：类型 0（STREAMINFO），非最后块
         body.write(int3(streamInfo.length));
         body.write(streamInfo);
-        body.write(0x84); // 块头：类型 4（VORBIS_COMMENT），最后一块
+        body.write(0x04);
         body.write(int3(commentBlock.length));
         body.write(commentBlock);
-        // PICTURE 排在「最后一块」之后是刻意的：解析器按 last 位终止循环，
-        // 但真实文件里 PICTURE 常在注释之后——这里验证 last 位标错时的宽容性反而复杂，
-        // 保守按真实布局来：PICTURE 不标 last，注释标 last。
-        // （上面已把 last 给了注释块，这一段实际不写入。）
+        body.write(0x86);
+        body.write(int3(pictureBlock.length));
+        body.write(pictureBlock);
 
         LocalAudioMetadata.Result result = parse(body.toByteArray());
         assertNotNull(result);
         assertEquals(200_000L, result.durationMillis);
+        assertArrayEquals(image, result.coverImage);
         assertEquals("不为谁而作的歌", result.title);
         assertEquals("林俊杰", result.artist);
         assertEquals("和自己对话", result.album);
+    }
+
+    @Test
+    void flacKeepsHighSampleBitsAndRejectsUnknownDuration() throws IOException {
+        byte[] header = new byte[42];
+        var data = java.nio.ByteBuffer.wrap(header);
+        data.putInt(0x664C6143).putInt(0x80000022);
+        long format = 96000L << 44 | 5L << 41 | 23L << 36;
+        long samples = (1L << 35) + 1234567;
+        data.putLong(18, format | samples);
+        LocalAudioMetadata.Result result = parse(header);
+        assertNotNull(result);
+        assertEquals(samples * 1000 / 96000, result.durationMillis);
+        data.putLong(18, format);
+        org.junit.jupiter.api.Assertions.assertNull(parse(header));
+        data.putLong(18, samples);
+        org.junit.jupiter.api.Assertions.assertNull(parse(header));
     }
 
     @Test

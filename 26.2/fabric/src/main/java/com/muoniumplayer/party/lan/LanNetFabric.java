@@ -48,7 +48,7 @@ public final class LanNetFabric {
         }
     }
 
-    private static LanMpPlatform platform(MinecraftServer server) {
+    public static LanMpPlatform platform(MinecraftServer server) {
         return new LanMpPlatform(server,
                 LanNetFabric::canSendS2c,
                 LanNetFabric::sendS2c);

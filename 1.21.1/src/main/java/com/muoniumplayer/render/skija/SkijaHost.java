@@ -337,6 +337,7 @@ public final class SkijaHost {
      * <p>只清跨距与跳过量，并把 {@code GL_UNPACK_ALIGNMENT} 恢复成 GL 默认值 4。
      */
     private static void resetPixelUnpackLayout() {
+        GlPixelTransfer.prepareClientMemory();
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
@@ -394,6 +395,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -527,12 +530,16 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            if (!DEBUG_DRAW_DIRECT && DxSession.finish() && DxSession.immediate(false, savedFbo, offscreen)) return;
+            if (!DEBUG_DRAW_DIRECT && DxSession.finish() && DxSession.immediate(false, savedFbo, offscreen)) {
+                playerFrame = true;
+                return;
+            }
             if (DEBUG_DRAW_DIRECT) {
                 context.flushAndSubmit(directSurface);
             } else {
                 composite();
             }
+            playerFrame = true;
         } catch (Throwable t) {
             fail("endFrame 失败", t);
         } finally {
@@ -794,6 +801,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
@@ -965,6 +974,7 @@ public final class SkijaHost {
         private int unpackSkipPixels;
         private int unpackSkipRows;
         private int unpackAlignment;
+        private final GlPixelTransfer pixels = new GlPixelTransfer();
 
         void capture() {
             valid = false;
@@ -1063,6 +1073,7 @@ public final class SkijaHost {
             unpackAlignment = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT);
 
+            pixels.capture();
             valid = true;
         }
 
@@ -1070,6 +1081,7 @@ public final class SkijaHost {
             if (!valid) {
                 return;
             }
+            pixels.restore();
             org.lwjgl.opengl.GL20.glUseProgram(program);
             // VAO 已保留索引缓冲，不能再按可能失效的名字绑定 EBO。
             if (vertexArray != 0 && !org.lwjgl.opengl.GL30.glIsVertexArray(vertexArray)) {
@@ -1081,11 +1093,16 @@ public final class SkijaHost {
 
             // 纹理单元：这一项刻意走 GlStateManager，让它的缓存与真实状态一起回到快照值。
             for (int unit = 0; unit < UNITS; unit++) {
-                GlStateManager._activeTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0 + unit);
+                // Skia bypasses the game cache. A cache hit must still update the driver.
+                int target = org.lwjgl.opengl.GL13.GL_TEXTURE0 + unit;
+                GlStateManager._activeTexture(target);
+                org.lwjgl.opengl.GL13.glActiveTexture(target);
                 writeSampler(unit, boundSamplers[unit]);
                 GlStateManager._bindTexture(boundTextures[unit]);
+                org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, boundTextures[unit]);
             }
             GlStateManager._activeTexture(activeTexture);
+            org.lwjgl.opengl.GL13.glActiveTexture(activeTexture);
 
             setEnabled(org.lwjgl.opengl.GL11.GL_BLEND, blend);
             org.lwjgl.opengl.GL14.glBlendFuncSeparate(
@@ -1302,7 +1319,7 @@ public final class SkijaHost {
             Window window = client == null ? null : client.getWindow();
             if (client == null || window == null) return;
             if (client.screen == null && !com.muoniumplayer.core.rendering.DownloadDynamicIsland.needsLivePostCompositeBackdrop()) return;
-            if (DxSession.ready()) {
+            if (DxSession.liveUi()) {
                 DxSession.backdrop(savedFbo, window.getWidth(), window.getHeight(), client.screen != null);
                 return;
             }
@@ -1395,6 +1412,24 @@ public final class SkijaHost {
 
     public static boolean inFrame() {
         return inFrame;
+    }
+
+    // This tree draws directly into the active target during endFrame.
+    private static boolean playerFrame;
+    public static boolean hasPlayerFrame() {
+        boolean displayed = playerFrame;
+        playerFrame = false;
+        return !disabled && displayed;
+    }
+
+    public static void suspendSession() {
+        playerFrame = false;
+        postCompositeCineOverlay = null;
+        GgtuFrame.useWindow();
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        closeDirect();
+        closeOffscreen();
     }
 
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */

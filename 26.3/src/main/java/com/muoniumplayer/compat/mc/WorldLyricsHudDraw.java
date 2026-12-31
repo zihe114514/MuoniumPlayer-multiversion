@@ -4,6 +4,7 @@ import com.muoniumplayer.compat.d3d12.DxGpu;
 import com.muoniumplayer.render.skija.DxSession;
 
 import com.muoniumplayer.core.settings.HudConfig;
+import com.muoniumplayer.core.lyrics3d.WorldLyricsState;
 import com.muoniumplayer.compat.vulkan.SkijaVulkanLayer;
 import com.muoniumplayer.render.skija.SkijaImages;
 import com.muoniumplayer.core.utils.logging.LogManager;
@@ -56,6 +57,17 @@ public final class WorldLyricsHudDraw {
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
     private static boolean tracedCapture;
     private static int diagFrame;
+
+    /** Drop the previous camera, the pending present and references borrowed from the host. */
+    static void endSession() {
+        awaitingPresent = snapValid = snapBobConjValid = liveProjFresh = batchTarget = false;
+        levelBufferInstance = null;
+        levelBufferSearched = false;
+        presentMisses = 0;
+        bobConjStampNanos = 0;
+        projSrc = "-";
+        LyricPresentRenderer.reset();
+    }
 
     private WorldLyricsHudDraw() {
     }
@@ -148,6 +160,14 @@ public final class WorldLyricsHudDraw {
         return canvasClip.isFinite() && com.muoniumplayer.core.lyrics3d.LyricSegmentBatch.outsidePlane(
                 canvasClip.get(clipElements), x, y, w, h);
     }
+    // The live entry captures the receiver at the validated levelProjectionMatrixBuffer
+    // call site. It has the same identity as the startup GameRendererAccessor result.
+    static void noteRuntimeLevelProjection(Object buffer, Object projection) {
+        levelBufferInstance = buffer;
+        levelBufferSearched = true;
+        noteLevelProjection(buffer, (Matrix4f) projection);
+    }
+
     /** level 实例缓存（惰性取一次；取不到 = mixin 环境异常，恒走 crs 兜底）。 */
     private static Object levelBufferInstance;
     private static boolean levelBufferSearched;
@@ -196,7 +216,11 @@ public final class WorldLyricsHudDraw {
             levelBufferInstance = resolved;
             if (resolved == null || buffer != resolved) return;
         }
-        if (matrix == null || !isFinite(matrix)) return;
+        if (matrix == null || !isFinite(matrix) || !WorldLyricsState.hasLyrics()) {
+            liveProjFresh = false;
+            bobConjStampNanos = 0;
+            return;
+        }
         liveProj.set(matrix);
         liveProjFresh = true;
         updateBobConjugate();
@@ -218,12 +242,12 @@ public final class WorldLyricsHudDraw {
         if (p == null) return;
         try {
             // B⁻¹ = (P×B)⁻¹ × P；M = viewᵀ · B⁻¹ · view（view 也是正交旋转，viewᵀ=view⁻¹）
-            Matrix4f bInv = new Matrix4f(liveProj).invert();
+            Matrix4f bInv = inverseScratch.set(liveProj).invert();
             if (!isFinite(bInv)) return;
             bInv.mul(p);
             Matrix4f view = extractViewRot();
             if (view == null) return;
-            Matrix4f m = new Matrix4f(view).transpose().mul(bInv).mul(view);
+            Matrix4f m = conjugateScratch.set(view).transpose().mul(bInv).mul(view);
             if (!isFinite(m)) return;
             bobConj.set(m);
             bobConjStampNanos = System.nanoTime();
@@ -262,6 +286,8 @@ public final class WorldLyricsHudDraw {
 
     /** 本帧 bob 共轭阵（updateBobConjugate 写、present 直画与世界根矩阵读）。 */
     private static final Matrix4f bobConj = new Matrix4f();
+    private static final Matrix4f inverseScratch = new Matrix4f();
+    private static final Matrix4f conjugateScratch = new Matrix4f();
     /**
      * 共轭阵生成时间戳（纳秒）。捕获（renderLevel 前段的 getBuffer）与消费
      * （collect / worldRenderDraw）在同帧内相邻发生 —— 时间窗只为兜住
@@ -311,7 +337,11 @@ public final class WorldLyricsHudDraw {
                     + " z=[" + LyricPresentRenderer.lastVertexZRange() + "]"
                     + " projSrc=" + projSrc);
         }
-        if (broken2 || !HudConfig.worldLyricsEnabled) return;
+        if (broken2 || !HudConfig.worldLyricsEnabled) {
+            liveProjFresh = snapValid = false;
+            bobConjStampNanos = 0;
+            return;
+        }
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) return;
@@ -328,14 +358,14 @@ public final class WorldLyricsHudDraw {
                 snapValid = false;
                 return;
             }
-            // 快照拷贝（这些矩阵下一帧会被复用改写）
-            snapProj.set(proj);
-            snapView.set(view);
-            // bob 共轭阵随帧快照（present 直画用它把摇晃从歌词里减掉；
-            // 共轭阵缺席 = 旧行为，歌词与世界同抖）
-            snapBobConjValid = bobConjValid();
-            if (snapBobConjValid) snapBobConj.set(bobConj);
-            snapValid = true;
+            // The direct batch consumes live matrices below. Only the later present pass needs a copy.
+            snapValid = awaitingPresent || LyricPresentRenderer.quadCount() != 0;
+            if (snapValid) {
+                snapProj.set(proj);
+                snapView.set(view);
+                snapBobConjValid = bobConjValid();
+                if (snapBobConjValid) snapBobConj.set(bobConj);
+            }
             var target = mc.gameRenderer.mainRenderTarget();
             if (target != null && target.width > 0 && target.height > 0 && SkijaImages.usesRasterTextures()
                     && SkijaVulkanLayer.lyricsReady()) {
@@ -371,10 +401,12 @@ public final class WorldLyricsHudDraw {
      * 渲染/后处理/合成之后，画上的像素物理上不可能再被任何 pass 加工。
      */
     public static void presentComposite() {
+        if (!awaitingPresent && LyricPresentRenderer.quadCount() == 0) return;
         present(null, null);
     }
 
     public static void presentDx(DxGpu gpu) {
+        if (!awaitingPresent && LyricPresentRenderer.quadCount() == 0) return;
         present(null, gpu);
     }
 

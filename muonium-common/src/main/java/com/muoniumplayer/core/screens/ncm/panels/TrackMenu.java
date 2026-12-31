@@ -105,7 +105,8 @@ public final class TrackMenu {
                         () -> library.favorite(key)));
             }
         }
-        if (canAddToPlaylist(music)) {
+        boolean sharedSelection = playlist != null && playlist.isReadOnlySelection();
+        if (!sharedSelection && canAddToPlaylist(music)) {
             // SPlayer：addToPlaylist 的 separator 取 showPlay —— 没有播放类动作时它就是第一项，不画线。
             DropdownMenu.Item add = playActions
                     ? DropdownMenu.Item.separated(SPlayerIcons.LIST_PLUS, "添加到歌单",
@@ -116,9 +117,9 @@ public final class TrackMenu {
         }
         if (playActions) {
             // 换源：本模组原有右键动作，整合进菜单，与「添加到歌单」同一组（都作用于这首歌的来源）。
-            if (!music.isLocal()) items.add(DropdownMenu.Item.item(SPlayerIcons.SHUFFLE, "换源",
+            if (!sharedSelection && !music.isLocal()) items.add(DropdownMenu.Item.item(SPlayerIcons.SHUFFLE, "换源",
                     () -> CrossSourceSwitcher.requestManualSwitch(music, playlist, index)));
-            if (canRemoveFromPlaylist(playlist)) {
+            if (!sharedSelection && canRemoveFromPlaylist(playlist)) {
                 items.add(DropdownMenu.Item.separated(SPlayerIcons.MINUS, "从歌单移除",
                         () -> removeFromPlaylist(music, playlist)));
             }

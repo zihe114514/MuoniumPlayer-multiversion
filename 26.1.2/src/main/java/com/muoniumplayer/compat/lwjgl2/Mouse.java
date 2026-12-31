@@ -31,6 +31,14 @@ public final class Mouse {
     private static boolean scrollHookInstalled;
     private static GLFWScrollCallback previousScrollCallback;
     private static GLFWScrollCallback ownScrollCallback;
+    private static boolean gameWheel;
+
+    /** A temporary player receives scroll events from the game itself. Do not
+     * claim or replace an existing GLFW callback during a temporary session. */
+    public static void resetSessionInput() {
+        gameWheel = true;
+        synchronized (LOCK) { accumulatedWheel = 0; }
+    }
     private static long hookedWindow;
 
     private static final double[] CURSOR_X = new double[1];
@@ -79,7 +87,7 @@ public final class Mouse {
 
     /** 读一次即清零，与 LWJGL2 相同。 */
     public static int getDWheel() {
-        installScrollHookIfNeeded();
+        if (!gameWheel) installScrollHookIfNeeded();
         synchronized (LOCK) {
             int value = accumulatedWheel;
             accumulatedWheel = 0;
@@ -99,6 +107,7 @@ public final class Mouse {
      * GLFW wrapper synchronously forwards into Minecraft are suppressed as duplicates.
      */
     public static void pushScreenScrollNotches(double notches) {
+        if (gameWheel && com.muoniumplayer.compat.mc.RuntimeControls.handlingScroll()) return;
         if (WHEEL_CALLBACK_GUARD.shouldAccumulateScreenFallback()) pushScrollNotches(notches);
     }
 

@@ -23,6 +23,7 @@ public final class CineProbe implements CineDirector.SceneProbe {
     private static LocalPlayer hurtPlayer;
     private static int lastHurtTime;
     private static CameraType previousCameraType;
+    private static CameraType controlledCameraType;
     private static boolean owned;
     private static boolean hudOverridden;
 
@@ -92,6 +93,7 @@ public final class CineProbe implements CineDirector.SceneProbe {
     public static void sync() {
         if (CineDirector.isActive()) {
             if (!owned) entered();
+            else syncPerspective(Minecraft.getInstance());
         } else if (owned) {
             left();
         }
@@ -103,10 +105,26 @@ public final class CineProbe implements CineDirector.SceneProbe {
         if (mc.player == null) return;
         previousCameraType = mc.options.getCameraType();
         owned = true;
-        mc.options.setCameraType(CameraType.THIRD_PERSON_BACK);
+        controlledCameraType = previousCameraType;
+        syncPerspective(mc);
         if (CineSettings.hideHud() && !mc.gui.hud.isHidden()) {
             hudOverridden = true;
             mc.gui.hud.toggle();
+        }
+    }
+
+    private static void syncPerspective(Minecraft mc) {
+        if (controlledCameraType == null || mc.player == null) return;
+        if (mc.options.getCameraType() != controlledCameraType) {
+            controlledCameraType = null;
+            return;
+        }
+        boolean show = CineDirector.showBody(mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                mc.player.getEyeY(), controlledCameraType == CameraType.THIRD_PERSON_BACK);
+        CameraType next = show ? CameraType.THIRD_PERSON_BACK : CameraType.FIRST_PERSON;
+        if (next != controlledCameraType) {
+            mc.options.setCameraType(next);
+            controlledCameraType = next;
         }
     }
 
@@ -115,13 +133,15 @@ public final class CineProbe implements CineDirector.SceneProbe {
         Minecraft mc = Minecraft.getInstance();
         try {
             // 用户或其他相机已经更改视角时，不把新选择覆盖成进入前的旧视角。
-            if (previousCameraType != null && mc.options.getCameraType() == CameraType.THIRD_PERSON_BACK) {
+            if (previousCameraType != null && controlledCameraType != null
+                    && mc.options.getCameraType() == controlledCameraType) {
                 mc.options.setCameraType(previousCameraType);
             }
             if (hudOverridden) {
                 if (mc.gui.hud.isHidden()) mc.gui.hud.toggle();
             }
         } finally {
+            controlledCameraType = null;
             previousCameraType = null;
             owned = false;
             hudOverridden = false;

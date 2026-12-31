@@ -159,6 +159,7 @@ public final class DropdownMenu extends Panel {
     private String headerTitle = "";
     private String headerSubtitle = "";
     private boolean open;
+    private long revision;
     /** 固定向上展开（播放栏的菜单）：允许探出宿主顶边，不做「放不下就夹回来」的处理。 */
     private boolean above;
     private boolean closing;
@@ -177,6 +178,9 @@ public final class DropdownMenu extends Panel {
     private final CssTransition reveal = new CssTransition(ENTER_MS, TransitionCurveCache.EXPO);
     /** 展开中的子菜单是第几项（{@link #items} 的下标）；-1 = 没有子菜单展开。 */
     private int submenuIndex = -1;
+    private int retiringSubmenu = -1;
+    private final MenuSelectionMotion selection = new MenuSelectionMotion();
+    private final MenuSelectionMotion childSelection = new MenuSelectionMotion();
     private final CssTransition submenuReveal = new CssTransition(SUBMENU_ENTER_MS, TransitionCurveCache.EXPO);
     /** 子菜单面板在宿主坐标系里的位置与尺寸；{@link #submenuLeft} 为真表示探向父项左侧。 */
     private double submenuX;
@@ -196,6 +200,10 @@ public final class DropdownMenu extends Panel {
         this.setClickable(true);
         this.setShouldOverrideMouseCursor(true);
         this.setHidden(true);
+    }
+
+    long revision() {
+        return revision;
     }
 
     public boolean isOpen() {
@@ -277,11 +285,14 @@ public final class DropdownMenu extends Panel {
         }
         if (visible.isEmpty()) return false;
         this.items = visible;
+        revision++;
         this.anchor = anchor;
         this.painted = false;
         this.aimUntil = 0;
         if (headerCover != null) headerCover.setHidden(!hasHeader());
-        this.submenuIndex = -1;
+        this.submenuIndex = retiringSubmenu = -1;
+        selection.clear();
+        childSelection.clear();
         this.submenuReveal.jumpTo(0.0);
         if (anchor != null && !this.above) {
             // 普通下拉没有头部；四个字段一起清，别让上一次右键菜单的封面残留下来。
@@ -347,6 +358,7 @@ public final class DropdownMenu extends Panel {
         boolean keep = this.open && (onSubmenuRow || overChild);
         this.setSubmenu(keep ? (onSubmenuRow ? this.hovered : this.submenuIndex) : -1, now);
         this.submenuReveal.advance(now);
+        if (submenuReveal.value() <= 0) retiringSubmenu = -1;
         if (onSubmenuRow && !crossing) {
             aimX = localX;
             aimY = localY;
@@ -370,40 +382,63 @@ public final class DropdownMenu extends Panel {
         if (this.hasHeader()) {
             rowTop = this.drawHeader(left, rowTop, alpha);
         }
+        int target = selection.target(submenuIndex >= 0 ? submenuIndex : hovered, open);
+        drawRows(items, left, rowTop, menuWidth, target, selection, alpha, now);
+        if ((submenuIndex >= 0 || retiringSubmenu >= 0) && submenuReveal.value() > 0) {
+            this.drawSubmenu(alpha * (float) this.submenuReveal.value());
+        }
+    }
+
+    /** 只在同一张面板内滑动高亮。行的起点始终来自实际菜单几何。 */
+    private void drawRows(List<Item> rows, double left, double top, double width, int target,
+                          MenuSelectionMotion motion, float alpha, long now) {
+        double divider = SPlayerStyle.px(1) + SEPARATOR_GAP * 2;
+        double targetTop = target * ITEM_HEIGHT;
+        for (int i = 0; i <= target; i++) if (rows.get(i).separator) targetTop += divider;
+        motion.update(target, targetTop, ITEM_HEIGHT, now);
+        int accent = SPlayerStyle.primary();
+        int ink = SPlayerStyle.onSurface();
+        if (motion.opacity() > 0) {
+            double inset = PADDING + SPlayerStyle.px(2) * motion.pressed();
+            SPlayerStyle.fill(left + inset, top + motion.top(), width - inset * 2, ITEM_HEIGHT, ITEM_RADIUS,
+                    SPlayerStyle.a(accent, motion.opacity() * (.14 + .13 * motion.pressed()), alpha));
+        }
         CFontRenderer font = SPlayerStyle.textSm(false);
-        for (int index = 0; index < this.items.size(); index++) {
-            Item item = this.items.get(index);
+        double offset = 0;
+        for (int index = 0; index < rows.size(); index++) {
+            Item item = rows.get(index);
             if (item.separator) {
-                double lineInset = PADDING + SEPARATOR_SIDE;
-                SPlayerStyle.fill(left + lineInset, rowTop + SEPARATOR_GAP, this.menuWidth - lineInset * 2,
-                        SPlayerStyle.px(1), 0, SPlayerStyle.a(onSurface, .10, alpha));
-                rowTop += SPlayerStyle.px(1) + SEPARATOR_GAP * 2;
+                double pad = PADDING + SEPARATOR_SIDE;
+                SPlayerStyle.fill(left + pad, top + offset + SEPARATOR_GAP, width - pad * 2,
+                        SPlayerStyle.px(1), 0, SPlayerStyle.a(ink, .10, alpha));
+                offset += divider;
             }
-            if (index == this.hovered || index == this.submenuIndex) {
-                SPlayerStyle.fill(left + PADDING, rowTop, this.menuWidth - PADDING * 2, ITEM_HEIGHT, ITEM_RADIUS,
-                        SPlayerStyle.a(onSurface, .12, alpha));
-            }
-            double centerY = rowTop + ITEM_HEIGHT * .5;
+            double amount = motion.emphasis(offset, ITEM_HEIGHT);
+            double cy = top + offset + ITEM_HEIGHT * .5;
+            int tint = SPlayerStyle.mix(ink, accent, amount * .8);
+            double dx = SPlayerStyle.px(2) * amount * (1 - motion.pressed());
             double textLeft = left + PADDING + ITEM_PADDING_X;
             if (item.icon != null) {
-                SPlayerIcons.draw(item.icon, textLeft + ICON * .5, centerY, ICON,
-                        SPlayerStyle.a(onSurface, .60, alpha));
+                double center = textLeft + ICON * .5 + dx;
+                double size = ICON * (1 + .10 * amount);
+                int color = SPlayerStyle.a(tint, .65 + .35 * amount, alpha);
+                IconGesture action = motion.action(index);
+                if (action != null) action.draw(item.icon, center, cy, size, color);
+                else SPlayerIcons.draw(item.icon, center, cy, size, color);
                 textLeft += ICON + ICON_GAP;
             }
-            // 子菜单父项右缘的小箭头；它的文字要给箭头让位。
-            double textRight = left + this.menuWidth - PADDING - ITEM_PADDING_X;
+            double textRight = left + width - PADDING - ITEM_PADDING_X;
             if (item.isSubmenu()) {
-                SPlayerIcons.draw(index == submenuIndex && submenuLeft ? SPlayerIcons.CHEVRON_LEFT
-                        : SPlayerIcons.CHEVRON_RIGHT, textRight - SUBMENU_CHEVRON * .5, centerY,
-                        SUBMENU_CHEVRON, SPlayerStyle.a(onSurface, .40, alpha));
+                boolean reverse = index == submenuIndex && submenuLeft;
+                SPlayerIcons.draw(reverse ? SPlayerIcons.CHEVRON_LEFT : SPlayerIcons.CHEVRON_RIGHT,
+                        textRight - SUBMENU_CHEVRON * .5 + (reverse ? -dx : dx), cy, SUBMENU_CHEVRON,
+                        SPlayerStyle.a(tint, .55 + .45 * amount, alpha));
                 textRight -= SUBMENU_CHEVRON + ICON_GAP;
             }
-            SPlayerStyle.text(font, item.label, textLeft, centerY, textRight - textLeft,
-                    SPlayerStyle.a(onSurface, 1.0, alpha));
-            rowTop += ITEM_HEIGHT;
-        }
-        if (this.submenuIndex >= 0 && this.submenuReveal.value() > 0.0) {
-            this.drawSubmenu(alpha * (float) this.submenuReveal.value());
+            double span = Math.max(1, textRight - textLeft);
+            SPlayerStyle.text(font, item.label, textLeft + dx, cy, span,
+                    SPlayerStyle.a(tint, 1, alpha));
+            offset += ITEM_HEIGHT;
         }
     }
 
@@ -430,11 +465,20 @@ public final class DropdownMenu extends Panel {
             this.submenuReveal.setTarget(this.submenuIndex >= 0 ? 1.0 : 0.0, now);
             return;
         }
-        this.submenuIndex = index;
-        if (index < 0) return;
-        // 换到另一项：从收起态重新进场，旧的那块随进度一起消失。
-        this.submenuReveal.jumpTo(0.0);
-        this.submenuReveal.setTarget(1.0, now);
+        if (index < 0) {
+            // 退场仅保留图文和上次排版，立即撤销子菜单命中。
+            retiringSubmenu = submenuIndex;
+            submenuIndex = -1;
+            submenuReveal.setTarget(0, now, 120, TransitionCurveCache.EASE_IN);
+            return;
+        }
+        if (retiringSubmenu != index) {
+            childSelection.clear();
+            submenuReveal.jumpTo(0);
+        }
+        retiringSubmenu = -1;
+        submenuIndex = index;
+        submenuReveal.setTarget(1, now);
     }
 
     /** 指针是否落在展开中的子菜单面板里。 */
@@ -493,10 +537,12 @@ public final class DropdownMenu extends Panel {
 
     /** 画第二层面板：外观与主面板同一套，进场时朝探出的方向平移进来。 */
     private void drawSubmenu(float alpha) {
-        List<Item> children = this.items.get(this.submenuIndex).children;
+        int paintedIndex = submenuIndex >= 0 ? submenuIndex : retiringSubmenu;
+        List<Item> children = items.get(paintedIndex).children;
 
         // 向右探的从左边滑出，向左探的从右边滑出。
         double left = this.getX() + this.submenuX;
+        if (retiringSubmenu >= 0) left += (submenuLeft ? 1 : -1) * SUBMENU_SLIDE * (1 - submenuReveal.value());
         double top = this.getY() + this.submenuY;
         SPlayerStyle.shadowLg(left, top, this.submenuWidth, this.submenuHeight, RADIUS, alpha);
         SPlayerStyle.fill(left, top, this.submenuWidth, this.submenuHeight, RADIUS,
@@ -515,34 +561,9 @@ public final class DropdownMenu extends Panel {
 
     /** 子菜单的各行：悬停底色、图标、文字，与第一层同一套画法。 */
     private void drawSubmenuRows(List<Item> children, double left, double top, float alpha) {
-        CFontRenderer font = SPlayerStyle.textSm(false);
-        int onSurface = SPlayerStyle.onSurface();
-        int hoveredChild = this.submenuAt(this.lastLocalX, this.lastLocalY);
-        double childTop = top + PADDING;
-        for (int index = 0; index < children.size(); index++) {
-            Item child = children.get(index);
-            if (child.separator) {
-                double lineInset = PADDING + SEPARATOR_SIDE;
-                SPlayerStyle.fill(left + lineInset, childTop + SEPARATOR_GAP, this.submenuWidth - lineInset * 2,
-                        SPlayerStyle.px(1), 0, SPlayerStyle.a(onSurface, .10, alpha));
-                childTop += SPlayerStyle.px(1) + SEPARATOR_GAP * 2;
-            }
-            if (index == hoveredChild) {
-                SPlayerStyle.fill(left + PADDING, childTop, this.submenuWidth - PADDING * 2, ITEM_HEIGHT,
-                        ITEM_RADIUS, SPlayerStyle.a(onSurface, .12, alpha));
-            }
-            double centerY = childTop + ITEM_HEIGHT * .5;
-            double textLeft = left + PADDING + ITEM_PADDING_X;
-            if (child.icon != null) {
-                SPlayerIcons.draw(child.icon, textLeft + ICON * .5, centerY, ICON,
-                        SPlayerStyle.a(onSurface, .60, alpha));
-                textLeft += ICON + ICON_GAP;
-            }
-            SPlayerStyle.text(font, child.label, textLeft, centerY,
-                    left + this.submenuWidth - PADDING - ITEM_PADDING_X - textLeft,
-                    SPlayerStyle.a(onSurface, 1.0, alpha));
-            childTop += ITEM_HEIGHT;
-        }
+        int target = childSelection.target(submenuAt(lastLocalX, lastLocalY), open);
+        drawRows(children, left, top + PADDING, submenuWidth, target, childSelection, alpha,
+                SPlayerStyle.frameNanos());
     }
 
     /** 光标落在子菜单的第几项上；不在子面板里返回 -1。 */
@@ -691,6 +712,7 @@ public final class DropdownMenu extends Panel {
         if (mouseButton == 0 && painted) {
             int child = this.submenuAt(relativeX, relativeY);
             if (child >= 0) {
+                childSelection.confirm(child);
                 Runnable action = this.items.get(this.submenuIndex).children.get(child).action;
                 this.close();
                 if (action != null) action.run();
@@ -705,6 +727,7 @@ public final class DropdownMenu extends Panel {
                 this.setSubmenu(index, SPlayerStyle.frameNanos());
                 return true;
             }
+            if (index >= 0) selection.confirm(index);
             this.close();
             if (index >= 0) this.items.get(index).action.run();
         } else {
@@ -731,6 +754,6 @@ public final class DropdownMenu extends Panel {
 
     @Override
     public long getHoveringCursorType() {
-        return this.hovered >= 0 ? CursorUtils.HAND : CursorUtils.ARROW;
+        return this.hovered >= 0 || submenuAt(lastLocalX, lastLocalY) >= 0 ? CursorUtils.HAND : CursorUtils.ARROW;
     }
 }

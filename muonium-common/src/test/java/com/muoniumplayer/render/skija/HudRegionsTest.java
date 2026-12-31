@@ -37,6 +37,31 @@ class HudRegionsTest {
     }
 
     @Test
+    void replayUsesSealedCoordinatesAndRejectsUntrackedDraws() {
+        HudRegions source = new HudRegions(), out = new HudRegions();
+        source.reset(150, 80);
+        source.include(new float[]{2,0,30, 0,2,10, 0,0,1}, 2, 3, 10, 10, 3);
+        int[] generation = {1};
+        for (String mode : new String[]{"valid", "untracked", "resize", "missing"}) {
+            int w = mode.equals("resize") ? 152 : 150;
+            out.begin(w, 80, generation[0], () -> generation[0], () -> fail("must not transform twice"));
+            if (mode.equals("untracked")) ++generation[0];
+            if (mode.equals("missing")) source.reset(150, 80);
+            HudRegions.recordedItem(source);
+            ++generation[0];
+            HudRegions.endItem();
+            out.finish();
+            if (mode.equals("valid")) {
+                assertEquals(1, out.size(w, 80));
+                assertEquals(31, out.x(0));
+                assertEquals(13, out.y(0));
+                assertEquals(26, out.width(0));
+                assertEquals(26, out.height(0));
+            } else assertEquals(0, out.size(w, 80), mode);
+        }
+    }
+
+    @Test
     void uncertainTransformsExcessiveAreaAndFragmentationFallBack() {
         HudRegions r = new HudRegions();
         for (float[] bad : new float[][]{null, {1,0,Float.NaN,0,1,0,0,0,1}, {1,.1f,0,0,1,0,0,0,1}}) {

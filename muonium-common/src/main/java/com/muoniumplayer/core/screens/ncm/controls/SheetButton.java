@@ -2,7 +2,13 @@ package com.muoniumplayer.core.screens.ncm.controls;
 
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
+import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
+import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
+import com.muoniumplayer.core.screens.ncm.NcmExpressivePalette;
+import com.muoniumplayer.party.ui.ListeningGlyph;
 import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.theme.UiColors;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
@@ -13,13 +19,34 @@ import java.util.function.Supplier;
 
 /** 弹层文字按钮。宿主只提供布局和动作，配色、玻璃底和交互反馈随帧更新。 */
 public final class SheetButton extends RoundedButtonWidget {
-    public enum Tone { NORMAL, PRIMARY, CONFIRMED, DESTRUCTIVE }
+    public enum Tone { NORMAL, PRIMARY, CONFIRMED, DESTRUCTIVE, GHOST, ACCENT }
 
     private boolean tonal;
+    private int ink;
+    private boolean iconOnly;
 
-    /** Opt in to the listening sheet’s pill controls without changing other dialogs. */
-    public void useTonalStyle() {
+    /** 一起听的控件共用同一条墨迹中线。空间不足先收文字，保留图标与悬停说明。 */
+    public void useTonalStyle(Supplier<String> glyph, double size) {
         tonal = true;
+        LabelWidget label = caption();
+        ButtonContent layout = new ButtonContent();
+        label.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+        label.setBeforeRenderCallback(() -> {
+            double width = label.getFont().getStringWidthD(label.getLabel());
+            String current = glyph == null ? null : glyph.get();
+            boolean hasIcon = current != null && !current.isEmpty();
+            iconOnly = hasIcon && width > 0 && getWidth() < width + size + 11;
+            double mark = hasIcon ? size : 0;
+            layout.layout(getWidth(), mark, hasIcon && !iconOnly && width > 0 ? 5 : 0,
+                    iconOnly ? 0 : width, 0);
+            label.setMaxWidth(iconOnly ? 0 : layout.textLimit());
+            label.setPosition(layout.textLeft(), DialogText.inkTop(label, getHeight() * .5) + feedback.press());
+        });
+        if (glyph != null) {
+            ListeningGlyph.add(this, glyph, size, layout::iconCenter,
+                    () -> getHeight() * .5 + feedback.press(), () -> ink);
+            setTooltip(() -> iconOnly ? label.getLabel() : "");
+        }
     }
 
     private Tone tone = Tone.NORMAL;
@@ -31,6 +58,11 @@ public final class SheetButton extends RoundedButtonWidget {
 
     public SheetButton(Panel host, Supplier<String> text, CFontRenderer font, double radius,
                 BooleanSupplier enabled, Runnable action) {
+        this((AbstractWidget<?>) host, text, font, radius, enabled, action);
+    }
+
+    public SheetButton(AbstractWidget<?> host, Supplier<String> text, CFontRenderer font, double radius,
+                       BooleanSupplier enabled, Runnable action) {
         super(text, font);
         host.addChild(this);
         setGlassRim(GlassLook.Surface.PLAYER);
@@ -44,7 +76,7 @@ public final class SheetButton extends RoundedButtonWidget {
     @Override
     public void resetForReuse() {
         super.resetForReuse();
-        tonal = false;
+        iconOnly = false;
         feedback.reset();
     }
 
@@ -67,28 +99,41 @@ public final class SheetButton extends RoundedButtonWidget {
                 || tone == Tone.DESTRUCTIVE && isHovering();
         int background = NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND);
         int fill = switch (tone) {
-            case NORMAL -> UiColors.mixOpaque(background, NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover);
+            case NORMAL, GHOST, ACCENT -> UiColors.mixOpaque(background, NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), hover);
             case PRIMARY -> UiColors.mixOpaque(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
                     NCMScreen.getColor(NCMScreen.ColorType.ACCENT_HOVER), hover);
             case CONFIRMED -> UiColors.mixOpaque(0x53C68C, 0xFFFFFF, hover * .12);
             case DESTRUCTIVE -> UiColors.mixOpaque(background, 0xF1767D, .3 + hover * .55);
         };
         int text = tone == Tone.NORMAL ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT) : 0xFFFFFF;
+        float opacity = 1;
         if (tonal) {
-            int primary = NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT);
-            if (tone == Tone.NORMAL) {
-                fill = UiColors.mixOpaque(fill, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .10 + .11 * hover);
-            } else if (tone == Tone.PRIMARY) {
-                text = com.muoniumplayer.core.screens.ncm.SPlayerStyle.onPrimary();
-            } else {
-                int tint = tone == Tone.CONFIRMED ? 0x53C68C : 0xF1767D;
-                fill = UiColors.mixOpaque(background, tint, .13 + .17 * hover);
-                text = UiColors.mixOpaque(primary, tint, .44);
+            NcmExpressivePalette palette = NcmExpressivePalette.live();
+            int primary = palette.text();
+            int accent = palette.primary();
+            solid = tone == Tone.PRIMARY;
+            switch (tone) {
+                case PRIMARY -> {
+                    fill = UiColors.mixOpaque(accent, palette.primaryHover(), hover);
+                    text = palette.onPrimary();
+                }
+                case NORMAL, GHOST -> {
+                    fill = primary;
+                    opacity = (tone == Tone.GHOST ? 0 : .065f) + hover * .085f + feedback.press() * .075f;
+                    text = primary;
+                }
+                case ACCENT, CONFIRMED, DESTRUCTIVE -> {
+                    fill = tone == Tone.ACCENT ? accent : tone == Tone.CONFIRMED ? palette.success() : palette.error();
+                    opacity = .11f + .09f * hover + .06f * feedback.press();
+                    text = UiColors.mixOpaque(primary, fill, .58);
+                }
             }
+            setRadius(getHeight() * .5);
         }
+        ink = text;
         setColor(UiColors.mixOpaque(fill, tonal ? text : 0xFFFFFF, feedback.press() * .12));
         setTextColor(text);
-        setFillAlpha(solid ? 1f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1f));
+        setFillAlpha(solid ? 1f : GlassLook.washAlpha(GlassLook.Surface.PLAYER, opacity));
         super.onRender(mouseX, mouseY);
     }
 }

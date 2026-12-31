@@ -64,7 +64,8 @@ final class PlaylistTitleWidget extends AbstractWidget<PlaylistTitleWidget> {
         // 行高、宽度、行数组都在 setLines 里定死；这里只画，不再每帧重设 bounds。
         final double advance = lineAdvance(font, lineGap);
         for (int index = 0; index < lines.length; index++) {
-            font.drawString(lines[index], getX(), getY() + advance * index, getHexColor());
+            double lift = PlayerEntrance.lift(getWidgetAlpha()) * (.65 + .35 * index);
+            font.drawString(lines[index], getX(), getY() + advance * index + lift, getHexColor());
         }
     }
 

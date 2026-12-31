@@ -137,7 +137,7 @@ class QishuiThreadDecouplingStaticTest {
     @DisplayName("来源卡片副标题（每帧求值）只读后端缓存的探活结论，绝不自己探测")
     void accountLineNeverProbes() throws Exception {
         String source = read(SCREENS + "MusicSourceOverlay.java");
-        String body = methodBody(source, "private String accountLine(");
+        String body = methodBody(source, "private static String accountLine(");
         assertFalse(body.contains("isAvailable()"),
                 "accountLine 挂在每帧求值的文本 supplier 上，不能调会发健康检查的 isAvailable()；"
                         + "只读的 peekAvailable() 正是为此存在的");
@@ -203,7 +203,8 @@ class QishuiThreadDecouplingStaticTest {
         String ui = read(SCREENS + "MusicSourceOverlay.java");
         // 标记改版后从文字胶囊收成方格状态行前的一颗 6px 圆点（方格里放不下胶囊）：
         // 语义不变——后端有独立于登录态的状态标记，颜色按运行/等待/失败三档走。
-        assertTrue(ui.contains("dot.setColor(qishuiBackendStatusColor())"),
+        assertTrue(read(SCREENS + "SPlayerSettingsSheet.java").contains("MusicSourceOverlay.qishuiBackendStatusColor()")
+                && ui.contains("switch (QishuiCompanionDownload.backendStatus())"),
                 "汽水来源格应显示独立的后端状态圆点（颜色随运行/等待/失败变化）");
         assertTrue(download.contains("签名后端运行中 · 完整版可用"), "正常启动必须明确标记完整后端已运行");
         assertTrue(download.contains("下载已接收，正在校验"), "100% 进度文案必须说明仍在校验而非已启动");

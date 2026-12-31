@@ -60,6 +60,15 @@ public final class WorldLyricsBridge {
     /** 渲染失败即停（照 hudRenderDisabled 先例）。 */
     private static boolean broken;
     private static boolean hostInstalled;
+    private static boolean idle;
+    private static final Matrix4f basePose = new Matrix4f();
+    private static PoseStack poses = new PoseStack();
+
+    private static void releaseIfActive() {
+        if (idle) return;
+        WorldLyricsRenderer.releaseResources();
+        idle = true;
+    }
 
     /** 一次性链路诊断。 */
     static final boolean TRACE = Boolean.getBoolean("muonium.debug.worldLyrics");
@@ -139,10 +148,11 @@ public final class WorldLyricsBridge {
             }
         }
         if (!HudConfig.worldLyricsEnabled) {
-            WorldLyricsHudDraw.beginWorldFrame();
-            WorldLyricsRenderer.releaseResources();
+            if (!idle) WorldLyricsHudDraw.beginWorldFrame();
+            releaseIfActive();
+            return;
         }
-        if (broken || !HudConfig.worldLyricsEnabled || collector == null) return;
+        if (broken || collector == null) return;
         // always-on-top 门旗标（见 fabric 侧 LyricOnTopSubmitter.submittedThisFrame 的
         // 注释）：帧头复位 —— 本帧没提交就保持 vanilla 门。fabric 的
         // LevelRendererAlwaysOnTopGateMixin 读它补执行门的 OR 半句。
@@ -150,7 +160,7 @@ public final class WorldLyricsBridge {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                releaseIfActive();
                 return;
             }
             if (mc.gameRenderer == null) return;
@@ -189,7 +199,7 @@ public final class WorldLyricsBridge {
             // capture 模式（更激进的适配）例外：顶点在采集期就被根矩阵 bake，
             // present 端 MVP 还会再乘一次 M —— 根矩阵再乘就成 M²，画错位置。
             // 该模式由 present 端的 MVP 一次性对消，这里保持单位阵。
-            Matrix4f basePose = new Matrix4f();
+            basePose.identity();
             if (WorldLyricsHudDraw.bobConjValid() && !WorldLyricsHudDraw.captureModeThisFrame()) {
                 WorldLyricsHudDraw.bobConjSnapshot(basePose);
             }
@@ -248,18 +258,14 @@ public final class WorldLyricsBridge {
 
     private static void collectInner(Matrix4f basePose, Minecraft mc, Camera camera,
                                      SubmitNodeCollector collector) {
-        CameraAccess cameraAccess = CameraAccess.capture(0f);
-        if (cameraAccess == null) return;
-
-        WorldLyricsSettings settings = WorldLyricsSettings.snapshot();
-        if (!settings.enabled) return;
         // 画质档同步（幂等）：自动档按当前帧缓冲高度解析——用户改窗口大小后
         // 下一次渲染自然跟上；手动档 setBakeScale 同值直接短路，零成本
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
         if (!WorldLyricsState.hasLyrics()) {
             WorldLyricsRenderer.preparePlaybackWorkers();
-            if (settings.styleModern && settings.huiguang && !settings.sonnet) WorldBillboard.prepareEffects();
-            WorldLyricsRenderer.releaseResources();
+            if (HudConfig.worldLyricsModernStyle && HudConfig.worldLyricsHuiguang && !HudConfig.worldLyricsSonnet)
+                WorldBillboard.prepareEffects();
+            releaseIfActive();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;
                 System.out.println("[WorldLyrics/trace] 开关已开、世界正常，但当前没有已加载的歌词"
@@ -274,13 +280,15 @@ public final class WorldLyricsBridge {
                     + com.muoniumplayer.core.ncm.music.CloudMusic.lyricsTrackKey + "），开始收集");
         }
 
-        // 上游 ModernWorld.begin 口径：Fixed.reset(basePose)。
-        // 本仓库没有自建矩阵栈：宿主的 PoseStack 原点就是 basePose —— 用一个
-        // 专用 PoseStack，pose() 直接填 basePose，push/pop 由 WorldBillboard 自己管。
-        PoseStack poseStack = new PoseStack();
-        // 新栈的根矩阵直接写成 basePose（rotateX(pitch)·rotateY(yaw+180)）。
-        // 之后 WorldBillboard.pushBillboard/popBillboard 在此之上 push/pop，必须配对。
-        poseStack.pushPose();
+        CameraAccess cameraAccess = CameraAccess.capture(0f);
+        if (cameraAccess == null) return;
+        WorldLyricsSettings settings = WorldLyricsSettings.snapshot();
+        if (!settings.enabled) return;
+        idle = false;
+        // PoseStack retains its entries after popPose. Only the synchronous world collector borrows it.
+        // A failed nested push must not carry a partial transform into the next frame.
+        if (!poses.isEmpty()) poses = new PoseStack();
+        PoseStack poseStack = poses;
         poseStack.last().pose().set(basePose);
 
         WorldBillboard.INSTANCE.begin(poseStack, collector,

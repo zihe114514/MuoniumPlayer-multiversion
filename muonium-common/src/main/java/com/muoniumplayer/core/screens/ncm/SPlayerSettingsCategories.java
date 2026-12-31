@@ -6,19 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * 全局设置左栏每个分类配哪枚 lucide 图标 —— 对应 SPlayer {@code settings/schema.ts} 里
- * 各 {@code SettingCategory.icon}。
- *
- * <p>与 SPlayer 同名的分类用它同一枚图标：常规设置 {@code cog}、播放设置 {@code play}、
- * 歌词设置 {@code mic-2}、外观设置 {@code palette}、本地与缓存 {@code hard-drive}、
- * 关于 {@code info}。SPlayer 没有的几个本模组特有的分类（3D 歌词、灵动岛、歌曲信息卡、
- * 音乐频谱、娱乐、场景声学）按语义挑最接近的一枚。</p>
- *
- * <p>按分类<b>标题</b>匹配（{@code HudSettingsModel.Category.id} 多数是空串，标题才是稳定标识）。
- * 模型是七棵版本树共用的那一份，所以这十二个标题是齐的；但仍然保留 {@link #fallback} ——
- * 以后新加分类忘了在这里登记时，左栏不至于整个画不出来。</p>
- */
+/** 模型仍负责分类和排序。这里只定义侧栏视觉分段与图标。 */
 final class SPlayerSettingsCategories {
 
     /** SPlayer 的常规设置用的是 {@code lucide/cog}；主界面图标表没有 cog，用同一族的 settings-2。 */
@@ -35,10 +23,26 @@ final class SPlayerSettingsCategories {
         BY_TITLE.put("歌曲信息卡", SPlayerIcons.ALBUM);
         BY_TITLE.put("音乐频谱", SPlayerIcons.AUDIO_WAVEFORM);
         BY_TITLE.put("外观设置", SPlayerIcons.PALETTE);
+        BY_TITLE.put("渲染方式", SPlayerIcons.MONITOR);
+        BY_TITLE.put("账号与音源", SPlayerIcons.USER_ROUND);
         BY_TITLE.put("娱乐", SPlayerIcons.PARTY_POPPER);
         BY_TITLE.put("场景声学", SPlayerIcons.HEADPHONES);
         BY_TITLE.put("模板与缓存", SPlayerIcons.HARD_DRIVE);
         BY_TITLE.put("关于", SPlayerIcons.INFO);
+    }
+
+    static String section(String title) {
+        return switch (title) {
+            case "常规设置" -> "播放器";
+            case "3D 歌词" -> "游戏内";
+            case "外观设置" -> "界面与效果";
+            case "模板与缓存" -> "管理";
+            default -> "";
+        };
+    }
+
+    static String caption(String title) {
+        return title.endsWith("设置") ? title.substring(0, title.length() - 2) : title;
     }
 
     private SPlayerSettingsCategories() {

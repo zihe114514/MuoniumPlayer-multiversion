@@ -4,10 +4,12 @@ import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import static com.muoniumplayer.party.ui.PartyStyle.*;
 import com.muoniumplayer.core.rendering.ui.control.UniformRows;
-import com.muoniumplayer.core.rendering.ui.control.ButtonContent;
-import com.muoniumplayer.core.rendering.ui.widgets.DialogText;
+import com.muoniumplayer.core.screens.ncm.controls.SheetButton;
 import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets;
-import com.muoniumplayer.core.rendering.ui.widgets.DialogWidgets.Wash;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
+import com.muoniumplayer.core.screens.ncm.SheetClock;
+import com.muoniumplayer.core.screens.ncm.NcmExpressivePalette;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
@@ -18,12 +20,8 @@ import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.TextureManager;
-import com.muoniumplayer.core.rendering.animation.Interpolations;
-import com.muoniumplayer.core.rendering.animation.spring.SpringAnimation;
-import com.muoniumplayer.core.rendering.animation.spring.SpringParams;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import static com.muoniumplayer.core.rendering.ui.widgets.DialogText.inkTop;
-import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -41,6 +39,10 @@ import static com.muoniumplayer.party.ui.PartyPresentation.has;
 import com.muoniumplayer.party.MpInvite;
 import com.muoniumplayer.party.MpMember;
 import com.muoniumplayer.party.MpPartyClient;
+import com.muoniumplayer.party.direct.MpDirect;
+import com.muoniumplayer.party.ui.RoomNavigation.Tab;
+import com.muoniumplayer.party.ui.RoomNavigation.Source;
+import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.party.relay.MpRelay;
 import com.muoniumplayer.party.relay.RelayAccess;
 import com.muoniumplayer.party.relay.RelayProtocol;
@@ -65,40 +67,22 @@ import java.util.function.Supplier;
 /**
  * 一起听（mpsync 服务端房间）的面板。
  *
- * <h2>版式</h2>
- * 标题栏（0~52）→ 页签条（58~88）→ 发丝分隔线 → 内容区（100 起，固定 306 高）→ 分隔线 + 状态行。
- * 内容高度<b>刻意固定</b>：切页签时弹窗不该跳，只有「投票 / 封禁」横幅升起来的时候才长高一截，
- * 让那一次高度变化本身成为提示。
- *
- * <h2>观感的三条规矩</h2>
- * <ol>
- *   <li><b>边界靠 1px 描边，不靠填充色差。</b> 卡片与行的底色只比页面底色亮一点点，轮廓由
- *       共享描边 画出来 —— 一层层灰块叠灰块是这套界面上一版最难看的地方。</li>
- *   <li><b>层级靠字号与字重，不靠颜色乱撞。</b> 主色只留给「当前」与「可点」两件事。</li>
- *   <li><b>凡是会动的都要过渡。</b> 页签指示器走弹簧，切页签是淡出→淡入而不是瞬切，
- *       列表滚动是插值位移而不是整行跳，悬停有 1.2% 的抬升。</li>
- * </ol>
+ * 房间、歌单、成员、在线、发现与邀请共用固定的页眉和状态行。
+ * 主色短线表示当前页签。内容切页先淡出再滑入，房间页在矮视口内独立滚动。
  *
  * <h2>线程</h2>
  * {@link MpPartyClient} 的状态由网络线程推进，随时可能变，所以<b>控件不能按状态重建</b>：
  * 所有会变的文字都是 {@code Supplier}，所有位置都在 {@code setBeforeRenderCallback} 里算。
  * 控件只在用户切子页时重建一次。
  *
- * <h2>共享源码约束</h2>
- * 这个文件被四个版本工程同时编译，只能用它们逐字节相同的那部分框架
- * （{@code core.rendering.*}、{@code NCMPanel}、{@code FontManager}、{@code Music} 与纹理三件套）。
  */
 public final class MpPartyOverlay extends NCMPanel {
 
-    private static final double DIALOG_WIDTH = 608.0;
-    /** 标题栏 + 页签条 + 分隔线之后就是内容区。 */
-    private static final double CONTENT_TOP = 100.0;
-    /** 内容区下面留给分隔线与状态行。 */
-    private static final double CONTENT_BOTTOM = 34.0;
-    /** 所有页签共用的内容高度。 */
-    private static final double CONTENT_HEIGHT = 306.0;
-    /** 内容左右留白。 */
-    private static final double PAD = 22.0;
+    private static final double DIALOG_WIDTH = 492;
+    private static final double CONTENT_TOP = 87;
+    private static final double CONTENT_BOTTOM = 30;
+    private static final double CONTENT_HEIGHT = 248;
+    private static final double PAD = 18;
 
     private static final int QUEUE_ROWS = 5;
     private static final int MEMBER_ROWS = 5;
@@ -119,20 +103,9 @@ public final class MpPartyOverlay extends NCMPanel {
     private static final int WARN_COLOR = 0xD5A44A;
     private static final int VIP_COLOR = 0xE0B152;
 
-    /** 头像底色：按名字散列取一个，让成员列表有可辨识的色块而不是一片灰。 */
-    private static final int[] AVATAR_COLORS = {
-            0x5B8FF9, 0x61DDAA, 0xF6BD16, 0xE8684A,
-            0x7262FD, 0x78D3F8, 0x9661BC, 0xF6903D,
-    };
-
     private static final long COPIED_HINT_MILLIS = 1400L;
 
-    /**
-     * 图标方格的四档边长（逻辑像素），对应 {@link FontManager#partyIcon24} 那一组四个字号。
-     *
-     * <p>只有这四档：字形是按字号栅格化的，绘制时再缩放会重采样发虚，所以「差一点点」的尺寸
-     * 要么就近取一档，要么在 FontManager 里再加一档，不要在这里乘系数。</p>
-     */
+    /** 图标布局的四档逻辑尺寸。 */
     private static final double ICON_S = 12.0;
     private static final double ICON_M = 16.0;
     private static final double ICON_L = 20.0;
@@ -141,48 +114,46 @@ public final class MpPartyOverlay extends NCMPanel {
     /** 图标与紧跟其后的文字之间的间距。 */
     private static final double ICON_GAP = 5.0;
 
-    /**
-     * 标题栏右上角那一排（两颗贡献胶囊 + 「‹ 一起听」）的尺寸口径。
-     *
-     * <p>胶囊高度从 26 收到 20 是给第二颗让路：这一排压在副标题（{@code y = 36}）上面，26 高的
-     * 时候它的下边缘已经探进副标题的字身里，只能靠把副标题裁短来躲。收成 20 之后整排落在 35
-     * 以上，副标题就能用满整行 —— 两颗胶囊要的是横向空间，不该拿副标题的信息量去换。</p>
-     */
-    private static final double TOGGLE_TOP = 15.0;
-    private static final double TOGGLE_HEIGHT = 20.0;
-    /** 一颗胶囊的舒展宽（放得下「贡献会员解析 · 开」）。 */
-    private static final double PILL_STRETCH = 154.0;
-    /** 收缩到这一档以下，就宁可先让房名角标 / 返回按钮的文字让路，也别继续削胶囊。 */
-    private static final double PILL_KEEP = 104.0;
-    /** 再窄也不许低于这一档：低了图标和滑块就要在胶囊里打架。 */
-    private static final double PILL_FLOOR = 56.0;
-    private static final double PILL_GAP = 10.0;
-    /** 右侧滑块那一段占掉的文字禁区：槽 22 宽贴着右端留 9，再留 7 的呼吸位。 */
-    private static final double PILL_RAIL_ZONE = 38.0;
-    /** 「‹ 一起听」那颗粒：带字的宽 / 只剩箭头的宽。 */
-    private static final double BACK_LABELLED = 74.0;
-    private static final double BACK_ICON = 30.0;
-    /** 标题那一段文字与右上角这一排之间的呼吸位。 */
-    private static final double HEAD_GAP = 8.0;
-    private static final int TOGGLE_COUNT = 2;
-
     /** 能力标记里文字左右各留的边距（一颗标记的宽 = 字宽 + 两枚边距）。 */
     private static final double MARK_PAD = 7.0;
 
-    /**
-     * 列表行左右各预留的空隙，悬停放大就往这块空隙里长。
-     *
-     * <p>原来悬停是按<b>百分比</b>放大（1.2%）的，行宽 560 就意味着左右各溢出 3.4 像素，
-     * 而列表的裁剪矩形正好贴着行宽 —— 于是一悬停，圆角和那圈主色描边就被削平了，看着像
-     * 「框放大之后显示不全」。现在行本身缩进这么多，放大量也按像素折算，长到头刚好填满预留，
-     * 永远不越过裁剪边界。顺带一个好处：不同宽度的面板上，悬停的位移量看起来是一样的，
-     * 百分比缩放会让宽面板上抬得夸张、窄面板上几乎看不见。</p>
-     */
     private static final double ROW_INSET = 3.0;
 
-    private enum Page { OVERVIEW, CREATE, JOIN, INVITE, LINK, PLAYLIST, DIRECT, RELAY }
+    private enum Page { OVERVIEW, CREATE, JOIN, INVITE, LINK, PLAYLIST, DIRECT, RELAY, OPTIONS, CONFIRM }
 
-    private enum Tab { ROOM, QUEUE, MEMBERS, ONLINE, DISCOVER, INVITES }
+    private Runnable submit;
+    private boolean offeringPlaylist;
+    private String overviewId;
+    private boolean directCreate;
+    private boolean directPending;
+    private boolean directWasHosting;
+    private boolean directWasJoined;
+    private boolean compactRoom;
+    private String directDraft = "";
+    private String portDraft = "";
+    private int connectionRequest;
+    private boolean creatingRelay;
+    private MpRoom settingsSnapshot;
+    private boolean confirmFromOptions;
+    private String settingsRoom;
+    private Source settingsSource;
+
+    private static Source source() {
+        if (MpRelay.engaged()) return Source.RELAY;
+        return MpDirect.isActive() || MpDirect.isHosting() ? Source.DIRECT : Source.SERVER;
+    }
+
+    private static List<Tab> tabs() {
+        return RoomNavigation.tabs(source(), MpPartyClient.inRoom(), MpPartyClient.v2());
+    }
+
+    private static String invitation() {
+        MpRoom room = MpPartyClient.room();
+        var relay = MpRelay.instance();
+        return RoomNavigation.invitation(source(), relay == null ? "" : relay.roomCode(),
+                room == null ? "" : room.code, room != null && room.channel);
+    }
+
 
     private boolean closing;
     private Page page = Page.OVERVIEW;
@@ -199,14 +170,15 @@ public final class MpPartyOverlay extends NCMPanel {
     /** 内容区的显隐进度：切页签时先落到 0 再换页，全程只有一页可见，不会互相压住。 */
     private double paneFade = 1.0;
     private final ExponentialFollow paneMotion = new ExponentialFollow(1);
-    private final ExponentialFollow opening = new ExponentialFollow(0);
+    private final SheetClock opening = SheetClock.cascade();
+    private final ExponentialFollow banner = new ExponentialFollow(0);
     private final ExponentialFollow resize = new ExponentialFollow(0);
     private int paneDirection;
 
     /** 当前页的输入框（没有输入框的页为 null）。 */
     private TextFieldWidget field;
     private String hint = "";
-    private int hintColor = 0xAEB5C4;
+    private int hintColor;
 
     /**
      * 随机排入的数量菜单：挂在哪一行（歌单名），null = 收着。
@@ -271,6 +243,7 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     public void openRelay() {
         directCameFromMenu = true;
+        creatingRelay = false;
         showRelayPage();
     }
 
@@ -286,30 +259,69 @@ public final class MpPartyOverlay extends NCMPanel {
     @Override
     public void onRender(double mouseX, double mouseY) {
         wheelConsumed = false;
+        opening.tick();
+        presentation = opening.progress();
         // Change the control tree before traversal, including when a remote host disconnects.
+        if (!closing && page == Page.DIRECT) {
+            if (MpDirect.isJoined() && MpPartyClient.inRoom()) showOverview();
+            else if ((directWasHosting && !MpDirect.isHosting()) || (directWasJoined && !MpDirect.isJoined())
+                    || (directPending && !MpDirect.isPendingJoin())) {
+                showDirectPage();
+                if (!MpDirect.isActive()) relayError("连接已断开，请检查地址、端口和密码");
+            }
+        }
+        if (!closing && page == Page.OVERVIEW) {
+            MpRoom current = MpPartyClient.room();
+            String id = current == null ? null : current.id;
+            boolean moved = !java.util.Objects.equals(overviewId, id);
+            if (moved) {
+                overviewId = id;
+                requestTab(Tab.ROOM);
+            }
+            if (offeringPlaylist != MpPartyClient.playlistSupported()) {
+                tab = target();
+                showOverview();
+            }
+        }
+        if (!closing && (page == Page.OPTIONS || page == Page.CONFIRM || page == Page.INVITE
+                || page == Page.LINK || page == Page.PLAYLIST) && !sameSettingsRoom()) {
+            closeShuffleMenu();
+            showOverview();
+        }
         if (!closing && page == Page.RELAY && relayPhase != relayPhase()) {
             String error = relayInstance() == null ? "" : relayInstance().lastError();
-            showRelayPage();
-            if (relayPhase == RelayPhase.IDLE && !error.isBlank()) relayError(error);
+            if (MpPartyClient.inRoom() && relayPhase() != RelayPhase.PENDING) showOverview();
+            else {
+                showRelayPage();
+                if (relayPhase == RelayPhase.IDLE && !error.isBlank()) relayError(error);
+            }
         }
         super.onRender(mouseX, mouseY);
     }
 
     public boolean shouldClose() {
+        return opening.isGone();
+    }
+
+    @Override
+    protected boolean isDismissing() {
         return closing;
     }
 
     public void dispose() {
+        if (closing) return;
         closing = true;
+        resetProgressBarDrag();
+        opening.requestDismiss();
     }
 
     public void handleEscape() {
+        if (closing) return;
         // 随机菜单开着时 ESC 只收菜单：它比页面浅一层，按一次只退一层。
         if (closeShuffleMenu()) return;
-        if (page == Page.RELAY && confirmClose) {
-            confirmClose = false;
-            hint = "";
-        } else if (page == Page.RELAY && directCameFromMenu) {
+        if (page == Page.CONFIRM && confirmFromOptions && sameSettingsRoom()) {
+            showOptions();
+        } else if ((page == Page.RELAY || page == Page.DIRECT) && directCameFromMenu) {
             returnToMenu();
         } else if (page == Page.OVERVIEW) {
             dispose();
@@ -321,16 +333,15 @@ public final class MpPartyOverlay extends NCMPanel {
     @Override
     public boolean onKeyTypedReceived(char typedChar, int keyCode) {
         // ESC 交回给 NCMScreen 的模态栈路由，别把退出键吃掉。
-        if (keyCode == Keyboard.KEY_ESCAPE) return false;
+        if (closing || keyCode == Keyboard.KEY_ESCAPE) return false;
         // 交给「当前有焦点」的那个输入框，而不是全局 field：
         // 直连页同时有两个输入框，inputField 构造时 field 总是被后建的那个覆盖——
         // 点了端口框后 field 仍指着加入框，端口框永远收不到按键（B3）。
         // 深度遍历整棵控件树，isFocused 的输入框（TextField 点击聚焦）才收按键。
         TextFieldWidget target = focusedField(this);
         if (target != null) {
-            if (page == Page.RELAY && target == roomInput && joinAction != null
-                    && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)) {
-                joinAction.run();
+            if (submit != null && (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER)) {
+                submit.run();
                 return true;
             }
             target.onKeyTyped(typedChar, keyCode);
@@ -356,14 +367,18 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private void showOverview() {
         page = Page.OVERVIEW;
+        submit = null;
+        MpRoom current = MpPartyClient.room();
+        overviewId = current == null ? null : current.id;
+        offeringPlaylist = MpPartyClient.playlistSupported();
+        if (!tabs().contains(tab)) tab = Tab.ROOM;
         field = null;
         pendingTab = null;
         paneFade = 1.0;
         paneMotion.jump(1);
         paneDirection = 0;
         resetProgressBarDrag();
-        // 回过大厅之后，直连页的返回键就该回大厅了；「来自二级菜单」只在 openDirect
-        // 落地的第一屏成立。
+        // 从房间打开邀请面板时，返回键回到房间。
         directCameFromMenu = false;
         getChildren().clear();
 
@@ -373,14 +388,15 @@ public final class MpPartyOverlay extends NCMPanel {
 
         final Panel dialog = createDialog(DIALOG_WIDTH, this::targetOverviewHeight, () -> {
             boolean present = MpPartyClient.serverPresent();
+            compactRoom = getHeight() < 339;
             boolean inRoom = MpPartyClient.inRoom();
             // 面板开着就算「正在看在线态」：大厅统计、邀请角标、在线页、发现页全靠这一句续命。
             MpPartyClient.touchPresence();
 
             if (!present) requestTab(Tab.ROOM);
-            if (!inRoom && (target() == Tab.QUEUE || target() == Tab.MEMBERS)) requestTab(Tab.ROOM);
+            if (!tabs().contains(target())) requestTab(Tab.ROOM);
             advanceTabFade();
-            bannerInset = Interpolations.interpolate(bannerInset, targetBannerInset(), .2f);
+            bannerInset = follow(banner, targetBannerInset(), 100);
 
             parts[0].setHidden(!present);
             parts[1].setHidden(present);
@@ -390,8 +406,8 @@ public final class MpPartyOverlay extends NCMPanel {
             parts[5].setHidden(!present || tab != Tab.ONLINE);
             parts[6].setHidden(!present || tab != Tab.DISCOVER);
             parts[7].setHidden(!present || tab != Tab.INVITES);
-            roomBoxes[0].setHidden(inRoom);
-            roomBoxes[1].setHidden(!inRoom);
+            roomBoxes[0].getParent().setHidden(inRoom);
+            roomBoxes[1].getParent().setHidden(!inRoom);
 
             if (!inRoom || tab != Tab.ROOM) {
                 resetProgressBarDrag();
@@ -400,7 +416,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
         buildHeader(dialog);
         parts[0] = buildTabStrip(dialog);
-        divider(dialog, () -> 92.0);
+
 
         parts[1] = section(dialog);
         buildNoServer(parts[1]);
@@ -422,7 +438,7 @@ public final class MpPartyOverlay extends NCMPanel {
         parts[7] = pane(dialog);
         buildInvitesPane(parts[7]);
 
-        divider(dialog, () -> dialog.getHeight() - CONTENT_BOTTOM);
+
         addStatusLine(dialog);
     }
 
@@ -432,10 +448,11 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void requestTab(Tab next) {
+        if (!tabs().contains(next)) next = Tab.ROOM;
         if (next == tab) {
             pendingTab = null;
         } else if (next != pendingTab) {
-            paneDirection = Integer.compare(next.ordinal(), tab.ordinal());
+            paneDirection = Integer.compare(tabs().indexOf(next), tabs().indexOf(tab));
             pendingTab = next;
         }
     }
@@ -453,7 +470,7 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private double targetOverviewHeight() {
-        if (!MpPartyClient.serverPresent()) return 288.0;
+        if (!MpPartyClient.serverPresent()) return 268.0;
         return CONTENT_TOP + CONTENT_HEIGHT + CONTENT_BOTTOM + bannerInset;
     }
 
@@ -466,472 +483,122 @@ public final class MpPartyOverlay extends NCMPanel {
 
     // ──────────────────────────── 标题栏 ────────────────────────────
 
-    private void buildHeader(final Panel dialog) {
-        LabelWidget title = label(dialog, "一起听", FontManager.pf20bold);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            // 标题 / 角标 / 副标题三种字号共用墨迹中线（25 / 25 / 42），与右上角那排胶囊
-            // （15 + 20/2 = 25）同一条线 —— 原来三行各写各的行盒 y，混排时基线互相差着几像素。
-            title.setPosition(PAD, inkTop(title, 25.0));
-        });
-
-        LabelWidget kicker = label(dialog, () -> {
-            // 来源标签：用户要能分清面板上显示的是哪个房间（S6）。
-            // 直连活跃时这里的一切都来自直连引擎，不是 MC 服务器。
-            if (com.muoniumplayer.party.direct.MpDirect.isActive()) return "直连房间";
+    private void buildHeader(Panel dialog) {
+        btn(dialog, () -> PartyIcons.CHEVRON_LEFT, null, null, this::returnToMenu, STYLE_GHOST,
+                b -> b.setBounds(9, 14, 27, 27)).setTooltip("返回一起听");
+        LabelWidget title = label(dialog, () -> {
             MpRoom room = MpPartyClient.room();
-            if (room == null) return "服务器房间";
-            return room.kindLabel();
-        }, FontManager.pf12bold);
-        // 这一排的位置要按「标题 + 角标」的右边界让位，所以角标本身也得先建出来再排。
-        final HeaderBar bar = new HeaderBar(dialog, title, kicker);
-        final double[] kickerFade = new double[1];
-        kicker.setBeforeRenderCallback(() -> {
-            bar.layout();
-            kicker.setColor(MpPartyClient.inRoom() ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT)
-                    : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            // 挤不下时第一个让位的就是它：房间页顶上本来就写着房间名，这一排却是唯一的入口。
-            kickerFade[0] = Interpolations.interpolate(kickerFade[0], bar.kickerFits ? 1.0 : 0.0, .3f);
-            kicker.setAlpha((float) kickerFade[0]);
-            // 与标题同一条墨迹中线（25），只按标题的右缘往后排。
-            kicker.setPosition(PAD + title.getWidth() + 10, inkTop(kicker, 25.0));
+            if (room == null) return source() == Source.DIRECT ? "直连房间" : "本服与局域网";
+            if (source() == Source.RELAY) return "好友房间";
+            if (source() == Source.DIRECT) return "直连房间";
+            return has(room.name) ? room.name : room.kindLabel();
+        }, FontManager.pf24bold);
+        title.setBeforeRenderCallback(() -> {
+            title.setMaxWidth(Math.max(1, dialog.getWidth() - 211));
+            title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            title.setColor(SPlayerStyle.onSurface());
+            title.setPosition(41, inkTop(title, 19));
+        });
+        LabelWidget sub = label(dialog, () -> dialog.getWidth() < 369 && MpPartyClient.inRoom()
+                ? MpPartyClient.members().size() + " 人在房间" : PartyPresentation.headerSubtitle(), FontManager.pf14);
+        sub.setBeforeRenderCallback(() -> {
+            sub.setMaxWidth(Math.max(1, dialog.getWidth() - 211));
+            sub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            sub.setColor(secondary());
+            sub.setPosition(41, inkTop(sub, 36));
         });
 
-        LabelWidget subtitle = label(dialog, PartyPresentation::headerSubtitle, FontManager.pf12);
-        subtitle.setBeforeRenderCallback(() -> {
-            subtitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            // 两颗胶囊收在副标题上面那一行（见 TOGGLE_HEIGHT 的说明），这里只用避开「‹ 一起听」
-            // 那一列 —— 换成两颗胶囊之前它是按「整排控件」让位的，所以副标题一直短了一截。
-            bar.layout();
-            subtitle.setMaxWidth(Math.max(1, bar.bandRight - PAD - 6));
-            subtitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            // 副标题与胶囊排（15..35）之间留出呼吸位：墨迹中心 45，字身 36..54 都在页签条
-            // （56 起）之上。原来 y=36 是行盒顶，中文字身压到 36..50，和胶囊排只隔 1px。
-            subtitle.setPosition(PAD, inkTop(subtitle, 45.0));
-        });
-
-        // 双向入口：这一层是从「一起听」面板点进来的，右上角给一条回去的路。
-        // 它和两颗胶囊共用同一条带，所以宽与位置都听 HeaderBar 的：挤不动时先丢掉「一起听」三字，
-        // 「‹」本身已经说明这是回去。
-        btn(dialog, () -> PartyIcons.CHEVRON_LEFT, () -> {
-            bar.layout();
-            return bar.backLabelled ? "一起听" : "";
-        }, null, () -> {
-            dispose();
-            NCMScreen.getInstance().openListenTogether();
-        }, STYLE_GHOST, b -> {
-            bar.layout();
-            b.setBounds(bar.backWidth, TOGGLE_HEIGHT);
-            b.setPosition(Math.max(1, dialog.getWidth() - PAD - bar.backWidth), TOGGLE_TOP);
-        });
-
-        addContributeToggles(dialog, bar);
+        btn(dialog, () -> PartyIcons.PERSON_ADD, () -> source() == Source.RELAY ? "邀请好友" : "邀请玩家",
+                () -> MpPartyClient.inRoom() && (source() != Source.DIRECT || MpDirect.isHosting()),
+                this::inviteMembers, STYLE_ROW_PRIMARY,
+                b -> b.setBounds(dialog.getWidth() - 160, 14, 80, 27));
+        btn(dialog, () -> SPlayerIcons.SETTINGS, null, null, this::showOptions, STYLE_GHOST,
+                b -> b.setBounds(dialog.getWidth()-74, 14, 28, 27)).setTooltip("一起听设置");
+        btn(dialog, () -> PartyIcons.CLOSE, null, null, this::dispose, STYLE_GHOST,
+                b -> b.setBounds(dialog.getWidth()-42, 14, 28, 27))
+                .setTooltip(() -> MpPartyClient.inRoom() ? "关闭面板，保留房间" : "关闭面板");
     }
 
-    /**
-     * 标题栏右上角的两颗贡献胶囊：本家会员解析、LX 自定义源解歌。
-     *
-     * <p>放在标题栏而不是某一页里：这是账号级别的授权，跟当前在哪个房间无关，而且要让人随时
-     * 一眼看见自己有没有在替别人解歌。</p>
-     *
-     * <p>两颗各开各的，因为交出去的东西不一样：会员那颗交出去的是「我这个平台的会员身份能解出来
-     * 的流」，自定义源那颗交出去的是「我那个脚本能解出来的流」。后者不动用任何账号会员权益，
-     * 但第三方接口的调用量会记到这台机器头上 —— 所以它必须是一扇单独关得上的门，而不是跟着前者走。</p>
-     */
-    private void addContributeToggles(final Panel dialog, final HeaderBar bar) {
-        addContributeToggle(dialog, bar, 0,
-                ListenTogetherSettings::isPartyContributeVip,
-                ListenTogetherSettings::setPartyContributeVip,
-                PartyIcons.VIP, "贡献会员解析", "会员解析", VIP_COLOR);
-        // 放大镜：自定义源干的事就是「去别处找一条能播的流」。不选链条 —— LINK 在点歌页里已经
-        // 表示「链接点歌」，同一套图标里一枚字形只讲一件事。语义再往下压就只有自绘新图标，那不在这一版里做。
-        addContributeToggle(dialog, bar, 1,
-                ListenTogetherSettings::isPartyContributeLx,
-                ListenTogetherSettings::setPartyContributeLx,
-                PartyIcons.SEARCH, "贡献自定义源", "自定义源", OK_COLOR);
-    }
-
-    /**
-     * 一颗贡献胶囊。{@code slot} 是它在这一排里的位置（0 = 靠返回按钮那颗），宽度与左边距都由
-     * {@link HeaderBar} 按当帧的弹窗宽度算出来。
-     *
-     * <p>绑定的那一头只给 getter / setter：翻完立刻重报档案这件事留在这一层做一次，
-     * 免得多一颗胶囊就多一处「忘了跟一句 {@code reportProfile()}」的余地 —— 房友要马上在成员列表里
-     * 看到这颗徽标变化，不该等下一发五秒心跳。</p>
-     *
-     * <p>{@code glyph} 给 null 就是没有图标的一颗（纯文案 + 滑块），左侧缩进会跟着收。</p>
-     */
-    private void addContributeToggle(final Panel dialog, final HeaderBar bar, final int slot,
-                                     final BooleanSupplier enabled, final BooleanWrite write,
-                                     final String glyph, final String fullText,
-                                     final String shortText, final int accent) {
-        final double[] hover = new double[1];
-        final double[] on = new double[1];
-        // 图标要不要占位、文案从哪儿起笔：两颗都按同一套口径算，别写两份数字。
-        final double textLeft = glyph == null ? 9.0 : 9.0 + ICON_S + ICON_GAP;
-        // 这一格当帧还剩多少文字位。胶囊每帧写一次，文案与 maxWidth 两处共用同一个数，
-        // 免得「挑哪条文案」和「裁到哪」用了两套口径。
-        final double[] room = new double[1];
-        final double centerY = TOGGLE_HEIGHT * .5;
-
-        final RoundedRectWidget pill = new RoundedRectWidget();
-        dialog.addChild(pill);
-        pill.setRadius(centerY).setShouldOverrideMouseCursor(true);
-        pill.setGlassRim(GlassLook.Surface.PLAYER);
-        pill.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            write.set(!enabled.getAsBoolean());
-            MpPartyClient.reportProfile();
-            return true;
-        });
-        pill.setBeforeRenderCallback(() -> {
-            bar.layout();
-            boolean opened = enabled.getAsBoolean();
-            hover[0] = Interpolations.interpolate(hover[0], pill.isHovering() ? 1.0 : 0.0, .25f);
-            on[0] = Interpolations.interpolate(on[0], opened ? 1.0 : 0.0, .3f);
-            pill.setBounds(bar.pillWidth, TOGGLE_HEIGHT);
-            pill.setPosition(Math.max(1, bar.pillX[slot]), TOGGLE_TOP);
-            pill.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND), accent,
-                    on[0] * (.62 + hover[0] * .2) + (1.0 - on[0]) * hover[0] * .1));
-            room[0] = bar.pillWidth - textLeft - PILL_RAIL_ZONE;
-            pill.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER,
-                    (float) (.46 + on[0] * .38 + hover[0] * .16)));
-        });
-        stroke(pill, centerY, () -> mix(NCMScreen.getColor(NCMScreen.ColorType.BORDER), accent, on[0]),
-                () -> .45 + on[0] * .35);
-
-        // 版式：图标 → 文案 → 最右边的滑块。原来滑块在最左、文案紧跟着它，右边空出一大片，
-        // 看着像「文字没居中」；把滑块推到右端，这颗胶囊才读得出是个开关。
-        if (glyph != null) {
-            icon(pill, glyph, ICON_S, () -> 9.0 + ICON_S * .5, () -> centerY,
-                    () -> mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), accent,
-                            .35 + Math.max(on[0], hover[0] * .5) * .65));
-        }
-
-        // 滑块下面垫一条槽：没有槽的话那颗圆点挪几个像素几乎看不出来。槽与滑块都是胶囊的直接
-        // 子组件，不是父子 —— 子组件的 alpha 会乘上父级的，滑块挂在半透明的槽里会一起变灰。
-        final RoundedRectWidget rail = new RoundedRectWidget();
-        pill.addChild(rail);
-        rail.setClickable(false).setRadius(6).setBeforeRenderCallback(() -> {
-            rail.setBounds(22, 12);
-            rail.setPosition(Math.max(1, pill.getWidth() - 31.0), (TOGGLE_HEIGHT - 12.0) * .5);
-            rail.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND), accent,
-                    on[0] * .6));
-            rail.setAlpha(.6f);
-        });
-
-        // 滑块的位置本身就说明了开与关，比只换颜色好认 —— 也正因为如此，窄到放不下文案时
-        // 文案可以先走，这颗胶囊仍然读得出是个开关。
-        final RoundedRectWidget knob = new RoundedRectWidget();
-        pill.addChild(knob);
-        knob.setClickable(false).setRadius(5).setBeforeRenderCallback(() -> {
-            knob.setBounds(10, 10);
-            knob.setPosition(Math.max(1, pill.getWidth() - 30.0) + on[0] * 10.0,
-                    (TOGGLE_HEIGHT - 10.0) * .5);
-            knob.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), 0xFFFFFF, on[0]));
-        });
-
-        LabelWidget caption = label(pill, () -> fitToggleCaption(room[0], fullText, shortText,
-                enabled.getAsBoolean()), FontManager.pf10bold);
-        caption.setBeforeRenderCallback(() -> {
-            caption.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT), 0xFFFFFF,
-                    Math.max(on[0], hover[0] * .5)));
-            caption.setMaxWidth(Math.max(1, room[0]));
-            caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            caption.setPosition(textLeft, inkTop(caption, centerY));
-        });
-    }
-
-    /**
-     * 按当帧剩下的文字位，从文案阶梯上挑一条写得下的。
-     *
-     * <p>胶囊是这一排里该先收缩的那一颗（见 {@link HeaderBar}），而「· 开 / · 关」本来就只是滑块
-     * 位置的文字复述，所以它第一个被扔：写全 → 去掉「贡献」→ 只留名字 → 只留开关字。</p>
-     */
-    private static String fitToggleCaption(double room, String fullText, String shortText,
-                                           boolean opened) {
-        if (room <= 1.0) return "";
-        CFontRenderer font = FontManager.pf10bold;
-        String tail = opened ? " · 开" : " · 关";
-        if (font.getStringWidthD(fullText + tail) <= room) return fullText + tail;
-        if (font.getStringWidthD(shortText + tail) <= room) return shortText + tail;
-        if (font.getStringWidthD(shortText) <= room) return shortText;
-        String state = opened ? "开" : "关";
-        return font.getStringWidthD(state) <= room ? state : "";
-    }
-
-    /**
-     * 一个布尔设置项的写入口。
-     *
-     * <p>{@code java.util.function} 里有 {@link BooleanSupplier}，却没有对偶的那个 —— 不想为了凑
-     * 参数退到 {@code Consumer<Boolean>}（每次点击都白装一个包），就地一个窄接口。</p>
-     */
-    private interface BooleanWrite {
-        void set(boolean value);
-    }
-
-    /**
-     * 标题栏右上角那一排的当帧排布：两颗贡献胶囊 + 「‹ 一起听」挤在同一条带上。
-     *
-     * <p>弹窗宽度是按视口收的（{@code createDialog} 里那句 {@code min(608, 视口宽 - 24)}），GUI
-     * 缩放一大就装不下「两颗舒展宽的胶囊 + 带字的返回按钮 + 房名角标」。所以按信息量从小到大
-     * 逐级让位：胶囊先收缩（文案有阶梯，滑块位置本身也说得出开关）→ 房名角标淡掉（房间页顶上
-     * 本来就写着房间名）→ 返回按钮收成纯箭头。每一级都重新问一遍「这下两颗胶囊能用舒展宽吗」，
-     * 于是拉窗口时是滑进下一档，而不是在两个档位之间来回抖。</p>
-     *
-     * <p>三条硬规矩：两颗胶囊<b>等宽</b>、彼此留 {@code PILL_GAP}、整排右边界锁在
-     * {@code 弹窗宽 - PAD}，位置一律从右往左推 —— 于是它们既不会叠在一起，也不会越过右边界。</p>
-     *
-     * <p>「放不下就换行」在这一排里做不成：标题栏统共 52 高，两行 20 的胶囊加上呼吸位就顶到
-     * 56 起的页签条，副标题也还压在下面那一行里。所以这里走的是收缩，代价是窄到约 280 逻辑像素
-     * 以下时最左那颗会开始往标题那一段里挤。</p>
-     *
-     * <p>{@link #layout()} 只是当帧宽度的函数，用到这一排的控件各自调一次，不依赖「谁先渲染」。</p>
-     */
-    private static final class HeaderBar {
-
-        private final Panel dialog;
-        private final LabelWidget title;
-        private final LabelWidget kicker;
-
-        /** 第 {@code i} 颗胶囊的左边界 x：0 = 靠近返回按钮那颗。 */
-        private final double[] pillX = new double[TOGGLE_COUNT];
-        private double pillWidth = PILL_STRETCH;
-        private double backWidth = BACK_LABELLED;
-        private boolean backLabelled = true;
-        private boolean kickerFits = true;
-        /** 这一排最右边那颗粒的右边界：副标题按它让位，免得文字钻进返回按钮底下。 */
-        private double bandRight = 0.0;
-
-        private HeaderBar(Panel dialog, LabelWidget title, LabelWidget kicker) {
-            this.dialog = dialog;
-            this.title = title;
-            this.kicker = kicker;
-        }
-
-        /** 三档：留角标带字按钮 → 收角标 → 再把返回按钮收成箭头。最后一档无论如何都要落定。 */
-        private void layout() {
-            double right = dialog.getWidth() - PAD;
-            double titleEdge = PAD + title.getWidth() + HEAD_GAP;
-            double kickerEdge = titleEdge + kicker.getWidth() + HEAD_GAP;
-            for (int tier = 0; tier <= 2; tier++) {
-                kickerFits = tier == 0;
-                backLabelled = tier < 2;
-                backWidth = backLabelled ? BACK_LABELLED : BACK_ICON;
-                double left = kickerFits ? kickerEdge : titleEdge;
-                double per = (right - backWidth - PILL_GAP - left
-                        - PILL_GAP * (TOGGLE_COUNT - 1)) / TOGGLE_COUNT;
-                if (tier == 2) {
-                    // 挤到这份上不再让位：宁可细到贴住标题那一段，也不让胶囊削到图标打架。
-                    pillWidth = Math.min(PILL_STRETCH, Math.max(PILL_FLOOR, per));
-                    break;
-                }
-                if (per >= PILL_KEEP) {
-                    pillWidth = Math.min(PILL_STRETCH, per);
-                    break;
-                }
+    private void inviteMembers() {
+        switch (source()) {
+            case RELAY -> {
+                if (!RelayAccess.openUi("invite")) openRelay();
             }
-            bandRight = right - backWidth - PILL_GAP;
-            double x = bandRight;
-            for (int i = 0; i < TOGGLE_COUNT; i++) {
-                x -= pillWidth;
-                pillX[i] = x;
-                x -= PILL_GAP;
+            case DIRECT -> {
+                directCameFromMenu = false;
+                showDirectPage();
             }
+            case SERVER -> showInvitePage();
         }
     }
 
-    // ──────────────────────────── 页签条 ────────────────────────────
-
-    /**
-     * 页签条。选中态是一颗<b>弹簧滑过去</b>的胶囊，而不是六个各自换色的按钮 ——
-     * 位移本身告诉眼睛「从哪来、到哪去」，这是整块面板里最值得花动画的地方。
-     */
-    private Panel buildTabStrip(final Panel dialog) {
-        final Tab[] order = {Tab.ROOM, Tab.QUEUE, Tab.MEMBERS, Tab.ONLINE, Tab.DISCOVER, Tab.INVITES};
-        final int count = order.length;
-
-        final Panel strip = new Panel();
+    private Panel buildTabStrip(Panel dialog) {
+        Panel strip = new Panel();
         dialog.addChild(strip);
-        strip.setBeforeRenderCallback(() -> {
-            strip.setBounds(Math.max(1, dialog.getWidth() - PAD * 2), 30);
-            strip.setPosition(PAD, 56);
+        strip.setBeforeRenderCallback(() -> strip.setBounds(PAD, 51, Math.max(1, dialog.getWidth() - 2*PAD), 28));
+        var slide = new ExponentialFollow((Math.max(0, tabs().indexOf(target())) + .5) / tabs().size());
+        var bar = new RoundedRectWidget();
+        strip.addChild(bar);
+        bar.setClickable(false).setRadius(1.25).setBeforeRenderCallback(() -> {
+            List<Tab> order = tabs();
+            int index = Math.max(0, order.indexOf(target()));
+            double step = strip.getWidth() / order.size();
+            double position = follow(slide, (index + .5) / order.size(), 90);
+            double width = Math.min(28, step * .55);
+            bar.setBounds(position * strip.getWidth() - width * .5, 26, width, 2.5);
+            bar.setColor(SPlayerStyle.primary());
+            bar.setAlpha(order.size() == 1 ? 0 : 1);
         });
-
-        // 阻尼略低于临界值：滑到位时有一丝回弹，停得干净又不呆板。
-        final SpringAnimation slideX = new SpringAnimation(new SpringParams(.8, 20.0, 220.0, false));
-        final RoundedRectWidget rail = new RoundedRectWidget();
-        strip.addChild(rail);
-        rail.setClickable(false).setRadius(17).setBeforeRenderCallback(() -> {
-            rail.setBounds(strip.getWidth() + 4, 34);
-            rail.setPosition(-2, -2);
-            rail.setColor(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        });
-        final RoundedRectWidget indicator = new RoundedRectWidget();
-        strip.addChild(indicator);
-        indicator.setClickable(false).setRadius(15);
-        indicator.setGlassRim(GlassLook.Surface.PLAYER);
-        indicator.setBeforeRenderCallback(() -> {
-            double slot = slotWidth(strip, count);
-            int index = indexOf(order, target());
-            slideX.setTargetPosition((slot + 4.0) * index);
-            slideX.update(RenderSystem.getFrameDeltaTime() * .0125);
-            double x = Math.max(0, Math.min((slot + 4.0) * (count - 1), slideX.getCurrentPosition()));
-            indicator.setBounds(slot, 30);
-            indicator.setPosition(x, 0);
-            indicator.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .32));
-            indicator.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .95f));
-        });
-        stroke(indicator, 15, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> .5);
-
-        for (int index = 0; index < count; index++) {
-            buildTab(strip, order[index], index, count);
+        for (Tab item : Tab.values()) {
+            var hit = new Panel();
+            strip.addChild(hit);
+            hit.setShouldOverrideMouseCursor(true);
+            hit.onPrimaryClick(() -> tabs().contains(item), () -> requestTab(item));
+            hit.setBeforeRenderCallback(() -> {
+                List<Tab> order = tabs();
+                int index = order.indexOf(item);
+                boolean visible = index >= 0 && order.size() > 1;
+                double step = strip.getWidth() / order.size();
+                hit.setClickable(visible);
+                hit.setAlpha(visible ? 1 : 0);
+                hit.setBounds(visible ? index * step : 0, 0, visible ? step : 0, 26);
+            });
+            var hover = new WidgetFeedback.Pulse();
+            LabelWidget text = label(hit, () -> tabTitle(item, hit.getWidth()), FontManager.pf18bold);
+            text.setBeforeRenderCallback(() -> {
+                hover.update(hit.isClickable() && hit.isHovering());
+                text.setColor(item == target() ? SPlayerStyle.primary()
+                        : mix(secondary(), SPlayerStyle.onSurface(), hover.hover()));
+                text.setPosition((hit.getWidth() - text.getFont().getStringWidthD(text.getLabel())) / 2,
+                        inkTop(text, 12));
+            });
         }
+        divider(dialog, () -> 80);
         return strip;
     }
 
-    private static double slotWidth(final Panel strip, final int count) {
-        return (Math.max(1, strip.getWidth()) - 4.0 * (count - 1)) / count;
-    }
-
-    private static int indexOf(final Tab[] order, final Tab wanted) {
-        for (int i = 0; i < order.length; i++) {
-            if (order[i] == wanted) return i;
-        }
-        return 0;
-    }
-
-    private void buildTab(final Panel strip, final Tab self, final int slot, final int count) {
-        final Supplier<String> text;
-        final BooleanSupplier usable;
-        final Supplier<String> glyph;
-        switch (self) {
-            case QUEUE:
-                text = () -> {
-                    int size = MpPartyClient.queue().size();
-                    return size > 0 ? "歌单 " + size : "歌单";
-                };
-                glyph = () -> PartyIcons.QUEUE_MUSIC;
-                usable = MpPartyClient::inRoom;
-                break;
-            case MEMBERS:
-                text = () -> {
-                    int size = MpPartyClient.members().size();
-                    return size > 0 ? "成员 " + size : "成员";
-                };
-                glyph = () -> PartyIcons.GROUP;
-                usable = MpPartyClient::inRoom;
-                break;
-            case ONLINE:
-                text = () -> "在线";
-                glyph = () -> PartyIcons.PERSON;
-                usable = MpPartyClient::v2;
-                break;
-            case DISCOVER:
-                text = () -> "发现";
-                glyph = () -> PartyIcons.EXPLORE;
-                usable = MpPartyClient::v2;
-                break;
-            case INVITES:
-                text = () -> {
-                    int size = MpPartyClient.pendingInvites().size();
-                    return size > 0 ? "邀请 " + size : "邀请";
-                };
-                // 有待处理邀请时换成带角标的信封：页签上的数字之外再给一次视觉提示。
-                glyph = () -> MpPartyClient.pendingInvites().isEmpty()
-                        ? PartyIcons.MAIL : PartyIcons.MAIL_UNREAD;
-                usable = MpPartyClient::v2;
-                break;
-            default:
-                text = () -> "房间";
-                glyph = () -> PartyIcons.RADIO;
-                usable = null;
-                break;
-        }
-
-        final double[] hover = new double[1];
-        // 页签本身是一块透明的可点区域：形状交给底下那颗滑动胶囊，这里只管文字与命中。
-        final Panel hit = new Panel();
-        strip.addChild(hit);
-        hit.setShouldOverrideMouseCursor(true);
-        hit.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            // 不可用时也吃掉这次点击：否则会穿到底下的遮罩，把整个弹窗关掉。
-            if (usable != null && !usable.getAsBoolean()) return true;
-            requestTab(self);
-            return true;
-        });
-        hit.setBeforeRenderCallback(() -> {
-            double w = slotWidth(strip, count);
-            hit.setBounds(w, 30);
-            hit.setPosition((w + 4.0) * slot, 0);
-            boolean can = usable == null || usable.getAsBoolean();
-            hover[0] = Interpolations.interpolate(hover[0], can && hit.isHovering() ? 1.0 : 0.0, .25f);
-            hit.setClickable(can);
-            hit.setAlpha(can ? 1f : .3f);
-        });
-        final RoundedRectWidget highlight = new RoundedRectWidget();
-        hit.addChild(highlight);
-        highlight.setClickable(false).setRadius(15).setBeforeRenderCallback(() -> {
-            highlight.setBounds(hit.getWidth(), hit.getHeight());
-            highlight.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-            highlight.setAlpha((float) (hover[0] * .12));
-        });
-
-        // 图标 + 文字整组居中：各自居中会让文字偏右、图标偏左，中间裂开一道缝。
-        // 槽位装不下整组（窄弹窗下每槽只剩 ~46px）时退成「只画图标」：文字硬塞进去
-        // 会对称外溢、压进相邻页签，比少一个词更伤。
-        final double[] place = new double[3];
-        final Panel arrange = new Panel();
-        hit.addChild(arrange);
-        arrange.setClickable(false).setBeforeRenderCallback(() -> {
-            arrange.setBounds(1, 1);
-            arrange.setPosition(0, 0);
-            double textWidth = FontManager.pf12bold.getStringWidthD(text.get());
-            double total = ICON_S + ICON_GAP + textWidth;
-            if (total > hit.getWidth()) {
-                place[0] = hit.getWidth() * .5;
-                place[2] = 0.0;
-                return;
-            }
-            double left = (hit.getWidth() - total) * .5;
-            place[0] = left + ICON_S * .5;
-            place[1] = left + ICON_S + ICON_GAP;
-            place[2] = 1.0;
-        });
-
-        final IntSupplier tint = () -> {
-            boolean active = target() == self;
-            return active ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
-                    : mix(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                    NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), hover[0] * .7);
+    private static String tabTitle(Tab item, double width) {
+        int count = switch (item) {
+            case QUEUE -> MpPartyClient.queue().size();
+            case MEMBERS -> MpPartyClient.members().size();
+            case INVITES -> MpPartyClient.pendingInvites().size();
+            default -> 0;
         };
-
-        icon(hit, glyph, ICON_S, () -> place[0], () -> 15.0, tint);
-
-        final LabelWidget caption = label(hit, text, FontManager.pf12bold);
-        caption.setBeforeRenderCallback(() -> {
-            caption.setColor(tint.getAsInt());
-            caption.setHidden(place[2] <= 0.0);
-            caption.setPosition(place[1], inkTop(caption, 15.0));
-        });
+        String name = switch (item) {
+            case ROOM -> MpPartyClient.inRoom() ? "正在听" : "大厅";
+            case QUEUE -> "歌单";
+            case MEMBERS -> "成员";
+            case ONLINE -> "在线";
+            case DISCOVER -> "发现";
+            case INVITES -> "收件箱";
+        };
+        return count == 0 || width < 54 ? name : name + "  " + (count > 99 ? "99+" : count);
     }
 
     // ──────────────────────────── 服务端未安装 ────────────────────────────
 
     private void buildNoServer(final Panel host) {
         final RoundedRectWidget card = card(host, 82, 138);
-        // This is the dominant inner surface, so it gets a real lens rather than only an outline.
-        card.setGlassPlate(GlassLook.Surface.PLAYER);
-        final Wash gloss = new Wash(false, 17.0);
-        card.addChild(gloss);
-        gloss.setBeforeRenderCallback(() -> {
-            gloss.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
-            gloss.alphas(.075, 0.0);
-            gloss.setBounds(Math.max(1, card.getWidth()), Math.min(72, card.getHeight()));
-            gloss.setPosition(0, 0);
-        });
         final RoundedRectWidget statusPlate = new RoundedRectWidget();
         card.addChild(statusPlate);
         statusPlate.setClickable(false).setRadius(7);
@@ -942,7 +609,7 @@ public final class MpPartyOverlay extends NCMPanel {
             statusPlate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), WARN_COLOR, .28));
             statusPlate.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .52f));
         });
-        LabelWidget statusText = label(statusPlate, "未连接", FontManager.pf10bold);
+        LabelWidget statusText = label(statusPlate, "未连接", FontManager.pf12bold);
         statusText.setBeforeRenderCallback(() -> statusText
                 .setColor(WARN_COLOR)
                 .setPosition(statusPlate.getWidth() * .5 - statusText.getWidth() * .5,
@@ -951,15 +618,16 @@ public final class MpPartyOverlay extends NCMPanel {
         // 「云带斜线」比警告三角准确：不是出错了，而是这台服务器上根本没有这个服务。
         icon(card, PartyIcons.CLOUD_OFF, ICON_XL, () -> 38.0, () -> 40.0, () -> WARN_COLOR);
 
-        LabelWidget title = label(card, "这台服务器没有一起听服务端", FontManager.pf14bold);
+        LabelWidget title = label(card, "本服未开启一起听", FontManager.pf18bold);
         title.setBeforeRenderCallback(() -> title
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
+                .setMaxWidth(Math.max(1, card.getWidth() - 180))
+                .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
                 .setPosition(66, inkTop(title, 30.0)));
 
         LabelWidget detail = label(card,
-                "房间、点歌与全房进度都由服务端安排。请让服主装上 mpsync 服务端 mod"
-                        + "（Fabric / NeoForge / Forge / Paper 均可），进服后这里会自动亮起来。",
-                FontManager.pf12);
+                "请服主安装 mpsync 服务端，或返回一起听使用好友房间和直连。",
+                FontManager.pf16);
         detail.setBeforeRenderCallback(() -> {
             detail.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             detail.setMaxWidth(Math.max(1, card.getWidth() - 86));
@@ -967,30 +635,22 @@ public final class MpPartyOverlay extends NCMPanel {
             detail.setPosition(66, 44);
         });
 
-        LabelWidget note = label(card, "服务端装好后，房间也可以用聊天指令 /mp 操作。", FontManager.pf12);
+        LabelWidget note = label(card, "服务端装好后，房间也可以用聊天指令 /mp 操作。", FontManager.pf16);
         note.setBeforeRenderCallback(() -> note
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
+                .setMaxWidth(Math.max(1, card.getWidth() - 40))
                 .setPosition(20, 84));
 
-        // 探测状态直接显示出来：channel 是「服务器声明了这个通道」（Paper 不会声明），
+        // 连接诊断按需展开：channel 是「服务器声明了这个通道」（Paper 不会声明），
         // hello 是「服务端回过话」。两个都为 false 才真的是没装。
-        final RoundedRectWidget probePlate = new RoundedRectWidget();
-        card.addChild(probePlate);
-        probePlate.setClickable(false).setRadius(6);
-        probePlate.setGlassRim(GlassLook.Surface.PLAYER);
-        probePlate.setBeforeRenderCallback(() -> {
-            probePlate.setBounds(Math.max(1, card.getWidth() - 40), 22);
-            probePlate.setPosition(20, 104);
-            probePlate.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
-            probePlate.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .34f));
-        });
-        LabelWidget probe = label(card, MpPartyClient::diag, FontManager.pf10bold);
+        boolean[] expanded = {false};
+        btn(card, () -> PartyIcons.INFO, () -> expanded[0] ? "收起" : "连接诊断", null,
+                () -> expanded[0] = !expanded[0], STYLE_PLAIN, b -> b.setBounds(20, 101, 86, 26));
+        LabelWidget probe = label(card, () -> expanded[0] ? MpPartyClient.diag() : "", FontManager.pf16);
         probe.setBeforeRenderCallback(() -> {
-            probe.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            probe.setMaxWidth(Math.max(1, card.getWidth() - 40));
-            probe.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            probe.setPosition(28, 110);
-            probe.setAlpha(.62f);
+            probe.setColor(secondary());
+            probe.setMaxWidth(Math.max(1, card.getWidth() - 135));
+            probe.setPosition(115, inkTop(probe, 114));
         });
     }
 
@@ -1057,13 +717,13 @@ public final class MpPartyOverlay extends NCMPanel {
             track.setColor(NCMScreen.getColor(NCMScreen.ColorType.BORDER));
             track.setAlpha(show ? .6f : 0f);
         });
-        final Wash fill = new Wash(true, 2.0);
+        final RoundedRectWidget fill = new RoundedRectWidget();
+        fill.setRadius(2);
         track.addChild(fill);
         fill.setClickable(false).setBeforeRenderCallback(() -> {
             MpVote vote = MpPartyClient.openVote();
             double percent = vote == null ? 0.0 : vote.progress();
-            fill.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                    lighten(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .35));
+            fill.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
             fill.setBounds(Math.max(0.001, percent * track.getWidth()), 3);
             fill.setPosition(0, 0);
         });
@@ -1092,313 +752,107 @@ public final class MpPartyOverlay extends NCMPanel {
 
     // ──────────────────────────── 房间页 · 大厅态 ────────────────────────────
 
-    private void buildLobby(final Panel host) {
+    private void buildLobby(Panel host) {
         buildBanner(host);
-
-        final RoundedRectWidget card = roomCard(host, 0, 124);
-
-        LabelWidget headline = label(card, () -> MpPartyClient.isBanned()
-                ? "一起听已被封禁" : "还没有加入房间", FontManager.pf16bold);
-        headline.setBeforeRenderCallback(() -> headline
-                .setColor(MpPartyClient.isBanned() ? ERROR_COLOR
-                        : NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
-                .setPosition(20, 18));
-
-        LabelWidget sub = label(card, () -> PartyPresentation.lobbyHint(
-                MpPartyClient.isBanned(), MpPartyClient.v2(), MpPartyClient.channelEnabled()), FontManager.pf12);
-        sub.setBeforeRenderCallback(() -> {
-            sub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            sub.setMaxWidth(Math.max(1, card.getWidth() - 40));
-            sub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            sub.setPosition(20, 42);
+        var stage = new Panel();
+        host.addChild(stage);
+        stage.setBeforeRenderCallback(() -> stage.setBounds(PAD, bannerInset, host.getWidth()-2*PAD, 246));
+        var art = new ListeningArtwork(stage, false);
+        art.setBeforeRenderCallback(() -> art.setBounds(0, 5, stage.getWidth(), 77));
+        var title = label(stage, () -> MpPartyClient.isBanned() ? "暂时无法加入房间" :
+                source() == Source.DIRECT ? "正在等待房间就绪" : "和本服玩家一起听", FontManager.pf24bold);
+        title.setBeforeRenderCallback(() -> title.setColor(SPlayerStyle.onSurface()).setPosition(
+                (stage.getWidth()-title.getFont().getStringWidthD(title.getLabel()))/2, inkTop(title, 98)));
+        var description = label(stage, () -> PartyPresentation.lobbyHint(
+                MpPartyClient.isBanned(), MpPartyClient.v2(), MpPartyClient.channelEnabled()), FontManager.pf16);
+        description.setBeforeRenderCallback(() -> {
+            double width = stage.getWidth() - 12;
+            description.setColor(secondary());
+            description.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            description.setMaxWidth(width);
+            description.setPosition((stage.getWidth() - Math.min(width,
+                    description.getFont().getStringWidthD(description.getLabel()))) / 2, inkTop(description, 119));
         });
-
-        stat(card, 0, PartyIcons.PERSON,
-                () -> String.valueOf(Math.max(0, MpPartyClient.onlineCount())), () -> "服务器在线");
-        stat(card, 1, PartyIcons.PUBLIC_ROOM,
-                () -> MpPartyClient.v2() ? String.valueOf(MpPartyClient.publicRooms().size()) : "—",
-                () -> "公开房间");
-        stat(card, 2, PartyIcons.MAIL,
-                () -> MpPartyClient.v2() ? String.valueOf(MpPartyClient.pendingInvites().size()) : "—",
-                () -> "待处理邀请");
-
-        final String[] labels = {"创建房间", "加入房间", "进入频道", "接受邀请"};
-        final String[] glyphs = {PartyIcons.ADD, PartyIcons.KEY, PartyIcons.CHANNEL, PartyIcons.MAIL};
-        final Runnable[] actions = {
-                this::showCreatePage,
-                this::showJoinPage,
-                MpPartyClient::joinChannel,
-                () -> MpPartyClient.joinRoom(MpPartyClient.inviteCode())
-        };
-        final BooleanSupplier[] enabled = {
-                () -> !MpPartyClient.isBanned(),
-                () -> !MpPartyClient.isBanned(),
-                () -> !MpPartyClient.isBanned() && MpPartyClient.channelEnabled(),
-                () -> !MpPartyClient.isBanned() && has(MpPartyClient.inviteCode())
-        };
-        for (int index = 0; index < labels.length; index++) {
-            final int slot = index;
-            btn(host, () -> glyphs[slot], () -> labels[slot], enabled[slot], actions[slot],
-                    slot == 0 ? STYLE_PRIMARY : STYLE_PLAIN, b -> {
-                        double total = Math.max(1, host.getWidth() - PAD * 2);
-                        double w = (total - 8 * 3) / 4.0;
-                        b.setBounds(w, 36);
-                        b.setPosition(PAD + (w + 8) * slot, bannerInset + 140);
-                    });
-        }
-
-        lobbyLine(host, 0,
-                () -> has(MpPartyClient.inviteCode()) ? PartyIcons.MAIL_UNREAD : PartyIcons.MAIL,
-                () -> PartyPresentation.invitation(MpPartyClient.inviteCode(), MpPartyClient.inviteFrom(),
-                        MpPartyClient.inviteRoomName()), true);
-        lobbyLine(host, 1,
-                () -> MpPartyClient.serverResolve() ? PartyIcons.CLOUD_DONE : PartyIcons.CLOUD_OFF,
-                () -> MpPartyClient.serverResolve()
-                ? "服主配置了平台 Token，没有会员的玩家也能听到会员曲。"
-                : "服主没有配置平台 Token；打开右上角「贡献会员解析」可以帮没有会员的房友解析。", false);
-        lobbyLine(host, 2,
-                () -> MpPartyClient.isServerAdmin() ? PartyIcons.GAVEL : PartyIcons.EXPLORE,
-                () -> MpPartyClient.isServerAdmin()
-                ? "你是服务器管理员：/mp ban <玩家> <原因> <时长> 可以封禁一起听功能。"
-                : "「发现」页能看到公开房间与频道，「在线」页能看到谁在听什么。", false);
-    }
-
-    /** 大厅那三个数字：数字用大字号，说明用小字号配一枚图标，别都挤成一行灰字。 */
-    private void stat(final RoundedRectWidget card, final int slot, final String glyph,
-                      final Supplier<String> value, final Supplier<String> caption) {
-        LabelWidget number = label(card, value, FontManager.pf18bold);
-        number.setBeforeRenderCallback(() -> {
-            double w = (Math.max(1, card.getWidth() - 40)) / 3.0;
-            number.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            number.setPosition(20 + w * slot, inkTop(number, 79.0));
-        });
-
-        icon(card, glyph, ICON_S, () -> {
-            double w = (Math.max(1, card.getWidth() - 40)) / 3.0;
-            return 20 + w * slot + ICON_S * .5;
-        }, () -> 101.0, MpPartyOverlay::secondary);
-
-        LabelWidget note = label(card, caption, FontManager.pf10bold);
-        note.setBeforeRenderCallback(() -> {
-            double w = (Math.max(1, card.getWidth() - 40)) / 3.0;
-            note.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            note.setPosition(20 + w * slot + ICON_S + ICON_GAP, inkTop(note, 101.0));
+        BooleanSupplier server = () -> source() == Source.SERVER && !MpPartyClient.inRoom() && !MpPartyClient.isBanned();
+        btn(stage, () -> PartyIcons.ADD, () -> "创建房间", server, this::showCreatePage, STYLE_PRIMARY,
+                b -> b.setBounds(0, 141, (stage.getWidth()-10)/2, 34));
+        btn(stage, () -> PartyIcons.KEY, () -> "输入本服邀请码", server, this::showJoinPage, STYLE_PLAIN,
+                b -> b.setBounds(stage.getWidth()/2+5, 141, (stage.getWidth()-10)/2, 34));
+        btn(stage, () -> PartyIcons.CHANNEL, () -> "进入频道",
+                () -> server.getAsBoolean() && MpPartyClient.channelEnabled(), MpPartyClient::joinChannel,
+                STYLE_GHOST, b -> b.setBounds(0, 190, (stage.getWidth()-10)/2, 30));
+        btn(stage, () -> PartyIcons.MAIL_UNREAD, () -> "接受邀请",
+                () -> server.getAsBoolean() && has(MpPartyClient.inviteCode()),
+                () -> MpPartyClient.joinRoom(MpPartyClient.inviteCode()), STYLE_ROW_PRIMARY,
+                b -> b.setBounds(stage.getWidth()/2+5, 190, (stage.getWidth()-10)/2, 30));
+        btn(stage, () -> PartyIcons.LOGOUT, () -> "断开直连", () -> source() == Source.DIRECT,
+                () -> { MpDirect.close(); returnToMenu(); }, STYLE_ROW_DANGER,
+                b -> b.setBounds((stage.getWidth()-120)/2, 190, 120, 30));
+        var info = label(stage, () -> {
+            if (has(MpPartyClient.inviteCode())) return "来自 " + MpPartyClient.inviteFrom() + " 的房间邀请";
+            if (!MpPartyClient.v2() || MpPartyClient.channelEnabled()) return "";
+            return "公开房间  " + MpPartyClient.publicRooms().size() + "     ·     待处理邀请  " + MpPartyClient.pendingInvites().size();
+        }, FontManager.pf14);
+        info.setBeforeRenderCallback(() -> {
+            info.setMaxWidth(stage.getWidth());
+            info.setColor(secondary());
+            info.setPosition(Math.max(0, (stage.getWidth()-info.getFont().getStringWidthD(info.getLabel()))/2),
+                    inkTop(info, has(MpPartyClient.inviteCode()) ? 235 : 211));
         });
     }
-
-    /**
-     * 大厅底部那三行说明。每行前面一枚图标，图标与文字同色、同步变色。
-     *
-     * <p>原来是三条等长的灰字，扫过去只看到「一片字」，得逐行读完才知道哪句和自己有关。图标先把
-     * 「这条讲邀请 / 这条讲解析 / 这条讲权限」说完，那句话读不读由用户定。</p>
-     */
-    private void lobbyLine(final Panel host, final int row, final Supplier<String> glyph,
-                           final Supplier<String> text, final boolean invite) {
-        // bannerInset 每帧插值，位置只能在回调里取；构造时读到的是动画起点。
-        final DoubleSupplier centerY = () -> bannerInset + 193 + row * 22;
-        final IntSupplier tint = () -> invite && has(MpPartyClient.inviteCode()) ? OK_COLOR
-                : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-
-        icon(host, glyph, ICON_S, () -> PAD + ICON_S * .5, centerY, tint);
-
-        LabelWidget widget = label(host, text, FontManager.pf12);
-        widget.setBeforeRenderCallback(() -> {
-            widget.setColor(tint.getAsInt());
-            widget.setMaxWidth(Math.max(1, host.getWidth() - PAD * 2 - ICON_S - ICON_GAP));
-            widget.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            widget.setPosition(PAD + ICON_S + ICON_GAP, inkTop(widget, centerY.getAsDouble()));
-        });
-    }
-
-    // ──────────────────────────── 房间页 · 房间态 ────────────────────────────
 
     private void buildRoom(final Panel host) {
         buildBanner(host);
-        buildRoomIdentity(host);
         buildHeroCard(host);
         buildTransportRow(host);
         buildRoomActions(host);
-        buildRoomTip(host);
     }
 
-    /** 房名与房间元信息：不套卡片，直接作为这一页的小标题存在，视觉重量留给下面的在播卡。 */
-    private void buildRoomIdentity(final Panel host) {
-        LabelWidget name = label(host, () -> {
-            MpRoom room = MpPartyClient.room();
-            return room == null ? "" : room.name;
-        }, FontManager.pf16bold);
-        name.setBeforeRenderCallback(() -> {
-            name.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            // 右列两颗按钮（复制邀请码 88 + 间距 8 + 公开中 76）最左探到 W−PAD−172，
-            // 房名按它让位再留 8 呼吸位。原来写 −190 是拍的，跟右列对不上。
-            name.setMaxWidth(Math.max(1, host.getWidth() - PAD * 2 - 172 - 8));
-            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            // 三层（房名 / 色带 / 信息 chips）原来的 y 是各写各的：色带 26..29 正好横穿
-            // chips 的中文字身。现在按墨迹中线排成栅格：房名 13，色带 24..27，chips 37。
-            name.setPosition(PAD, inkTop(name, bannerInset + 13.0));
+    /** 唱片与曲目信息共用一个视区，外层留出完整的横向拖动区域。 */
+    private void buildHeroCard(Panel host) {
+        var card = new RoundedRectWidget();
+        host.addChild(card);
+        card.setClickable(false).setBeforeRenderCallback(() -> {
+            card.setBounds(PAD, bannerInset + 4, Math.max(1, host.getWidth() - 2*PAD), compactRoom ? 86 : 128);
+            card.setFillAlpha(0);
         });
-
-        // 来源色带：房名下的一短条，颜色按会话来源区分——
-        // 绿=直连、蓝=服务器房间、橙=频道。扫一眼就知道当前是哪条链路的一起听。
-        RoundedRectWidget sourceBand = new RoundedRectWidget();
-        host.addChild(sourceBand);
-        sourceBand.setClickable(false).setRadius(1.5).setBeforeRenderCallback(() -> {
-            sourceBand.setBounds(Math.max(6, Math.min(name.getWidth(), 120)), 3);
-            sourceBand.setPosition(PAD, bannerInset + 24);
-            sourceBand.setColor(com.muoniumplayer.party.direct.MpDirect.isActive() ? OK_COLOR
-                    : MpPartyClient.inChannel() ? WARN_COLOR
-                    : NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-        });
-
-        // 邀请码 / 人数 / 在听 / 会员 / 循环 / 我的身份：原来是一句「A  ·  B  ·  C」的长句，
-        // 要从头读到尾才能找到想看的那一项。换成图标信息条之后是扫一眼的事。
-        // 右边界钉在公开开关（左缘 W−PAD−172）左边：窄窗口下 chips 超界整颗隐藏，
-        // 不然文字会半埋进右上角那两颗按钮底下。
-        metaChips(host, () -> PAD, () -> bannerInset + 37.0, ICON_S, FontManager.pf10bold,
-                () -> Math.max(PAD + 120, host.getWidth() - PAD - 172 - 12),
-                meta(PartyIcons.KEY, () -> PartyPresentation.roomCode(MpPartyClient.room())),
-                meta(PartyIcons.GROUP, () -> PartyPresentation.members(MpPartyClient.room())),
-                meta(PartyIcons.HEADPHONES, () -> PartyPresentation.listeners(MpPartyClient.room()), () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room != null && room.listeners > 0 ? OK_COLOR : secondary();
-                }),
-                meta(PartyIcons.VIP, () -> PartyPresentation.vip(MpPartyClient.room()), () -> VIP_COLOR),
-                meta(() -> repeatGlyph(), () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null ? "" : room.repeatLabel();
-                }, MpPartyOverlay::secondary),
-                meta(() -> {
-                    MpMember me = MpPartyClient.self();
-                    return me != null && me.controls() ? PartyIcons.HOST : PartyIcons.PERSON;
-                }, () -> {
-                    MpMember me = MpPartyClient.self();
-                    return me == null ? "" : me.roleLabel();
-                }, () -> {
-                    MpMember me = MpPartyClient.self();
-                    return me != null && me.controls()
-                            ? NCMScreen.getColor(NCMScreen.ColorType.ACCENT) : secondary();
-                }));
-
-        btn(host, () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                ? PartyIcons.CHECK : PartyIcons.KEY,
-                () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                ? "已复制" : "复制邀请码", () -> {
-            MpRoom room = MpPartyClient.room();
-            return room != null && !room.channel && has(room.code);
-        }, () -> {
-            MpRoom room = MpPartyClient.room();
-            if (room == null || !has(room.code)) return;
-            KeyboardUtils.setClipboardString(room.code);
-            copiedAt = System.currentTimeMillis();
-        }, STYLE_GHOST, b -> {
-            b.setBounds(88, 26);
-            b.setPosition(Math.max(1, host.getWidth() - PAD - 88), bannerInset + 8);
-        });
-
-        // 公开房间开关：只有房主能改，频道本身永远是公开的，所以频道里这颗按钮不出现。
-        btn(host, () -> {
-            MpRoom room = MpPartyClient.room();
-            return room != null && room.open ? PartyIcons.PUBLIC_ROOM : PartyIcons.LOCK;
-        }, () -> {
-            MpRoom room = MpPartyClient.room();
-            return room != null && room.open ? "公开中" : "设为公开";
-        }, () -> {
-            MpRoom room = MpPartyClient.room();
-            return room != null && !room.channel && MpPartyClient.isOwner()
-                    && MpPartyClient.publicRoomsEnabled();
-        }, () -> {
-            MpRoom room = MpPartyClient.room();
-            if (room != null) MpPartyClient.setPublic(!room.open);
-        }, STYLE_ROW_PRIMARY, b -> {
-            b.setBounds(76, 26);
-            b.setPosition(Math.max(1, host.getWidth() - PAD - 88 - 8 - 76), bannerInset + 8);
-        });
-    }
-
-    /**
-     * 在播卡：整块面板的视觉重心。
-     *
-     * <p>封面是这一版最大的观感改动 —— 服务端下发的 {@code MpTrack.cover} 本来就在协议里，
-     * 上一版只是没画出来。左边一块 78px 的封面 + 右边三行字 + 一条渐变进度条，
-     * 比一堆等宽灰字有层次得多。</p>
-     */
-    private void buildHeroCard(final Panel host) {
-        final RoundedRectWidget card = roomCard(host, 46, 124);
-        // 在播卡跟随当前主色。
-        final Wash wash = new Wash(false, 17.0);
-        card.addChild(wash);
-        wash.setClickable(false).setBeforeRenderCallback(() -> {
-            wash.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            wash.alphas(.21, .04);
-            wash.setBounds(Math.max(1, card.getWidth()), Math.max(1, card.getHeight()));
-            wash.setPosition(0, 0);
-        });
-
         buildCover(card);
-        buildPlaybackPulse(card);
 
-        LabelWidget title = label(card, () -> {
-            MpTrack track = MpPartyClient.currentTrack();
-            if (track == null) return MpPartyClient.waitingUrl() ? "正在等待取流链接…" : "房间还没有在播的歌";
-            return track.name;
-        }, FontManager.pf16bold);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            title.setMaxWidth(Math.max(1, card.getWidth() - (card.getWidth() >= 400 ? 204 : 140)));
-            title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            title.setPosition(116, 20);
+        var title = label(card, () -> {
+            MpTrack song = MpPartyClient.currentTrack();
+            if (song != null) return song.name;
+            return MpPartyClient.waitingUrl() ? "正在准备播放…" : "还没有人在放歌";
+        }, FontManager.pf28bold);
+        var artist = label(card, () -> {
+            MpTrack song = MpPartyClient.currentTrack();
+            if (song == null) return canRequest() ? "点一首歌，大家就能一起听" : "等待房主点歌";
+            return has(song.artist) ? song.artist : "未知歌手";
+        }, FontManager.pf18);
+        var state = label(card, () -> {
+            if (MpPartyClient.selfPaused()) return "已暂停自己的收听";
+            MpTrack song = MpPartyClient.currentTrack();
+            if (song == null) return "";
+            return (MpPartyClient.playing() ? "正在播放" : "全房暂停")
+                    + (has(song.requesterName) ? "   ·   " + song.requesterName + " 点播" : "");
+        }, FontManager.pf14);
+        trackLine(card, title, 25, SPlayerStyle::onSurface);
+        trackLine(card, artist, 47, MpPartyOverlay::secondary);
+        trackLine(card, state, 70, SPlayerStyle::primary);
+        buildProgressBar(card, host.getParent());
+        var now = label(card, () -> mmss(displayPositionMs()), FontManager.pf14);
+        now.setBeforeRenderCallback(() -> now.setColor(secondary()).setPosition(2, inkTop(now, card.getHeight()-9)));
+        var total = label(card, () -> mmss(MpPartyClient.durationMs()), FontManager.pf14);
+        total.setBeforeRenderCallback(() -> total.setColor(secondary())
+                .setPosition(card.getWidth() - total.getWidth() - 2, inkTop(total, card.getHeight()-9)));
+    }
+
+    private void trackLine(RoundedRectWidget card, LabelWidget text, double center, IntSupplier tint) {
+        text.setBeforeRenderCallback(() -> {
+            text.setColor(tint.getAsInt());
+            text.setMaxWidth(Math.max(1, card.getWidth() - (compactRoom ? 81 : 114)));
+            text.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            text.setPosition(compactRoom ? 75 : 108, inkTop(text, compactRoom ? center * .72 - 3 : center));
         });
-
-        LabelWidget artist = label(card, () -> {
-            MpTrack track = MpPartyClient.currentTrack();
-            if (track == null) return "房主或管理员可以直接切歌，成员点的歌会排进歌单。";
-            return track.artist == null || track.artist.trim().isEmpty() ? "未知歌手" : track.artist;
-        }, FontManager.pf12);
-        artist.setBeforeRenderCallback(() -> {
-            artist.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            artist.setMaxWidth(Math.max(1, card.getWidth() - (card.getWidth() >= 400 ? 204 : 140)));
-            artist.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            artist.setPosition(116, 44);
-        });
-
-        LabelWidget state = label(card, () -> {
-            if (MpPartyClient.selfPaused()) return "你已个人暂停 · 点「继续收听」会按房间进度补上";
-            MpTrack track = MpPartyClient.currentTrack();
-            if (track == null) return "";
-            String who = has(track.requesterName) ? "点歌：" + track.requesterName : "";
-            if (!MpPartyClient.playing()) return has(who) ? who + "  ·  全房已暂停" : "全房已暂停";
-            return who;
-        }, FontManager.pf10bold);
-        // 状态图标：个人暂停是圆圈双竖条，全房暂停是双竖条，正常在放就显示点歌人（一个人）。
-        icon(card, () -> {
-            if (MpPartyClient.selfPaused()) return PartyIcons.PAUSE_CIRCLE;
-            if (MpPartyClient.currentTrack() == null) return "";
-            if (!MpPartyClient.playing()) return PartyIcons.PAUSE;
-            return PartyIcons.PERSON;
-        }, ICON_S, () -> 116.0 + ICON_S * .5, () -> 71.0, () -> MpPartyClient.selfPaused() ? WARN_COLOR
-                : MpPartyClient.playing() ? OK_COLOR : WARN_COLOR);
-
-        state.setBeforeRenderCallback(() -> {
-            state.setColor(MpPartyClient.selfPaused() ? WARN_COLOR
-                    : MpPartyClient.playing() ? OK_COLOR : WARN_COLOR);
-            state.setMaxWidth(Math.max(1, card.getWidth() - 158));
-            state.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            state.setPosition(116 + ICON_S + ICON_GAP, inkTop(state, 71.0));
-        });
-
-        buildProgressBar(card);
-
-        // 两端的时间是纯数字：按行盒摆会比同一行的其它文字高出几像素，按墨迹摆才齐。
-        LabelWidget cur = label(card, () -> mmss(displayPositionMs()), FontManager.pf10bold);
-        cur.setBeforeRenderCallback(() -> cur
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(116, inkTop(cur, 105.0)));
-
-        LabelWidget total = label(card, () -> mmss(MpPartyClient.durationMs()), FontManager.pf10bold);
-        total.setBeforeRenderCallback(() -> total
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(Math.max(1, card.getWidth() - 24 - total.getWidth()), inkTop(total, 105.0)));
     }
 
     /** 在播封面：底下垫一块占位面，纹理没到之前不会是个洞。 */
@@ -1406,21 +860,20 @@ public final class MpPartyOverlay extends NCMPanel {
         final RoundedRectWidget placeholder = new RoundedRectWidget();
         card.addChild(placeholder);
         placeholder.setClickable(false).setRadius(12).setBeforeRenderCallback(() -> {
-            placeholder.setBounds(86, 86);
-            placeholder.setPosition(16, 19);
+            double side = compactRoom ? 54 : 86;
+            placeholder.setBounds(side, side);
+            placeholder.setPosition(3, 4);
             placeholder.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
         });
 
-        // 占位从「歌名首字」换成音符：一个大号汉字在封面位置上很像渲染错了。
-        icon(placeholder, PartyIcons.NOTE, ICON_XL, () -> 43.0, () -> 43.0,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT)).setAlpha(.35f);
-
+        var record = new ListeningArtwork(placeholder, true);
+        record.setBeforeRenderCallback(() -> record.setBounds(2, 2, placeholder.getWidth()-4, placeholder.getHeight()-4));
         final RoundedImageWidget cover = new RoundedImageWidget(
                 () -> coverLocation(MpPartyClient.currentTrack(), true), 0, 0, 86, 86);
         placeholder.addChild(cover);
         cover.setClickable(false).setLinearFilter(true).setRadius(12);
         cover.fadeIn().setBeforeRenderCallback(() -> {
-            cover.setBounds(86, 86);
+            cover.setBounds(placeholder.getWidth(), placeholder.getHeight());
             cover.setPosition(0, 0);
         });
         stroke(placeholder, 12, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .5);
@@ -1430,7 +883,7 @@ public final class MpPartyOverlay extends NCMPanel {
      * 房间进度条。拖动时只改本地显示值，松手那一帧才下发一条 {@code seek}：
      * 服务端会把它广播给全房，每帧都发等于让所有人的播放器一直重新对齐。
      */
-    private void buildProgressBar(final RoundedRectWidget card) {
+    private void buildProgressBar(final RoundedRectWidget card, AbstractWidget<?> viewport) {
         final double[] hover = new double[1];
         final RoundedRectWidget track = new RoundedRectWidget() {
 
@@ -1439,7 +892,10 @@ public final class MpPartyOverlay extends NCMPanel {
                 super.onRender(mouseX, mouseY);
 
                 double fraction = this.getWidth() <= 0 ? 0.0 : clamp01((mouseX - this.getX()) / this.getWidth());
-                double commit = stepProgressBar(Mouse.isButtonDown(0), this.testHovered(mouseX, mouseY, 6),
+                // 手动轮询按键不会经过 ScrollPanel 的点击裁剪。只有视口内的新按压能起拖。
+                boolean visibleHit = this.testHovered(mouseX, mouseY, 6)
+                        && isHovered(mouseX, mouseY, viewport.getX(), viewport.getY(), viewport.getWidth(), viewport.getHeight());
+                double commit = stepProgressBar(Mouse.isButtonDown(0), visibleHit,
                         !closing && MpPartyClient.hasControl() && MpPartyClient.durationMs() > 0L, fraction);
                 if (commit >= 0.0) {
                     MpPartyClient.seek((long) (commit * MpPartyClient.durationMs()));
@@ -1449,20 +905,20 @@ public final class MpPartyOverlay extends NCMPanel {
         card.addChild(track);
         track.setRadius(2).setShouldOverrideMouseCursor(true).setBeforeRenderCallback(() -> {
             boolean can = MpPartyClient.hasControl() && MpPartyClient.durationMs() > 0L;
-            hover[0] = Interpolations.interpolate(hover[0],
-                    can && (track.isHovering() || barDragging) ? 1.0 : 0.0, .25f);
+            hover[0] = WidgetFeedback.approach((float) hover[0], can && (track.isHovering() || barDragging) ? 1 : 0);
             track.setColor(NCMScreen.getColor(NCMScreen.ColorType.BORDER));
-            track.setBounds(Math.max(1, card.getWidth() - 140), 4);
-            track.setPosition(116, 90);
+            track.setBounds(Math.max(1, card.getWidth() - 4), 3);
+            track.setPosition(2, card.getHeight()-26);
         });
 
-        final Wash fill = new Wash(true, 2.0);
+        final RoundedRectWidget fill = new RoundedRectWidget();
+        fill.setRadius(2);
         track.addChild(fill);
         fill.setClickable(false).setBeforeRenderCallback(() -> {
             int base = MpPartyClient.selfPaused() ? WARN_COLOR
                     : NCMScreen.getColor(NCMScreen.ColorType.ACCENT);
-            fill.tint(base, lighten(base, .38));
-            fill.setBounds(Math.max(0.001, playedPercent() * track.getWidth()), 4);
+            fill.setColor(base);
+            fill.setBounds(Math.max(0.001, playedPercent() * track.getWidth()), 3);
             fill.setPosition(0, 0);
         });
 
@@ -1473,8 +929,8 @@ public final class MpPartyOverlay extends NCMPanel {
             double size = 8.0 + hover[0] * 3.0;
             knob.setRadius(size * .5);
             knob.setBounds(size, size);
-            knob.setPosition(playedPercent() * track.getWidth() - size * .5, 2.0 - size * .5);
-            knob.setColor(0xFFFFFF);
+            knob.setPosition(playedPercent() * track.getWidth() - size * .5, 1.5 - size * .5);
+            knob.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
             knob.setAlpha((float) (hover[0] * .95));
         });
     }
@@ -1535,139 +991,87 @@ public final class MpPartyOverlay extends NCMPanel {
      * <p>频道里的普通成员按「下一曲」不是切歌，而是<b>发起切歌投票</b> —— 服务端只认投票结果，
      * 这里提前把语义摆出来，免得按下去以为没反应。</p>
      */
-    private void buildTransportRow(final Panel host) {
-        final String[] labels = {"上一曲", "", "", "", "清空歌单"};
-        final Runnable[] actions = {
-                MpPartyClient::prev,
-                () -> {
+    private static boolean canRequest() {
+        return MpPartyClient.inRoom() && (MpPartyClient.hasControl() || MpPartyClient.membersCanEnqueue());
+    }
+
+    private void buildTransportRow(Panel host) {
+        // 控制者操作全房播放，其他人只暂停自己。角色变化时先换按钮，再接受该角色的点击。
+        Panel controls = transportGroup(host, true);
+        Panel visitor = transportGroup(host, false);
+        btn(controls, MpPartyOverlay::repeatGlyph, null, MpPartyClient::hasControl, () -> {
+            MpRoom room = MpPartyClient.room();
+            if (room != null) MpPartyClient.setRepeat("off".equals(room.repeat) ? "one"
+                    : "one".equals(room.repeat) ? "all" : "off");
+        }, STYLE_GHOST, b -> b.setBounds(0, 5, 34, 32)).setTooltip(() -> {
+            MpRoom room = MpPartyClient.room();
+            return room == null ? "" : room.repeatLabel();
+        });
+        btn(controls, () -> PartyIcons.SKIP_PREVIOUS, null, MpPartyClient::hasControl, MpPartyClient::prev,
+                STYLE_GHOST, b -> b.setBounds(controls.getWidth()/2 - 76, 4, 34, 34)).setTooltip("上一曲");
+        btn(controls, () -> MpPartyClient.playing() ? PartyIcons.PAUSE : PartyIcons.PLAY, null,
+                MpPartyClient::hasControl, () -> {
                     if (MpPartyClient.playing()) MpPartyClient.pause();
                     else MpPartyClient.resume();
-                },
-                () -> {
-                    if (MpPartyClient.inChannel() && !MpPartyClient.hasControl()) MpPartyClient.startSkipVote();
-                    else MpPartyClient.next();
-                },
-                () -> {
-                    MpRoom room = MpPartyClient.room();
-                    String cur = room == null || room.repeat == null ? "off" : room.repeat;
-                    MpPartyClient.setRepeat("off".equals(cur) ? "one" : ("one".equals(cur) ? "all" : "off"));
-                },
-                MpPartyClient::clearQueue
-        };
-        final BooleanSupplier control = MpPartyClient::hasControl;
-        final BooleanSupplier[] enabled = {
-                control,
-                control,
-                () -> MpPartyClient.hasControl() || MpPartyClient.inChannel(),
-                control,
-                control
-        };
-        for (int index = 0; index < labels.length; index++) {
-            final int slot = index;
-            Supplier<String> text;
-            Supplier<String> glyph;
-            if (slot == 1) {
-                text = () -> MpPartyClient.playing() ? "暂停" : "播放";
-                glyph = () -> MpPartyClient.playing() ? PartyIcons.PAUSE : PartyIcons.PLAY;
-            } else if (slot == 2) {
-                text = () -> MpPartyClient.inChannel() && !MpPartyClient.hasControl() ? "投票切歌" : "下一曲";
-                glyph = () -> MpPartyClient.inChannel() && !MpPartyClient.hasControl()
-                        ? PartyIcons.VOTE : PartyIcons.SKIP_NEXT;
-            } else if (slot == 3) {
-                text = () -> {
-                    MpRoom room = MpPartyClient.room();
-                    return room == null ? "顺序播放" : room.repeatLabel();
-                };
-                glyph = () -> repeatGlyph();
-            } else if (slot == 0) {
-                text = () -> labels[slot];
-                glyph = () -> PartyIcons.SKIP_PREVIOUS;
-            } else {
-                text = () -> labels[slot];
-                glyph = () -> PartyIcons.SWEEP;
-            }
-            btn(host, glyph, text, enabled[slot], actions[slot], slot == 1 ? STYLE_PRIMARY : STYLE_PLAIN, b -> {
-                double total = Math.max(1, host.getWidth() - PAD * 2);
-                double w = (total - 8 * 4) / 5.0;
-                b.setBounds(w, 34);
-                b.setPosition(PAD + (w + 8) * slot, bannerInset + 184);
-            });
-        }
+                }, STYLE_PRIMARY, b -> b.setBounds(controls.getWidth()/2 - 21, 0, 42, 42))
+                .setTooltip(() -> MpPartyClient.playing() ? "暂停全房播放" : "全房播放");
+        btn(controls, () -> PartyIcons.SKIP_NEXT, null, MpPartyClient::hasControl, MpPartyClient::next,
+                STYLE_GHOST, b -> b.setBounds(controls.getWidth()/2 + 42, 4, 34, 34)).setTooltip("下一曲");
+        btn(controls, () -> PartyIcons.SYNC, null, MpPartyClient::inRoom, MpPartyClient::sync,
+                STYLE_GHOST, b -> b.setBounds(controls.getWidth() - 34, 5, 34, 32)).setTooltip("同步到房间进度");
+
+        btn(visitor, () -> MpPartyClient.selfPaused() ? PartyIcons.PLAY : PartyIcons.PAUSE,
+                () -> MpPartyClient.selfPaused() ? "继续收听" : "只暂停自己",
+                () -> MpPartyClient.inRoom() && !MpPartyClient.hasControl(), MpPartyClient::toggleSelfPause,
+                STYLE_PRIMARY, b -> visitorButton(visitor, b, 0));
+        btn(visitor, () -> PartyIcons.SYNC, () -> "同步进度", MpPartyClient::inRoom, MpPartyClient::sync,
+                STYLE_PLAIN, b -> visitorButton(visitor, b, 1));
+        btn(visitor, () -> PartyIcons.VOTE, () -> "投票切歌",
+                () -> MpPartyClient.inChannel() && !MpPartyClient.hasControl(), MpPartyClient::startSkipVote,
+                STYLE_GHOST, b -> visitorButton(visitor, b, 2));
     }
 
-    private void buildRoomActions(final Panel host) {
-        final String[] labels = {"链接点歌", "邀请玩家", "", "同步一次", ""};
-        final Runnable[] actions = {
-                this::showLinkPage,
-                this::showInvitePage,
-                MpPartyClient::toggleSelfPause,
-                MpPartyClient::sync,
-                () -> {
-                    if (MpPartyClient.isOwner() && !MpPartyClient.inChannel()) MpPartyClient.disband();
-                    else MpPartyClient.leaveRoom();
-                }
-        };
-        final String[] glyphs = {PartyIcons.LINK, PartyIcons.PERSON_ADD, "", PartyIcons.SYNC, ""};
-        for (int index = 0; index < labels.length; index++) {
-            final int slot = index;
-            Supplier<String> text;
-            Supplier<String> glyph;
-            if (slot == 2) {
-                text = () -> MpPartyClient.selfPaused() ? "继续收听" : "个人暂停";
-                glyph = () -> MpPartyClient.selfPaused()
-                        ? PartyIcons.PLAY_CIRCLE : PartyIcons.PAUSE_CIRCLE;
-            } else if (slot == 4) {
-                text = () -> MpPartyClient.inChannel() ? "离开频道"
-                        : (MpPartyClient.isOwner() ? "解散房间" : "退出房间");
-                glyph = () -> !MpPartyClient.inChannel() && MpPartyClient.isOwner()
-                        ? PartyIcons.CANCEL : PartyIcons.LOGOUT;
-            } else {
-                text = () -> labels[slot];
-                glyph = () -> glyphs[slot];
-            }
-            final int style = slot == 4 ? STYLE_DANGER : STYLE_GHOST;
-            btn(host, glyph, text, null, actions[slot], style, b -> {
-                double total = Math.max(1, host.getWidth() - PAD * 2);
-                double w = (total - 8 * 4) / 5.0;
-                b.setBounds(w, 34);
-                b.setPosition(PAD + (w + 8) * slot, bannerInset + 226);
-            });
-        }
-    }
-
-    private void buildRoomTip(final Panel host) {
-        // 图标跟着状态换：个人暂停 / 频道规则 / 只有房主能点 / 一般提示各一枚。这行字平时没人读完，
-        // 图标是那种「不读也能扫到」的部分；颜色也跟着走，配色弱的主题下不至于只靠变红提示报错。
-        final IntSupplier tint = () -> MpPartyClient.selfPaused() ? WARN_COLOR
-                : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        final DoubleSupplier centerY = () -> bannerInset + 277.0;
-
-        icon(host, () -> {
-            if (MpPartyClient.selfPaused()) return PartyIcons.PAUSE_CIRCLE;
-            if (MpPartyClient.inChannel()) return PartyIcons.CHANNEL;
-            if (!MpPartyClient.membersCanEnqueue()) return PartyIcons.LOCK;
-            return PartyIcons.INFO;
-        }, ICON_S, () -> PAD + ICON_S * .5, centerY, tint);
-
-        LabelWidget tip = label(host, () -> {
-            if (MpPartyClient.selfPaused()) {
-                return "个人暂停只静你自己；点「继续收听」会立刻按房间进度补上，不会从头开始。";
-            }
-            if (MpPartyClient.inChannel()) {
-                int cap = MpPartyClient.channelMaxPerMember();
-                return "服务器频道：切歌要投票，每人最多同时点 " + Math.max(1, cap) + " 首。";
-            }
-            if (!MpPartyClient.membersCanEnqueue()) {
-                return "当前只有房主与管理员可以点歌。";
-            }
-            return "任何成员都可以点歌排队 —— 在播放器里点「下一首播放」，或者用「链接点歌」。";
-        }, FontManager.pf12);
-        tip.setBeforeRenderCallback(() -> {
-            tip.setColor(tint.getAsInt());
-            tip.setMaxWidth(Math.max(1, host.getWidth() - PAD * 2 - ICON_S - ICON_GAP));
-            tip.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            tip.setPosition(PAD + ICON_S + ICON_GAP, inkTop(tip, centerY.getAsDouble()));
+    private Panel transportGroup(Panel host, boolean control) {
+        var group = new Panel();
+        host.addChild(group);
+        group.setBeforeRenderCallback(() -> {
+            group.setBounds(PAD, bannerInset + (compactRoom ? 93 : 135), Math.max(1, host.getWidth() - PAD*2), 42);
+            boolean show = control == MpPartyClient.hasControl();
+            group.setAlpha(show ? 1 : 0);
+            for (var child : group.getChildren()) child.setHidden(!show);
         });
+        return group;
+    }
+
+    private static void visitorButton(Panel group, RoundedButtonWidget b, int index) {
+        int count = MpPartyClient.inChannel() ? 3 : 2;
+        double step = Math.min(123, group.getWidth() / count);
+        b.setBounds((group.getWidth() - count * step) / 2 + index * step + 3, 4, Math.max(1, step - 6), 34);
+    }
+
+    private void buildRoomActions(Panel host) {
+        divider(host, () -> bannerInset + (compactRoom ? 149 : 191));
+        var queue = new Panel();
+        host.addChild(queue);
+        queue.setShouldOverrideMouseCursor(true);
+        queue.onPrimaryClick(MpPartyClient::inRoom, () -> requestTab(Tab.QUEUE));
+        queue.setBeforeRenderCallback(() -> queue.setBounds(PAD, bannerInset + (compactRoom ? 155 : 197),
+                Math.max(1, host.getWidth() - 2*PAD - 96), 46));
+        icon(queue, PartyIcons.QUEUE_MUSIC, 17, () -> 10, () -> 23, MpPartyOverlay::secondary);
+        var next = label(queue, () -> {
+            List<MpTrack> songs = MpPartyClient.queue();
+            return songs.isEmpty() ? "歌单还是空的" : songs.get(0).name;
+        }, FontManager.pf18bold);
+        next.setBeforeRenderCallback(() -> {
+            next.setMaxWidth(Math.max(1, queue.getWidth()-32));
+            next.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            next.setColor(queue.isHovering() ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
+            next.setPosition(29, inkTop(next, 31));
+        });
+        var kicker = label(queue, () -> "接下来  ·  " + MpPartyClient.queue().size() + " 首", FontManager.pf14);
+        kicker.setBeforeRenderCallback(() -> kicker.setColor(secondary()).setPosition(29, inkTop(kicker, 14)));
+        btn(host, () -> PartyIcons.ADD, () -> "链接点歌", MpPartyOverlay::canRequest, this::showLinkPage,
+                STYLE_ROW_PRIMARY, b -> b.setBounds(host.getWidth()-PAD-89, bannerInset + (compactRoom ? 162 : 204), 89, 32));
     }
 
     // ──────────────────────────── 页内通用件 ────────────────────────────
@@ -1681,7 +1085,7 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private void paneHeader(final Panel host, final Supplier<String> title, final Supplier<String> aside,
                             final IntSupplier asideColor, final double top) {
-        LabelWidget head = label(host, title, FontManager.pf14bold);
+        LabelWidget head = label(host, title, FontManager.pf18bold);
         head.setBeforeRenderCallback(() -> {
             head.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             head.setMaxWidth(Math.max(1, host.getWidth() - PAD * 2 - 240));
@@ -1689,7 +1093,7 @@ public final class MpPartyOverlay extends NCMPanel {
             head.setPosition(PAD, top);
         });
 
-        LabelWidget note = label(host, aside, FontManager.pf10bold);
+        LabelWidget note = label(host, aside, FontManager.pf12bold);
         note.setBeforeRenderCallback(() -> {
             note.setColor(asideColor.getAsInt());
             note.setMaxWidth(300);
@@ -1712,9 +1116,9 @@ public final class MpPartyOverlay extends NCMPanel {
         icon(host, glyph, ICON_XL, () -> host.getWidth() * .5, () -> top + 14.0,
                 MpPartyOverlay::secondary, () -> fade[0] * .55);
 
-        LabelWidget note = label(host, text, FontManager.pf12);
+        LabelWidget note = label(host, text, FontManager.pf16);
         note.setBeforeRenderCallback(() -> {
-            fade[0] = Interpolations.interpolate(fade[0], show.getAsBoolean() ? 1.0 : 0.0, .3f);
+            fade[0] = WidgetFeedback.approach((float) fade[0], show.getAsBoolean() ? 1 : 0);
             note.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             note.setMaxWidth(Math.max(1, host.getWidth() - PAD * 4));
             note.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
@@ -1729,7 +1133,7 @@ public final class MpPartyOverlay extends NCMPanel {
         icon(host, PartyIcons.INFO, ICON_S, () -> PAD + ICON_S * .5,
                 () -> top.getAsDouble() + 6.0, color);
 
-        LabelWidget tip = label(host, text, FontManager.pf12);
+        LabelWidget tip = label(host, text, FontManager.pf16);
         tip.setBeforeRenderCallback(() -> {
             tip.setColor(color.getAsInt());
             tip.setMaxWidth(Math.max(1, host.getWidth() - PAD * 2 - ICON_S - ICON_GAP));
@@ -1738,13 +1142,13 @@ public final class MpPartyOverlay extends NCMPanel {
         });
     }
 
-    /** 循环模式对应的图标。顺序播放没有专用字形，用「带音符的列表」表示「按列表顺序走」。 */
+    /** 顺序和循环模式沿用底栏图标。 */
     private static String repeatGlyph() {
         MpRoom room = MpPartyClient.room();
         String mode = room == null || room.repeat == null ? "off" : room.repeat;
         if ("one".equals(mode)) return PartyIcons.REPEAT_ONE;
         if ("all".equals(mode)) return PartyIcons.REPEAT;
-        return PartyIcons.QUEUE_MUSIC;
+        return SPlayerIcons.PLAY_ORDER;
     }
 
     /** 页眉里判断「要不要提示能滚」用的当前可见行数；列表还没建好时按最大值算。 */
@@ -1753,7 +1157,7 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private static int secondary() {
-        return NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+        return NcmExpressivePalette.live().muted() & 0xFFFFFF;
     }
 
     // ──────────────────────────── 歌单页 ────────────────────────────
@@ -1808,7 +1212,7 @@ public final class MpPartyOverlay extends NCMPanel {
         labels.add("链接点歌");
         glyphs.add(PartyIcons.LINK);
         actions.add(this::showLinkPage);
-        enabled.add(null);
+        enabled.add(MpPartyOverlay::canRequest);
         styles.add(STYLE_PRIMARY);
 
         if (MpPartyClient.playlistSupported()) {
@@ -1816,7 +1220,7 @@ public final class MpPartyOverlay extends NCMPanel {
             // 看得见但置灰，别人才知道功能是有的、只是这台服务器把它收给了管理组；
             // 直接藏掉的话，普通成员会以为这局房间坏了。
             labels.add("播放歌单");
-            glyphs.add(PartyIcons.GROUP);
+            glyphs.add(PartyIcons.QUEUE_MUSIC);
             actions.add(this::showPlaylistPage);
             enabled.add(MpPartyClient::canPlaylist);
             styles.add(STYLE_GHOST);
@@ -1830,7 +1234,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
         labels.add("清空歌单");
         glyphs.add(PartyIcons.SWEEP);
-        actions.add(MpPartyClient::clearQueue);
+        actions.add(() -> confirmAction(true));
         enabled.add(MpPartyClient::hasControl);
         styles.add(STYLE_GHOST);
 
@@ -1882,7 +1286,7 @@ public final class MpPartyOverlay extends NCMPanel {
         });
 
         LabelWidget title = label(bg, () -> PartyPresentation.queueTitle(
-                queueAt(list, slot), list.base() + slot), FontManager.pf12bold);
+                queueAt(list, slot), list.base() + slot), FontManager.pf16bold);
         title.setBeforeRenderCallback(() -> {
             title.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             title.setMaxWidth(Math.max(1, bg.getWidth() - 230));
@@ -1890,7 +1294,7 @@ public final class MpPartyOverlay extends NCMPanel {
             title.setPosition(52, 9);
         });
 
-        LabelWidget sub = label(bg, () -> PartyPresentation.queueSubtitle(queueAt(list, slot)), FontManager.pf10bold);
+        LabelWidget sub = label(bg, () -> PartyPresentation.queueSubtitle(queueAt(list, slot)), FontManager.pf12bold);
         sub.setBeforeRenderCallback(() -> {
             // 有标记时用强调色：这一行会在整列灰字里跳出来，用户一眼就能看到「这首已经准备好了」。
             MpTrack track = queueAt(list, slot);
@@ -1904,7 +1308,7 @@ public final class MpPartyOverlay extends NCMPanel {
         LabelWidget length = label(bg, () -> {
             MpTrack track = queueAt(list, slot);
             return track == null || track.durationMs <= 0L ? "" : mmss(track.durationMs);
-        }, FontManager.pf10bold);
+        }, FontManager.pf12bold);
         length.setBeforeRenderCallback(() -> {
             length.setColor(secondary());
             // 按墨迹居中：时长是纯数字，只有大写高度，按行盒摆会比同一行按钮上的中文高好几像素。
@@ -1922,7 +1326,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, STYLE_ROW, b -> {
             b.setBounds(28, 24);
             b.setPosition(bg.getWidth() - 106, 10);
-        });
+        }).setTooltip("插播");
 
         btn(tools, () -> PartyIcons.TOP, null,
                 () -> queueAt(list, slot) != null && MpPartyClient.hasControl(), () -> {
@@ -1931,7 +1335,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, STYLE_ROW, b -> {
             b.setBounds(28, 24);
             b.setPosition(bg.getWidth() - 72, 10);
-        });
+        }).setTooltip("置顶");
 
         // 移除对「自己点的那一首」也开放：服务端仍会再校验一次权限。
         btn(tools, () -> PartyIcons.CLOSE, null, () -> {
@@ -1946,7 +1350,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, STYLE_ROW_DANGER, b -> {
             b.setBounds(28, 24);
             b.setPosition(bg.getWidth() - 38, 10);
-        });
+        }).setTooltip("移除");
     }
 
     /** 歌单第 {@code slot} 个槽位当前对应的曲目；这一槽空着时返回 null。 */
@@ -1994,10 +1398,10 @@ public final class MpPartyOverlay extends NCMPanel {
         avatar(bg, () -> {
             MpMember member = memberAt(list, slot);
             return member == null ? "" : member.name;
-        }, 10, 6, 34);
+        }, 10, 6, 34, () -> memberAt(list, slot));
 
         LabelWidget name = label(bg, () -> PartyPresentation.memberName(
-                memberAt(list, slot), MpPartyClient.self()), FontManager.pf12bold);
+                memberAt(list, slot), MpPartyClient.self()), FontManager.pf16bold);
         // 右列从右往左是一条按钮链：右缘留 10 → 踢出 → 6 → 转房主 → 6 → 撤管理。
         // 原来三颗宽度写死（76/62/62，链占 222），行宽不够时名字列被 max(1,…) 夹成 1px、
         // 昵称整体消失。现在链宽随行宽收缩（见 memberToolsWidth），名字列地板 72。
@@ -2023,7 +1427,7 @@ public final class MpPartyOverlay extends NCMPanel {
         // MP / Mu 徽标紧跟名字：一眼看出对方用的是哪个播放器。与名字同一条墨迹中线（16）。
         LabelWidget badge = label(bg, () -> {
             MpMember member = memberAt(list, slot);
-            return member == null ? "" : member.badge();
+            return member == null || "??".equals(member.badge()) ? "" : member.badge();
         }, FontManager.pf10bold);
         badge.setBeforeRenderCallback(() -> {
             badge.setColor(secondary());
@@ -2107,7 +1511,7 @@ public final class MpPartyOverlay extends NCMPanel {
                     && !isSelf(member);
         }, () -> {
             MpMember member = memberAt(list, slot);
-            if (member != null) MpPartyClient.transferOwner(member.name);
+            if (member != null) confirmMemberAction(member, true);
         }, STYLE_ROW, b -> {
             MemberTools layout = MemberTools.at(bg.getWidth());
             b.setBounds(layout.firstWidth(), 26);
@@ -2125,11 +1529,7 @@ public final class MpPartyOverlay extends NCMPanel {
         }, () -> {
             MpMember member = memberAt(list, slot);
             if (member == null) return;
-            if (MpPartyClient.inChannel() && !MpPartyClient.hasControl()) {
-                MpPartyClient.startKickVote(member.uuid);
-            } else {
-                MpPartyClient.kick(member.name);
-            }
+            confirmMemberAction(member, false);
         }, STYLE_ROW_DANGER, b -> {
             MemberTools layout = MemberTools.at(bg.getWidth());
             b.setBounds(layout.lastWidth(), 26);
@@ -2249,18 +1649,6 @@ public final class MpPartyOverlay extends NCMPanel {
     private void buildDiscoverPane(final Panel host) {
         final ListView[] shelf = new ListView[1];
         final RoundedRectWidget channelCard = card(host, 0, 62);
-        // 频道卡压一层横向渐变：它是这一页唯一的「全服入口」，值得比普通行重一点。
-        final Wash wash = new Wash(true, 17.0);
-        channelCard.addChild(wash);
-        wash.setClickable(false).setBeforeRenderCallback(() -> {
-            boolean on = MpPartyClient.channelEnabled();
-            wash.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-            wash.alphas(on ? .14 : .04, 0.0);
-            wash.setBounds(Math.max(1, channelCard.getWidth()), Math.max(1, channelCard.getHeight()));
-            wash.setPosition(0, 0);
-        });
-
         LabelWidget channelTitle = label(channelCard, () -> MpPartyClient.channelEnabled()
                 ? "服务器频道 · " + MpPartyClient.channelName()
                 : "服务器频道未开启", FontManager.pf14bold);
@@ -2300,7 +1688,7 @@ public final class MpPartyOverlay extends NCMPanel {
                 MpPartyOverlay::secondary, 70);
 
         emptyNote(host, PartyIcons.PUBLIC_ROOM, () -> MpPartyClient.publicRoomsEnabled()
-                ? "现在没有公开房间。自己建一个，然后在房间页点「设为公开」。"
+                ? "现在没有公开房间。自己建一个，然后在设置里公开房间。"
                 : "这台服务器没有开放公开房间列表，只能用邀请码加入。",
                 () -> MpPartyClient.publicRooms().isEmpty(), 106.0);
 
@@ -2473,9 +1861,167 @@ public final class MpPartyOverlay extends NCMPanel {
 
     // ──────────────────────────── 输入型子页 ────────────────────────────
 
+    private void rememberRoom() {
+        settingsSnapshot = MpPartyClient.room();
+        settingsRoom = settingsSnapshot == null ? "" : settingsSnapshot.id;
+        settingsSource = source();
+    }
+
+    private boolean sameSettingsRoom() {
+        MpRoom now = MpPartyClient.room();
+        if (now == null || !has(settingsRoom)) return settingsSource == source() && settingsSnapshot == now;
+        return RoomNavigation.sameSession(settingsSource, settingsRoom, source(), now.id);
+    }
+
+    private void showOptions() {
+        if (closing) return;
+        rememberRoom();
+        page = Page.OPTIONS;
+        getChildren().clear();
+        boolean seated = settingsSnapshot != null;
+        boolean canPublish = seated && settingsSource == Source.SERVER && !MpPartyClient.inChannel()
+                && MpPartyClient.isOwner() && MpPartyClient.publicRoomsEnabled();
+        boolean localPause = seated && MpPartyClient.hasControl();
+        double end = 169 + (localPause ? 49 : 0) + (canPublish ? 49 : 0);
+        var dialog = createDialog(382, () -> end + (seated ? 66 : 14), null);
+        addBackButton(dialog, this::showOverview);
+        addDetailTitle(dialog, "一起听设置", "解析授权会保存到本机，可随时关闭");
+        option(dialog, 65, PartyIcons.VIP, "贡献会员解析", "使用自己的会员权限帮助房间成员解析歌曲",
+                ListenTogetherSettings::isPartyContributeVip, () -> {
+                    ListenTogetherSettings.setPartyContributeVip(!ListenTogetherSettings.isPartyContributeVip());
+                    MpPartyClient.reportProfile();
+                });
+        option(dialog, 114, PartyIcons.SEARCH, "贡献自定义源", "允许房间使用你的脚本解析歌曲，会消耗接口额度",
+                ListenTogetherSettings::isPartyContributeLx, () -> {
+                    ListenTogetherSettings.setPartyContributeLx(!ListenTogetherSettings.isPartyContributeLx());
+                    MpPartyClient.reportProfile();
+                });
+        if (localPause) option(dialog, 163, PartyIcons.HEADPHONES, "只暂停自己", "其他成员的播放不受影响",
+                MpPartyClient::selfPaused, () -> {
+                    if (MpPartyClient.inRoom() && MpPartyClient.hasControl()) MpPartyClient.toggleSelfPause();
+                });
+        if (canPublish) option(dialog, localPause ? 212 : 163, PartyIcons.PUBLIC_ROOM, "公开房间",
+                "其他玩家可从「发现」直接加入", () -> {
+                    MpRoom room = MpPartyClient.room();
+                    return room != null && room.open;
+                }, () -> {
+                    MpRoom room = MpPartyClient.room();
+                    if (room != null && !room.channel && MpPartyClient.isOwner() && MpPartyClient.publicRoomsEnabled())
+                        MpPartyClient.setPublic(!room.open);
+                });
+        if (!seated) return;
+        divider(dialog, () -> end);
+        btn(dialog, () -> PartyIcons.LOGOUT, this::exitLabel, this::sameSettingsRoom,
+                () -> confirmAction(false), STYLE_DANGER,
+                b -> b.setBounds(20, end + 14, dialog.getWidth() - 40, 33));
+    }
+
+    private void option(Panel parent, double y, String icon, String name, String description,
+                        BooleanSupplier checked, Runnable change) {
+        var row = new Panel();
+        parent.addChild(row);
+        row.setShouldOverrideMouseCursor(true);
+        row.onPrimaryClick(this::sameSettingsRoom, change);
+        row.setBeforeRenderCallback(() -> row.setBounds(20, y, parent.getWidth() - 40, 48));
+        icon(row, icon, 16, () -> 9, () -> 24, SPlayerStyle::primary);
+        var title = label(row, name, FontManager.pf18bold);
+        title.setBeforeRenderCallback(() -> title.setColor(SPlayerStyle.onSurface()).setPosition(30, inkTop(title, 15)));
+        var detail = label(row, description, FontManager.pf14);
+        detail.setBeforeRenderCallback(() -> detail.setColor(secondary()).setMaxWidth(Math.max(1,row.getWidth()-77))
+                .setPosition(30, inkTop(detail, 32)));
+        var rail = new RoundedRectWidget();
+        var knob = new RoundedRectWidget();
+        row.addChild(rail, knob);
+        var motion = new ExponentialFollow(checked.getAsBoolean() ? 1 : 0);
+        rail.setClickable(false).setRadius(8).setBeforeRenderCallback(() -> {
+            double on = follow(motion, checked.getAsBoolean() ? 1 : 0, 80);
+            rail.setBounds(row.getWidth()-31, 16, 30, 16);
+            rail.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.BORDER), SPlayerStyle.primary(), on));
+        });
+        knob.setClickable(false).setRadius(6).setBeforeRenderCallback(() -> {
+            knob.setBounds(row.getWidth()-29 + 14 * motion.value(), 18, 12, 12);
+            knob.setColor(0xffffff);
+        });
+    }
+
+    private boolean endsRoom() {
+        return switch (source()) {
+            case RELAY -> MpRelay.instance().isHosting();
+            case DIRECT -> MpDirect.isHosting();
+            case SERVER -> MpPartyClient.isOwner() && !MpPartyClient.inChannel();
+        };
+    }
+
+    private String exitLabel() {
+        if (endsRoom()) return "解散房间";
+        return MpPartyClient.inChannel() ? "离开频道" : "退出房间";
+    }
+
+    private void confirmMemberAction(MpMember member, boolean transfer) {
+        boolean vote = !transfer && MpPartyClient.inChannel() && !MpPartyClient.hasControl();
+        String action = transfer ? "转让房主" : vote ? "发起踢出投票" : "踢出成员";
+        String detail = transfer ? "将房主权限交给 " + member.name + "，你将不再是房主。" :
+                vote ? "请频道成员投票决定是否移除 " + member.name : "将 " + member.name + " 移出当前房间。";
+        confirm(action, detail, () -> {
+            MpRoom room = MpPartyClient.room();
+            MpMember live = room == null ? null : room.member(member.uuid);
+            if (live == null || !member.name.equals(live.name) || isSelf(live)) return false;
+            if (transfer) return MpPartyClient.isOwner() && !room.channel;
+            if (vote) return room.channel && !MpPartyClient.hasControl() && MpPartyClient.v2();
+            return MpPartyClient.hasControl() && !"owner".equals(live.role);
+        }, () -> {
+            if (transfer) MpPartyClient.transferOwner(member.name);
+            else if (vote) MpPartyClient.startKickVote(member.uuid);
+            else MpPartyClient.kick(member.name);
+            showOverview();
+        });
+    }
+
+    private void confirmAction(boolean clear) {
+        boolean disband = endsRoom();
+        String detail = clear ? "将移除所有成员的待播歌曲。" :
+                disband ? "所有成员都会退出，原邀请码将失效。" : "你将停止与房间成员同步播放。";
+        confirm(clear ? "清空歌单" : exitLabel(), detail,
+                () -> clear ? MpPartyClient.hasControl() : disband == endsRoom(), () -> {
+            if (clear) {
+                MpPartyClient.clearQueue();
+                showOverview();
+            } else if (settingsSource == Source.RELAY) {
+                MpRelay.instance().close();
+                returnToMenu();
+            } else if (settingsSource == Source.DIRECT) {
+                MpDirect.close();
+                returnToMenu();
+            } else {
+                if (disband) MpPartyClient.disband();
+                else MpPartyClient.leaveRoom();
+                tab = Tab.ROOM;
+                showOverview();
+            }
+        });
+    }
+
+    private void confirm(String title, String explanation, BooleanSupplier allowed, Runnable commit) {
+        if (closing || !MpPartyClient.inRoom() || !allowed.getAsBoolean()) return;
+        rememberRoom();
+        confirmFromOptions = page == Page.OPTIONS;
+        page = Page.CONFIRM;
+        getChildren().clear();
+        var dialog = createDialog(344, () -> 141, null);
+        var name = label(dialog, title + "？", FontManager.pf24bold);
+        name.setBeforeRenderCallback(() -> name.setColor(SPlayerStyle.onSurface()).setPosition(20, inkTop(name, 28)));
+        var detail = label(dialog, explanation, FontManager.pf16);
+        detail.setBeforeRenderCallback(() -> detail.setColor(secondary())
+                .setMaxWidth(dialog.getWidth()-40).setPosition(20, inkTop(detail, 54)));
+        btn(dialog, () -> "取消", null, this::handleEscape, STYLE_PLAIN,
+                b -> b.setBounds(20, 87, (dialog.getWidth()-48)/2, 33));
+        btn(dialog, () -> title, () -> sameSettingsRoom() && MpPartyClient.inRoom() && allowed.getAsBoolean(),
+                commit, STYLE_DANGER, b -> b.setBounds(dialog.getWidth()/2 + 4, 87, (dialog.getWidth()-48)/2, 33));
+    }
+
     private void showCreatePage() {
         inputPage(Page.CREATE, "创建房间", "给房间起个名字，留空就用默认名。建好之后你是房主。",
-                "建好后可以邀请玩家，也可以在房间页点「设为公开」让别人在发现页看到。",
+                "建好后可邀请玩家，也可以在设置中公开房间。",
                 "例如：深夜电台", 32, PartyIcons.ADD, "创建房间", value -> {
                     MpPartyClient.createRoom(value);
                     showOverview();
@@ -2483,8 +2029,8 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void showJoinPage() {
-        inputPage(Page.JOIN, "加入房间", "粘贴好友给的邀请码。房主在房间页点「复制邀请码」就能拿到。",
-                "加入后播放器跟着房间走：本地起播会自动变成点歌排队。",
+        inputPage(Page.JOIN, "加入本服房间", "使用本服玩家在「邀请玩家」中复制的邀请码",
+                "跨服好友的 6 位邀请码请在一起听首页输入。",
                 "邀请码", 64, PartyIcons.KEY, "加入房间", value -> {
                     if (value.isEmpty()) {
                         hint = "请先填写邀请码";
@@ -2497,258 +2043,132 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void showInvitePage() {
-        inputPage(Page.INVITE, "邀请玩家", "填服务器里的玩家名。邀请只出现在对方的「邀请」页，不刷聊天框。",
-                "「在线」页也可以直接点某个人后面的「邀请」。",
-                "玩家名", 32, PartyIcons.PERSON_ADD, "发送邀请", value -> {
-                    if (value.isEmpty()) {
-                        hint = "请先填写玩家名";
-                        hintColor = ERROR_COLOR;
-                        return;
-                    }
-                    MpPartyClient.invite(value);
-                    showOverview();
-                }, true);
+        rememberRoom();
+        page = Page.INVITE;
+        getChildren().clear();
+        hint = "";
+        hintColor = secondary();
+        boolean code = has(invitation());
+        var dialog = createDialog(394, () -> code ? 256 : 215, null);
+        addBackButton(dialog, this::showOverview);
+        addDetailTitle(dialog, "邀请玩家", "填写本服玩家名，邀请会送到对方的收件箱");
+        if (code) {
+            var value = label(dialog, () -> "邀请码    " + invitation(), FontManager.pf18bold);
+            value.setBeforeRenderCallback(() -> value.setColor(SPlayerStyle.onSurface())
+                    .setMaxWidth(dialog.getWidth()-147).setPosition(20, inkTop(value, 84)));
+            btn(dialog, () -> SPlayerIcons.COPY, () -> copyLabel("server", "复制邀请码"),
+                    () -> sameSettingsRoom() && has(invitation()), () -> copyInvite("server", invitation()),
+                    STYLE_ROW_PRIMARY, b -> b.setBounds(dialog.getWidth()-116, 70, 96, 28));
+        }
+        double top = code ? 115 : 74;
+        var name = inputField(dialog, "玩家名", 32, 20, top, -1);
+        name.setFocused(true);
+        dialogHint(dialog, top+55);
+        submit = () -> {
+            if (!sameSettingsRoom()) { showOverview(); return; }
+            if (text(name).isEmpty()) { relayError("请填写玩家名"); return; }
+            MpPartyClient.invite(text(name));
+            showOverview();
+        };
+        btn(dialog, () -> PartyIcons.PERSON_ADD, () -> "发送邀请", this::sameSettingsRoom, submit,
+                STYLE_PRIMARY, b -> b.setBounds(20, top+86, dialog.getWidth()-40, 34));
     }
 
-    /**
-     * 直连房间页：上半是「开直连房间」（端口 + 局域网开关），下半是「加入」（邀请串输入框）。
-     *
-     * <p>两个动作放同一页是有意的：这个功能最常见的场景是「一个人懂，四个朋友不懂」——
-     * 懂的那位开房、把串发到群里，其余人只需要知道「去直连房间粘贴那串东西」。分两页反而
-     * 让「粘贴」这一步离「开房」太远。</p>
-     *
-     * <p>托管态整个换一版布局：房主此刻唯一要干的事是把邀请串发出去，所以地址输入 +
-     * 三颗复制按钮（整串 / 端口 / 密码）常驻页面中央；「关闭直连房间」走完之后立刻
-     * 回大厅（关房是终结动作，留在原地只会看到一堆「已断开」的空状态）。</p>
-     */
+    /** 创建和加入各自保留草稿，同一时刻只展示一种输入。 */
     private void showDirectPage() {
         page = Page.DIRECT;
         field = null;
         hint = "";
-        hintColor = 0xAEB5C4;
+        hintColor = secondary();
         getChildren().clear();
-
-        final boolean hosting = com.muoniumplayer.party.direct.MpDirect.isHosting();
-        final boolean joined = com.muoniumplayer.party.direct.MpDirect.isJoined();
-
-        final Panel dialog = createDialog(468, () -> hosting ? 286.0 : 300.0, null);
-        // 托管/加入态的布局是按构建那一刻的状态定型的；如果会话随后被动终结
-        // （休眠恢复打断 socket 等），留在页面上会看到一具「空密码、0 人」的僵尸。
-        // 状态翻 false 就重建一次本页。
-        //
-        // 检测挂在一张不画东西的透明子件上——不能覆盖 dialog 自己的
-        // beforeRender（那里跑着入场动画与尺寸布局，覆盖掉弹窗就永远是 0 尺寸，
-        // 只剩子控件裸渲染在主界面上）。
-        if (hosting || joined) {
-            final RectWidget watcher = new RectWidget();
-            dialog.addChild(watcher);
-            watcher.setClickable(false).setBeforeRenderCallback(() -> {
-                watcher.setBounds(0, 0);
-                watcher.setAlpha(0f);
-                if (!com.muoniumplayer.party.direct.MpDirect.isHosting()
-                        && !com.muoniumplayer.party.direct.MpDirect.isJoined()) {
-                    showDirectPage();
-                }
-            });
-        }
-        // 回程按来路区分：从「一起听」二级菜单的直连卡片跳来时，返回键回二级菜单
-        // （那里才是不打断的路径）；从服务器房间大厅进来时照旧回大厅。
-        addBackButton(dialog, directCameFromMenu ? this::returnToMenu : this::showOverview);
-        // 副标题单行只有 ~388px 可用（TRIM 截断），长文案会丢字——
-        // 非托管态的连接指引放进下方的 listenNote 行，这里只留短句。
-        addDetailTitle(dialog, "直连房间",
-                hosting ? "把邀请串发给好友，对方在「直连房间」页粘贴即可加入"
-                        : joined ? "已连接到房主的直连房间，用「‹ 一起听」返回房间"
-                        : "服务器没装一起听 mod？在这里开房或凭邀请串加入");
-
-        // ── 托管态 ──────────────────────────────────────────────────────────
+        boolean hosting = MpDirect.isHosting();
+        boolean joined = MpDirect.isJoined();
+        directPending = MpDirect.isPendingJoin();
+        directWasHosting = hosting;
+        directWasJoined = joined;
+        if (joined && MpPartyClient.inRoom()) { showOverview(); return; }
+        var dialog = createDialog(394, () -> hosting ? 244 : joined || directPending ? 164 : 264, null);
+        addBackButton(dialog, this::handleEscape);
         if (hosting) {
-            // 房主状态行：端口 + 在线成员数 + 密码。
-            LabelWidget status = label(dialog, () -> {
-                int members = com.muoniumplayer.party.direct.MpDirect.onlineMemberCount();
-                return "端口 " + com.muoniumplayer.party.direct.MpDirect.port()
-                        + "  ·  " + members + " 位好友在线  ·  密码 "
-                        + com.muoniumplayer.party.direct.MpDirect.hostPassword();
-            }, FontManager.pf12bold);
-            status.setBeforeRenderCallback(() -> {
-                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                status.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
-                status.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                status.setPosition(20, 68);
-            });
-
-            // 地址输入框：穿透给什么就填什么；填过一次会记住，下次直接复制。
-            LabelWidget hostCaption = label(dialog, () -> {
-                String h = DirectRoomSettingsBridge.lastHost();
-                return h.isEmpty() ? "邀请地址（填内网穿透给你的地址，或局域网 IP）"
-                        : "邀请地址（已记住；换穿透地址时再改）";
-            }, FontManager.pf10bold);
-            hostCaption.setBeforeRenderCallback(() -> hostCaption
-                    .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                    .setPosition(20, 94));
-
-            final TextFieldWidget hostInput = inputField(dialog,
-                    "例如 cn-zhejiang.xxx.com 或 192.168.1.5", 160, 20, 112, -1);
-            hostInput.setText(DirectRoomSettingsBridge.lastHost());
-
-            dialogHint(dialog, 162);
-
-            // 复制整串：主按钮。地址没填时提示但不拦——有人只需要密码和端口口头说。
-            btn(dialog, () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                            ? PartyIcons.CHECK : PartyIcons.KEY,
-                    () -> System.currentTimeMillis() - copiedAt < COPIED_HINT_MILLIS
-                            ? "已复制邀请串" : "复制邀请串", null, () -> {
-                        String host = text(hostInput);
-                        DirectRoomSettingsBridge.setLastHost(host);
-                        String s = com.muoniumplayer.party.direct.MpDirect.inviteString(host);
-                        if (s.isEmpty()) return;
-                        KeyboardUtils.setClipboardString(s);
-                        copiedAt = System.currentTimeMillis();
-                    }, STYLE_PRIMARY, b -> {
-                        double w = (Math.max(1, dialog.getWidth() - 40) - 16) / 3.0;
-                        b.setBounds(w, 34);
-                        b.setPosition(20, dialog.getHeight() - 96);
+            addDetailTitle(dialog, "邀请直连好友", "输入好友能访问的地址，端口和密码会自动补齐");
+            var status = label(dialog, () -> "端口  " + MpDirect.port() + "     ·     " +
+                    MpDirect.onlineMemberCount() + " 位好友在线", FontManager.pf16bold);
+            status.setBeforeRenderCallback(() -> status.setColor(SPlayerStyle.onSurface()).setPosition(20, inkTop(status, 83)));
+            var address = inputField(dialog, "局域网 IP 或映射地址", 160, 20, 102, -1);
+            address.setText(DirectRoomSettingsBridge.lastHost());
+            dialogHint(dialog, 155);
+            submit = () -> {
+                String host = text(address);
+                if (host.isBlank()) { relayError("请先输入地址，或只复制端口和密码"); return; }
+                if (!MpDirect.isHosting()) return;
+                DirectRoomSettingsBridge.setLastHost(host);
+                copyInvite("direct", MpDirect.inviteString(host));
+            };
+            btn(dialog, () -> SPlayerIcons.COPY, () -> copyLabel("direct", "复制邀请串"), MpDirect::isHosting,
+                    submit, STYLE_PRIMARY, b -> b.setBounds(20, 189, (dialog.getWidth()-48)/2, 34));
+            btn(dialog, () -> PartyIcons.KEY, () -> copyLabel("auth", "复制端口和密码"), MpDirect::isHosting,
+                    () -> copyInvite("auth", MpDirect.inviteString("")), STYLE_PLAIN,
+                    b -> b.setBounds(dialog.getWidth()/2+4, 189, (dialog.getWidth()-48)/2, 34));
+            return;
+        }
+        if (joined || directPending) {
+            addDetailTitle(dialog, joined ? "已连接到房主" : "正在连接直连房间", "连接完成后，自动进入房间");
+            btn(dialog, () -> "断开连接", null, () -> {
+                connectionRequest++;
+                MpDirect.close();
+                returnToMenu();
+            }, STYLE_DANGER, b -> b.setBounds(20, 95, dialog.getWidth()-40, 34));
+            return;
+        }
+        addDetailTitle(dialog, "直连房间", directCreate ? "用本机端口创建房间，再把邀请串发给好友" : "粘贴房主发来的完整邀请串");
+        for (int i=0; i<2; i++) {
+            boolean create = i == 1;
+            btn(dialog, () -> create ? PartyIcons.ADD : PartyIcons.LINK, () -> create ? "创建房间" : "加入房间",
+                    null, () -> {
+                        if (create == directCreate || MpDirect.isPendingJoin()) return;
+                        if (directCreate) portDraft = text(field);
+                        else directDraft = text(field);
+                        directCreate = create;
+                        showDirectPage();
+                    }, create == directCreate ? STYLE_ROW_PRIMARY : STYLE_GHOST, b -> {
+                        double w = (dialog.getWidth()-48)/2;
+                        b.setBounds(create ? 28+w : 20, 68, w, 30);
                     });
-            // 只复制端口 + 密码（对方已经知道地址时用）。
-            btn(dialog, () -> PartyIcons.KEY, () -> "复制端口密码", null, () -> {
-                String s = com.muoniumplayer.party.direct.MpDirect.inviteString("");
-                if (s.isEmpty()) return;
-                KeyboardUtils.setClipboardString(s);
-                hint = "已复制「端口#密码」：" + s;
-                hintColor = OK_COLOR;
-            }, STYLE_GHOST, b -> {
-                double w = (Math.max(1, dialog.getWidth() - 40) - 16) / 3.0;
-                b.setBounds(w, 34);
-                b.setPosition(20 + w + 8, dialog.getHeight() - 96);
-            });
-            // 关房：终结动作，走完立刻回大厅。
-            btn(dialog, () -> PartyIcons.CANCEL, () -> "关闭直连房间", null, () -> {
-                com.muoniumplayer.party.direct.MpDirect.close();
-                showOverview();
-            }, STYLE_DANGER, b -> {
-                double w = (Math.max(1, dialog.getWidth() - 40) - 16) / 3.0;
-                b.setBounds(w, 34);
-                b.setPosition(20 + (w + 8) * 2, dialog.getHeight() - 96);
-            });
-            return;
         }
-
-        // ── 已加入态 ────────────────────────────────────────────────────────
-        // joined 有自己的布局：此刻只有两件事有意义（回房间 / 断开重连）。
-        // 落回「开房+加入」表单的话，玩家会踩到重入守卫的拒绝，也找不到断开的门。
-        if (joined) {
-            LabelWidget status = label(dialog, "已连接到好友的直连房间。", FontManager.pf14bold);
-            status.setBeforeRenderCallback(() -> {
-                status.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-                status.setPosition(20, 72);
-            });
-            LabelWidget sub = label(dialog, "回房间用左上角的「‹ 返回」或顶部标签栏；想换房间或重连，先断开。",
-                    FontManager.pf12);
-            sub.setBeforeRenderCallback(() -> {
-                sub.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-                sub.setMaxWidth(Math.max(1, dialog.getWidth() - 40));
-                sub.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                sub.setPosition(20, 96);
-            });
-
-            dialogHint(dialog);
-
-            btn(dialog, () -> PartyIcons.CANCEL, () -> "断开连接", null, () -> {
-                com.muoniumplayer.party.direct.MpDirect.close();
+        var input = inputField(dialog, directCreate ? "监听端口" : "地址:端口#密码", directCreate ? 5 : 160, 20, 115, -1);
+        if (portDraft.isEmpty()) portDraft = String.valueOf(MpDirect.lastPortOr(
+                com.muoniumplayer.party.direct.DirectRoomConfig.DEFAULT_PORT));
+        input.setText(directCreate ? portDraft : directDraft);
+        input.setFocused(true);
+        hint = directCreate ? "同一局域网使用内网 IP，跨网可使用端口映射" : "邀请串包含地址、端口和密码";
+        dialogHint(dialog, 172);
+        submit = () -> {
+            if (MpDirect.isPendingJoin() || closing || MpDirect.isActive() || MpDirect.isHosting()) return;
+            String value = text(input);
+            if (directCreate) {
+                int port;
+                try { port = Integer.parseInt(value); }
+                catch (NumberFormatException e) { relayError("请输入数字端口"); return; }
+                String error = MpDirect.hostRoom(port, null);
+                if (error != null) { relayError(error); return; }
+                directCameFromMenu = false;
                 showDirectPage();
-            }, STYLE_DANGER, b -> {
-                b.setBounds(Math.max(1, dialog.getWidth() - 40), 34);
-                b.setPosition(20, dialog.getHeight() - 54);
+                return;
+            }
+            if (value.isEmpty()) { relayError("请先粘贴邀请串"); return; }
+            directDraft = value;
+            int request = ++connectionRequest;
+            String error = MpDirect.joinRoom(value, result -> {
+                if (closing || page != Page.DIRECT || request != connectionRequest) return;
+                if (result != null) { showDirectPage(); relayError(result); }
+                else showOverview();
             });
-            return;
-        }
-
-        // ── 未托管态 ────────────────────────────────────────────────────────
-        // 开房区。监听一律 0.0.0.0：局域网 IP 与 frp 回连两条路都通，
-        // 走哪条由邀请串里的地址决定——因此没有「仅回环/可直连」开关。
-        LabelWidget portCaption = label(dialog, "开一个直连房间 · 监听端口", FontManager.pf10bold);
-        portCaption.setBeforeRenderCallback(() -> portCaption
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(20, 66));
-
-        final TextFieldWidget portInput = inputField(dialog, "端口", 5, 20, 84, 150);
-        portInput.getTextField().setMaxStringLength(5);
-        portInput.setText(String.valueOf(com.muoniumplayer.party.direct.MpDirect
-                .lastPortOr(com.muoniumplayer.party.direct.DirectRoomConfig.DEFAULT_PORT)));
-
-        // 监听范围说明：替代原来那颗令人困惑的开关。
-        LabelWidget listenNote = label(dialog, "同一局域网用你的内网 IP 直连；"
-                + "公网好友用内网穿透（frp）——都能连", FontManager.pf10bold);
-        listenNote.setBeforeRenderCallback(() -> {
-            listenNote.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            listenNote.setMaxWidth(Math.max(1, dialog.getWidth() - 40 - 150 - 12));
-            listenNote.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            listenNote.setPosition(20 + 150 + 12, inkTop(listenNote, 102.0));
-        });
-
-        // 加入区。
-        LabelWidget joinCaption = label(dialog, "加入好友的直连房间", FontManager.pf10bold);
-        joinCaption.setBeforeRenderCallback(() -> joinCaption
-                .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
-                .setPosition(20, 138));
-
-        final TextFieldWidget joinInput = inputField(dialog,
-                "地址:端口#密码（好友发你的整串）", 160, 20, 156, -1);
-
-        dialogHint(dialog, 206);
-
-        // 底部动作行：开房（主）+ 加入。
-        btn(dialog, () -> PartyIcons.ADD, () -> "开直连房间", null, () -> {
-            String value = text(portInput);
-            int port;
-            try {
-                port = Integer.parseInt(value);
-            } catch (NumberFormatException e) {
-                hint = "端口要是数字";
-                hintColor = ERROR_COLOR;
-                return;
-            }
-            String err = com.muoniumplayer.party.direct.MpDirect.hostRoom(port, null);
-            if (err != null) {
-                hint = err;
-                hintColor = ERROR_COLOR;
-                return;
-            }
-            // 开好直接重进本页：托管态有地址输入和复制按钮，下一步顺理成章。
-            showDirectPage();
-        }, STYLE_PRIMARY, b -> {
-            b.setBounds(120, 34);
-            b.setPosition(20, dialog.getHeight() - 54);
-        });
-
-        btn(dialog, () -> PartyIcons.KEY, () -> "加入", null, () -> {
-            String value = text(joinInput);
-            if (value.isEmpty()) {
-                hint = "请先粘贴好友发的邀请串";
-                hintColor = ERROR_COLOR;
-                return;
-            }
-            // 建连在后台（最长 16s），不能冻住渲染线程：先给「连接中」提示，
-            // 结果回主线程后再刷新页面。
-            hint = "正在连接好友的直连房间…";
-            hintColor = 0xAEB5C4;
-            String syncErr = com.muoniumplayer.party.direct.MpDirect.joinRoom(value, err -> {
-                if (err != null) {
-                    hint = err;
-                    hintColor = ERROR_COLOR;
-                } else {
-                    showOverview();
-                }
-            });
-            if (syncErr != null) {
-                hint = syncErr;
-                hintColor = ERROR_COLOR;
-            }
-        }, STYLE_GHOST, b -> {
-            double w = Math.max(1, dialog.getWidth() - 40) - 120 - 10;
-            b.setBounds(w, 34);
-            b.setPosition(20 + 120 + 10, dialog.getHeight() - 54);
-        });
+            if (error != null) relayError(error);
+            else showDirectPage();
+        };
+        btn(dialog, () -> directCreate ? PartyIcons.ADD : PartyIcons.LINK,
+                () -> directCreate ? "创建直连房间" : "加入直连房间", null, submit, STYLE_PRIMARY,
+                b -> b.setBounds(20, 209, dialog.getWidth()-40, 34));
     }
 
     /** 直连设置的小桥：UI 层不直接 import muonium-common 的类，走这里解包。 */
@@ -2774,9 +2194,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private enum RelayPhase { IDLE, PENDING, HOST, MEMBER }
     private RelayPhase relayPhase;
     private RelayLayout relayLayout;
-    private boolean confirmClose;
     private TextFieldWidget roomInput;
-    private Runnable joinAction;
     private String draftInvite = "";
     private String copiedItem = "";
 
@@ -2793,14 +2211,14 @@ public final class MpPartyOverlay extends NCMPanel {
         if (page != Page.RELAY || relayPhase() != RelayPhase.IDLE) return;
         String server = RelayAccess.defaultServer();
         if (server.isEmpty()) { relayError("未连接好友房间服务，请检查 IRC 配置"); return; }
+        creatingRelay = true;
         startRelay(server, null);
     }
 
     private void showRelayPage() {
         page = Page.RELAY;
         field = roomInput = null;
-        joinAction = null;
-        confirmClose = false;
+
         copiedItem = "";
         hint = "";
         hintColor = secondary();
@@ -2813,17 +2231,24 @@ public final class MpPartyOverlay extends NCMPanel {
             case HOST, MEMBER -> 286;
         };
         relayLayout = new RelayLayout(height);
-        Panel dialog = createDialog(466, () -> height, null);
+        Panel dialog = createDialog(394, () -> height, null);
         addBackButton(dialog, directCameFromMenu ? this::returnToMenu : this::showOverview);
         switch (relayPhase) {
-            case IDLE -> buildRelayJoin(dialog, managed);
+            case IDLE -> {
+                if (!creatingRelay) buildRelayJoin(dialog, managed);
+                else {
+                    addDetailTitle(dialog, "创建好友房间", "连接失败后可以在这里重试");
+                    dialogHint(dialog, 113);
+                    relayButton(dialog, PartyIcons.ADD, () -> "重新创建", 0, 1, 54, STYLE_PRIMARY, this::createFriendRoom);
+                }
+            }
             case PENDING -> {
                 addDetailTitle(dialog, "正在连接好友房间", "连接成功后会自动进入房间");
                 relayBanner(dialog, PartyIcons.HOURGLASS, () -> "正在等待房间就绪", () -> "暂时离开此页不会取消连接");
                 relayButton(dialog, PartyIcons.CANCEL, () -> "取消连接", 0, 1, 54, STYLE_GHOST, () -> {
                     MpRelay r = relayInstance();
                     if (r != null && r.isPending()) r.close();
-                    showRelayPage();
+                    returnToMenu();
                 });
             }
             case HOST, MEMBER -> buildRelayInvite(dialog, relayPhase == RelayPhase.HOST);
@@ -2843,7 +2268,7 @@ public final class MpPartyOverlay extends NCMPanel {
         RoundedRectWidget plate = new RoundedRectWidget();
         dialog.addChild(plate);
         plate.setGlassRim(GlassLook.Surface.PLAYER);
-        plate.setClickable(false).setRadius(17).setBeforeRenderCallback(() -> {
+        plate.setClickable(false).setRadius(10).setBeforeRenderCallback(() -> {
             plate.setBounds(Math.max(1, dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 64));
             plate.setPosition(20, relayLayout.top(dialog.getHeight()));
             plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
@@ -2872,28 +2297,12 @@ public final class MpPartyOverlay extends NCMPanel {
         relayBanner(dialog, PartyIcons.HEADPHONES, () -> "邀请码   " + r.roomCode(),
                 () -> Math.max(1, r.memberCount()) + " 人在听  ·  " + (MpPartyClient.currentTrack() == null
                         ? "等待点歌" : MpPartyClient.currentTrack().name));
-        relayButton(dialog, PartyIcons.KEY, () -> copyLabel("code", "复制邀请码"), 0, 1, 146,
+        relayButton(dialog, SPlayerIcons.COPY, () -> copyLabel("code", "复制邀请码"), 0, 1, 146,
                 STYLE_GHOST, () -> copyInvite("code", r.roomCode()));
         hint = "好友登录 IRC 后输入这 6 位邀请码即可加入";
         dialogHint(dialog, 201);
-        relayButton(dialog, PartyIcons.QUEUE_MUSIC, () -> confirmClose ? "取消" : "进入房间", 0, 2, 54,
-                STYLE_PRIMARY, () -> {
-                    if (!confirmClose) { showOverview(); return; }
-                    confirmClose = false;
-                    hint = "好友登录 IRC 后输入这 6 位邀请码即可加入";
-                    hintColor = secondary();
-                });
-        relayButton(dialog, PartyIcons.LOGOUT, () -> host ? (confirmClose ? "确认解散" : "解散房间") : "退出房间",
-                1, 2, 54, STYLE_DANGER, () -> {
-                    if (host && !confirmClose) {
-                        confirmClose = true;
-                        hint = "解散后所有成员都会退出，邀请码也将失效";
-                        hintColor = ERROR_COLOR;
-                        return;
-                    }
-                    r.close();
-                    returnToMenu();
-                });
+        relayButton(dialog, PartyIcons.RADIO, () -> "返回房间", 0, 2, 54, STYLE_PRIMARY, this::showOverview);
+        relayButton(dialog, PartyIcons.PERSON_ADD, () -> "邀请好友", 1, 2, 54, STYLE_PLAIN, this::inviteMembers);
     }
 
     private String copyLabel(String item, String label) {
@@ -2945,12 +2354,12 @@ public final class MpPartyOverlay extends NCMPanel {
                         : dialog.getWidth() - 40), relayLayout.length(dialog.getHeight(), 28)));
         hint = RelayAccess.loggedIn() ? "输入 6 位邀请码，按回车加入" : "请先登录 IRC 账号";
         dialogHint(dialog, y + 94);
-        joinAction = () -> {
+        submit = () -> {
             String invite = RelayInvite.code(text(roomInput));
             if (invite.isEmpty()) { relayError("请输入 6 位邀请码，不含 I、O、0 和 1"); return; }
             startRelay(managed, invite);
         };
-        relayButton(dialog, PartyIcons.KEY, () -> "加入房间", 0, 1, 54, STYLE_PRIMARY, joinAction);
+        relayButton(dialog, PartyIcons.KEY, () -> "加入房间", 0, 1, 54, STYLE_PRIMARY, submit);
     }
 
     private void relayError(String message) {
@@ -2960,6 +2369,13 @@ public final class MpPartyOverlay extends NCMPanel {
 
     private void startRelay(String server, String invite) {
         if (MpRelay.engaged()) { showRelayPage(); return; }
+        String issue = RelayAccess.roomIssue(invite == null);
+        if (!issue.isEmpty()) {
+            var screen = NCMScreen.getInstance();
+            screen.openListenTogether();
+            screen.listenTogetherOverlay.showAccess(invite == null, issue);
+            return;
+        }
         if (!RelayAccess.loggedIn()) { relayError("请先登录 IRC 账号，再使用好友房间"); return; }
         if (!server.equals(RelayAccess.defaultServer())) { relayError("IRC 服务已切换，请重新进入好友房间"); return; }
         draftInvite = text(roomInput);
@@ -2970,13 +2386,12 @@ public final class MpPartyOverlay extends NCMPanel {
             }
             if (closing || page != Page.RELAY) return;
             if (error != null) { showRelayPage(); relayError(error); }
-            else if (invite == null) showRelayPage();
             else showOverview();
         };
         String error = invite == null ? relay().hostRoom(server, selfName(), selfUuid(), null, relayConfigDir(), done)
                 : relay().joinRoom(invite, selfName(), selfUuid(), null, relayConfigDir(), done);
+        showRelayPage();
         if (error != null) relayError(error);
-        else showRelayPage();
     }
 
     /** 中继门面（没装就是 null —— 老树里这个包不存在时页面照常画，只是按钮会报错）。 */
@@ -3043,13 +2458,14 @@ public final class MpPartyOverlay extends NCMPanel {
 
     /** 链接点歌：整段分享文案 / 短链 / 纯歌曲 ID 都收。 */
     private void showLinkPage() {
+        rememberRoom();
         page = Page.LINK;
         field = null;
         hint = "支持整段分享文案、song?id=… 链接、163cn.tv 短链，或只有歌曲 ID";
-        hintColor = 0xAEB5C4;
+        hintColor = secondary();
         getChildren().clear();
 
-        final Panel dialog = createDialog(468, () -> 246.0, null);
+        final Panel dialog = createDialog(394, () -> 246.0, null);
         addBackButton(dialog, this::showOverview);
         addDetailTitle(dialog, "链接点歌", "解析在你本机完成，只把歌名与播放链接发给服务端");
 
@@ -3059,7 +2475,8 @@ public final class MpPartyOverlay extends NCMPanel {
 
         dialogHint(dialog);
 
-        btn(dialog, () -> PartyIcons.PLAY_NEXT, () -> "排队点歌", null, () -> {
+        submit = () -> {
+            if (!sameSettingsRoom() || !canRequest()) return;
             String value = text(input);
             if (value.isEmpty()) {
                 hint = "请先粘贴链接或歌曲 ID";
@@ -3068,13 +2485,14 @@ public final class MpPartyOverlay extends NCMPanel {
             }
             MpPartyClient.requestSongByLink(value);
             showOverview();
-        }, STYLE_PRIMARY, b -> {
+        };
+        btn(dialog, () -> PartyIcons.PLAY_NEXT, () -> "加入歌单", MpPartyOverlay::canRequest, submit, STYLE_PRIMARY, b -> {
             double total = Math.max(1, dialog.getWidth() - 40);
-            b.setBounds((total - 10) * .5, 34);
+            b.setBounds(MpPartyClient.hasControl() ? (total - 10) * .5 : total, 34);
             b.setPosition(20, dialog.getHeight() - 54);
         });
 
-        btn(dialog, () -> PartyIcons.PLAY_CIRCLE, () -> "立即播放", MpPartyClient::hasControl, () -> {
+        btn(dialog, () -> PartyIcons.PLAY_CIRCLE, () -> "立即播放", () -> sameSettingsRoom() && MpPartyClient.hasControl(), () -> {
             String value = text(input);
             if (value.isEmpty()) {
                 hint = "请先粘贴链接或歌曲 ID";
@@ -3103,6 +2521,7 @@ public final class MpPartyOverlay extends NCMPanel {
      * 想要新的单子，回上一页再进来 —— 那正好也是用户在播放器侧栏里刚看过新单子的时机。</p>
      */
     private void showPlaylistPage() {
+        rememberRoom();
         page = Page.PLAYLIST;
         field = null;
         getChildren().clear();
@@ -3246,9 +2665,10 @@ public final class MpPartyOverlay extends NCMPanel {
         final Panel menu = new Panel();
         addChild(menu);
         shuffleMenu = menu;
+        menu.enableTooltipLayer(() -> !closing);
         menu.setOnClickCallback((x, y, button) -> true);   // 点菜单本体不冒泡到 scrim
         menu.setBeforeRenderCallback(() -> {
-            shuffleMenuPresentation = Interpolations.interpolate(shuffleMenuPresentation, 1.0, .28f);
+            shuffleMenuPresentation = WidgetFeedback.approach((float) shuffleMenuPresentation, 1);
             final double w = 152;
             final double h = SHUFFLE_ROW_TOP + SHUFFLE_COUNTS.length * SHUFFLE_ROW_H + 6;
             menu.setBounds(w, h);
@@ -3287,7 +2707,7 @@ public final class MpPartyOverlay extends NCMPanel {
         for (int i = 0; i < SHUFFLE_COUNTS.length; i++) {
             final int count = SHUFFLE_COUNTS[i];
             final int row = i;
-            final RoundedButtonWidget entry = btn(menu, () -> PartyIcons.SHUFFLE,
+            btn(menu, () -> PartyIcons.SHUFFLE,
                     () -> "抽 " + count + " 首", null, () -> {
                 closeShuffleMenu();
                 MpPartyClient.requestPlaylistShuffled(item.playlist, count);
@@ -3295,9 +2715,6 @@ public final class MpPartyOverlay extends NCMPanel {
                 b.setBounds(Math.max(1, menu.getWidth() - 12), SHUFFLE_ROW_H - 4);
                 b.setPosition(6, SHUFFLE_ROW_TOP + row * SHUFFLE_ROW_H);
             });
-            entry.setBeforeRenderCallback(() -> entry.setColor(entry.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND)));
         }
     }
 
@@ -3350,10 +2767,10 @@ public final class MpPartyOverlay extends NCMPanel {
         field = null;
         // 提示行与副标题不能是同一句话，否则同一段文字会在弹窗里出现两遍。
         hint = hintText;
-        hintColor = 0xAEB5C4;
+        hintColor = secondary();
         getChildren().clear();
 
-        final Panel dialog = createDialog(452, () -> 226.0, null);
+        final Panel dialog = createDialog(394, () -> 226.0, null);
         addBackButton(dialog, this::showOverview);
         addDetailTitle(dialog, title, subtitle);
 
@@ -3363,7 +2780,7 @@ public final class MpPartyOverlay extends NCMPanel {
 
         dialogHint(dialog);
 
-        btn(dialog, () -> confirmGlyph, () -> confirmText, null, () -> {
+        submit = () -> {
             String value = text(input);
             if (required && value.isEmpty()) {
                 hint = "这里不能留空";
@@ -3371,7 +2788,8 @@ public final class MpPartyOverlay extends NCMPanel {
                 return;
             }
             action.accept(value);
-        }, STYLE_PRIMARY, b -> {
+        };
+        btn(dialog, () -> confirmGlyph, () -> confirmText, null, submit, STYLE_PRIMARY, b -> {
             b.setBounds(Math.max(1, dialog.getWidth() - 40), 34);
             b.setPosition(20, dialog.getHeight() - 54);
         });
@@ -3390,10 +2808,10 @@ public final class MpPartyOverlay extends NCMPanel {
     /** 定位版提示行：直连页有两个输入区，提示行要落在各自下面。 */
     private void dialogHint(final Panel dialog, final double y) {
         DoubleSupplier center = () -> page == Page.RELAY ? relayLayout.y(dialog.getHeight(), y) : y;
-        icon(dialog, () -> hintColor == ERROR_COLOR ? PartyIcons.WARNING : PartyIcons.INFO,
+        icon(dialog, () -> !has(hint) ? "" : hintColor == ERROR_COLOR ? PartyIcons.WARNING : PartyIcons.INFO,
                 ICON_S, () -> 20 + ICON_S * .5, center, () -> hintColor);
 
-        LabelWidget hintLabel = label(dialog, () -> hint, FontManager.pf12);
+        LabelWidget hintLabel = label(dialog, () -> hint, FontManager.pf16);
         hintLabel.setBeforeRenderCallback(() -> {
             hintLabel.setColor(hintColor);
             hintLabel.setMaxWidth(Math.max(1, dialog.getWidth() - 40 - ICON_S - ICON_GAP));
@@ -3421,19 +2839,20 @@ public final class MpPartyOverlay extends NCMPanel {
                                        final double x, final double y, final double width) {
         final RoundedRectWidget surface = new RoundedRectWidget();
         dialog.addChild(surface);
-        surface.setClickable(false).setRadius(12).setBeforeRenderCallback(() -> {
+        surface.setClickable(false).setRadius(9).setBeforeRenderCallback(() -> {
             boolean friend = page == Page.RELAY;
             surface.setBounds(Math.max(1, width < 0 ? dialog.getWidth() - 40 : width),
                     friend ? relayLayout.length(dialog.getHeight(), 36) : 36);
             surface.setPosition(x, friend ? relayLayout.y(dialog.getHeight(), y) : y);
             surface.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
         });
-        stroke(surface, 12, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
 
-        final TextFieldWidget input = new TextFieldWidget(FontManager.pf12);
+
+        final TextFieldWidget input = new TextFieldWidget(FontManager.pf16);
         dialog.addChild(input);
         input.getTextField().setMaxStringLength(maxLength);
         input.setEnabled(true);
+        stroke(surface, 9, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () -> input.isFocused() ? .60 : 0);
         input.setPlaceholder(placeholder);
         input.drawUnderline(false);
         input.setBeforeRenderCallback(() -> {
@@ -3442,7 +2861,7 @@ public final class MpPartyOverlay extends NCMPanel {
             // 聚焦全亮；未聚焦七成亮度——文字必须始终可读（「选中才看得见」就是这么来的）。
             boolean focused = input.isFocused();
             input.setColor(focused ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
-                    : mix(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), 0, .3));
+                    : mix(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), secondary(), .3));
             input.setDisabledTextColor(secondary());
         });
         field = input;
@@ -3455,55 +2874,56 @@ public final class MpPartyOverlay extends NCMPanel {
     }
     // ──────────────────────────── 弹窗骨架 ────────────────────────────
 
-    /**
-     * 建一个居中的弹窗。
-     *
-     * <p>入场是<b>淡入 + 上抬 12px</b>，高度第一帧直接落在目标值、之后才插值 —— 从 1px 拉开像卷帘门。
-     * 遮罩自己也跟着淡，不然弹窗还在飘、背景已经黑透了。</p>
-     */
+    /** 进退场共用一条时钟，切子页时只重启内容动效。 */
     private Panel createDialog(final double preferredWidth, final DoubleSupplier preferredHeight,
                                final Runnable perFrame) {
-        opening.jump(0);
-        presentation = 0.0;
-        dialogHeight = 0.0;
+        submit = null;
+        SheetClock pageIn = new SheetClock();
 
         final RectWidget mask = new RectWidget();
         addChild(mask);
         mask.setColor(0).setClickable(false);
         mask.setBeforeRenderCallback(() -> {
             mask.setMargin(0);
-            mask.setAlpha((float) (presentation * .5));
+            mask.setAlpha((float) (presentation * .40));
         });
         setOnClickCallback((x, y, button) -> {
             if (button == 0) dispose();
             return button == 0;
         });
 
-        final Panel dialog = DialogWidgets.dialog(this);
-        dialog.setBeforeRenderCallback(() -> {
-            presentation = follow(opening, 1, 38);
+        Panel shell = DialogWidgets.dialog(this);
+        shell.enableTooltipLayer(() -> !closing && shuffleMenu == null && pendingTab == null);
+        shell.setBeforeRenderCallback(() -> {
             double width = DialogWidgets.fit(preferredWidth, getWidth());
             double target = DialogWidgets.fit(preferredHeight.getAsDouble(), getHeight());
             if (dialogHeight <= 0) resize.jump(target);
-            dialogHeight = follow(resize, target, 42);
-            DialogWidgets.center(dialog, width, dialogHeight, presentation, 12);
+            dialogHeight = Math.min(Math.max(1, getHeight() - 24), follow(resize, target, 120));
+            DialogWidgets.center(shell, width, dialogHeight, presentation, 14);
+        });
+        RoundedRectWidget background = DialogWidgets.background(shell, 13, SPlayerStyle::bright);
+        stroke(background, 13, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), () -> .10);
+        // 定高表单在矮窗口中整页滚动，避免贴底按钮覆盖输入框。房间与歌单有各自的滚动区。
+        boolean form = page != Page.OVERVIEW && page != Page.PLAYLIST && page != Page.RELAY;
+        Panel dialog = new Panel();
+        if (form) {
+            ScrollPanel viewport = new ScrollPanel();
+            shell.addChild(viewport);
+            viewport.setSpacing(0).setScrollStrength(32).setAlignment(ScrollPanel.Alignment.VERTICAL);
+            viewport.setIndicatorInsideViewport();
+            viewport.setBeforeRenderCallback(() -> viewport.setBounds(0, 0, shell.getWidth(), shell.getHeight()));
+            viewport.addChild(dialog);
+        } else {
+            shell.addChild(dialog);
+        }
+        dialog.setBeforeRenderCallback(() -> {
+            pageIn.tick();
+            double progress = pageIn.progress();
+            dialog.setBounds(shell.getWidth(), form ? preferredHeight.getAsDouble() : shell.getHeight());
+            if (!form) dialog.setPosition(0, 6 * (1 - progress));
+            dialog.setAlpha((float) progress);
             if (perFrame != null) perFrame.run();
         });
-
-        final RoundedRectWidget background = DialogWidgets.background(dialog, 22,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
-
-        // 顶部一道极淡的白色高光：把标题栏那一段轻轻托起来，弹窗就不是一块死板。
-        final Wash gloss = new Wash(false, 22.0);
-        background.addChild(gloss);
-        gloss.setBeforeRenderCallback(() -> {
-            gloss.tint(NCMScreen.getColor(NCMScreen.ColorType.ACCENT), NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND));
-            gloss.alphas(.085, 0.0);
-            gloss.setBounds(Math.max(1, background.getWidth()), 104);
-            gloss.setPosition(0, 0);
-        });
-
-        stroke(background, 22, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .9);
         return dialog;
     }
 
@@ -3520,18 +2940,19 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void addDetailTitle(final Panel dialog, String titleText, String subtitleText) {
-        LabelWidget title = label(dialog, titleText, FontManager.pf18bold);
+        LabelWidget title = label(dialog, titleText, FontManager.pf20bold);
         title.setBeforeRenderCallback(() -> title
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
-                .setPosition(60, compactRelay(dialog) ? inkTop(title, 21) : 16));
+                .setMaxWidth(Math.max(1, dialog.getWidth()-80))
+                .setPosition(60, inkTop(title, compactRelay(dialog) ? 21 : 22)));
 
-        LabelWidget subtitle = label(dialog, subtitleText, FontManager.pf12);
+        LabelWidget subtitle = label(dialog, subtitleText, FontManager.pf16);
         subtitle.setBeforeRenderCallback(() -> {
             subtitle.setAlpha(compactRelay(dialog) ? 0f : 1f);
             subtitle.setColor(secondary());
             subtitle.setMaxWidth(Math.max(1, dialog.getWidth() - 80));
             subtitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            subtitle.setPosition(60, 42);
+            subtitle.setPosition(60, inkTop(subtitle, 42));
         });
     }
 
@@ -3540,23 +2961,10 @@ public final class MpPartyOverlay extends NCMPanel {
     }
 
     private void addBackButton(final Panel dialog, final Runnable action) {
-        final double[] hover = new double[1];
-        final RoundedButtonWidget back = new RoundedButtonWidget(() -> "", FontManager.pf12bold);
-        dialog.addChild(back);
-        icon(back, PartyIcons.CHEVRON_LEFT, ICON_M, () -> 15.0, () -> 13.0,
-                () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-        back.setRadius(9);
-        back.setGlassRim(GlassLook.Surface.PLAYER);
-        back.onPrimaryClick(null, action);
-        back.setBeforeRenderCallback(() -> {
-            hover[0] = Interpolations.interpolate(hover[0], back.isHovering() ? 1.0 : 0.0, .25f);
-            back.setBounds(30, 26);
-            back.setPosition(20, compactRelay(dialog) ? 8 : 16);
-            back.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER), .55 + hover[0] * .45));
-            back.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, .44f + (float) hover[0] * .42f));
+        btn(dialog, () -> PartyIcons.CHEVRON_LEFT, null, null, action, STYLE_PLAIN, b -> {
+            b.setBounds(30, 26);
+            b.setPosition(20, compactRelay(dialog) ? 8 : 16);
         });
-        stroke(back, 9, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
     }
 
     /**
@@ -3571,7 +2979,7 @@ public final class MpPartyOverlay extends NCMPanel {
             if (MpPartyClient.isBanned()) return PartyIcons.BLOCK;
             if (MpPartyClient.waitingUrl()) return PartyIcons.HOURGLASS;
             if (MpPartyClient.lastMessageIsError()) return PartyIcons.WARNING;
-            if (MpPartyClient.inRoom()) return PartyIcons.HEADPHONES;
+            if (MpPartyClient.inRoom()) return PartyIcons.INFO;
             if (MpPartyClient.serverPresent()) return PartyIcons.CLOUD_DONE;
             return PartyIcons.CLOUD_OFF;
         }, ICON_S, () -> PAD + ICON_S * .5, () -> dialog.getHeight() - 18.0,
@@ -3580,12 +2988,16 @@ public final class MpPartyOverlay extends NCMPanel {
         LabelWidget status = label(dialog, () -> {
             String message = MpPartyClient.lastMessage();
             if (has(message)) return message;
-            if (MpPartyClient.isBanned()) return "你被禁止使用一起听，等封禁到期后才能建房 / 加入。";
+            if (MpPartyClient.isBanned()) return "封禁期间无法创建或加入房间";
             if (MpPartyClient.waitingUrl()) return "服务端在等有人补一条可用的取流链接…";
-            if (MpPartyClient.inRoom()) return "房间已连接。";
-            if (MpPartyClient.serverPresent()) return "已连上一起听服务端。";
-            return "";
-        }, FontManager.pf12);
+            if (MpPartyClient.selfPaused()) return "你的收听已暂停";
+            if (MpPartyClient.inRoom()) {
+                if (MpPartyClient.hasControl()) return "播放和切歌会同步给所有成员";
+                return canRequest() ? "在播放器选歌即可加入房间歌单" : "当前仅房主和管理员可以点歌";
+            }
+            if (MpPartyClient.serverPresent()) return "已连接到一起听服务端";
+            return "等待服务器响应";
+        }, FontManager.pf14);
         status.setBeforeRenderCallback(() -> {
             status.setColor(statusColor());
             status.setMaxWidth(Math.max(1, dialog.getWidth() - PAD * 2 - ICON_S - ICON_GAP));
@@ -3597,7 +3009,6 @@ public final class MpPartyOverlay extends NCMPanel {
     private static int statusColor() {
         if (MpPartyClient.lastMessageIsError() || MpPartyClient.isBanned()) return ERROR_COLOR;
         if (MpPartyClient.waitingUrl()) return WARN_COLOR;
-        if (MpPartyClient.inRoom()) return OK_COLOR;
         return secondary();
     }
 
@@ -3624,6 +3035,11 @@ public final class MpPartyOverlay extends NCMPanel {
         // 视口再矮也只能被切。宁可切掉，也不能让它盖在底部分隔线和状态行上面。
         final Panel panel = new Panel() {
             @Override
+            protected boolean shouldClickChildren(double mouseX, double mouseY) {
+                return testHovered(mouseX, mouseY);
+            }
+
+            @Override
             protected void beforeRenderChildren(double mouseX, double mouseY) {
                 ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight());
             }
@@ -3644,15 +3060,17 @@ public final class MpPartyOverlay extends NCMPanel {
         return panel;
     }
 
-    /** 内容区里的一层：和宿主同尺寸，用来在「大厅 / 房间」之间整块切换。 */
+    /** 大厅和房间分别保留滚动位置，矮窗口也能滚到退出和邀请操作。 */
     private Panel box(final Panel host) {
-        final Panel panel = new Panel();
-        host.addChild(panel);
-        panel.setBeforeRenderCallback(() -> {
-            panel.setBounds(Math.max(1, host.getWidth()), Math.max(1, host.getHeight()));
-            panel.setPosition(0, 0);
-        });
-        return panel;
+        ScrollPanel viewport = new ScrollPanel();
+        host.addChild(viewport);
+        viewport.setSpacing(0).setScrollStrength(32).setAlignment(ScrollPanel.Alignment.VERTICAL);
+        viewport.setIndicatorInsideViewport();
+        viewport.setBeforeRenderCallback(() -> viewport.setBounds(0, 0, host.getWidth(), host.getHeight()));
+        Panel pageBody = new Panel();
+        viewport.addChild(pageBody);
+        pageBody.setBeforeRenderCallback(() -> pageBody.setBounds(host.getWidth(), CONTENT_HEIGHT + bannerInset - (compactRoom && MpPartyClient.inRoom() ? 42 : 0)));
+        return pageBody;
     }
 
     // ──────────────────────────── 卡片与描边 ────────────────────────────
@@ -3661,18 +3079,11 @@ public final class MpPartyOverlay extends NCMPanel {
         return cardAt(host, () -> top, height);
     }
 
-    /** 「房间」页专用：纵坐标跟着横幅一起下移，否则投票卡升起来会压住房间名。 */
-    private RoundedRectWidget roomCard(final Panel host, final double top, final double height) {
-        return cardAt(host, () -> bannerInset + top, height);
-    }
-
     private RoundedRectWidget cardAt(final Panel host, final DoubleSupplier top, final double height) {
-        final RoundedRectWidget widget = DialogWidgets.card(host, new RoundedRectWidget(), 17);
+        final RoundedRectWidget widget = DialogWidgets.card(host, new RoundedRectWidget(), 10);
         widget.setClickable(false);
         widget.setBeforeRenderCallback(() -> DialogWidgets.placeCard(widget, PAD, top.getAsDouble(), height, 0,
-                mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
-                        NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .82), .82f));
-        stroke(widget, 17, () -> NCMScreen.getColor(NCMScreen.ColorType.BORDER), () -> .6);
+                NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .85f));
         return widget;
     }
 
@@ -3745,44 +3156,16 @@ public final class MpPartyOverlay extends NCMPanel {
         list.addChild(bg);
         // 不可点：它铺满整行，可点的话会把行自己的悬停判定顶掉。
         bg.setClickable(false);
-        bg.setRadius(14);
-        bg.setGlassRim(GlassLook.Surface.PLAYER);
+        bg.setRadius(8);
         bg.setBeforeRenderCallback(() -> {
             // 级联入场：切到这一页时行一条一条落下来，而不是整块一起闪出来。
             double gate = clamp01((paneFade - slot * .05) / .5);
-            bg.reveal = Interpolations.interpolate(bg.reveal, present.getAsBoolean() ? gate : 0.0, .3f);
+            bg.reveal = WidgetFeedback.approach((float) bg.reveal, (float) (present.getAsBoolean() ? gate : 0.0));
             bg.setBounds(Math.max(1, list.getWidth() - ROW_INSET * 2), height);
             bg.setPosition(ROW_INSET, slot * stride - list.frac() * stride);
-            bg.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND), .7 + bg.hover * .55));
+            bg.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
             bg.setAlpha((float) bg.reveal);
-            bg.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER,
-                    (float) (.22 + .58 * bg.hover)));
-        });
-        // 悬停时扩展 ROW_INSET 像素说明「这一行可以动手」，但只向左长——
-        // 右缘固定：右列锚着贡献/邀请按钮，两边一起扩就把它们推出行缘。
-        // 锚点必须钉在行右缘本身：总放大量按 ROW_INSET 折算（宽 * ROW_INSET/w ≈ 3px），
-        // 恰好填满左侧预留。原来系数写成 ROW_INSET*2/w，锚点又缩进右缘 3px，
-        // 实际向左伸 6px——预留只有 3px，多出的 3px 被列表裁剪切平，悬停时左缘像被削了一刀。
-        bg.setTransformations(() -> {
-            double w = Math.max(1, bg.getWidth());
-            bg.scaleAtPos(bg.getX() + w, bg.getY() + bg.getHeight() * .5,
-                    1.0 + (ROW_INSET / w) * bg.hover);
-        });
-
-        stroke(bg, 14, () -> mix(NCMScreen.getColor(NCMScreen.ColorType.BORDER),
-                NCMScreen.getColor(NCMScreen.ColorType.ACCENT), bg.hover * .5),
-                () -> .4 + bg.hover * .4);
-
-        // 左侧一道主色细条，从行中间往两头长出来。
-        final RoundedRectWidget edge = new RoundedRectWidget();
-        bg.addChild(edge);
-        edge.setClickable(false).setRadius(1.5).setBeforeRenderCallback(() -> {
-            double tall = Math.max(.001, (height - 18.0) * bg.hover);
-            edge.setBounds(3, tall);
-            edge.setPosition(0, (height - tall) * .5);
-            edge.setColor(NCMScreen.getColor(NCMScreen.ColorType.ACCENT));
-            edge.setAlpha((float) bg.hover);
+            bg.setFillAlpha((float) (.105 * bg.hover));
         });
         return bg;
     }
@@ -3814,14 +3197,14 @@ public final class MpPartyOverlay extends NCMPanel {
         final RoundedRectWidget bg = new RoundedRectWidget();
         host.addChild(bg);
         bg.setClickable(false).setRadius(5).setBeforeRenderCallback(() -> {
-            fade[0] = Interpolations.interpolate(fade[0], show.getAsBoolean() ? 1.0 : 0.0, .3f);
+            fade[0] = WidgetFeedback.approach((float) fade[0], show.getAsBoolean() ? 1 : 0);
             // 从 38 加宽到 48：里面多了一枚 12 的图标。
             bg.setBounds(48, 16);
             placement.apply(bg);
             bg.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND), VIP_COLOR, .28));
             bg.setAlpha((float) fade[0]);
         });
-        stroke(bg, 5, () -> VIP_COLOR, () -> .75);
+
 
         // 图标 + 文字整组居中：桂冠奖章一眼就是「会员」，两个汉字得读。
         final double[] place = new double[2];
@@ -3859,7 +3242,7 @@ public final class MpPartyOverlay extends NCMPanel {
         host.addChild(bg);
         bg.setClickable(false).setRadius(5).setBeforeRenderCallback(() -> {
             String label = text.get();
-            fade[0] = Interpolations.interpolate(fade[0], has(label) ? 1.0 : 0.0, .3f);
+            fade[0] = WidgetFeedback.approach((float) fade[0], has(label) ? 1 : 0);
             // 宽度跟着字数走：「模型」两个字不该占掉「信号处理」那么一格，行里横向本来就紧。
             bg.setBounds(Math.max(1, FontManager.pf10bold.getStringWidthD(label) + MARK_PAD * 2), 16);
             placement.apply(bg);
@@ -3867,7 +3250,7 @@ public final class MpPartyOverlay extends NCMPanel {
                     color.getAsInt(), .16));
             bg.setAlpha((float) fade[0]);
         });
-        stroke(bg, 5, color, () -> .6);
+
 
         LabelWidget caption = label(bg, text, FontManager.pf10bold);
         caption.setBeforeRenderCallback(() -> {
@@ -3896,23 +3279,56 @@ public final class MpPartyOverlay extends NCMPanel {
      */
     private void avatar(final AbstractWidget<?> host, final Supplier<String> name,
                         final double x, final double y, final double size) {
-        final RoundedRectWidget disc = new RoundedRectWidget();
+        avatar(host, name, x, y, size, null);
+    }
+
+    private void avatar(final AbstractWidget<?> host, final Supplier<String> name,
+                        final double x, final double y, final double size, Supplier<MpMember> member) {
+        final boolean[] loaded = {false};
+        final RoundedRectWidget disc = new RoundedRectWidget() {
+            @Override public void onRender(double mouseX, double mouseY) {
+                super.onRender(mouseX, mouseY);
+                loaded[0] = false;
+                if (member == null || getAlpha() <= 0 || source() != Source.RELAY) return;
+                var who = member.get();
+                var relay = MpRelay.instance();
+                if (who == null || relay == null) return;
+                var canvas = com.muoniumplayer.render.skija.SkijaGfx.canvas();
+                if (canvas == null || !(relay.memberAvatar(who.uuid) instanceof io.github.humbleui.skija.Image image)
+                        || image.isClosed()) return;
+                float left = (float) getX(), top = (float) getY(), side = (float) size;
+                float crop = Math.min(image.getWidth(), image.getHeight());
+                if (crop <= 0) return;
+                var source = io.github.humbleui.types.Rect.makeXYWH((image.getWidth()-crop)*.5f,
+                        (image.getHeight()-crop)*.5f, crop, crop);
+                canvas.save();
+                try {
+                    canvas.clipRRect(io.github.humbleui.types.RRect.makeXYWH(left, top, side, side, side*.5f), true);
+                    canvas.drawImageRect(image, source, io.github.humbleui.types.Rect.makeXYWH(left, top, side, side),
+                            io.github.humbleui.skija.SamplingMode.LINEAR,
+                            com.muoniumplayer.render.skija.SkijaGfx.fill(SPlayerStyle.a(0xFFFFFF, 1, getAlpha())), true);
+                    loaded[0] = true;
+                } finally {
+                    canvas.restore();
+                }
+            }
+        };
         host.addChild(disc);
         disc.setClickable(false).setBeforeRenderCallback(() -> {
             String who = name.get();
             disc.setRadius(size * .5);
             disc.setBounds(size, size);
             disc.setPosition(x, y);
-            disc.setColor(has(who)
-                    ? AVATAR_COLORS[(who.hashCode() & 0x7FFFFFFF) % AVATAR_COLORS.length]
-                    : NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
+            disc.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT),
+                    has(who) ? .12 + .05 * Math.floorMod(who.hashCode(), 4) : 0));
             disc.setAlpha(has(who) ? .92f : 0f);
         });
 
-        LabelWidget initial = label(disc, () -> initial(name.get()),
+        LabelWidget initial = label(disc, () -> loaded[0] ? "" : initial(name.get()),
                 size >= 32 ? FontManager.pf14bold : FontManager.pf12bold);
         initial.setBeforeRenderCallback(() -> {
-            initial.setColor(0xFFFFFF);
+            initial.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             initial.setPosition((size - initial.getWidth()) * .5, (size - initial.getHeight()) * .5);
         });
     }
@@ -3927,7 +3343,7 @@ public final class MpPartyOverlay extends NCMPanel {
     private LabelWidget icon(final AbstractWidget<?> host, final Supplier<String> glyph,
                             final double box, final DoubleSupplier cx, final DoubleSupplier cy,
                             final IntSupplier color) {
-        return DialogText.icon(host, glyph, box, cx, cy, color, PartyIcons.FRAME.charAt(0));
+        return ListeningGlyph.add(host, glyph, box, cx, cy, color);
     }
 
     /** {@link #icon(AbstractWidget, Supplier, double, DoubleSupplier, DoubleSupplier, IntSupplier)} 的定值版本。 */
@@ -4000,8 +3416,6 @@ public final class MpPartyOverlay extends NCMPanel {
     private void metaChips(final AbstractWidget<?> host, final DoubleSupplier x, final DoubleSupplier y,
                            final double box, final CFontRenderer font,
                            final DoubleSupplier maxX, final Chip... chips) {
-        final LabelWidget[] marks = new LabelWidget[chips.length];
-        final LabelWidget[] texts = new LabelWidget[chips.length];
         final boolean[][] visible = new boolean[chips.length][1];
         final double[][] slot = new double[chips.length][2];
 
@@ -4030,19 +3444,9 @@ public final class MpPartyOverlay extends NCMPanel {
             final int self = index;
             final Chip spec = chips[index];
             // 位置由下面的排版回调统一写进 slot[]，这里只负责颜色与显隐。
-            final LabelWidget mark = label(host, spec.glyph, DialogText.iconFont(box));
-            marks[index] = mark;
-            mark.setBeforeRenderCallback(() -> {
-                boolean show = visible[self][0];
-                mark.setColor(spec.color.getAsInt());
-                mark.setAlpha(show ? .85f : 0f);
-                if (!show) return;
-                DialogText.placeIcon(mark, DialogText.iconFont(box), slot[self][0] + box * .5,
-                        slot[self][1], PartyIcons.FRAME.charAt(0));
-            });
-
+            icon(host, () -> visible[self][0] ? spec.glyph.get() : "", box,
+                    () -> slot[self][0] + box * .5, () -> slot[self][1], spec.color).setAlpha(.85f);
             final LabelWidget text = label(host, spec.text, font);
-            texts[index] = text;
             text.setBeforeRenderCallback(() -> {
                 boolean show = visible[self][0];
                 text.setAlpha(show ? 1f : 0f);
@@ -4080,73 +3484,21 @@ public final class MpPartyOverlay extends NCMPanel {
         return btn(host, null, text, enabled, action, style, layout);
     }
 
-    /**
-     * 带图标的按钮。{@code glyph} 为 null 就是纯文字，{@code text} 为 null / 空就是纯图标。
-     *
-     * <p>文字<b>不</b>用 {@link RoundedButtonWidget} 自带的那一个，而是自己挂一个 —— 自带的那个
-     * 按行盒居中（{@code lw.center()}），而这块面板里所有文字都按墨迹居中，两套口径混用会让同一
-     * 行里的按钮文字和列表文字差出几像素。自带的标签留着但内容为空，不画任何东西。</p>
-     */
-    private RoundedButtonWidget btn(final AbstractWidget<?> host, final Supplier<String> glyph,
-                                    final Supplier<String> text,
-                                    final BooleanSupplier enabled, final Runnable action,
-                                    final int style, final Layout layout) {
-        final double[] hover = new double[1];
-        // 这一帧的字色：图标与文字都跟它走，免得配色逻辑写两遍。
-        final int[] ink = {0xFFFFFF};
-        final boolean row = style == STYLE_ROW || style == STYLE_ROW_DANGER || style == STYLE_ROW_PRIMARY;
-        // 行内的三种按钮全部走描边：实心色块一行摆三颗，整块列表立刻变成一堵按钮墙。
-        final boolean outlined = style != STYLE_PRIMARY && style != STYLE_DANGER;
-
-        final RoundedButtonWidget button = new RoundedButtonWidget(() -> "", FontManager.pf12bold);
-        host.addChild(button);
-        final double radius = row ? 11 : 16;
-        button.setRadius(radius);
-        final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
-        button.setGlassRim(GlassLook.Surface.PLAYER);
-        button.onPrimaryClick(enabled, () -> {
-            feedback.click();
-            action.run();
-        });
+    /** 页面与行内操作共用 SPlayer 按钮。主键到达时仍由控件复核权限。 */
+    private RoundedButtonWidget btn(AbstractWidget<?> host, Supplier<String> glyph,
+                                    Supplier<String> text, BooleanSupplier enabled, Runnable action,
+                                    int style, Layout layout) {
+        boolean row = style == STYLE_ROW || style == STYLE_ROW_DANGER || style == STYLE_ROW_PRIMARY;
+        SheetButton button = new SheetButton(host, text == null ? () -> "" : text, row ? FontManager.pf14bold : FontManager.pf16bold,
+                9, enabled, action);
+        button.useTonalStyle(glyph, row ? 13 : text == null ? 18 : 15);
+        button.tone(tone(style));
         button.setBeforeRenderCallback(() -> {
-            boolean usable = enabled == null || enabled.getAsBoolean();
-            feedback.update(usable && button.isHovering());
-            hover[0] = feedback.hover();
-            double press = feedback.press();
             layout.apply(button);
-
-            ink[0] = paintButton(button, style, hover[0], press);
+            boolean usable = enabled == null || enabled.getAsBoolean();
             button.setClickable(usable);
-            // getAlpha() 已经是「父 alpha × 自身 alpha」，这里只给自身那一份，不要再乘一次父级。
-            button.setAlpha(usable ? 1f : (row || style == STYLE_GHOST ? 0f : .35f));
-            float fill = outlined ? (float) (.56 + hover[0] * .28 + press * .16) : 1f;
-            button.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, fill));
+            button.setAlpha(usable ? 1f : row || style == STYLE_GHOST ? 0f : .48f);
         });
-        final double box = row ? ICON_S : ICON_M;
-        ButtonContent content = button.arrange(glyph, text, FontManager.pf12bold, box, ICON_GAP, false);
-        if (text != null) {
-            final LabelWidget caption = label(button, text, FontManager.pf12bold);
-            caption.setBeforeRenderCallback(() -> {
-                caption.setColor(ink[0]);
-                caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-                caption.setMaxWidth(content.textLimit());
-                caption.setPosition(content.textLeft(), inkTop(caption, button.getHeight() * .5) + feedback.press());
-            });
-        }
-        if (glyph != null) {
-            icon(button, glyph, box, content::iconCenter, () -> button.getHeight() * .5 + feedback.press(), () -> ink[0]);
-        }
-
-        if (outlined) {
-            stroke(button, radius, () -> {
-                int border = NCMScreen.getColor(NCMScreen.ColorType.BORDER);
-                if (style == STYLE_ROW_PRIMARY) {
-                    return mix(border, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .8);
-                }
-                if (style == STYLE_ROW_DANGER) return mix(border, ERROR_COLOR, .72);
-                return mix(border, NCMScreen.getColor(NCMScreen.ColorType.ACCENT), hover[0] * .55);
-            }, () -> .22 + hover[0] * .48);
-        }
         return button;
     }
 
@@ -4214,10 +3566,6 @@ public final class MpPartyOverlay extends NCMPanel {
         return value < 0.0 ? 0.0 : Math.min(value, 1.0);
     }
 
-    private static int lighten(int color, double amount) {
-        return mix(color, 0xFFFFFF, amount);
-    }
-
     /**
      * 在两个 {@code 0xRRGGBB} 之间线性插值。
      *
@@ -4260,7 +3608,7 @@ public final class MpPartyOverlay extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             boolean inside = getAlpha() > .5f && testHovered(mouseX, mouseY);
-            hover = Interpolations.interpolate(hover, inside ? 1.0 : 0.0, .25f);
+            hover = WidgetFeedback.approach((float) hover, inside ? 1 : 0);
             super.onRender(mouseX, mouseY);
         }
     }
@@ -4291,7 +3639,8 @@ public final class MpPartyOverlay extends NCMPanel {
             this.fit = fit;
         }
 
-        /** 这一帧真正画几行。至少一行 —— 高度再不够也要留一行出来给滚动，不能整块消失。 */
+        private final ExponentialFollow scroll = new ExponentialFollow(0);
+
         private int rows() {
             int want = fit.getAsInt();
             if (want < 1) return 1;
@@ -4335,7 +3684,8 @@ public final class MpPartyOverlay extends NCMPanel {
             int total = size.getAsInt(), visible = rows();
             target = UniformRows.clampOffset(target, total, visible);
             // 数据缩短后当帧回到有效区间，避免末页的旧槽位继续响应。
-            actual = UniformRows.clampOffset(Interpolations.interpolate(actual, target, .7), total, visible);
+            actual = UniformRows.clampOffset(follow(scroll, target, 38), total, visible);
+            if (actual != scroll.value()) scroll.jump(actual);
             window.update(total, actual, visible, 1, 0, 1);
             super.onRender(mouseX, mouseY);
         }

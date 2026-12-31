@@ -1,7 +1,6 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.netease.CloudMusicApi;
 import com.muoniumplayer.core.ncm.music.DjRadioService;
@@ -17,7 +16,6 @@ import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -77,7 +75,7 @@ public final class RadioHubPanel extends NCMPanel {
     private String searchKeyword = "";
 
     private ScrollPanel grid;
-    private TextFieldWidget searchField;
+    private final SPlayerSearchField searchField = new SPlayerSearchField().hint("搜索电台或播客", SPlayerIcons.SEARCH);
     private final List<RadioCardWidget> cardWidgets = new ArrayList<>();
     private List<DjRadio> pendingCards;
     private int pendingCardIndex;
@@ -116,14 +114,14 @@ public final class RadioHubPanel extends NCMPanel {
         this.pendingCards = null;
         this.shellInitialized = true;
 
-        LabelWidget title = new LabelWidget("电台 · 播客", SPlayerStyle.text2xl());
+        LabelWidget title = new LabelWidget("电台 · 播客", SPlayerStyle.pageTitle());
         this.addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
                 .setColor(this.primaryTextColor)
-                .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0 - 220.0))
+                .setMaxWidth(Math.max(1.0, getWidth() - MARGIN * 2.0 - searchField.getWidth() - 10))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(MARGIN, MARGIN));
+                .setPosition(MARGIN, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER) + PlayerEntrance.lift(title.getWidgetAlpha())));
 
         this.attachSearchField();
 
@@ -131,7 +129,7 @@ public final class RadioHubPanel extends NCMPanel {
         for (int tabIndex = 0; tabIndex < tabs.length; tabIndex++) {
             final Tab tab = tabs[tabIndex];
             final boolean lastTab = tabIndex == tabs.length - 1;
-            RoundedButtonWidget chip = new RoundedButtonWidget(tab.label, FontManager.pf12);
+            RadioChips.Button chip = new RadioChips.Button(tab.label);
             this.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
@@ -200,10 +198,6 @@ public final class RadioHubPanel extends NCMPanel {
         if (!this.shellInitialized || this.contentSlot == null || this.grid == null) {
             this.buildShell();
         }
-        if (this.searchField != null && this.searchMode && !this.searchKeyword.isEmpty()
-                && !this.searchKeyword.equals(this.searchField.getText())) {
-            this.searchField.setText(this.searchKeyword);
-        }
         this.rebuildCategoryRail();
         this.syncContentSlot();
     }
@@ -232,38 +226,20 @@ public final class RadioHubPanel extends NCMPanel {
         this.contentSlot.showContent();
     }
 
+    private double radioSearchWidth() {
+        return Math.min(searchField.layoutWidth(SPlayerStyle.frameNanos()), Math.max(1, (getWidth() - 2 * MARGIN) * .46));
+    }
+
     private void attachSearchField() {
-        TextFieldWidget field = new TextFieldWidget(FontManager.pf14bold);
-        addChild(field);
-        this.searchField = field;
-        field.setPlaceholder("搜索电台 / 播客…");
-        // 搜索结果页重建布局时把关键词回填：结果到达/切 tab 都会重跑 renderLayout，
-        // 不回填的话搜索完成后输入框是空的，改关键词必须全量重输。
-        if (searchMode && !searchKeyword.isEmpty()) field.setText(searchKeyword);
-        field.setShouldOverrideMouseCursor(true);
-        field.setOnKeyTypedCallback((character, keyCode) -> {
-            if (!field.isFocused()) return false;
-            if (keyCode == Keyboard.KEY_ESCAPE) {
-                field.setFocused(false);
-                return true;
-            }
-            if (keyCode == Keyboard.KEY_RETURN || keyCode == Keyboard.KEY_NUMPADENTER) {
-                field.setFocused(false);
-                submitSearch(field.getText() == null ? "" : field.getText().trim());
-                return true;
-            }
-            return true;
-        });
-        field.setBeforeRenderCallback(() -> {
-            field.drawUnderline(false);
-            field.setBounds(210.0, 20.0);
-            field.setPosition(Math.max(MARGIN, getWidth() - MARGIN - 210.0), 10);
+        addChild(searchField);
+        searchField.onSubmit(this::submitSearch).setTextChangedCallback(text -> {
+            if (searchMode && text.isEmpty()) loadTab(currentTab);
         });
     }
 
     /** DIFM / 广播两个次级入口 chip：外观与分区 tab 同语言，点击切到各自的页面。 */
     private void attachEntryChip(double[] cursor, String label, Runnable open) {
-        RoundedButtonWidget chip = new RoundedButtonWidget(label, FontManager.pf12);
+        RadioChips.Button chip = new RadioChips.Button(label);
         addChild(chip);
         chip.setShouldOverrideMouseCursor(true);
         chip.setOnClickCallback((x, y, button) -> {
@@ -290,7 +266,7 @@ public final class RadioHubPanel extends NCMPanel {
         // rail 是 HORIZONTAL ScrollPanel：横向摆位由 alignChildren 按滚动偏移每帧计算，
         // chip 这里只定宽度与配色，绝不能 setPosition —— 钉回去横向滚动就永远不动。
         for (final String[] category : categories) {
-            RoundedButtonWidget chip = new RoundedButtonWidget(category[1], FontManager.pf12);
+            RadioChips.Button chip = new RadioChips.Button(category[1]);
             rail.addChild(chip);
             chip.setShouldOverrideMouseCursor(true);
             chip.setOnClickCallback((x, y, button) -> {
@@ -314,8 +290,8 @@ public final class RadioHubPanel extends NCMPanel {
         RadioChips.layout(chip, label, cursor, y);
     }
 
-    private void paintChip(RoundedButtonWidget chip, boolean selected) {
-        RadioChips.paint(chip, selected, this.accentColor, this.hoverColor);
+    private void paintChip(RadioChips.Button chip, boolean selected) {
+        RadioChips.paint(chip, selected, this.accentColor);
     }
 
     // ── 数据加载 ─────────────────────────────────────────────────────────────
@@ -323,6 +299,7 @@ public final class RadioHubPanel extends NCMPanel {
     private void loadTab(Tab tab) {
         this.currentTab = tab;
         this.searchMode = false;
+        if (!searchField.text().isEmpty()) searchField.setText("");
         final int generation = ++loadGeneration;
         this.loading = true;
         this.failed = false;
@@ -502,6 +479,9 @@ public final class RadioHubPanel extends NCMPanel {
     /** 每帧推进卡片分帧构建：renderLayout 只铺首屏 32 张，其余由渲染帧补齐。 */
     @Override
     public void onRender(double mouseX, double mouseY) {
+        double w = radioSearchWidth();
+        double h = SPlayerSearchField.height();
+        searchField.setBounds(Math.max(MARGIN, getWidth() - MARGIN - w), SPlayerStyle.TITLE_CENTER - h * .5, w, h);
         buildPendingCards();
         super.onRender(mouseX, mouseY);
     }

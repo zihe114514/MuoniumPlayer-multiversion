@@ -149,7 +149,7 @@ final class KaraokeLayoutBuilder {
         final double width;
         final int characterOffset;
         final int totalCharacterCount;
-        private final double wordWidth, wordOffset;
+        final double wordWidth, wordOffset;
         private LyricWordRun run;
 
         private Segment(String text, LyricLine.Word word, int lineIndex, double offsetX, double width,

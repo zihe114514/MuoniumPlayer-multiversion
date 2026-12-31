@@ -5,6 +5,7 @@ import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.utils.cursor.CursorUtils;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import io.github.humbleui.skija.Canvas;
 import io.github.humbleui.types.RRect;
@@ -16,6 +17,7 @@ public final class SourceDropdown {
     private static final int GD = MusicSourceOverlay.OFFICIAL.size();
     private static final int MANAGE = GD + 1;
     private final float[] hover = new float[MANAGE + 1];
+    private final HeaderMenuMotion motion = new HeaderMenuMotion();
     private boolean open;
     private float reveal;
     private double left, top, width, height, rowHeight, heading, padding;
@@ -32,6 +34,7 @@ public final class SourceDropdown {
     }
 
     public void open() {
+        if (reveal <= .01f) java.util.Arrays.fill(hover, 0);
         open = true;
         focus = -1;
         width = 0;
@@ -93,7 +96,7 @@ public final class SourceDropdown {
 
     public void draw(double anchor, double start, double minX, double maxX, double bottom,
                      double mx, double my, float opacity) {
-        reveal = approach(reveal, open ? 1 : 0);
+        reveal = motion.update(open);
         if (reveal <= .01f || maxX <= minX || bottom <= start) {
             width = 0;
             return;
@@ -111,7 +114,9 @@ public final class SourceDropdown {
         if (mx != pointerX || my != pointerY) focus = -1;
         pointerX = mx;
         pointerY = my;
-        int hovered = focus >= 0 ? focus : hit(mx, my);
+        int pointer = hit(mx, my);
+        if (pointer >= 0) CursorUtils.setOverride(CursorUtils.HAND);
+        int hovered = focus >= 0 ? focus : pointer;
         float alpha = opacity * reveal;
         Canvas canvas = SkijaGfx.canvas();
         if (canvas != null) {
@@ -129,16 +134,16 @@ public final class SourceDropdown {
         line(left + px(12), y(MANAGE), left + width - px(12), y(MANAGE), px(1), a(onSurface(), .09, alpha));
         for (int i = 0; i <= MANAGE; i++) {
             hover[i] = approach(hover[i], i == hovered ? 1 : 0);
-            double progress = Math.min(1, Math.max(0, reveal * 1.32 - .028 * i));
-            drawRow(i, current, (float) (opacity * progress));
+            double progress = motion.row(i == MANAGE ? rows : i / columns, rows + 1);
+            drawRow(i, current, (float) (alpha * (.32 + .68 * progress)), px(5) * (1 - progress));
         }
     }
 
-    private void drawRow(int i, MusicPlatform current, float alpha) {
+    private void drawRow(int i, MusicPlatform current, float alpha, double shift) {
         MusicPlatform platform = i == MANAGE ? null : i == GD ? MusicPlatform.GD : MusicSourceOverlay.OFFICIAL.get(i);
         boolean active = current == platform;
         double x = x(i), cy = y(i) + rowHeight * .5, w = span(i);
-        double iconX = x + px(19), size = Math.min(px(19), rowHeight * .72);
+        double iconX = x + px(19) + shift, size = Math.min(px(19), rowHeight * .72);
         int tint = active || platform == null ? primary() : onSurface();
         if (active || hover[i] > 0) {
             fill(x + 1, y(i) + 1, w - 2, Math.max(1, rowHeight - 2), RADIUS_LG,
@@ -149,8 +154,8 @@ public final class SourceDropdown {
         } else {
             PlatformAppIcons.drawCentered(platform, iconX, cy, size, a(0xFFFFFF, 1, alpha));
         }
-        text(textSm(active || platform == null), platform == null ? "账号与音源中心" : platform.getDisplayName(),
-                x + px(37) + px(2) * hover[i], cy, Math.max(1, w - px(64)), a(tint, 1, alpha));
+        text(textSm(active || platform == null), platform == null ? "账号与音源" : platform.getDisplayName(),
+                x + px(37) + shift + px(2) * hover[i], cy, Math.max(1, w - px(64)), a(tint, 1, alpha));
         if (active || i >= GD) {
             SPlayerIcons.draw(active ? SPlayerIcons.CHECK : SPlayerIcons.CHEVRON_RIGHT,
                     x + w - px(15), cy, px(15), a(tint, active ? 1 : .65, alpha));

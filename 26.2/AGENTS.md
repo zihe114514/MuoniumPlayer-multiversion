@@ -1,10 +1,22 @@
 # 26.2 车道补充规范
 
+## 运行期加载约定
+
+本树 Fabric API 0.158.0+26.2 的屏幕提取回调接收五个参数，HUD 接收提取器和 DeltaTracker。NeoForge 26.2.0.72 使用 RenderGuiEvent.Post。RuntimeHost 接入 Blaze3D 的 GlSurface 和 VulkanGpuSurface，窗口设备和纹理类型以本树为准。 两种入口使用同一个主包。适配变更须按仓库根的运行期维护规则分别核对实际接口和游戏启动。
+
+## 区块绘制与歌词设备（2026-12-29）
+
+已分别核对本树 Fabric Loader 0.19.3 与 API 0.158.0+26.2、NeoForge 26.2.0.72 的实际编译依赖。LevelRenderer.prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender; 在一次提取中只读同一形参，循环内 Matrix4f(Matrix4fc) 生成的快照只交给 DynamicUniforms.ChunkSectionInfo。DynamicUniformStorage.writeUniforms 通过 GpuBufferSlice.map 映射当前缓冲，在返回前调用 ChunkSectionInfo.write。Std140Builder.putMat4f 只读矩阵写入 ByteBuffer。@Share 将副本限制在本次调用，禁止借给后一次相机或阴影提取。只复用第二个 ChunkSectionLayer.values() 只读循环的枚举数组。draw 在原始槽位 19，缺失时原版跳至同一循环末尾，保留自定义分发器的 getRenderSectionSlice 查询。
+
+两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。跟随 Vulkan 的 LyricDevice 只在最多四槽的普通墨迹与平面管线上启用 LYRIC_FOUR_PAGES，其余模式保留完整采样器布局。独立 Windows HUD 使用各自的录制与回放路径。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 Vulkan 使用本树 `LyricDevice` 的 Blaze3D 入口，着色器按 DynamicTransforms 的颜色在前布局绑定，采样器由 `withSampler` 与 `bindTexture` 交接。NeoForge 26.2.0.72 测试实例启动 Vulkan 时，若早期窗口引发 GLFW 65540，仅在隔离实例里关闭 `earlyWindowControl` 后重试。普通 OpenGL 无须更改此项。
 
 NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleClientStopping`，在 `NeoForge.EVENT_BUS` 上发出 `ClientStoppingEvent`。客户端回调要在 FML 关闭模块之前执行幂等的 `CloudMusic.shutdownPlayback()`。
+
+26.2.0.72 的 `Minecraft.close()V` 在 `GpuSurface.close` 和 `RenderSystem.shutdownRenderer` 后调用 `handleClientStopped`。在同一总线的 `ClientStoppedEvent` 等待 `ListeningStats.flush()` 完成。此时不再调用图形 API，不能把最后一次历史记录拖到游戏模块卸载之后。
 
 `WorldLyricsHudDraw` 从 `gameRenderer.mainRenderTarget()` 借用 Blaze3D 颜色附件。在 `GameRendererRenderLevelMixin` 的关卡绘制后回调消费投影、视图和本帧数值批次。不能将 Vulkan 的纹理当作 OpenGL 名称，光影采集沿用原路径。
 
@@ -74,6 +86,8 @@ NeoForge 从 `Minecraft.exitWorldAndClose` 调用 `ClientLifecycleHooks.handleCl
 
 保留 `Port262StaticTest` 等版本守卫。涉及世界歌词/GL 时按影响补无光影和相关光影场景、FBO/resize/GUI scale 与退出清理验证。共享改动按根规范第 8.2 节选择验证组合。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 的 `com.mojang.blaze3d.opengl.GlSurface` 使用 `present()V` HEAD 合成、RETURN 统计探针和 `close()V` HEAD 释放。Vulkan 窗口沿用游戏渲染。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端用 GLFW 窗口句柄。Blaze3D 的 GlSurface 在 present()V HEAD 调用 beginComposite，RETURN 更新真实帧计数，close()V 释放。VulkanGpuSurface 经 SkijaVulkanLayer.renderUi 先交接 UI，再执行世界歌词与必要的游戏内回放。单独验证 NeoForge 早期窗口设置与 Fabric 的 Vulkan 启动。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

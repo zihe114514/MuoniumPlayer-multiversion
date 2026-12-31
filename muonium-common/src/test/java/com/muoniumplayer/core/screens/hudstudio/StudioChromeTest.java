@@ -233,4 +233,41 @@ class StudioChromeTest {
             }
         }
     }
+
+    @Test
+    void animatedHeightReversesAtPaintedPositionAndRestoresTheViewport() {
+        var chrome = new StudioChrome(PANEL_W, TEXT);
+        var start = chrome.animate(960, 540, .6, 1, 0, null);
+        chrome.setPanelCollapsed(true);
+        var pressed = chrome.animate(960, 540, .6, 1, 1, null);
+        assertEquals(start.panelBody.height, pressed.panelBody.height, .001);
+        var middle = chrome.animate(960, 540, .6, 1, 80_000_000L, null);
+        assertTrue(middle.panel.height > middle.panelGrip.height && middle.panel.height < start.panel.height);
+        assertFalse(middle.overChrome(middle.panel.x + 10, start.panel.bottom() - 1));
+        chrome.setPanelCollapsed(false);
+        var reverse = chrome.animate(960, 540, .6, 1, 80_000_000L, null);
+        assertEquals(middle.panel.height, reverse.panel.height, .001);
+        var open = chrome.animate(960, 540, .6, 1, 400_000_000L, null);
+        assertEquals(start.panel.height, open.panel.height, .001);
+    }
+
+    @Test
+    void compactToolbarAndBottomActionStayOnScreenIncludingPanelDrag() {
+        for (int[] size : new int[][]{{320,180},{400,300},{427,240},{530,265},{960,540}}) {
+            var chrome = new StudioChrome(PANEL_W, TEXT);
+            int w = size[0], h = size[1];
+            double unit = HudStudioScreen.scale(w,h);
+            var initial = chrome.layout(w,h,unit,1);
+            chrome.beginGrip(initial.panel.x + 3, initial.panel.y + 3);
+            chrome.dragTo(15, h + 50, w, h, unit);
+            chrome.endGrip();
+            var layout = chrome.layout(w,h,unit,1);
+            for (var frame : new StudioChrome.Frame[]{initial,layout}) {
+                assertTrue(frame.bar.y >= 0 && frame.bar.bottom() <= h + .01);
+                assertTrue(frame.panel.bottom() <= h + .01);
+                assertTrue(frame.bar.right() <= frame.panel.x || frame.bar.y >= frame.panel.bottom());
+                assertEverythingInsideTheBar(frame, size);
+            }
+        }
+    }
 }

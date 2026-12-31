@@ -371,4 +371,60 @@ class StudioPanelTest {
         assertFalse(edit.key(Keyboard.KEY_RETURN, '\0', false, "").save(), "解析不了不落盘");
         assertEquals(before, entry.setting.getValue(), "解析不了的输入保持原值");
     }
+
+    @Test
+    void dragRailAndWidthChangesKeepTheRowsInsideTheViewport() {
+        StudioPanel panel = new StudioPanel();
+        var layout = panel.layout(HudItem.LYRICS, new Rect(25, 50, 344, 230));
+        var rail = new StudioScroll();
+        assertTrue(rail.hit(layout, layout.body.right() + 6, 58));
+        rail.start(panel, layout, 58);
+        rail.move(panel, layout, 999);
+        assertEquals(layout.contentHeight - layout.body.height, panel.scroll(), .001);
+        rail.move(panel, layout, -200);
+        assertEquals(0, panel.scroll(), .001);
+        var narrow = panel.layout(HudItem.LYRICS, new Rect(25, 50, 316, 230));
+        assertTrue(narrow.contentHeight >= layout.contentHeight);
+        var wide = panel.layout(HudItem.LYRICS, layout.body);
+        assertEquals(layout.contentHeight, wide.contentHeight, .001);
+        assertFalse(rail.hit(wide, wide.body.x + 15, wide.body.y + 50));
+    }
+
+    @Test
+    void englishNamesRemainIntactWhenTheyFit() {
+        var lines = StudioText.wrap("经典用描边文字，Blossom 用毛玻璃卡片", 10, String::length);
+        assertTrue(lines.stream().anyMatch(line -> line.contains("Blossom")));
+        assertFalse(lines.stream().anyMatch(line -> line.startsWith("，")));
+    }
+
+    @Test
+    void toolbarAndSettingsShareVisibilityEvenWithoutLoadedWidgets() {
+        for (HudItem item : new HudItem[]{HudItem.INFO, HudItem.LYRICS}) {
+            var row = firstRow(new StudioPanel().layout(item, BODY), Kind.TOGGLE);
+            assertNotNull(row);
+            boolean initial = item.visible();
+            try {
+                item.setVisible(!initial);
+                assertEquals(!initial, row.entry.isOn());
+                item.setVisible(initial);
+                assertEquals(initial, row.entry.isOn());
+            } finally {
+                item.setVisible(initial);
+            }
+        }
+    }
+
+    @Test
+    void compactPopupsBorrowSpaceAboveTheInspectorAndKeepEveryTargetReachable() {
+        var body = new Rect(150, 170, 344, 92);
+        var anchor = new Rect(306, 204, 176, 34);
+        var menu = StudioPopup.menu(6, anchor, body);
+        assertTrue(menu.y() >= 0 && menu.y() + menu.height() <= body.bottom());
+        for (int i = 0; i < 6; i++)
+            assertEquals(i, menu.itemAt(menu.itemX() + 2, menu.itemY(i) + menu.rowHeight() / 2));
+        var picker = StudioPopup.picker(null, anchor, body);
+        assertTrue(picker.box.y >= 0);
+        assertTrue(picker.hex.bottom() <= body.bottom());
+        assertTrue(picker.box.contains(picker.hex.x + 2, picker.hex.y + 2));
+    }
 }

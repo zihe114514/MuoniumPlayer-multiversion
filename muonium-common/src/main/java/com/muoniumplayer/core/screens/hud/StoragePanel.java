@@ -4,6 +4,7 @@ import com.muoniumplayer.core.download.DownloadCatalog;
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.settings.ConfigPaths;
+import com.muoniumplayer.core.settings.MediaCacheSpace;
 import com.muoniumplayer.core.settings.UserStorage;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
@@ -44,8 +45,8 @@ final class StoragePanel {
                 }
                 components = "已安装 " + ready + " 项 · 已统计 " + MediaCache.size(bytes);
                 Path cache = ConfigPaths.CACHE_DIR.toPath();
-                String warning = !Files.isWritable(cache) ? "缓存不可写 · "
-                        : Files.getFileStore(cache).getUsableSpace() < 256L * 1024 * 1024 ? "空间不足 · " : "";
+                String warning = !cache.toFile().canWrite() ? "缓存不可写 · "
+                        : MediaCacheSpace.usable(cache) < MediaCacheSpace.RESERVE ? "空间不足 · " : "";
                 result = warning + "异常 " + errors + " · 待卸载 " + pending
                         + " · 传输 " + DownloadCatalog.activeTasks();
             } catch (IOException | RuntimeException problem) {

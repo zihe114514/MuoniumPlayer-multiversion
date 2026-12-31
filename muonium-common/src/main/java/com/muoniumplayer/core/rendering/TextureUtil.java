@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.compat.gl.GL11;
+import com.muoniumplayer.render.skija.SkijaImages;
 import org.lwjgl.opengl.GL12;
 import com.muoniumplayer.compat.gl.GL14;
 import com.muoniumplayer.core.interfaces.SharedConstants;
@@ -43,10 +44,13 @@ public class TextureUtil implements SharedConstants {
         // 把真实的纹理尺寸登记给 Skia 侧。Skia 用「声明的尺寸」把像素坐标换算成 uv，
         // 尺寸报小了就会只采样纹理的左上角一块（封面被裁掉一半），报大了会采到空白。
         // 分配点是唯一权威的来源，绘制入口带的尺寸只能当兜底提示。
-        com.muoniumplayer.render.skija.SkijaImages.rememberSize(textureId, width, height);
-
-        deleteTexture(textureId);
+        if (textureId <= 0) throw new IllegalArgumentException("Expected a live texture name");
+        SkijaImages.invalidate(textureId);
+        SkijaImages.rememberSize(textureId, width, height);
         bindTexture(textureId);
+        if (SkijaImages.usesRasterTextures()) return;
+        // Reallocate the existing name. The logical Skia binding alone does not select a GL target.
+        GL11.glBindTexture(GL11.GL_TEXTURE_2D, textureId);
 
         if (levels >= 0) {
             GL11.glTexParameteri(GL11.GL_TEXTURE_2D, GL12.GL_TEXTURE_MAX_LEVEL, levels);

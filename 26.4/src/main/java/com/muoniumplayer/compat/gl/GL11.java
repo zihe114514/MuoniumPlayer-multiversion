@@ -24,8 +24,62 @@ public class GL11 extends org.lwjgl.opengl.GL11 {
     /** Resolve on use so a window recreation cannot leave a stale device cache. */
     public static com.mojang.renderpearl.backend.opengl.GlStateManager state() {
         var device = com.mojang.blaze3d.systems.RenderSystem.getDevice();
-        var backend = ((com.muoniumplayer.mixin.FrontendDeviceAccessor) device).muonium$backend();
-        return ((com.muoniumplayer.mixin.GlDeviceAccessor) backend).muonium$stateManager();
+        if (device instanceof com.muoniumplayer.mixin.FrontendDeviceAccessor accessor) {
+            var backend = accessor.muonium$backend();
+            return ((com.muoniumplayer.mixin.GlDeviceAccessor) backend).muonium$stateManager();
+        }
+        return LateGl.state(device);
+    }
+
+    public static boolean isTexture(Object texture) {
+        return texture instanceof com.muoniumplayer.mixin.GlTextureAccessor
+                || (texture != null && texture.getClass().getName().equals(LateGl.TEXTURE));
+    }
+
+    public static int textureId(Object texture) {
+        if (texture instanceof com.muoniumplayer.mixin.GlTextureAccessor gl) return gl.muonium$glId();
+        return LateGl.textureId(texture);
+    }
+
+    // Both RenderPearl implementation classes are package-private in 26.4.
+    // Cache only their access paths. Re-resolve the device and actual texture on every call.
+    private static final class LateGl {
+        private static final String TEXTURE = "com.mojang.renderpearl.backend.opengl.GlTexture";
+        private static final java.lang.invoke.MethodHandle ID;
+        private static final java.lang.invoke.MethodHandle STATE;
+        static {
+            try {
+                var lookup = java.lang.invoke.MethodHandles.lookup();
+                var frontend = com.mojang.renderpearl.frontend.FrontendGpuDevice.class;
+                var owner = frontend.getClassLoader();
+                var backend = frontend.getDeclaredField("backend");
+                var state = Class.forName("com.mojang.renderpearl.backend.opengl.GlDevice", false, owner)
+                        .getDeclaredMethod("stateManager");
+                var id = Class.forName(TEXTURE, false, owner).getDeclaredMethod("glId");
+                if (!backend.trySetAccessible() || !state.trySetAccessible() || !id.trySetAccessible())
+                    throw new IllegalAccessException("RenderPearl OpenGL views are unavailable");
+                ID = lookup.unreflect(id).asType(java.lang.invoke.MethodType.methodType(int.class, Object.class));
+                var device = lookup.unreflectGetter(backend).asType(
+                        java.lang.invoke.MethodType.methodType(state.getDeclaringClass(), Object.class));
+                STATE = java.lang.invoke.MethodHandles.filterReturnValue(device, lookup.unreflect(state));
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+        static com.mojang.renderpearl.backend.opengl.GlStateManager state(Object device) {
+            try {
+                return (com.mojang.renderpearl.backend.opengl.GlStateManager) STATE.invokeExact(device);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Cannot read current OpenGL state", failure);
+            }
+        }
+        static int textureId(Object texture) {
+            try {
+                return (int) ID.invokeExact(texture);
+            } catch (Throwable failure) {
+                throw new IllegalStateException("Cannot read lyric texture id", failure);
+            }
+        }
     }
 
     protected GL11() {
@@ -37,9 +91,9 @@ public class GL11 extends org.lwjgl.opengl.GL11 {
     public static void glBindTexture(int target, int texture) {
         if (target == org.lwjgl.opengl.GL11.GL_TEXTURE_2D) {
             state()._bindTexture(texture);
-        } else {
-            org.lwjgl.opengl.GL11.glBindTexture(target, texture);
         }
+        // A Skia draw can change the real binding without invalidating the game cache.
+        org.lwjgl.opengl.GL11.glBindTexture(target, texture);
     }
 
     public static void glDeleteTextures(int texture) {
@@ -68,50 +122,35 @@ public class GL11 extends org.lwjgl.opengl.GL11 {
         org.lwjgl.opengl.GL11.glPixelStorei(pname, param);
     }
 
-    /**
-     * 清掉「像素解包」的行跨距与跳过量。
-     *
-     * <p>Minecraft 的 {@code NativeImage#upload} 会设置 {@code GL_UNPACK_ROW_LENGTH}
-     * 以及 {@code GL_UNPACK_SKIP_PIXELS/SKIP_ROWS} 而且<b>用完不还原</b>。这是全局状态，
-     * 残留下来会让紧接着的上传按错误的跨距读源数据，画面上是撕裂或错位的贴图。
-     * 每次上传前先清一遍，代价可以忽略。
-     */
-    private static void resetPixelUnpackLayout() {
-        org.lwjgl.opengl.GL11.glPixelStorei(
-                org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
-        org.lwjgl.opengl.GL11.glPixelStorei(
-                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
-        org.lwjgl.opengl.GL11.glPixelStorei(
-                org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
-        org.lwjgl.opengl.GL11.glPixelStorei(
-                org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT, 4);
-    }
-
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height,
                                     int border, int format, int type, ByteBuffer pixels) {
-        resetPixelUnpackLayout();
-        org.lwjgl.opengl.GL11.glTexImage2D(target, level, internalFormat, width, height, border,
-                format, type, pixels);
+        try (GlUnpack ignored = new GlUnpack()) {
+            org.lwjgl.opengl.GL11.glTexImage2D(target, level, internalFormat, width, height, border,
+                    format, type, pixels);
+        }
     }
 
     public static void glTexImage2D(int target, int level, int internalFormat, int width, int height,
                                     int border, int format, int type, IntBuffer pixels) {
-        resetPixelUnpackLayout();
-        org.lwjgl.opengl.GL11.glTexImage2D(target, level, internalFormat, width, height, border,
-                format, type, pixels);
+        try (GlUnpack ignored = new GlUnpack()) {
+            org.lwjgl.opengl.GL11.glTexImage2D(target, level, internalFormat, width, height, border,
+                    format, type, pixels);
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset,
                                        int width, int height, int format, int type, ByteBuffer pixels) {
-        resetPixelUnpackLayout();
-        org.lwjgl.opengl.GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height,
-                format, type, pixels);
+        try (GlUnpack ignored = new GlUnpack()) {
+            org.lwjgl.opengl.GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height,
+                    format, type, pixels);
+        }
     }
 
     public static void glTexSubImage2D(int target, int level, int xOffset, int yOffset,
                                        int width, int height, int format, int type, IntBuffer pixels) {
-        resetPixelUnpackLayout();
-        org.lwjgl.opengl.GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height,
-                format, type, pixels);
+        try (GlUnpack ignored = new GlUnpack()) {
+            org.lwjgl.opengl.GL11.glTexSubImage2D(target, level, xOffset, yOffset, width, height,
+                    format, type, pixels);
+        }
     }
 }

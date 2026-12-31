@@ -50,6 +50,24 @@ class QualityMenuStaticTest {
     }
 
     @Test
+    void readableTierLabelsAndReversiblePageTransition() {
+        for (Quality q : Quality.values()) {
+            var tier = QualityMenuStyle.tier(q);
+            assertFalse(tier.name().isBlank());
+            assertFalse(tier.code().isBlank());
+            if (ControlsBar.menuQualityLabel(q).contains(" (")) {
+                assertEquals(ControlsBar.menuQualityLabel(q), tier.name() + " (" + tier.code() + ")");
+            }
+        }
+        assertEquals(1, QualityMenuStyle.pageAmount(0));
+        assertEquals(0, QualityMenuStyle.pageAmount(.5));
+        assertEquals(1, QualityMenuStyle.pageAmount(1));
+        assertEquals(QualityMenuStyle.pageAmount(.3), QualityMenuStyle.pageAmount(.7), 1e-6);
+        assertEquals(24, QualityMenuStyle.rowHeight(300, 36, 4, 24, 5));
+        assertEquals(16, QualityMenuStyle.rowHeight(124, 36, 4, 24, 5));
+    }
+
+    @Test
     @DisplayName("菜单顶上有 SPlayer 的标题区：「音质切换」、提示与下边一条分隔线")
     void menuHasTheSPlayerHeader() throws IOException {
         String body = read(CONTROLS);

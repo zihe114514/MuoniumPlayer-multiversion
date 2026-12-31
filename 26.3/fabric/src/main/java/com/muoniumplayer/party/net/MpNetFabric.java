@@ -1,5 +1,8 @@
 package com.muoniumplayer.party.net;
 
+import com.muoniumplayer.compat.mc.RuntimeParty;
+import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
+
 import com.muoniumplayer.party.MpHost;
 import com.muoniumplayer.party.MpPartyClient;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -19,6 +22,38 @@ import java.util.UUID;
 public final class MpNetFabric implements MpHost {
 
     private static final MpNetFabric INSTANCE = new MpNetFabric();
+
+    /** Use the same identity and channel types as the installed client. */
+    public static void prepareSession() {
+        RuntimeParty.configure(INSTANCE, MpNetFabric::listen,
+                com.muoniumplayer.party.lan.LanNetFabric::platform);
+    }
+
+    private static boolean sessionTypes;
+
+    private static Runnable listen() {
+        if (!sessionTypes) {
+            registerPayloadsCompat();
+            sessionTypes = true;
+        }
+        if (!ClientPlayNetworking.registerGlobalReceiver(MpPayloads.S2C.TYPE,
+                (payload, context) -> RuntimeParty.fromServer(payload.data()))) {
+            throw new IllegalStateException("The room client receiver already has an owner");
+        }
+        try {
+            if (!ServerPlayNetworking.registerGlobalReceiver(MpPayloads.C2S.TYPE,
+                    (payload, context) -> RuntimeParty.fromPlayer(context.server(), context.player(), payload.data()))) {
+                throw new IllegalStateException("The LAN receiver already has an owner");
+            }
+        } catch (RuntimeException | LinkageError error) {
+            ClientPlayNetworking.unregisterGlobalReceiver(MpPayloads.S2C.TYPE.id());
+            throw error;
+        }
+        return () -> {
+            try { ClientPlayNetworking.unregisterGlobalReceiver(MpPayloads.S2C.TYPE.id()); }
+            finally { ServerPlayNetworking.unregisterGlobalReceiver(MpPayloads.C2S.TYPE.id()); }
+        };
+    }
 
     private MpNetFabric() {
     }

@@ -149,8 +149,9 @@ dependencies {
         }
     }
     implementation include('com.google.code.gson:gson:2.11.0')
-    implementation include('net.java.dev.jna:jna:5.14.0')
-    implementation include('net.java.dev.jna:jna-platform:5.14.0')
+    // Match the host's resolved JNA pair. OSHI 6.6.5 calls Kernel32.IsProcessorFeaturePresent.
+    implementation include('net.java.dev.jna:jna:5.15.0')
+    implementation include('net.java.dev.jna:jna-platform:5.15.0')
     // Cadence 音源 SDK 已吸收进仓（com.muoniumplayer.core.music.cadence，2026-11），
     // 不再挂 libs/music-api-0.1.1.jar。
 

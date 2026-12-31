@@ -161,19 +161,19 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
         else if (pausedSinceMs == 0L) pausedSinceMs = System.currentTimeMillis();
 
         boolean sameRequest = previous.requestNanos > 0L && previous.requestNanos == frameSnapshot.requestNanos;
-        boolean sameCommittedTrack = previous.music != null && key.equals(previous.music.getStableKey())
-                && previous.sessionId == frameSnapshot.sessionId;
+        boolean sameKey = previous.music != null && (frameSnapshot.music == previous.music
+                || key.equals(previous.music.getStableKey()));
+        boolean sameCommittedTrack = sameKey && previous.sessionId == frameSnapshot.sessionId;
         boolean pendingUpgrade = previous.preparing && !frameSnapshot.preparing
-                && (sameRequest || sameCommittedTrack || previous.music != null && key.equals(previous.music.getStableKey())
+                && (sameRequest || sameCommittedTrack || sameKey
                 && frameSnapshot.requestNanos == 0L);
         boolean cancelledPending = previous.preparing && !frameSnapshot.preparing && !pendingUpgrade;
         boolean requestChanged = frameSnapshot.requestNanos > 0L
                 && previous.requestNanos != frameSnapshot.requestNanos;
-        boolean identityChanged = previous.music == null || previous.sessionId != frameSnapshot.sessionId
-                || !key.equals(previous.music.getStableKey());
+        boolean identityChanged = !sameCommittedTrack;
         boolean audibleTransition = frameAudible && (lastAudibleSnapshot == null || lastAudibleSnapshot.music == null
                 || lastAudibleSnapshot.sessionId != frameSnapshot.sessionId
-                || !key.equals(lastAudibleSnapshot.music.getStableKey()));
+                || lastAudibleSnapshot.music != frameSnapshot.music && !key.equals(lastAudibleSnapshot.music.getStableKey()));
         boolean alreadyHeld = frameSnapshot.music != null && heldTrackKey != null
                 && heldTrackKey.equals(key) && heldSessionId == frameSnapshot.sessionId;
         if (frameSnapshot.music != null && (frameSnapshot.preparing && (identityChanged || requestChanged) && !sameRequest
@@ -189,7 +189,7 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             heldTrackKey = key;
             heldSnapshot = frameSnapshot;
             INSTANCE.coverTrackSession = frameSnapshot.sessionId;
-            if (previous.music != null && !key.equals(previous.music.getStableKey())) {
+            if (previous.music != null && !sameKey) {
                 INSTANCE.flipCoverLocation = null;
                 INSTANCE.coverLocation = coverLocationFor(frameSnapshot.music);
                 INSTANCE.coverTextureId = 0;
@@ -567,9 +567,10 @@ public final class MusicCapsuleCard implements SharedRenderingConstants {
             }
         }
         boolean fresh = frame != null && frame.capturedAt > 0L && now - frame.capturedAt < 250_000_000L;
+        float gain = (float) (1.0 - Math.exp(-rowFrameDeltaMillis * .014));
         for (int i = 0; i < BAR_LEVELS.length; i++) {
             float target = fresh ? frame.band(BAR_BANDS[i]) : 0f;
-            BAR_LEVELS[i] += (target - BAR_LEVELS[i]) * (float) (1.0 - Math.exp(-rowFrameDeltaMillis * .014));
+            BAR_LEVELS[i] += (target - BAR_LEVELS[i]) * gain;
         }
     }
 

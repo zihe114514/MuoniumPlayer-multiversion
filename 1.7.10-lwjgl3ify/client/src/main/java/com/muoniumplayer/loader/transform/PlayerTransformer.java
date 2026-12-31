@@ -18,6 +18,7 @@ public final class PlayerTransformer implements IClassTransformer {
             case "net.minecraft.client.renderer.entity.RenderManager" -> 4;
             case "net.minecraft.client.renderer.entity.RendererLivingEntity" -> 24;
             case "net.minecraft.client.entity.EntityClientPlayerMP" -> 96;
+            case "net.minecraft.client.Minecraft" -> 128;
             default -> 0;
         };
         if (expected == 0) return bytes;
@@ -32,7 +33,9 @@ public final class PlayerTransformer implements IClassTransformer {
                 boolean draw = expected == 4 && method.equals("func_147939_a") && desc.equals("("+ENTITY+"DDDFFZ)Z");
                 boolean living = expected == 24 && matches(method,"doRender","func_76986_a") && desc.equals("("+LIVING+"DDDFF)V");
                 boolean motion = expected == 96 && matches(method,"sendMotionUpdates","func_71166_b") && desc.equals("()V");
-                if (!(camera || fov || draw || living || motion)) return out;
+                boolean shutdown = expected == 128 && matches(method,"shutdownMinecraftApplet","func_71405_e")
+                        && desc.equals("()V") && (access & ACC_STATIC) == 0;
+                if (!(camera || fov || draw || living || motion || shutdown)) return out;
                 return new MethodVisitor(ASM5, out) {
                     private boolean head, pitch;
                     private void hook(String id, String signature, int bit) {
@@ -41,6 +44,7 @@ public final class PlayerTransformer implements IClassTransformer {
                     }
                     public void visitCode() {
                         super.visitCode();
+                        if (shutdown) hook("releaseUi", "()V", 128);
                         if (camera) {
                             Label vanilla = new Label();
                             super.visitVarInsn(FLOAD,1);

@@ -28,6 +28,8 @@ final class HeaderMenu {
         // 隔开原有的那排快捷入口（主题、布局、调色板、字体……）。
         this.menuEntries.add(new MenuEntry(SPlayerIcons.SETTINGS, () -> "全局设置",
                 () -> NCMScreen.getInstance().openSettings(), false));
+        var share = NCMScreen.shareMenu();
+        if (share != null) this.menuEntries.add(new MenuEntry(SPlayerIcons.EXTERNAL, share.label(), share.open(), false));
         this.menuEntries.add(new MenuEntry(SPlayerIcons.REFRESH, () -> "重新配置引导",
                 com.muoniumplayer.core.screens.onboarding.OnboardingManager::replay, false));
         this.menuEntries.add(new MenuEntry(SPlayerIcons.PALETTE, () -> "切换主题 · " + NCMTheme.getCurrentName(),

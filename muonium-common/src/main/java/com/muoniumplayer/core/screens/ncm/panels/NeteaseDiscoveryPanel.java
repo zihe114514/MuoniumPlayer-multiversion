@@ -94,23 +94,23 @@ public final class NeteaseDiscoveryPanel extends NCMPanel {
         this.getChildren().clear();
         final double margin = 12.0;
 
-        LabelWidget title = new LabelWidget(() -> pageTitle(), SPlayerStyle.text2xl());
+        LabelWidget title = new LabelWidget(() -> pageTitle(), SPlayerStyle.pageTitle());
         this.addChild(title);
         title.setClickable(false);
-        title.setBeforeRenderCallback(() -> title
+        title.setBeforeRenderCallback(() -> title.setAlpha(pageEntrance.label(false))
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT))
                 .setMaxWidth(Math.max(1.0, getWidth() - margin * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(margin, margin));
+                .setPosition(margin, SPlayerStyle.centeredTextY(SPlayerStyle.pageTitle(), SPlayerStyle.TITLE_CENTER) + PlayerEntrance.lift(title.getWidgetAlpha())));
 
-        LabelWidget subtitle = new LabelWidget(() -> status.isEmpty() ? pageSubtitle() : status, FontManager.pf12);
+        LabelWidget subtitle = new LabelWidget(() -> status.isEmpty() ? pageSubtitle() : status, SPlayerStyle.pageMeta());
         this.addChild(subtitle);
         subtitle.setClickable(false);
-        subtitle.setBeforeRenderCallback(() -> subtitle
+        subtitle.setBeforeRenderCallback(() -> subtitle.setAlpha(pageEntrance.label(true))
                 .setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT))
                 .setMaxWidth(Math.max(1.0, getWidth() - margin * 2.0))
                 .setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH)
-                .setPosition(margin, 39));
+                .setPosition(margin, SPlayerStyle.centeredTextY(SPlayerStyle.pageMeta(), SPlayerStyle.px(57)) + PlayerEntrance.lift(subtitle.getWidgetAlpha())));
 
         this.contentSlot = new SPlayerContentSlot();
         this.addChild(this.contentSlot);

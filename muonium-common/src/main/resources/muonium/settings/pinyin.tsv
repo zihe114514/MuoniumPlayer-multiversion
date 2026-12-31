@@ -217,7 +217,11 @@
 呼	hu
 命	ming
 和	he
+咕	gu
+咪	mi
 响	xiang
+哔	bi
+哩	li
 哪	na
 唤	huan
 唱	chang
@@ -298,6 +302,7 @@
 小	xiao
 少	shao
 尔	er
+尘	chen
 就	jiu
 尺	chi
 尾	wei
@@ -311,6 +316,7 @@
 岛	dao
 岫	xiu
 崩	beng
+嵌	qian
 川	chuan
 工	gong
 左	zuo
@@ -558,6 +564,7 @@
 水	shui
 永	yong
 求	qiu
+汽	qi
 沉	chen
 没	mei
 沧	cang
@@ -596,6 +603,7 @@
 滤	lu
 漏	lou
 演	yan
+漫	man
 潜	qian
 潮	chao
 激	ji
@@ -616,6 +624,7 @@
 物	wu
 特	te
 状	zhuang
+狗	gou
 狠	hen
 独	du
 猜	cai
@@ -683,6 +692,7 @@
 稳	wen
 穴	xue
 空	kong
+穿	chuan
 突	tu
 窗	chuang
 窟	ku
@@ -770,6 +780,7 @@
 致	zhi
 舍	she
 舒	shu
+舞	wu
 航	hang
 般	ban
 色	se
@@ -779,10 +790,12 @@
 苍	cang
 若	ruo
 英	ying
+苹	ping
 范	fan
 草	cao
 荐	jian
 药	yao
+获	huo
 菜	cai
 落	luo
 蓝	lan
@@ -795,6 +808,7 @@
 行	xing
 衔	xian
 衡	heng
+补	bu
 表	biao
 被	bei
 装	zhuang
@@ -859,6 +873,7 @@
 跑	pao
 距	ju
 跟	gen
+跨	kua
 路	lu
 跳	tiao
 踩	cai
@@ -912,6 +927,7 @@
 部	bu
 都	dou
 配	pei
+酷	ku
 采	cai
 釉	you
 释	shi
@@ -1004,3 +1020,4 @@
 鼓	gu
 鼠	shu
 齐	qi
+齿	chi

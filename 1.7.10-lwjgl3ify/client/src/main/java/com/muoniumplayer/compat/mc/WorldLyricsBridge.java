@@ -74,7 +74,7 @@ public final class WorldLyricsBridge {
         GlLyricBatch.releaseIfIdle(System.nanoTime());
         LyricGlyphAtlasBridge.drainPendingDeletes();
         if (!HudConfig.worldLyricsEnabled) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             hudDeferredValid = false;
             return;
         }
@@ -137,7 +137,7 @@ public final class WorldLyricsBridge {
 
     public static void hudPhaseDraw() {
         if (!HudConfig.worldLyricsEnabled) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             hudDeferredValid = false;
             return;
         }
@@ -152,7 +152,7 @@ public final class WorldLyricsBridge {
         try {
             Minecraft mc = Minecraft.getMinecraft();
             if (mc == null || mc.thePlayer == null || mc.theWorld == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
             GL11.glMatrixMode(GL11.GL_PROJECTION);
@@ -179,7 +179,7 @@ public final class WorldLyricsBridge {
             return true;
         }
         if (!WorldLyricsState.hasLyrics()) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             return true;
         }
         HudSettingsModel.syncWorldLyricsQuality();

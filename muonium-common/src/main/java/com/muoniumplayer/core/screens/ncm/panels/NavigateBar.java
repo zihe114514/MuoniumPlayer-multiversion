@@ -11,6 +11,7 @@ import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
+import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
@@ -211,7 +212,7 @@ public class NavigateBar extends NCMPanel {
         }
 
         private boolean settled(PlayerBarCache part) {
-            if (getWidth() != getParentWidth() || getRelativeY() != sidebarListTop()
+            if (!headerLayer.entrance.complete() || getWidth() != getParentWidth() || getRelativeY() != sidebarListTop()
                     || getHeight() != Math.max(0, getParentHeight() - sidebarListTop() - sidebarListBottomInset())
                     || !isLayoutSettled() || isScrollActive() || !transitions.retirementLayer.getChildren().isEmpty()) return false;
             if (indicatorVisible()) part.keepLive();
@@ -330,6 +331,13 @@ public class NavigateBar extends NCMPanel {
         this.selectionCacheDirty = true;
     }
 
+    // 主页有些入口和侧栏共用目标页。仅在当前音源有对应行时传递它的导航键。
+    void openShortcut(String key, Runnable action) {
+        String row = SidebarLayoutMotion.rowKey(key, sourceIdentity);
+        if (transitions.entry(row) instanceof PlaylistItem) NCMScreen.getInstance().runSidebarAction(row, action);
+        else action.run();
+    }
+
     /**
      * 重新选中代表当前可见内容面板的侧边栏项。
      *
@@ -367,11 +375,9 @@ public class NavigateBar extends NCMPanel {
             }
         }
 
-        if (this.homeItem != null) {
-            this.homeItem.setSelected(this.homeItem == selectedItem);
-        }
-        for (PlaylistItem item : this.playlistItems) {
-            item.setSelected(item == selectedItem);
+        // 账号歌单只占侧栏的一部分。快捷入口和历史返回也要更新发现、统计等固定行。
+        for (AbstractWidget<?> row : playlistPanel.getChildren()) {
+            if (row instanceof PlaylistItem item) item.setSelected(item == selectedItem);
         }
         invalidateSelectionCache();
     }
@@ -411,7 +417,8 @@ public class NavigateBar extends NCMPanel {
      * 标记是自己画的矢量（主色 30% 圆盘 + lucide music），不借用 SPlayer 的品牌标志。
      */
     private final class LogoRow extends Panel {
-        private float hover;
+        private final IconGesture note = new IconGesture();
+        private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
         private LogoRow() {
             this.setShouldOverrideMouseCursor(true);
@@ -419,33 +426,41 @@ public class NavigateBar extends NCMPanel {
                 this.setBounds(NavigateBar.this.getWidth(), sidebarListTop());
                 this.setPosition(0, 0);
             });
-            this.onPrimaryClick(() -> goHome());
+            this.onPrimaryClick(() -> {
+                feedback.click();
+                note.fire();
+                goHome();
+            });
         }
 
         @Override
         public void onRender(double mouseX, double mouseY) {
-            this.hover = SPlayerStyle.approach(this.hover, testHovered(mouseX, mouseY) ? 1f : 0f);
+            feedback.update(testHovered(mouseX, mouseY));
             float alpha = this.getAlpha();
             CFontRenderer font = FontManager.pf24bold;
             String word = "MuoniumPlayer";
             double mark = SPlayerStyle.px(30);
             double gap = SPlayerStyle.px(8);
-            double scale = 1.0 + .05 * this.hover;
-            double groupWidth = (mark + gap + font.getStringWidthD(word)) * scale;
+            double natural = mark + gap + font.getStringWidthD(word);
             double maxWidth = this.getWidth() - SPlayerStyle.px(16) * 2;
-            boolean wordVisible = groupWidth <= maxWidth + 1;
+            boolean wordVisible = natural * .76 <= maxWidth;
+            double fit = wordVisible ? Math.min(1, maxWidth / (natural * 1.04)) : 1;
+            double scale = fit * (1 + .04 * feedback.hover() - .06 * feedback.press());
+            double groupWidth = natural * scale;
             double centerY = this.getY() + this.getHeight() * .5;
             double startX = this.getX() + (this.getWidth() - (wordVisible ? groupWidth : mark * scale)) * .5;
             int primary = SPlayerStyle.primary();
             double markCenterX = startX + mark * scale * .5;
             SPlayerStyle.circle(markCenterX, centerY, mark * scale * .5, SPlayerStyle.a(primary, .30, alpha));
-            SPlayerIcons.draw(SPlayerIcons.MUSIC, markCenterX, centerY, mark * scale * .55,
-                    SPlayerStyle.a(primary, 1.0, alpha));
+            note.draw(SPlayerIcons.MUSIC, markCenterX, centerY, mark * scale * .55,
+                    SPlayerStyle.a(primary, 1, alpha), feedback.hover(), feedback.press());
             if (wordVisible) {
                 SkijaGfx.pushMatrix();
                 try {
                     double textX = startX + (mark + gap) * scale;
-                    SkijaGfx.translate(textX, centerY);
+                    float shown = headerLayer.entrance.phase(.04, .69);
+                    alpha *= shown;
+                    SkijaGfx.translate(textX + PlayerEntrance.lift(shown), centerY);
                     SkijaGfx.scale(scale, scale);
                     font.drawString(word, 0, SPlayerStyle.centeredTextY(font, 0), SPlayerStyle.a(primary, 1.0, alpha));
                 } finally {
@@ -462,6 +477,13 @@ public class NavigateBar extends NCMPanel {
     static final class SectionHeader extends Panel {
         private final String title;
         private final boolean divider;
+        private PlayerEntrance opening;
+        private double delay;
+
+        void onOpening(PlayerEntrance entrance, int order) {
+            opening = entrance;
+            delay = .05 + Math.min(order, 12) * .031;
+        }
         private SPlayerButton action;
 
         SectionHeader(String title, boolean divider) {
@@ -497,7 +519,9 @@ public class NavigateBar extends NCMPanel {
         @Override
         public void onRender(double mouseX, double mouseY) {
             float alpha = this.getAlpha();
-            double rowTop = this.getY();
+            float level = opening == null ? 1 : opening.phase(delay, delay + .51);
+            alpha *= level;
+            double rowTop = this.getY() + PlayerEntrance.lift(level);
             if (this.divider) {
                 double lineY = this.getY() + SPlayerStyle.px(4);
                 SPlayerStyle.line(this.getX() + SPlayerStyle.px(4), lineY,

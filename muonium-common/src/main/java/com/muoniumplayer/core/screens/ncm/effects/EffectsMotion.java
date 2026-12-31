@@ -8,14 +8,33 @@ public final class EffectsMotion {
     private long started;
     private long duration;
 
-    public EffectsMotion(double value) {
+    private final boolean easeBothEnds;
+
+    public EffectsMotion(double value) { this(value, false); }
+
+    private EffectsMotion(double value, boolean easeBothEnds) {
         from = target = value;
+        this.easeBothEnds = easeBothEnds;
+    }
+
+    /** 跨页交接要给退出和进入都留出时间，滚动及单控件仍使用原先的快速响应。 */
+    static EffectsMotion fade(double value) { return new EffectsMotion(value, true); }
+
+    static double smooth(double t) {
+        double u = Math.max(0, Math.min(1, t));
+        return u * u * (3 - 2 * u);
+    }
+
+    /** 仅供工作台显示。系统停顿不会一次消耗整个切换，播放相位和输入超时仍取真实时钟。 */
+    static long frameTime(long time, long previous, long wall) {
+        if (previous == 0) return wall;
+        return time + Math.max(0, Math.min(80_000_000L, wall - previous));
     }
 
     public double value(long now) {
         if (duration <= 0 || now - started >= duration) return target;
         double t = Math.max(0, (now - started) / (double) duration);
-        return from + (target - from) * emphasized(t);
+        return from + (target - from) * (easeBothEnds ? smooth(t) : emphasized(t));
     }
 
     public void retarget(double value, long now, double milliseconds) {
@@ -38,7 +57,7 @@ public final class EffectsMotion {
     public boolean settled(long now) { return duration <= 0 || now - started >= duration; }
 
     public EffectsMotion copy() {
-        EffectsMotion copy = new EffectsMotion(from);
+        EffectsMotion copy = new EffectsMotion(from, easeBothEnds);
         copy.target = target;
         copy.started = started;
         copy.duration = duration;
@@ -112,6 +131,13 @@ public final class EffectsMotion {
         }
 
         public boolean settled(long now) { return settles == 0 || now - started >= settles; }
+
+        /** 滚动坐标系换原点时保持当前速度。 */
+        void shift(double delta) {
+            if (!Double.isFinite(delta)) throw new IllegalArgumentException("偏移必须为有限数");
+            from += delta;
+            target += delta;
+        }
 
         public Spring copy() {
             Spring copy = new Spring(from, scheme);
@@ -194,12 +220,14 @@ public final class EffectsMotion {
         private final EffectsMotion position = new EffectsMotion(0);
         private double target;
         private double max;
+        private boolean measured;
 
-        public double value(long now) { return position.value(now); }
+        public double value(long now) { return measured ? position.value(now) : 0; }
         public double target() { return target; }
         public double max() { return max; }
 
         public void bounds(double content, double viewport, long now) {
+            measured = true;
             max = Math.max(0, content - viewport);
             double next = Math.max(0, Math.min(max, target));
             if (next != target || position.value(now) > max) {
@@ -208,16 +236,21 @@ public final class EffectsMotion {
             }
         }
 
+        // 新页面首帧前可能已有滚轮输入，不能套用上一个页面的可滚动范围。
+        private double limit(double y) {
+            return Math.max(0, measured ? Math.min(max, y) : y);
+        }
+
         public void move(double delta, long now, double milliseconds) {
-            target = Math.max(0, Math.min(max, target + delta));
+            target = limit(target + delta);
             position.retarget(target, now, milliseconds);
         }
 
         public void drag(double delta, long now) {
-            target = Math.max(0, Math.min(max, target + delta));
+            target = limit(target + delta);
             position.snap(target);
         }
 
-        public void reset() { target = 0; position.snap(0); }
+        public void reset() { measured = false; max = target = 0; position.snap(0); }
     }
 }

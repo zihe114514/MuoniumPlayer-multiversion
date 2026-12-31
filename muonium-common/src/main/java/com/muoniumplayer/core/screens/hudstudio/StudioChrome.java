@@ -155,17 +155,24 @@ public final class StudioChrome {
     private final TextMetrics metrics;
     private double panelX = Double.NaN, panelY = Double.NaN;
     private boolean panelCollapsed;
+    private final com.muoniumplayer.core.rendering.ui.motion.Tween expansion =
+            new com.muoniumplayer.core.rendering.ui.motion.Tween(1, 255,
+                    com.muoniumplayer.core.rendering.ui.motion.SettingsMotion.CSS_EASE);
+    private double opening = 1;
+    private double islandClearance;
     private boolean firstRun;
     private double lastWidth, lastHeight;
 
     void firstRun() {
         firstRun = true;
         panelCollapsed = true;
+        expansion.jump(0);
+        opening = 0;
     }
 
     // Keep the island, toolbar and preset switcher independently reachable even at GUI scale 2.
     private double toolbarTop(double height, double unit) {
-        return firstRun ? Math.min(height * .16, 36) + 6 * unit : BAR_TOP * unit;
+        return firstRun ? Math.min(height * .16, 36) + 6 * unit : Math.max(islandClearance, BAR_TOP * unit);
     }
 
     private double panelTop(double height, double unit) {
@@ -212,9 +219,13 @@ public final class StudioChrome {
 
     /** 正文此刻的设计高度：展开时是一块固定大小，屏幕矮才压短；折叠时为 0。 */
     private double bodyHeight(double screenH, double unit) {
-        double fit = (screenH - SCREEN_MARGIN * 2) / unit - GRIP_H;
+        return opening * fullBodyHeight(screenH, unit);
+    }
+
+    private double fullBodyHeight(double screenH, double unit) {
+        double fit = screenH / unit - SCREEN_MARGIN * 2 - GRIP_H;
         if (firstRun) fit = (screenH - panelTop(screenH, unit)) / unit - SCREEN_MARGIN - GRIP_H;
-        return panelCollapsed ? 0 : Math.min(PANEL_BODY_H, Math.max(firstRun ? 0 : 120, fit));
+        return Math.min(PANEL_BODY_H, Math.max(0, fit));
     }
 
     private void clampPanel(double screenW, double screenH, double unit, double bodyDesignH) {
@@ -226,31 +237,45 @@ public final class StudioChrome {
         panelY = StudioGeometry.clamp(panelY, top, Math.max(top, screenH - h - margin));
     }
 
-    /**
-     * 算出本帧的全部矩形。
-     *
-     * @param progress 整条进出时间线的原始进度（{@code StudioClock#raw}），0..1
-     */
+    /** 折叠和展开时也使用实际绘制高度来命中，避免不可见正文拦截舞台。 */
+    Frame animate(double screenW, double screenH, double unit, double progress, long now, HudItem.Rect island) {
+        opening = expansion.update(panelCollapsed ? 0 : 1, now);
+        islandClearance = island == null ? 0 : Math.min(screenH * .17, island.bottom() + 10 * unit);
+        return arrange(screenW, screenH, unit, progress);
+    }
+
+    double expansion() { return opening; }
+
     public Frame layout(double screenW, double screenH, double unit, double progress) {
+        opening = panelCollapsed ? 0 : 1;
+        expansion.jump(opening);
+        return arrange(screenW, screenH, unit, progress);
+    }
+
+    private Frame arrange(double screenW, double screenH, double unit, double progress) {
         double barAlpha = ease(slice(progress, BAR_IN_AT, BAR_IN_TO));
         double panelAlpha = ease(slice(progress, PANEL_IN_AT, PANEL_IN_TO));
 
         // ── 设置栏先算：顶栏要知道自己还剩多少横向空间 ──
-        if (firstRun && (screenW != lastWidth || screenH != lastHeight)) {
+        if (screenW != lastWidth || screenH != lastHeight) {
             panelX = screenW - panelWidth * unit - 16 * unit;
-            panelY = panelTop(screenH, unit);
+            panelY = firstRun ? panelTop(screenH, unit) : PANEL_TOP * unit;
             lastWidth = screenW;
             lastHeight = screenH;
         }
-        if (Double.isNaN(panelX) || Double.isNaN(panelY)) {
-            double w = panelWidth * unit;
-            panelX = screenW - w - 16 * unit;
-            panelY = PANEL_TOP * unit;
-        }
         // 高度只看屏幕有多高，不看它此刻被拖到哪：悬浮窗拖到哪里都是同一块大小。
         // （以前按「离屏幕底还剩多少」算，往上一拖它就变长。）
-        double bodyDesignH = bodyHeight(screenH, unit);
+        double bodyDesignH = fullBodyHeight(screenH, unit) * opening;
+        boolean stacked = !firstRun && fitBar(unit, panelX - SCREEN_MARGIN * 2 * unit) == null;
+        double stackedTop = Math.max(panelTop(screenH, unit), islandClearance);
+        if (stacked) bodyDesignH = Math.min(bodyDesignH,
+                Math.max(0, (screenH - stackedTop) / unit - GRIP_H - BAR_H - SCREEN_MARGIN - BAR_TOP * .5));
         clampPanel(screenW, screenH, unit, bodyDesignH);
+        if (stacked) {
+            double reserve = (BAR_H + SCREEN_MARGIN + BAR_TOP * .5) * unit;
+            panelY = Math.max(stackedTop, Math.min(panelY,
+                    screenH - reserve - (GRIP_H + bodyDesignH) * unit));
+        }
         double slideX = (1 - panelAlpha) * PANEL_SLIDE * unit;
         HudItem.Rect panel = null, grip = null, body = null, toggle = null, divider = null;
         if (panelAlpha > .003) {
@@ -262,7 +287,7 @@ public final class StudioChrome {
             grip = new HudItem.Rect(panel.x, panel.y, w, GRIP_H * unit);
             // 正文从标题分隔线下面开始，左右各缩进，底部留白；下沿与分隔线之间由画法裁剪。
             body = new HudItem.Rect(panel.x + padX, panel.y + GRIP_H * unit + StudioSkin.BODY_TOP * unit,
-                    Math.max(0, w - padX * 2), Math.max(0, h - GRIP_H * unit - StudioSkin.BODY_TOP * unit));
+                    Math.max(0, w - padX * 2), Math.max(0, h - GRIP_H * unit - (StudioSkin.BODY_TOP + StudioSkin.BODY_BOTTOM) * unit));
             double size = StudioSkin.TOGGLE_SIZE * unit;
             toggle = new HudItem.Rect(panel.right() - padX - size,
                     panel.y + (GRIP_H * unit - size) * .5, size, size);
@@ -279,9 +304,9 @@ public final class StudioChrome {
         //   ② 左边连去图标都放不下（窗口窄到顶栏和设置栏并排站不开）：改放到设置栏<b>下方</b>，
         //      用整条屏宽 —— 那里放得下完整的顶栏，不用砍任何东西。
         double availLeft = SCREEN_MARGIN * unit;
-        double availRight = (firstRun || panel == null || panelCollapsed)
-                ? screenW - SCREEN_MARGIN * unit
-                : Math.min(screenW, panel.x) - SCREEN_MARGIN * unit;
+        // 右栏还在淡入时就按落定的位置排顶栏，不在中途重新居中。
+        double availRight = firstRun ? screenW - SCREEN_MARGIN * unit
+                : Math.min(screenW, panelX) - SCREEN_MARGIN * unit;
         double availWidth = Math.max(1, availRight - availLeft);
         double fullWidth = screenW - SCREEN_MARGIN * 2 * unit;
 
@@ -293,6 +318,11 @@ public final class StudioChrome {
             availWidth = fullWidth;
             fit = fitBar(unit, availWidth);
         }
+        if (fit == null) {
+            double compact = barWidth(1, 6, 1, 6, 0, 0);
+            unit = fullWidth / compact;
+            fit = new Fit(fullWidth, 6, 1, 6, 0, 0);
+        }
         double slotPad = fit.slotPad, gap = fit.gap, divGap = fit.divGap, icons = fit.icons;
         double buttonIcons = fit.buttonIcons;
 
@@ -300,7 +330,7 @@ public final class StudioChrome {
         double barX = availLeft + (availWidth - shownW) * .5;
         // 与设置栏并排时贴屏幕顶；改放到下面时接在设置栏底边之下（留一格间距）。
         double top = beside ? toolbarTop(screenH, unit)
-                : Math.max(BAR_TOP * unit, (panel == null ? 0 : panel.bottom()) + BAR_TOP * unit * .5);
+                : Math.max(BAR_TOP * unit, panelY + (GRIP_H + bodyDesignH + BAR_TOP * .5) * unit);
         double barY = top + (1 - barAlpha) * -BAR_SLIDE * unit;
         HudItem.Rect bar = new HudItem.Rect(barX, barY, shownW, BAR_H * unit);
 

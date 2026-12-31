@@ -17,6 +17,7 @@ import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -57,7 +58,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.1.0";
+    public static final String MOD_VERSION = "3.2.3";
 
     /**
      * 本工程对应的 Minecraft 版本。刻意写死而不是问原版要：共享源码不许引用加载器 API，
@@ -178,7 +179,7 @@ public final class MuoniumPlayerClient {
         // 键名用 saveString()：它与轮询侧 InputConstants.getKey(String)#getName() 来自同一个注册表。
         // 触发不再靠 tick 轮询 consumeClick()——原版只在没有界面打开时才喂点击计数，
         // 主菜单、暂停菜单、设置页里的按键拿不到；由本树 compat/mc/MusicKeyPolling 每 tick
-        // 读硬件键态、取按下沿交给共享分派表（Forge 侧 mixin 不加载，见 tick 里的说明）。
+        // 读硬件键态、取按下沿交给共享分派表。
         MusicKeybindDispatch.reset();
         MusicKeybindDispatch.register(MusicKeybindDispatch.Action.OPEN_PLAYER,
                 keyOpenMusic::saveString, keyOpenMusic::isDefault, MusicKeybindDispatch.Scope.ANY);
@@ -265,25 +266,16 @@ public final class MuoniumPlayerClient {
         }
 
         // ---- 播放快捷键 ----
-        // 本树不用 mixin：Forge 47 不读 mods.toml 的 [[mixins]]，发布 jar 也没有 MixinConfigs
-        // 清单属性，本树全部 mixin 在 Forge 生产环境不加载（用户实测主菜单按键无反应）。
+        // 两端只用轮询处理播放快捷键。
         // 改为每 tick 读硬件键态，两个加载器都成立；语义与旧实现一致（按下沿触发一次）。
         // 命中后入队，下一 tick 的 drain 执行换屏类动作（同一次按键的 charTyped 不会落进新输入框）。
         shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
-                keyOpenMusic, mc.options.keyMappings, () -> {
+                keyOpenMusic, com.muoniumplayer.compat.mc.RuntimeControls.shortcuts(mc.options.keyMappings), () -> {
                     KeyMapping.resetMapping();
                     mc.options.save();
                 });
         com.muoniumplayer.compat.mc.MusicKeyPolling.poll(mc);
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
-
-        // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
-        // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
-        // 帧末合成的旁路渲染，它的缓存 FBO 里没有我们的像素，回调被跳帧 = HUD 整块消失
-        //（闪烁）。进世界后第一个 tick 查一次，改 gnetum.json 并反射 reload 即时生效。
-        // 内部自带「本次启动只查一次」「已关就不说话」闸门，未装 Gnetum 时零成本。
-        com.muoniumplayer.core.thirdparty.GnetumCompat.clientTick(
-                mc.player != null && mc.level != null, this.api);
 
         // ---- 驱动所有注册的 EventHandler（如 MuoniumPlayerEventHandler 的调度队列）----
         for (EventHandler handler : this.api.getEventHandlers()) {
@@ -483,7 +475,7 @@ public final class MuoniumPlayerClient {
     }
 
     /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
-    private boolean lastHudScreenOpen;
+    private final HudRenderDemand hudDemand = new HudRenderDemand();
 
     public void onHudRender() {
         if (this.api == null) {
@@ -491,33 +483,26 @@ public final class MuoniumPlayerClient {
         }
         try {
             if (hudRenderDisabled) return;
+            com.muoniumplayer.core.thirdparty.GnetumCompat.onHudRender();
             Screen open = currentScreen();
             if (open != null && !(open instanceof NCMScreen)
                     && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                hudDemand.suppress();
                 return;
             }
             boolean noScreen = open == null;
-            boolean screenOpenNow = !noScreen;
-            if (screenOpenNow != lastHudScreenOpen) {
-                lastHudScreenOpen = screenOpenNow;
-                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
-            }
-            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
-            boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible()
-                    && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
-                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            if (!hudDemand.prepare(api, noScreen, noScreen && shortcuts.visible(),
+                    noScreen && com.muoniumplayer.render.skija.GlassBackdrop.wanted())) return;
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            DownloadDynamicIsland.setHudOverlayDeferred(hudDemand.glass());
             try {
-                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                SkijaHost.renderCachedHud(!noScreen, hudDemand.idle(), this::onHudRenderUnguarded,
                         currentDelta, RenderSystem::setFrameDeltaTime);
             } finally {
                 DownloadDynamicIsland.setHudOverlayDeferred(false);
             }
-            if (deferIsland) {
+            if (hudDemand.deferIsland()) {
                 inSkijaFrame(() -> {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();

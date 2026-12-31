@@ -114,17 +114,12 @@ public final class WorldLyricsBridge {
     public static void worldRenderEnd() {
         // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
         com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) {
             hudCameraValid = false;
             return;
         }
-        // 帧内只画一次（幂等守卫）。
-        // 1.20.1 Forge 的 mixin 从来没生效过 —— Forge 47 的 fmlloader 不读
-        // mods.toml 的 [[mixins]]（那是 NeoForge 语法，全 jar 无 mixin 相关类），
-        // 所以 LevelRendererLateStageMixin 在 Forge 侧是死代码。加载器事件与
-        // 树内 mixin 必须都能独立把歌词画出来；两处同时到达时靠本守卫去重，
-        // 否则加色晕会叠两遍（同一帧重复 pushBillboard/draw 的全部顶点）。
+        // Forge 用 AFTER_LEVEL，Fabric 用 RETURN。保留短时间内的重入保护。
         long now = System.nanoTime();
         if (now - lastRenderEndNanos < 1_000_000L) {
             return;
@@ -252,9 +247,7 @@ public final class WorldLyricsBridge {
 
     /**
      * 上次 {@link #worldRenderEnd()} 实际执行的时间戳（纳秒）。
-     * 一帧内只放行一次：树内 mixin 与加载器事件可能同时触发
-     * （Forge 侧 mixin 不生效、Fabric 侧两者都生效），不守卫就会把
-     * 同一帧的全部顶点画两遍 —— 加色晕直接叠成白团。
+     * 仅限短时间内的重复调用，不能依靠时间阈值协调两个不同的帧末入口。
      */
     private static long lastRenderEndNanos;
 
@@ -278,7 +271,7 @@ public final class WorldLyricsBridge {
      * 矩阵；模型视图照常推单位矩阵。GUI 正交投影先备份后还原。</p>
      */
     public static void hudPhaseDraw() {
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) return;
         if (!hudCameraValid || !hudProjectionValid) return;
         hudCameraValid = false; // 每帧只画一次；世界阶段下一帧会重新置位
@@ -289,7 +282,7 @@ public final class WorldLyricsBridge {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
 
@@ -460,7 +453,7 @@ public final class WorldLyricsBridge {
                                                 CameraAccess cameraAccess,
                                                 WorldLyricsSettings settings) {
         if (!WorldLyricsState.hasLyrics()) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;
                 System.out.println("[WorldLyrics/trace] 开关已开、世界正常，但当前没有已加载的歌词"

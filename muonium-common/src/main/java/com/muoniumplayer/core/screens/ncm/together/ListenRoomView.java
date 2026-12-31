@@ -16,6 +16,9 @@ import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.SheetClock;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.party.ui.PartyIcons;
 import com.muoniumplayer.core.screens.ncm.controls.SheetButton;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.Location;
@@ -41,6 +44,21 @@ final class ListenRoomView {
     private final ExponentialFollow qrReveal = new ExponentialFollow(0);
 
     private long copiedAtMillis;
+    private String leavingRoom;
+    private ListenTogetherService.Role leavingRole;
+    private boolean leavingKugou;
+
+    boolean cancelLeave() {
+        if (leavingRoom == null) return false;
+        leavingRoom = null;
+        return true;
+    }
+
+    private boolean confirmingLeave() {
+        return leavingRoom != null && leavingRoom.equals(ListenTogetherService.getRoomId())
+                && leavingRole == ListenTogetherService.getRole()
+                && leavingKugou == ListenTogetherService.ownedByKuGou();
+    }
     private Supplier<String> copiedRow;
     private final ExponentialFollow[] memberReveal = new ExponentialFollow[MEMBER_ROWS];
 
@@ -50,11 +68,13 @@ final class ListenRoomView {
 
     void update(boolean active) {
         if (active) {
+            if (!confirmingLeave()) cancelLeave();
             ensureQrTexture();
         } else {
             for (ExponentialFollow slot : memberReveal) slot.jump(0);
             qrReveal.jump(0);
             copiedRow = null;
+            cancelLeave();
         }
     }
 
@@ -63,11 +83,11 @@ final class ListenRoomView {
     /** 右侧二维码底板的边长；左侧文本列的可用宽度按它反推。 */
     private static final double QR_PLATE = 96.0;
 
-    void build(Panel host) {
+    void build(Panel host, Panel footer) {
         buildRoomHeader(host);
         buildInvitation(host);
         buildMembers(host);
-        addFooterButtons(host);
+        addFooterButtons(footer);
     }
 
     private void buildRoomHeader(Panel host) {
@@ -75,12 +95,12 @@ final class ListenRoomView {
         host.addChild(card);
         card.setGlassRim(GlassLook.Surface.PLAYER);
         card.setClickable(false);
-        card.setRadius(17);
+        card.setRadius(10);
         card.setBeforeRenderCallback(() -> {
             card.setBounds(Math.max(1, host.getWidth() - 32), 58);
-            card.setPosition(16, 64);
+            card.setPosition(16, 2);
             card.setColor(NcmSheet.mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .14));
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .095));
             card.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));
         });
 
@@ -89,28 +109,28 @@ final class ListenRoomView {
         dot.setClickable(false);
         dot.setBeforeRenderCallback(() -> {
             dot.setBounds(16, 16);
-            dot.setPosition(32, 85);
+            dot.setPosition(32, 23);
         });
 
         LabelWidget roomTitle = new LabelWidget(
-                () -> "房间 " + shortRoom(ListenTogetherService.getRoomId()), FontManager.pf14bold);
+                () -> "房间 " + shortRoom(ListenTogetherService.getRoomId()), FontManager.pf18bold);
         host.addChild(roomTitle);
         roomTitle.setClickable(false);
         roomTitle.setBeforeRenderCallback(() -> {
             roomTitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
             roomTitle.setMaxWidth(Math.max(1, host.getWidth() - 72));
             roomTitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            roomTitle.setPosition(56, 74);
+            roomTitle.setPosition(56, 12);
         });
 
-        LabelWidget role = new LabelWidget(this::roleDescription, FontManager.pf12);
+        LabelWidget role = new LabelWidget(this::roleDescription, FontManager.pf14);
         host.addChild(role);
         role.setClickable(false);
         role.setBeforeRenderCallback(() -> {
             role.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             role.setMaxWidth(Math.max(1, host.getWidth() - 72));
             role.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            role.setPosition(56, 96);
+            role.setPosition(56, 34);
         });
     }
 
@@ -122,7 +142,7 @@ final class ListenRoomView {
         plate.setRadius(10);
         plate.setBeforeRenderCallback(() -> {
             plate.setBounds(QR_PLATE, QR_PLATE);
-            plate.setPosition(host.getWidth() - 16 - QR_PLATE, 132);
+            plate.setPosition(host.getWidth() - 16 - QR_PLATE, 70);
             plate.setColor(0xFFFFFF);
             plate.setAlpha((float) (.10 + .90 * qrReveal.value()));
         });
@@ -137,19 +157,16 @@ final class ListenRoomView {
             double scale = .94 + .06 * qrReveal.value();
             double size = (QR_PLATE - 8) * scale;
             qr.setBounds(size, size);
-            qr.setPosition(host.getWidth() - 16 - QR_PLATE + (QR_PLATE - size) * .5, 132 + (QR_PLATE - size) * .5);
+            qr.setPosition(host.getWidth() - 16 - QR_PLATE + (QR_PLATE - size) * .5, 70 + (QR_PLATE - size) * .5);
             qr.setAlpha((float) qrReveal.value());
         });
 
         // 左侧文本列必须在二维码底板之前收住，否则长链接会压到二维码底下。
         double textRight = 16 + QR_PLATE + 12;
-        // 酷狗没有官方分享链接，这一行复制的就是那串短码本身，标题跟着改口才不会让人
-        // 以为粘出去的是个打不开的链接。
-        addCopyRow(host, 132, textRight,
-                ListenTogetherService.ownedByKuGou() ? "邀请码" : "分享链接",
-                ListenTogetherService::getShareLink,
-                ListenTogetherService.ownedByKuGou() ? "复制邀请码" : "复制链接");
-        addCopyRow(host, 178, textRight, "邀请码", ListenTogetherService::getInviteCode, "复制邀请码");
+        // 酷狗的分享链接就是邀请码，仅提供一次复制操作。
+        boolean kugou = ListenTogetherService.ownedByKuGou();
+        if (!kugou) addCopyRow(host, 70, textRight, "分享链接", ListenTogetherService::getShareLink, "复制链接");
+        addCopyRow(host, kugou ? 94 : 114, textRight, "邀请码", ListenTogetherService::getInviteCode, "复制邀请码");
     }
 
     private void buildMembers(Panel host) {
@@ -157,41 +174,43 @@ final class ListenRoomView {
             int count = ListenTogetherService.getMembers().size();
             return count > MEMBER_ROWS ? "房间成员 · " + count + "（仅显示前 " + MEMBER_ROWS + " 位）"
                     : "房间成员 · " + count;
-        }, FontManager.pf12bold);
+        }, FontManager.pf16bold);
         host.addChild(membersLabel);
         membersLabel.setClickable(false);
         membersLabel.setBeforeRenderCallback(() -> {
             membersLabel.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
             // 右界 = 「自动跳过 VIP」开关（126 定宽贴右缘 16）的左缘再让 12：
             // 长文案「房间成员 · 8（仅显示前 5 位）」窄弹窗下不再压进开关。
-            membersLabel.setMaxWidth(Math.max(60, host.getWidth() - 16 - 126 - 12 - 16));
+            membersLabel.setMaxWidth(Math.max(1, host.getWidth() - 16 - 126 - 12 - 16));
             membersLabel.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            membersLabel.setPosition(16, 232);
+            membersLabel.setPosition(16, 170);
         });
 
-        addSkipToggle(host);
+        if (!ListenTogetherService.ownedByKuGou()) addSkipToggle(host);
 
         for (int row = 0; row < MEMBER_ROWS; row++) addMemberRow(host, row);
 
         // 房里有非会员时才出现的一行说明。VIP 专享曲对他们只有 30 秒试听，
         // 这里把"为什么歌会自己跳掉"提前讲清楚，而不是等它跳了才在灵动岛解释。
-        LabelWidget vipHint = new LabelWidget(this::vipHintText, FontManager.pf12);
+        LabelWidget vipHint = new LabelWidget(this::vipHintText, FontManager.pf14);
         host.addChild(vipHint);
         vipHint.setClickable(false);
         vipHint.setBeforeRenderCallback(() -> {
             vipHint.setColor(WARN_COLOR);
             vipHint.setMaxWidth(Math.max(1, host.getWidth() - 32));
             vipHint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            vipHint.setPosition(16, 348);
+            vipHint.setPosition(16, 286);
             vipHint.setAlpha(ListenTogetherService.hasNonVipMember() ? 1f : 0f);
         });
 
-        LabelWidget empty = new LabelWidget("还没有人加入，把链接或邀请码发给好友吧。", FontManager.pf12);
+        LabelWidget empty = new LabelWidget("还没有人加入，把链接或邀请码发给好友吧。", FontManager.pf14);
         host.addChild(empty);
         empty.setClickable(false);
         empty.setBeforeRenderCallback(() -> {
+            empty.setMaxWidth(Math.max(1, host.getWidth() - 32));
+            empty.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
             empty.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            empty.setPosition(16, 256);
+            empty.setPosition(16, 194);
             empty.setAlpha(ListenTogetherService.getMembers().isEmpty() ? 1f : 0f);
         });
     }
@@ -208,12 +227,12 @@ final class ListenRoomView {
                         ? "自动跳过 VIP 专享 · 开" : "自动跳过 VIP 专享 · 关",
                 FontManager.pf10bold, 10, () -> ListenTogetherSettings.setSkipVipWhenRoomHasNonVip(
                         !ListenTogetherSettings.isSkipVipWhenRoomHasNonVip()));
-        toggle.useTonalStyle();
+        toggle.useTonalStyle(null, 0);
         toggle.setBeforeRenderCallback(() -> {
             toggle.tone(ListenTogetherSettings.isSkipVipWhenRoomHasNonVip()
                     ? SheetButton.Tone.PRIMARY : SheetButton.Tone.NORMAL);
             toggle.setBounds(126, 20);
-            toggle.setPosition(host.getWidth() - 16 - 126, 228);
+            toggle.setPosition(host.getWidth() - 16 - 126, 166);
         });
     }
 
@@ -249,7 +268,7 @@ final class ListenRoomView {
             caption.setPosition(16, y);
         });
 
-        LabelWidget value = new LabelWidget(valueSupplier, FontManager.pf12);
+        LabelWidget value = new LabelWidget(valueSupplier, FontManager.pf14);
         host.addChild(value);
         value.setClickable(false);
         value.setBeforeRenderCallback(() -> {
@@ -260,14 +279,14 @@ final class ListenRoomView {
         });
 
         SheetButton copy = new SheetButton(host, () -> isCopiedHintVisible(valueSupplier) ? "已复制" : buttonText,
-                FontManager.pf12bold, 13, () -> {
+                FontManager.pf16bold, 13, () -> {
                     String text = valueSupplier.get();
                     if (text == null || text.isEmpty()) return;
                     KeyboardUtils.setClipboardString(text);
                     copiedRow = valueSupplier;
                     copiedAtMillis = System.currentTimeMillis();
                 });
-        copy.useTonalStyle();
+        copy.useTonalStyle(() -> isCopiedHintVisible(valueSupplier) ? PartyIcons.CHECK : SPlayerIcons.COPY, 13);
         copy.setBeforeRenderCallback(() -> {
             copy.setBounds(84, 26);
             copy.setPosition(host.getWidth() - reservedRight - 84, y + 4);
@@ -281,7 +300,7 @@ final class ListenRoomView {
     }
 
     private void addMemberRow(final Panel host, final int row) {
-        final double y = 252 + row * 24;
+        final double y = 190 + row * 24;
         final ExponentialFollow reveal = memberReveal[row];
 
         final Monogram avatar = new Monogram();
@@ -292,7 +311,7 @@ final class ListenRoomView {
             boolean present = row < members.size();
             // 错峰淡入：上一行露出 35% 之后本行才开始，自上而下形成瀑布感。
             boolean gate = row == 0 || memberReveal[row - 1].value() > .35;
-            reveal.update(present && gate ? 1 : 0, 60, SPlayerStyle.frameNanos());
+            reveal.update(present && gate ? 1 : 0, 150 / SheetClock.speed(), SPlayerStyle.frameNanos());
             if (!present) {
                 avatar.setAlpha(0f);
                 return;
@@ -304,7 +323,7 @@ final class ListenRoomView {
             avatar.setAlpha((float) reveal.value());
         });
 
-        final LabelWidget name = new LabelWidget("", FontManager.pf12);
+        final LabelWidget name = new LabelWidget("", FontManager.pf14);
         host.addChild(name);
         name.setClickable(false);
         name.setBeforeRenderCallback(() -> {
@@ -355,25 +374,37 @@ final class ListenRoomView {
     }
 
     private void addFooterButtons(final Panel host) {
-        SheetButton sync = new SheetButton(host, () -> "同步一次", FontManager.pf12bold, 16,
-                () -> ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST,
-                ListenTogetherService::syncOnce);
-        sync.useTonalStyle();
+        SheetButton sync = new SheetButton(host, () -> confirmingLeave() ? "取消" : "同步一次",
+                FontManager.pf16bold, 16,
+                () -> confirmingLeave() || ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST,
+                () -> { if (!cancelLeave()) ListenTogetherService.syncOnce(); });
+        sync.useTonalStyle(() -> confirmingLeave() ? PartyIcons.CLOSE : PartyIcons.SYNC, 16);
         sync.setBeforeRenderCallback(() -> {
-            boolean guest = ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;
+            boolean visible = confirmingLeave() || ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;
+            sync.tone(confirmingLeave() ? SheetButton.Tone.NORMAL : SheetButton.Tone.PRIMARY);
             sync.place(host.getHeight() - 62, 0, 2, 32);
-            // 保持布局回调可运行，切换到访客时可以恢复交互。
-            sync.setAlpha(guest ? 1f : 0f);
-            sync.setClickable(guest);
+            sync.setAlpha(visible ? 1f : 0f);
+            sync.setClickable(visible);
         });
 
-        SheetButton leave = new SheetButton(host, () -> ListenTogetherService.getRole() == ListenTogetherService.Role.HOST
-                ? "结束房间" : "退出房间", FontManager.pf12bold, 16, ListenTogetherService::leave);
-        leave.useTonalStyle();
+        SheetButton leave = new SheetButton(host, () -> {
+            boolean owner = ListenTogetherService.getRole() == ListenTogetherService.Role.HOST;
+            return confirmingLeave() ? (owner ? "确认结束房间" : "确认退出房间") : (owner ? "结束房间" : "退出房间");
+        }, FontManager.pf16bold, 16, ListenTogetherService::isActive, () -> {
+            if (confirmingLeave()) {
+                cancelLeave();
+                ListenTogetherService.leave();
+            } else {
+                leavingRoom = ListenTogetherService.getRoomId();
+                leavingRole = ListenTogetherService.getRole();
+                leavingKugou = ListenTogetherService.ownedByKuGou();
+            }
+        });
+        leave.useTonalStyle(() -> PartyIcons.LOGOUT, 16);
         leave.tone(SheetButton.Tone.DESTRUCTIVE);
         leave.setBeforeRenderCallback(() -> {
-            boolean guest = ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;
-            leave.place(host.getHeight() - 62, guest ? 1 : 0, guest ? 2 : 1, 32);
+            boolean pair = confirmingLeave() || ListenTogetherService.getRole() == ListenTogetherService.Role.GUEST;
+            leave.place(host.getHeight() - 62, pair ? 1 : 0, pair ? 2 : 1, 32);
         });
     }
 
@@ -391,7 +422,7 @@ final class ListenRoomView {
             return;
         }
         if (link.equals(bakedQrContent)) {
-            qrReveal.update(1, 68, SPlayerStyle.frameNanos());
+            qrReveal.update(1, 180 / SheetClock.speed(), SPlayerStyle.frameNanos());
             return;
         }
         if (bakingQr) return;
@@ -450,7 +481,6 @@ final class ListenRoomView {
      */
     private static final class Monogram extends AbstractWidget<Monogram> {
 
-        private static final int[] PALETTE = {0xE05B6A, 0xE0885B, 0x5BA0E0, 0x5BC9A6, 0x9A7BE0, 0xE0B25B};
 
         private long userId;
         private String nickname = "";
@@ -466,7 +496,8 @@ final class ListenRoomView {
             if (alpha <= .015f) return;
             double size = Math.max(1.0, Math.min(this.getWidth(), this.getHeight()));
             double radius = size * .5;
-            int color = PALETTE[(int) Math.abs(userId % PALETTE.length)];
+            int color = NcmSheet.mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
+                    NCMScreen.getColor(NCMScreen.ColorType.ACCENT), .12 + .05 * Math.floorMod(userId, 4));
             this.roundedRect(this.getX(), this.getY(), size, size, radius, reAlpha(color, alpha));
 
             String initial = NcmSheet.initial(nickname);
@@ -474,7 +505,7 @@ final class ListenRoomView {
             FontManager.pf10bold.drawString(initial,
                     this.getX() + radius - textWidth * .5,
                     this.getY() + radius - FontManager.pf10bold.getHeight() * .5 + 1.0,
-                    reAlpha(0xFFFFFF, alpha));
+                    reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), alpha));
         }
     }
 }

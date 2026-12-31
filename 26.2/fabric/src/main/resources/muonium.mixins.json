@@ -12,6 +12,7 @@
     "GgtuPresentMixin",
     "VulkanSurfaceMixin",
     "GameRendererRenderLevelMixin",
+    "SectionDrawMixin",
     "GameRendererAccessor",
     "RenderTypeAccessors",
     "ProjectionMatrixBufferMixin",

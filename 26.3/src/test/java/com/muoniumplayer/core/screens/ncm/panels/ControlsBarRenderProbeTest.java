@@ -37,14 +37,17 @@ import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * SPlayer 播放栏两个浮层的离屏渲染探针：音量悬停浮层与播放列表弹层。
  *
- * <p>只出图供人眼核对，不做像素断言——这两处的问题都是「位置/尺寸不对」一类的几何错误，
- * 看图比读数快。宿主尺寸沿用设置弹层探针的那一档（1920×1080、GUI scale 2）。</p>
+ * <p>核对悬停锚点、菜单与队列几何并出图复查。宿主尺寸沿用设置弹层探针的那一档
+ * （1920×1080、GUI scale 2）。</p>
  */
 @RequiresSkijaNative
 @EnabledOnOs(OS.WINDOWS)
@@ -126,6 +129,18 @@ class ControlsBarRenderProbeTest {
             render(canvas, bar, 40, mouseX, mouseY);
             write(surface, output.resolve("bar.png"));
 
+            // 底栏进度条和音量板绘制在按钮之后，提示的下沿须避开它们。
+            Object face = field(bar, "face");
+            Object tooltips = field(face, "tooltipLayer");
+            var top = face.getClass().getDeclaredMethod("tooltipAnchorTop", AbstractWidget.class);
+            top.setAccessible(true);
+            mouseX[0] = WIDTH * .5;
+            mouseY[0] = HEIGHT - barHeight * .5;
+            render(canvas, bar, 2, mouseX, mouseY);
+            Object transport = field(tooltips, "anchor");
+            assertNotNull(transport);
+            assertEquals(bar.getY(), (double) top.invoke(face, transport), 1e-6);
+
             // 音量键悬停：指针放到那颗键的中心，多走几帧等浮层展开。
             AbstractWidget<?> anchor = (AbstractWidget<?>) field(field(bar, "volumePopover"), "anchor");
             double anchorX = anchor.getX() + anchor.getWidth() * .5;
@@ -134,9 +149,15 @@ class ControlsBarRenderProbeTest {
             mouseY[0] = anchorY;
             render(canvas, bar, 40, mouseX, mouseY);
             AbstractWidget<?> popover = (AbstractWidget<?>) field(bar, "volumePopover");
+            assertSame(anchor, field(tooltips, "anchor"));
+            assertEquals(popover.getY(), (double) top.invoke(face, anchor), 1e-6);
+            assertTrue(popover.getY() < bar.getY());
             System.out.printf("[controls-bar probe] volume popover x=%.1f y=%.1f w=%.1f h=%.1f anchor=(%.1f, %.1f)%n",
                     popover.getX(), popover.getY(), popover.getWidth(), popover.getHeight(), anchorX, anchorY);
             write(surface, output.resolve("volume-open.png"));
+            mouseY[0] = popover.getY() + popover.getHeight() * .5;
+            render(canvas, bar, 2, mouseX, mouseY);
+            assertNull(field(tooltips, "anchor"), "滑杆正在操作时不应继续遮住它的提示");
 
             mouseX[0] = mouseY[0] = -1e6;
             bar.reopenQualityMenu();

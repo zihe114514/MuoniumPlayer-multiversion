@@ -78,6 +78,9 @@ final class PlayerLayers {
         layers.bind(DOWNLOAD, () -> screen.downloadManagerOverlay, () -> screen.downloadManagerOverlay = null,
                 DownloadManagerOverlay::shouldClose, ESCAPE_ONLY, DownloadManagerOverlay::handleEscape)
                 .onHostClose(DownloadManagerOverlay::handleEscape);
+        layers.bind(FILE_PICKER, () -> screen.libraryPickerOverlay, () -> screen.libraryPickerOverlay = null,
+                LibraryPickerOverlay::shouldClose, ESCAPE_ONLY, LibraryPickerOverlay::requestClose)
+                .onHostClose(LibraryPickerOverlay::onHostClosed);
         return layers;
     }
 }

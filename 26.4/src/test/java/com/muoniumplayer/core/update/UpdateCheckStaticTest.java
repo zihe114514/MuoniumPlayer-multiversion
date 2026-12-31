@@ -29,7 +29,7 @@ class UpdateCheckStaticTest {
     private static final Path SHARED_JAVA = ProjectPaths.sharedJava();
 
     private static final String MC_VERSION = "26.4";
-    private static final String MOD_VERSION = "3.1.0";
+    private static final String MOD_VERSION = "3.2.3";
     private static final String LOADER_ID = "neoforge";
 
     @Test
@@ -124,6 +124,7 @@ class UpdateCheckStaticTest {
         assertTrue(UpdateChecker.isAllowedPage("https://melodifymc.cc.cd/download"), "官网下载页");
         assertTrue(UpdateChecker.isAllowedPage("https://www.melodifymc.cc.cd/download"),
                 "官网子域也要放行");
+        assertTrue(UpdateChecker.isAllowedPage("https://www.mcmod.cn/class/30544.html"), "MC百科页面");
         assertFalse(UpdateChecker.isAllowedPage("https://melodifymc.cc.cd.evil.com/download"),
                 "官网域名的后缀伪装不放行");
 

@@ -221,4 +221,18 @@ class StudioClockTest {
         clock.tick(180 * MS);
         assertEquals(.5, clock.layer(0, .4), 1e-12);
     }
+
+    @Test
+    void visibleOpacityAlsoStaysContinuousAcrossRapidChangesOfDirection() {
+        var clock = new StudioClock();
+        clock.tick(0);
+        double open = clock.tick(40_000_000);
+        clock.close();
+        assertEquals(open, clock.tick(40_000_000), .0001);
+        double closing = clock.tick(50_000_000);
+        assertTrue(closing < open);
+        clock.reopen();
+        assertEquals(closing, clock.tick(50_000_000), .0001);
+        assertTrue(clock.tick(85_000_000) > closing);
+    }
 }

@@ -35,7 +35,11 @@ public abstract class VulkanSurfaceMixin {
     private void muonium$beforeBlit(CommandEncoderBackend encoder, GpuTextureView color, CallbackInfo ci) {
         if (!muonium$enabled) {
             if (GgtuFrame.handled()) return;
-            if (muonium$ui == null) muonium$ui = new SkijaVulkanLayer(muonium$device());
+            if (muonium$ui == null) {
+                if (Boolean.getBoolean("muonium.dx12.composition.stats"))
+                    System.out.println("[Muonium/DComp] game surface=" + getClass().getName());
+                muonium$ui = new SkijaVulkanLayer(muonium$device());
+            }
             muonium$ui.renderUi((VulkanCommandEncoder) encoder, color);
             return;
         }

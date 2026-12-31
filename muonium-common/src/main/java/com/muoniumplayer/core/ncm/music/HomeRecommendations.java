@@ -17,7 +17,6 @@ import com.muoniumplayer.core.ncm.qishui.QishuiBackend;
 import com.muoniumplayer.core.ncm.qishui.QishuiMusicService;
 import com.muoniumplayer.core.ncm.spotify.SpotifyMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
-import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 
@@ -250,7 +249,8 @@ public final class HomeRecommendations {
 
     static Page failure(MusicPlatform platform) {
         return switch (platform) {
-            case YOUTUBE -> empty("YouTube Music · 使用搜索开始播放");
+            case YOUTUBE -> new Page(List.of(), "YouTube Music 推荐获取失败，请检查网络或代理后重试",
+                    false, true, false);
             case SPOTIFY -> empty("Spotify 推荐暂不可用 · 使用搜索开始播放");
             default -> {
                 String message = switch (platform) {
@@ -326,15 +326,14 @@ public final class HomeRecommendations {
     }
 
     private static Page youtube() {
-        if (!YouTubeSessionStore.isLoggedIn()) return empty("YouTube Music · 使用搜索，登录后查看你的音乐");
         List<Music> songs = new ArrayList<>();
         for (YouTubeMusicService.Track track : YouTubeMusicService.accountRecommendations(60)) {
             Music song = Music.fromYouTubeMusicTrack(track);
             if (song != null) songs.add(song);
         }
-        if (songs.isEmpty()) return empty("YouTube Music · 使用搜索开始播放");
-        PlayList radio = trackShelf(MusicPlatform.YOUTUBE, "youtube-home-personal-fm", "为你推荐 · 个人电台", songs);
-        return ready(List.of(radio), "YouTube Music · 为你推荐");
+        if (songs.isEmpty()) return failure(MusicPlatform.YOUTUBE);
+        PlayList radio = trackShelf(MusicPlatform.YOUTUBE, "youtube-home-personal-fm", "推荐歌曲", songs);
+        return ready(List.of(radio), "YouTube Music · 推荐歌曲");
     }
 
     private static Page spotify() {

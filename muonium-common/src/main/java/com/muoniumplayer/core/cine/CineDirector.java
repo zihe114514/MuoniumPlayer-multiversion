@@ -79,6 +79,27 @@ public final class CineDirector {
         return frame.active();
     }
 
+    /** Stop the current camera session without changing the saved cinematic settings. */
+    public static void releaseSession() {
+        SESSION.stop("播放器会话结束");
+        frame = SESSION.frame();
+    }
+
+    /** Keep the vanilla first-person body rule until both ends of a sampled
+     * camera segment are outside the player. Hysteresis avoids perspective flicker. */
+    public static boolean showBody(double x, double feet, double z, double eye, boolean visible) {
+        var current = frame;
+        if (!current.active()) return false;
+        double radius = visible ? .60d : .78d;
+        return clearOfBody(current.previous(), x, feet, z, eye, radius)
+                && clearOfBody(current.current(), x, feet, z, eye, radius);
+    }
+
+    private static boolean clearOfBody(CinePose pose, double x, double feet, double z, double eye, double radius) {
+        return pose != null && CineSession.bodyDistanceSquared(pose.x() - x, pose.y(), pose.z() - z,
+                feet, eye) >= radius * radius;
+    }
+
     public static void onClientTick(SceneProbe probe) {
         boolean wasActive = isActive();
         int previousShot = SESSION.shotSequence();
@@ -134,9 +155,33 @@ public final class CineDirector {
         return frame.barFraction();
     }
 
+    /** Only a value snapshot crosses to the compositor. The game still owns the actual cut. */
+    public record OverlaySnapshot(float bars, int effect, long startNanos, long cutNanos,
+                                  long endNanos, boolean applied) {
+        public TransitionFrame at(long now) {
+            return effect == 0 ? null
+                    : new CineSession.Transition(effect, startNanos, cutNanos, endNanos, applied).at(now);
+        }
+
+        public boolean advancing(long now) {
+            return effect != 0 && now < (applied ? endNanos : cutNanos);
+        }
+    }
+
+    public static OverlaySnapshot overlaySnapshot() {
+        CineSession.Frame current = frame;
+        if (!current.active()) return null;
+        CineSession.Transition t = current.transition();
+        if (t == null) return current.barFraction() > 0
+                ? new OverlaySnapshot(current.barFraction(), 0, 0, 0, 0, false) : null;
+        return new OverlaySnapshot(current.barFraction(), t.effect(), t.startNanos(), t.cutNanos(),
+                t.endNanos(), t.applied());
+    }
+
     public static Runnable cineOverlayRunnable() {
         CineSession.Frame current = frame;
         if (!current.active() || current.transition() == null && current.barFraction() <= 0f) return null;
+        if (com.muoniumplayer.render.skija.DxSession.queueCine()) return null;
         long generation = current.generation();
         return () -> {
             if (!frame.active() || frame.generation() != generation) return;

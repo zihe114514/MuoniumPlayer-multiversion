@@ -41,7 +41,7 @@ public final class DeferredPanel extends NCMPanel {
     private static final double PAGE_MARGIN = SPlayerStyle.px(20);
     /** 页头上留白（SPlayer 的 {@code pt-2}）。 */
     private static final double HEADER_TOP = SPlayerStyle.px(8);
-    /** 标题行高（{@code text-3xl}，行高 36px）。 */
+    /** 标题行高（{@code text-2xl}，行高 36px）。 */
     private static final double TITLE_LINE = SPlayerStyle.px(36);
     /** 页头下留白（SPlayer 的 {@code pb-3}）；内容区从这里起排。 */
     private static final double HEADER_BOTTOM = SPlayerStyle.px(12);
@@ -93,15 +93,16 @@ public final class DeferredPanel extends NCMPanel {
         this.loading = false;
         this.getChildren().clear();
 
-        // 页头：SPlayer 的 text-3xl 粗体标题。数据到达换成真页面时，对方的页头在同一位置，
+        // 页头：SPlayer 的 text-2xl 粗体标题。数据到达换成真页面时，对方的页头在同一位置，
         // 所以标题不会跳。
         final AbstractWidget<?> header = new Panel() {
             @Override
             public void onRender(double mouseX, double mouseY) {
-                SPlayerStyle.text(SPlayerStyle.text3xl(), DeferredPanel.this.title,
+                pageEntrance.advance();
+                pageEntrance.heading(SPlayerStyle.pageTitle(), DeferredPanel.this.title,
                         this.getX() + PAGE_MARGIN, this.getY() + HEADER_TOP + TITLE_LINE * .5,
                         Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2),
-                        SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, this.getAlpha()));
+                        getAlpha(), 0, .68);
             }
         };
         header.setClickable(false);

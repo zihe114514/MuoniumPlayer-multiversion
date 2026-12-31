@@ -52,6 +52,9 @@ public final class MuoniumPlayerNeoForge {
         IEventBus gameBus = NeoForge.EVENT_BUS;
         gameBus.addListener(this::onClientTick);
         gameBus.addListener(this::onClientStopping);
+        // Minecraft has closed its GPU surface and renderer. Finish the last listen before FML unloads the module.
+        gameBus.addListener((net.neoforged.neoforge.client.event.lifecycle.ClientStoppedEvent event) ->
+                com.muoniumplayer.core.ncm.music.ListeningStats.flush());
         gameBus.addListener(this::onRenderGui);
         gameBus.addListener(this::onScreenRendered);
         gameBus.addListener(this::onScreenInit);

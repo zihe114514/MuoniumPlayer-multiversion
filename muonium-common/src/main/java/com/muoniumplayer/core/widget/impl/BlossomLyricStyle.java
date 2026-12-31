@@ -1,6 +1,8 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.render.skija.HudFrameClock;
+import com.muoniumplayer.render.skija.HudTextRuns;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.interfaces.SharedRenderingConstants;
 import com.muoniumplayer.core.management.FontManager;
@@ -105,6 +107,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private static final SpringParams SCALE_SPRING = new SpringParams(2.0, 25.0, 100.0, false);
     // ── 每行状态 ──────────────────────────────────────────────────────────────
     /** 行位移弹簧，一行一个，级联才能各自错开。 */
+    private final SpringAnimation.Batch rowSprings = new SpringAnimation.Batch();
     private SpringAnimation[] lineSpring = new SpringAnimation[0];
     private boolean lineSpringInit;
     /** 整行缩放弹簧，以及它们各自的当前目标。 */
@@ -139,10 +142,6 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
     private double cachedGlyphH = Double.NaN;
     /** 上一次排版时的歌词归属键。换歌要清缓存并重新播种弹簧。 */
     private String lastTrackKey;
-
-    // 逐帧复用的暂存数组（只增不减），避免每帧分配
-    private double[] wordX = new double[0];
-    private int[] wordRow = new int[0];
 
     private float beatPulse;
     private long beatLastNs;
@@ -374,7 +373,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
 
         // 级联队列里还有目标的弹簧也必须推进；整组静止以后才停止遍历。
         if (springDt > 0) {
-            if (linesMoving) linesMoving = advanceSprings(lineSpring, springDt);
+            if (linesMoving) linesMoving = rowSprings.update(lineSpring, springDt);
             if (scaleSpringInit) advanceScales(scaleSpring, movingScales, springDt);
         }
         updateScaleTargets(n, activeIdx);
@@ -397,16 +396,6 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         }
     }
 
-    private static boolean advanceSprings(SpringAnimation[] springs, double dt) {
-        boolean moving = false;
-        for (SpringAnimation spring : springs) {
-            spring.update(dt);
-            if (!moving && !spring.isArrived()) moving = true;
-        }
-        return moving;
-    }
-
-    /** 快速连续换句时，前几行可能还在回弹；到达目标后才移出集合。 */
     static void advanceScales(SpringAnimation[] springs, BitSet moving, double dt) {
         for (int i = moving.nextSetBit(0); i >= 0; i = moving.nextSetBit(i + 1)) {
             SpringAnimation spring = springs[i];
@@ -597,8 +586,8 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                 for (int r = 0; r < lay.plainRows.length; r++) {
                     String row = lay.plainRows[r];
                     // 行级歌词（无逐字时序）同样按对齐落点，各物理行各算各的宽度。
-                    font.drawString(row, x + alignOffset(font.getStringWidthD(row), wrapW),
-                            y + r * mainStep, argb);
+                    font.paintLabel(row, x + alignOffset(font.getStringWidthD(row), wrapW),
+                            y + r * mainStep, argb, false);
                 }
             }
         } finally {
@@ -657,22 +646,9 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         if (n <= 0 || ww.length != n) {
             return;
         }
-        ensureWordArrays(n);
-
-        int rows = rowStart.length - 1;
-        for (int r = 0; r < rows; r++) {
-            int from = rowStart[r];
-            int to = Math.min(rowStart[r + 1], n);
-            // 每个物理行各算各的宽度再决定起步点：折行之后每行长短不一，整块用一个偏移
-            // 只会让短行看起来还是贴左。
-            double rowWidth = lay.rowWidths[r];
-            double acc = x + alignOffset(rowWidth, wrapW);
-            for (int i = from; i < to; i++) {
-                wordX[i] = acc;
-                wordRow[i] = r;
-                acc += ww[i];
-            }
-        }
+        placeWords(lay, x, wrapW);
+        double[] wordX = lay.wordX;
+        int[] wordRow = lay.physicalRow;
 
         int sweepWord;
         double sweepFrac;
@@ -726,16 +702,45 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
 
         int litArgb = (alpha255(baseAlpha) << 24) | (highRgb & 0xFFFFFF);
         int darkArgb = (alpha255(baseAlpha * maskDark) << 24) | (baseRgb & 0xFFFFFF);
+        boolean batch = HudTextRuns.enabled();
         Shader sweep = null;
         try {
             for (int i = 0; i < n; i++) {
+                int row = wordRow[i];
+                int end = Math.min(n, rowStart[row + 1]);
+                if (activeK > .001 && i == rowStart[row] && end > i
+                        && CompositionLyrics.near(posMs, words.get(i).timestamp,
+                        end < n ? words.get(end).timestamp : lastEnd)
+                        && deferSweep(lay, words, i, end, y + row * mainStep, liftState, posMs,
+                        lastEnd, fadeW, litArgb, darkArgb)) {
+                    i = end - 1;
+                    continue;
+                }
                 LyricLine.Word word = words.get(i);
                 String text = word == null ? null : word.word;
                 if (text == null || text.isEmpty()) {
                     continue;
                 }
                 double rowY = y + wordRow[i] * mainStep + liftState[i];
-                int state = sweepState(i, n, sweepWord, sweepRow, headX, fadeW, ww);
+                int state = sweepState(i, n, sweepWord, sweepRow, headX, fadeW, ww, wordX, wordRow);
+                // Share only an identical lift and ink. A sweep, bulge or physical
+                // line break ends the run even when the text happens to match.
+                if (batch && state != SWEEPING && emphasizeAmount(word, i, n) <= .001) {
+                    int stop = i + 1;
+                    while (stop < end) {
+                        LyricLine.Word next = words.get(stop);
+                        if (liftState[stop] != liftState[i] || next == null || next.word == null || next.word.isEmpty()
+                                || emphasizeAmount(next, stop, n) > .001
+                                || state != sweepState(stop, n, sweepWord, sweepRow, headX, fadeW, ww, wordX, wordRow))
+                            break;
+                        stop++;
+                    }
+                    if (stop - i >= 2) {
+                        drawFixedWords(lay, words, i, stop, rowY, state == LIT ? litArgb : darkArgb);
+                        i = stop - 1;
+                        continue;
+                    }
+                }
                 if (state == SWEEPING && sweep == null) {
                     sweep = Shader.makeLinearGradient((float) (headX - fadeW), 0f, (float) headX, 0f,
                             new int[] { litArgb, darkArgb });
@@ -748,7 +753,7 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
                 } else if (state == SWEEPING) {
                     font.drawStringShaded(text, wordX[i], rowY, sweep);
                 } else {
-                    font.drawString(text, wordX[i], rowY, state == LIT ? litArgb : darkArgb);
+                    font.paintLabel(text, wordX[i], rowY, state == LIT ? litArgb : darkArgb, false);
                 }
             }
         } finally {
@@ -758,8 +763,58 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         }
     }
 
-    private int sweepState(int i, int n, int sweepWord, int sweepRow, double headX,
-                           double fadeW, float[] ww) {
+    private void drawFixedWords(Row row, List<LyricLine.Word> words, int first, int end, double y, int color) {
+        double x = row.wordX[first];
+        double width = row.wordX[end - 1] + row.wordWidths[end - 1] - x;
+        if (!HudTextRuns.draw(row, first, end, font, color, x, y, width, false, 0, 0,
+                () -> paintFixedWords(row, words, first, end, 2, color),
+                i -> words.get(i).word, i -> row.wordX[i])) {
+            paintFixedWords(row, words, first, end, y, color);
+        }
+    }
+
+    private void paintFixedWords(Row row, List<LyricLine.Word> words, int first, int end, double y, int color) {
+        for (int i = first; i < end; i++) font.paintLabel(words.get(i).word, row.wordX[i], y, color, false);
+    }
+
+    private boolean deferSweep(Row layout, List<LyricLine.Word> words, int first, int end, double y,
+                               float[] lifts, long position, long lastEnd, double fade, int lit, int dark) {
+        var spans = layout.timeline(layout.physicalRow[first], words, lastEnd);
+        double[] wordX = layout.wordX;
+        double pad = font.getFontHeight();
+        double left = wordX[first] - pad;
+        double right = wordX[end - 1] + layout.wordWidths[end - 1] + pad;
+        var area = io.github.humbleui.types.Rect.makeLTRB((float)left, (float)(y - pad),
+                (float)right, (float)(y + 2 * pad));
+        return CompositionLyrics.row(position, spans, area, left, right + fade, fade, 0, lit, dark, true, () -> {
+            boolean batch = HudTextRuns.portableLabels();
+            for (int i = first; i < end; ++i) {
+                LyricLine.Word word = words.get(i);
+                if (word.word == null || word.word.isEmpty()) continue;
+                double emphasis = emphasizeAmount(word, i, words.size());
+                if (emphasis > .001) {
+                    var run = layout.emphasis(i == 0, word.word, font::getStringWidthD);
+                    drawBulgedWord(run, wordX[i], y + lifts[i], position, word, emphasis, LIT, -1, -1, null);
+                } else if (batch && i + 1 < end) {
+                    int stop = i + 1;
+                    while (stop < end && lifts[stop] == lifts[i]) {
+                        var next = words.get(stop);
+                        if (next.word == null || next.word.isEmpty()
+                                || emphasizeAmount(next, stop, words.size()) > .001) break;
+                        ++stop;
+                    }
+                    if (stop == i + 1) font.paintLabel(word.word, wordX[i], y + lifts[i], -1, false);
+                    else {
+                        drawFixedWords(layout, words, i, stop, y + lifts[i], -1);
+                        i = stop - 1;
+                    }
+                } else font.paintLabel(word.word, wordX[i], y + lifts[i], -1, false);
+            }
+        });
+    }
+
+    private static int sweepState(int i, int n, int sweepWord, int sweepRow, double headX,
+                                  double fadeW, float[] ww, double[] wordX, int[] wordRow) {
         if (sweepWord >= n) {
             return LIT;
         }
@@ -858,13 +913,26 @@ public final class BlossomLyricStyle implements SharedConstants, SharedRendering
         return fresh;
     }
 
-    private void ensureWordArrays(int n) {
-        if (wordX.length >= n) {
-            return;
+    static void placeWords(Row lay, double x, double wrapW) {
+        if (!lay.place(x, wrapW, DesktopLyricSetting.get())) return;
+        int[] rowStart = lay.rowStart;
+        int n = lay.wordWidths.length;
+        int rows = rowStart.length - 1;
+        for (int r = 0; r < rows; r++) {
+            int from = rowStart[r];
+            int to = Math.min(rowStart[r + 1], n);
+            // 每个物理行各算各的宽度再决定起步点：折行之后每行长短不一，整块用一个偏移
+            // 只会让短行看起来还是贴左。
+            double rowWidth = lay.rowWidths[r];
+            double acc = x + alignOffset(rowWidth, wrapW);
+            for (int i = from; i < to; i++) {
+                lay.wordX[i] = acc;
+                lay.physicalRow[i] = r;
+                acc += lay.wordWidths[i];
+            }
         }
-        wordX = new double[n];
-        wordRow = new int[n];
     }
+
     // ── 时间轴与曲线 ──────────────────────────────────────────────────────────
 
 

@@ -46,13 +46,13 @@ class HudSettingsTaxonomyStaticTest {
     /** 预期的分类标题与顺序：七树相同（模型是共享根的一份），与模型的 CATEGORY_ORDER 一致。 */
     private static final List<String> TITLES = Arrays.asList(
             "常规设置", "播放设置", "歌词设置", "3D 歌词", "灵动岛", "歌曲信息卡",
-            "音乐频谱", "外观设置", "渲染方式", "娱乐", "场景声学", "模板与缓存", "账号安全", "关于");
+            "音乐频谱", "外观设置", "渲染方式", "娱乐", "场景声学", "模板与缓存", "账号与音源", "关于");
 
     /** 预期的每页条目数，与 {@link #TITLES} 同序。 */
     private static final List<Integer> COUNTS = Arrays.asList(
-            8, 26, 32, 42, 31, 5, 10, 17, 5, 23, 5, 41, 5, 3);
+            8, 27, 51, 42, 31, 5, 10, 18, 5, 23, 5, 41, 19, 3);
 
-    private static final int TOTAL = 253;
+    private static final int TOTAL = 288;
 
     @Test
     @DisplayName("分类顺序、每页条目数不许悄悄变")
@@ -68,6 +68,50 @@ class HudSettingsTaxonomyStaticTest {
                 + "并确认 HudSettingsInventoryTest 的基线也重新生成过");
         assertEquals(COUNTS, counts, "某一页的条目数变了");
         assertEquals(TOTAL, sum(counts), "条目总数不再是 " + TOTAL + " 条");
+    }
+
+    @Test
+    void environmentStrengthSubmitsTheChosenPercentExactlyOnce() {
+        var page = EnvironmentHudSection.create();
+        var entry = page.groups[0].entries[1];
+        assertEquals("声场强度", entry.getLabel());
+        List<Integer> writes = new ArrayList<>();
+        for (String choice : entry.getChoices()) EnvironmentHudSection.selectStrength(choice, writes::add);
+        EnvironmentHudSection.selectStrength("未知", writes::add);
+        assertEquals(List.of(25, 50, 75, 100), writes);
+    }
+
+    @Test
+    void lyricSourcesSeparateInGameControlsFromFullscreenControls() {
+        var page = Arrays.stream(HudSettingsModel.categories()).filter(c -> "歌词设置".equals(c.title))
+                .findFirst().orElseThrow();
+        var groups = Arrays.stream(page.groups).map(g -> g.title).toList();
+        assertEquals("样式与大小", groups.get(0));
+        assertEquals(List.of("歌词来源", "全屏歌词", "全屏背景"), groups.subList(groups.size() - 3, groups.size()));
+        var orders = Arrays.stream(page.groups[groups.size() - 3].entries).filter(e -> e.priority() != null).toList();
+        assertEquals(2, orders.size());
+        assertEquals(5, orders.get(0).priority().labels.size());
+        assertEquals(3, orders.get(1).priority().labels.size());
+    }
+
+    @Test
+    void fullscreenStyleSharesTheQuickPanelValueAndRevealsOnlyItsControls() {
+        int before = HudConfig.fullscreenLyricStyle;
+        try {
+            var entries = Arrays.stream(HudSettingsModel.categories())
+                    .flatMap(page -> Arrays.stream(page.groups))
+                    .flatMap(group -> Arrays.stream(group.entries)).toList();
+            var style = entries.stream().filter(e -> "全屏歌词样式".equals(e.getLabel())).findFirst().orElseThrow();
+            var gear = entries.stream().filter(e -> "齿轮装饰".equals(e.getLabel())).findFirst().orElseThrow();
+            style.setChoice("时计");
+            assertEquals("时计", com.muoniumplayer.core.screens.ncm.FullscreenLyricStyle.current().getDisplayName());
+            assertTrue(gear.isVisible());
+            HudConfig.fullscreenLyricStyle = 0;
+            assertEquals("逐行滚动", style.getValueText());
+            assertFalse(gear.isVisible());
+        } finally {
+            HudConfig.fullscreenLyricStyle = before;
+        }
     }
 
     @Test
@@ -114,7 +158,7 @@ class HudSettingsTaxonomyStaticTest {
     }
 
     @Test
-    @DisplayName("滑块条目恰好各出现一次，覆盖 63 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
+    @DisplayName("滑块条目恰好各出现一次，覆盖 65 个生效设置，不暴露退役的毛玻璃 Bloom / Fusion")
     void slidersAppearExactlyOnce() {
         List<String> settings = new ArrayList<String>();
         for (HudSettingsModel.Category category : HudSettingsModel.categories()) {
@@ -126,7 +170,7 @@ class HudSettingsTaxonomyStaticTest {
                 }
             }
         }
-        assertEquals(63, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
+        assertEquals(65, settings.size(), "滑块条目数变了：生效设置应恰好出现一次；旧 GLASS_BLOOM / GLASS_FUSION 仅保留读档兼容");
         assertFalse(settings.contains("GLASS_BLOOM"), "退役的磨砂 bloom 不能作为无效设置暴露");
         assertFalse(settings.contains("GLASS_FUSION"), "参考透镜不使用旧融合描边");
         assertEquals(settings.size(), new HashSet<String>(settings).size(),
@@ -165,6 +209,22 @@ class HudSettingsTaxonomyStaticTest {
         assertTrue(targets.contains(HudSettingsModel.ColorTarget.WORLD_LYRICS),
                 "3D 歌词的文字颜色取色入口缺失");
         assertEquals(Arrays.asList("外观设置"), gridPages, "主题色卡的位置决定侧栏要不要为它单开一页");
+    }
+
+    @Test
+    void globalColorSourceLivesBetweenThemeAndSwatches() {
+        var appearance = Arrays.stream(HudSettingsModel.categories())
+                .filter(c -> "外观设置".equals(c.title)).findFirst().orElseThrow();
+        var group = appearance.groups[0];
+        assertEquals("主题与颜色", group.title);
+        assertEquals("播放器主题", group.entries[0].getLabel());
+        var source = group.entries[1];
+        assertEquals("全局配色", source.getLabel());
+        assertEquals(HudSettingsModel.Kind.CHOICE, source.kind);
+        assertArrayEquals(new String[]{"当前主题", "跟随封面"}, source.getChoices());
+        assertTrue(source.isVisible());
+        assertFalse(source.isLocked());
+        assertEquals(HudSettingsModel.Kind.THEME_GRID, group.entries[2].kind);
     }
 
     @Test
@@ -232,7 +292,7 @@ class HudSettingsTaxonomyStaticTest {
      */
     private static final Set<String> MASTER_SWITCH_LABELS = new HashSet<String>(Arrays.asList(
             "桌面歌词", "歌曲信息栏", "灵动岛", "音乐频谱", "3D 歌词", "场景声学",
-            "桌面歌词样式", "灵动岛样式", "信息卡背景", "动效风格", "播放器主题", "频谱配色", "进阶模式"));
+            "桌面歌词样式", "灵动岛样式", "信息卡背景", "动效风格", "播放器主题", "全局配色", "频谱配色", "进阶模式"));
 
     @Test
     @DisplayName("「哪一面用真玻璃」的四个开关不借用功能总开关的名字")

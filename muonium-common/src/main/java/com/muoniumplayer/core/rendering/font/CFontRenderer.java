@@ -3,7 +3,6 @@ package com.muoniumplayer.core.rendering.font;
 import lombok.Getter;
 import lombok.SneakyThrows;
 import com.muoniumplayer.core.interfaces.SharedConstants;
-import com.muoniumplayer.core.rendering.RGBA;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.utils.math.Mth;
 import com.muoniumplayer.core.utils.other.StringUtils;
@@ -415,17 +414,16 @@ public class CFontRenderer implements Closeable, SharedConstants {
     }
 
     public static String stripControlCodes(String text) {
-        char[] chars = text.toCharArray();
-        StringBuilder f = new StringBuilder();
-        for (int i = 0; i < chars.length; i++) {
-            char c = chars[i];
-            if (c == '\u00a7') {
-                i++;
-                continue;
-            }
-            f.append(c);
+        int first = text.indexOf('\u00a7');
+        if (first < 0) return text;
+        StringBuilder plain = new StringBuilder(text.length());
+        plain.append(text, 0, first);
+        for (int i = first + 2; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '\u00a7') i++;
+            else plain.append(ch);
         }
-        return f.toString();
+        return plain.toString();
     }
 
     public double fontHeight = -1;
@@ -582,22 +580,64 @@ public class CFontRenderer implements Closeable, SharedConstants {
     // ------------------------------------------------------------------
 
     public float drawString(String s, double x, double y, int color) {
-        float r = ((color >> 16) & 0xff) * RenderSystem.DIVIDE_BY_255;
-        float g = ((color >> 8) & 0xff) * RenderSystem.DIVIDE_BY_255;
-        float b = ((color) & 0xff) * RenderSystem.DIVIDE_BY_255;
-        float a = ((color >> 24) & 0xff) * RenderSystem.DIVIDE_BY_255;
-        drawString(s, x, y, r, g, b, a);
+        if (getClass() == CFontRenderer.class) {
+            drawGlyphs(s, x, y, color, color >>> 24, 0f, null);
+        } else {
+            float r = ((color >> 16) & 0xff) * RenderSystem.DIVIDE_BY_255;
+            float g = ((color >> 8) & 0xff) * RenderSystem.DIVIDE_BY_255;
+            float b = ((color) & 0xff) * RenderSystem.DIVIDE_BY_255;
+            float a = ((color >> 24) & 0xff) * RenderSystem.DIVIDE_BY_255;
+            drawString(s, x, y, r, g, b, a);
+        }
         return (float) getStringWidthD(s);
     }
 
     public int drawStringWithShadow(String text, double x, double y, int color) {
+        if (getClass() == CFontRenderer.class) {
+            paintLabel(text, x, y, color, true);
+        } else {
+            // Keep the virtual draw methods for external font implementations.
+            drawString(stripControlCodes(text), x + 1, y + 1, color & 0xff000000);
+            drawString(text, x, y, color);
+        }
+        return getStringWidth(text);
+    }
 
-        int a = (color >> 24) & 0xff;
+    /** The HUD has already shaped and measured these labels. Keep both draws at their
+     * original baselines, with a single glyph-cache lookup for ordinary shadows. */
+    public void paintLabel(String text, double x, double y, int color, boolean shadow) {
+        if (getClass() != CFontRenderer.class) {
+            if (shadow) drawStringWithShadow(text, x, y, color);
+            else drawString(text, x, y, color);
+            return;
+        }
+        Canvas canvas = SkijaGfx.canvas();
+        if (canvas == null || text == null || text.isEmpty() || skFonts.length == 0) return;
+        if (shadow && text.length() <= 1024 && text.indexOf('\u00a7') < 0) {
+            TextBlob blob = cachedBlob(text);
+            if (blob == null) return;
+            double adjust = needsUnicodeShaping(text) ? baselineOffset : 0;
+            drawPlain(canvas, blob, text, x + 1, y + 1 - 2.0 + adjust, color & 0xff000000);
+            drawPlain(canvas, blob, text, x, y - 2.0 + adjust, color);
+            return;
+        }
+        if (shadow)
+            drawGlyphsOn(canvas, stripControlCodes(text), x + 1, y + 1, color & 0xff000000, color >>> 24, 0f, null);
+        drawGlyphsOn(canvas, text, x, y, color, color >>> 24, 0f, null);
+    }
 
-        drawString(stripControlCodes(text), x + 1, y + 1, RGBA.color(0, 0, 0, a));
-        drawString(text, x, y, color);
+    private TextBlob cachedBlob(String text) {
+        TextBlob cached = plainTextBlobs.get(text);
+        if (cached == null) {
+            cached = buildPlainBlob(text);
+            if (cached != null) plainTextBlobs.put(text, cached);
+        }
+        return cached;
+    }
 
-        return this.getStringWidth(text);
+    private static void drawPlain(Canvas canvas, TextBlob blob, String text, double x, double baseline, int color) {
+        if (!MotionTextMasks.draw(canvas, blob, text, x, baseline, color))
+            drawBlob(canvas, blob, x, baseline, color, 0f, null);
     }
 
     public void drawString(String s, double x, double y, Color color) {
@@ -746,19 +786,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
         // Keep formatted text on the original path; plain labels and lyrics
         // can reuse the same native blob throughout their animations.
         if (s.length() <= 1024 && s.indexOf('\u00a7') < 0) {
-            TextBlob blob = plainTextBlobs.get(s);
-            if (blob == null) {
-                blob = buildPlainBlob(s);
-                if (blob != null) {
-                    plainTextBlobs.put(s, blob);
-                }
-            }
+            TextBlob blob = cachedBlob(s);
             if (blob != null) {
                 double baseline = y - 2.0 + (needsUnicodeShaping(s) ? baselineOffset : 0);
-                if (shader == null && glowSigma == 0f && MotionTextMasks.draw(canvas, blob, s, x, baseline, baseArgb)) {
-                    return true;
-                }
-                drawBlob(canvas, blob, x, baseline, baseArgb, glowSigma, shader);
+                if (shader == null && glowSigma == 0f) drawPlain(canvas, blob, s, x, baseline, baseArgb);
+                else drawBlob(canvas, blob, x, baseline, baseArgb, glowSigma, shader);
             }
             return true;
         }
@@ -997,8 +1029,48 @@ public class CFontRenderer implements Closeable, SharedConstants {
         }
     }
 
+    /**
+     * One owned blob for a row of words that share their paint. Origins come from
+     * the lyric layout: keep kerning inside each word, never kern across words.
+     * Complex shaping and formatting still use their original drawing commands.
+     */
+    public TextBlob buildPositionedLabels(int first, int end, java.util.function.IntFunction<String> word,
+                                          java.util.function.IntToDoubleFunction left) {
+        if (skFonts.length == 0 || first >= end) return null;
+        int length = 0;
+        for (int i = first; i < end; i++) {
+            String text = word.apply(i);
+            if (text == null || text.isEmpty() || text.indexOf('\n') >= 0 || text.indexOf('§') >= 0
+                    || needsUnicodeShaping(text) || (length += text.length()) > 512) return null;
+        }
+        var runs = new RunAccumulator(0, null);
+        try {
+            for (int i = first; i < end; i++) {
+                String text = word.apply(i);
+                float origin = (float) left.applyAsDouble(i);
+                double pen = 0;
+                for (int j = 0; j < text.length(); j++) {
+                    char raw = text.charAt(j);
+                    if (Character.isSurrogate(raw)) return null;
+                    char ch = plainCharacter(raw);
+                    GlyphRef ref = glyphRef(ch);
+                    if (ref.fontIndex >= 0) {
+                        runs.add(ref.fontIndex, ref.glyphId, origin + (float) pen, baselineOffset);
+                        pen += ref.advance;
+                    }
+                    if (fontKerning != null && j + 1 < text.length() && text.charAt(j+1) != '\0')
+                        pen += fontKerning.getKerning(ch, text.charAt(j+1), sizePx);
+                }
+            }
+            return runs.buildBlob();
+        } finally {
+            runs.close();
+        }
+    }
+
     private static void drawBlob(Canvas canvas, TextBlob blob, double x, double y,
                                  int argb, float glowSigma, Shader shader) {
+        if (shader == null && SkijaGfx.drawHudGlyphs(canvas, blob, (float)x, (float)y, argb, glowSigma)) return;
         Paint paint = shader != null ? SkijaGfx.fillShader(shader)
                 : glowSigma > 0.01f ? SkijaGfx.fillBlurred(argb, glowSigma) : SkijaGfx.fill(argb);
         try {
@@ -1023,8 +1095,9 @@ public class CFontRenderer implements Closeable, SharedConstants {
      */
     private final class RunAccumulator {
         private final TextBlobBuilder builder = new TextBlobBuilder();
-        private final List<Short> glyphs = new ArrayList<>();
-        private final List<Float> xs = new ArrayList<>();
+        private short[] glyphs = new short[8];
+        private float[] xs = new float[8];
+        private int used;
         private final float glowSigma;
         /** 非 null 时整串字形改用它填充，颜色码与光晕都让位（见 drawStringShaded）。 */
         private final Shader shader;
@@ -1043,26 +1116,22 @@ public class CFontRenderer implements Closeable, SharedConstants {
                 runFontIndex = fontIndex;
                 runY = y;
             }
-            glyphs.add(glyphId);
-            xs.add(x);
+            if (used == glyphs.length) {
+                glyphs = Arrays.copyOf(glyphs, used * 2);
+                xs = Arrays.copyOf(xs, used * 2);
+            }
+            glyphs[used] = glyphId;
+            xs[used++] = x;
         }
 
         private void flushRun() {
-            if (glyphs.isEmpty() || runFontIndex < 0) {
-                glyphs.clear();
-                xs.clear();
-                return;
+            if (used != 0 && runFontIndex >= 0) {
+                builder.appendRunPosH(skFonts[runFontIndex],
+                        used == glyphs.length ? glyphs : Arrays.copyOf(glyphs, used),
+                        used == xs.length ? xs : Arrays.copyOf(xs, used), runY);
+                hasContent = true;
             }
-            short[] g = new short[glyphs.size()];
-            float[] px = new float[xs.size()];
-            for (int i = 0; i < g.length; i++) {
-                g[i] = glyphs.get(i);
-                px[i] = xs.get(i);
-            }
-            builder.appendRunPosH(skFonts[runFontIndex], g, px, runY);
-            hasContent = true;
-            glyphs.clear();
-            xs.clear();
+            used = 0;
         }
 
         TextBlob buildBlob() {
@@ -1257,12 +1326,11 @@ public class CFontRenderer implements Closeable, SharedConstants {
         }
         boolean shouldntAdd = false;
 
-        char[] c = plain.toCharArray();
         double currentLine = 0;
         double maxPreviousLines = 0;
-        for (int i = 0; i < c.length; i++) {
-            char c1 = c[i];
-            char c2 = i + 1 < c.length ? c[i + 1] : '\0';
+        for (int i = 0; i < plain.length(); i++) {
+            char c1 = plain.charAt(i);
+            char c2 = i + 1 < plain.length() ? plain.charAt(i + 1) : '\0';
 
             if (c1 == '\n') {
                 maxPreviousLines = Math.max(currentLine, maxPreviousLines);

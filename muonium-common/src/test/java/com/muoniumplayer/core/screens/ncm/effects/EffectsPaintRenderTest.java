@@ -37,7 +37,9 @@ class EffectsPaintRenderTest {
         host.setAccessible(true);
         Object previous = host.get(null);
         List<Box> textInk = new ArrayList<>();
-        try (Surface surface = Surface.makeRasterN32Premul(940, 560); EffectsPaint paint = new EffectsPaint()) {
+        EffectsPaint.Icon[] icons = EffectsPaint.Icon.values();
+        int height = 310 + (icons.length + 11) / 12 * 74;
+        try (Surface surface = Surface.makeRasterN32Premul(940, height); EffectsPaint paint = new EffectsPaint()) {
             host.set(null, surface.getCanvas());
             surface.getCanvas().clear(0xFFF4F0EA);
             paint.setPalette(EffectsPalette.fromColors(0xF4F0EA, 0xFFFCF7, 0xE7DDD1, 0xD4C6B8, 0x2A2723, 0x817970, 0xB85C38));
@@ -61,14 +63,13 @@ class EffectsPaintRenderTest {
                     paint.buttonLabel(surface.getCanvas(), EffectsTypography.label(), labels[row], col == 0 ? null : EffectsPaint.Icon.IMPORT, box, 0xFF2A2723);
                 }
             }
-            EffectsPaint.Icon[] icons = EffectsPaint.Icon.values();
             for (int i = 0; i < icons.length; i++) {
                 Box box = new Box(22 + (i % 12) * 74, 310 + (i / 12) * 74, 40, 40);
                 paint.round(surface.getCanvas(), box, 14, 0xFFE0D3C7);
                 paint.icon(surface.getCanvas(), icons[i], box.inset(8), 0xFF111111);
             }
             try (Image image = surface.makeImageSnapshot(); Bitmap bitmap = new Bitmap()) {
-                assertTrue(bitmap.allocN32Pixels(940, 560, false));
+                assertTrue(bitmap.allocN32Pixels(940, height, false));
                 assertTrue(image.readPixels(bitmap, 0, 0));
                 for (int i = 0; i < icons.length; i++) {
                     int left = 22 + (i % 12) * 74, top = 310 + (i / 12) * 74;
@@ -95,6 +96,18 @@ class EffectsPaintRenderTest {
             }
             assertFalse(textInk.isEmpty());
         } finally { host.set(null, previous); }
+    }
+
+    @Test
+    void inlineHintKeepsPunctuationWithItsSentence() {
+        String hint = "调低偏向深沉的低音，调高会覆盖更多鼓声。低音炮模式使用固定分频。";
+        try (EffectsPaint painter = new EffectsPaint()) {
+            for (int width = 160; width <= 360; width++) {
+                String[] lines = painter.lines(EffectsTypography.caption(), hint, width);
+                assertEquals(hint, String.join("", lines));
+                for (String line : lines) assertFalse(line.equals("。") || line.equals("，"), "宽度 " + width);
+            }
+        }
     }
 
     @Test

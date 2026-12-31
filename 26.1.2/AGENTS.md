@@ -1,5 +1,15 @@
 # 26.1.2 车道补充规范
 
+## 运行期加载约定
+
+Fabric API 0.155.3+26.1.2 使用五参数 afterExtract 和双参数 HudElement，NeoForge 26.1.2.126 监听 RenderGuiEvent.Post。Minecraft.screen 与 setScreen 直接管理屏幕。在主目标 RenderTarget.blitToScreen()V 末尾复用本树 OpenGL 合成，保留原版图形 API 限制。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
+## 区块绘制与歌词设备（2026-12-29）
+
+已分别核对本树 Fabric Loader 0.19.3 与 API 0.155.3+26.1.2、NeoForge 26.1.2.126 的实际编译依赖。LevelRenderer.prepareChunkRenders(Lorg/joml/Matrix4fc;)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender; 在一次提取中只读同一形参，循环内 Matrix4f(Matrix4fc) 生成的快照只交给 DynamicUniforms.ChunkSectionInfo。DynamicUniformStorage.writeUniforms 通过 CommandEncoder 映射当前缓冲，在返回前调用 ChunkSectionInfo.write。Std140Builder.putMat4f 只读矩阵写入 ByteBuffer。@Share 将副本限制在本次调用，禁止借给后一次相机或阴影提取。只复用第二个 ChunkSectionLayer.values() 只读循环的枚举数组。draw 在原始槽位 19，缺失时原版跳至同一循环末尾，保留自定义分发器的 getRenderSectionSlice 查询。
+
+两个加载器要在 muonium.mixins.json 登记并用导出后的 LevelRenderer 检查实际命中。可用 -Dmuonium.performance.sectionCache=false 关闭复用，-Dmuonium.performance.verifySections=true 开启实机逐次核对。后者有额外开销，不能用于计分。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 `WorldLyricsHudDraw` 使用 `Minecraft.getMainRenderTarget()` 提供的 Blaze3D 目标，`getColorTexture()` 必须指向可用的 `GlTexture`。世界收集与绘制分离，沿用本树 `GameRendererRenderLevelMixin` 在关卡绘制之后的时机，离开当前帧前清掉待提交数据。
@@ -55,6 +65,8 @@
 
 保留 `Port2612StaticTest`、双加载器/依赖、按键与渲染层守卫。世界歌词、屏幕提示、GUI 合成等变化须运行实测。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 与 NeoForge 在主 `RenderTarget.blitToScreen()V` TAIL 调用 `SkijaHost.compositeFrame()`，窗口交换前合成。在 `Window.close()V` HEAD 释放。置顶歌词由本树适配器提供纹理页和几何，回退保留原有游戏路径。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端通过 Window.handle() 获取 GLFW 窗口。主 RenderTarget.blitToScreen()V TAIL 在真实帧调用 beginComposite，GGTU 已处理帧不得重复消费。在 Window.close()V HEAD 关闭。独立界面模式仍在游戏内调用 WorldLyricsHudDraw.presentComposite。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

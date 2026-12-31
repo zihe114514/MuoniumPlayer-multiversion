@@ -22,7 +22,13 @@ class SpectrumFullWidthBatchStaticTest {
         int pathSnapshot = source.indexOf("try(Path path=builder.snapshot())", loopStart);
         assertTrue(loopStart >= 0 && pathSnapshot > loopStart, "bar builder loop or path submission changed");
         String barLoop = source.substring(loopStart, pathSnapshot);
-        assertTrue(barLoop.contains("builder.addRRect("), "bars must be accumulated into a shared path");
+        assertEquals(1, occurrences(barLoop, "PathBuilder._nAddRRect(builder._ptr,"),
+                "each bar must append its rounded rectangle to the same path");
+        assertTrue(barLoop.contains("PathDirection.COUNTER_CLOCKWISE.ordinal(), 0)"),
+                "the native append must preserve Skija's rounded-rectangle winding");
+        assertTrue(source.contains("private final float[] radius = new float[1]"));
+        assertFalse(barLoop.contains("new float[") || barLoop.contains("RRect.make"),
+                "bar geometry must reuse radius storage");
         assertFalse(barLoop.contains("canvas.draw"), "never submit one GPU draw per bar");
         assertEquals(1, occurrences(source, "canvas.drawPath(path,paint)"),
                 "the full-width spectrum should submit its completed batch once");

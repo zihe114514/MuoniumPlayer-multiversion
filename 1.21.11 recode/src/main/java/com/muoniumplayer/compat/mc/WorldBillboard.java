@@ -67,6 +67,25 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
     private WorldBillboard() {
     }
 
+    /** Client thread, between the last submitted frame and unmounting the resource pack. */
+    static void releaseSessionTextures() {
+        var textures = Minecraft.getInstance().getTextureManager();
+        for (var id : trailCanvasRl) if (id != null) textures.release(id);
+        for (var id : new Identifier[] {glowRl, trailRl, haloRl, starRl, streakRl}) {
+            if (id != null) textures.release(id);
+        }
+        SHADER_TYPES.clear();
+        SONNET_TYPES.clear();
+        java.util.Arrays.fill(trailCanvasRl, null);
+        java.util.Arrays.fill(trailCanvasTex, null);
+        forceVanillaType = false;
+        glowRl = null;
+        glowTex = null;
+        glowKey = "";
+        trailRl = haloRl = starRl = streakRl = null;
+        glowError = trailCanvasError = trailError = haloError = starError = streakError = false;
+    }
+
     // ==================== 光影包适配：渲染类型单点分发 ====================
 
     /**
@@ -934,7 +953,9 @@ public final class WorldBillboard implements WorldLyricsRenderer.Host {
                 trailCanvasH[slot] = capH;
             }
             if (picture != null) {
-                int glId = ((com.mojang.blaze3d.opengl.GlTexture) tex.getTexture()).glId();
+                // NeoForge may wrap the GL resource. Keep the owner as the texture cache key.
+                int glId = WorldLyricsBridge.textureId(tex.getTexture());
+                if (glId == 0) return false;
                 boolean rendered = sonnet
                         ? com.muoniumplayer.render.skija.SkijaTrailRenderer.renderSonnet(picture, w, h,
                                 tex.getTexture(), glId, trailCanvasW[slot], trailCanvasH[slot])

@@ -299,18 +299,21 @@ class SheetMotionStaticTest {
         String nav = read(NCM.resolve("panels").resolve("SidebarHeader.java"));
         assertTrue(nav.contains("private final class SourcePill") && nav.contains("openMusicSourceManager(SheetHeroRelay.from(this.getX(), this.getY(),"),
                 "来源按钮不再交出起点：接力整趟放弃");
-        assertTrue(read(ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "MusicSourceOverlay.java"))).contains("hero(card)"),
-                "音乐来源没有标出落点卡片");
-        assertTrue(read(ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "AccountManagerOverlay.java"))).contains("hero(card)"),
-                "账号管理没有标出落点卡片");
+        String settings = read(NCM.resolve("SPlayerSettingsSheet.java"));
+        assertTrue(settings.contains("SheetHeroRelay.render(accountOrigin, body.getX()")
+                && settings.contains("accountOrigin = origin;"), "账号与来源的接力必须落到设置标题");
         assertTrue(read(NCM.resolve("panels").resolve("MusicWidget.java"))
                         .contains("openAddToPlaylist(music, SheetHeroRelay.from("),
                 "歌曲行的「+」不再交出起点");
 
         // 起点必须在 onInit 之前交出去 —— 那时弹窗骨架还没建。
         String screen = read(ProjectPaths.sourceFile(Paths.get("com/muoniumplayer/core/screens/ncm", "NCMScreen.java")));
+        assertTrue(body(screen, "public void openMusicSourceManager(SheetHeroRelay.Origin heroFrom)")
+                .contains("openAccountManager(heroFrom)"));
+        assertTrue(body(screen, "public void openAccountManager(SheetHeroRelay.Origin heroFrom)")
+                .contains("settingsSheet.showAccounts()"));
         for (String opener : new String[]{"openAccountManager(SheetHeroRelay.Origin heroFrom)",
-                "openMusicSourceManager(SheetHeroRelay.Origin heroFrom)",
+
                 "openAddToPlaylist(Music music, SheetHeroRelay.Origin heroFrom)"}) {
             String body = body(screen, "public void " + opener);
             int claim = body.indexOf("claimHero(heroFrom)");

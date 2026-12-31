@@ -80,7 +80,7 @@ public final class DxOverlay {
                 firstAllowed = revision + 1;
                 lastDraw = 0;
             }
-            if (lastDraw == 0 || (scene.changed(layers) && now - lastDraw >= 1_000_000_000L / RenderMode.fps())) {
+            if (lastDraw == 0 || (scene.changed(layers) && now - lastDraw >= RenderMode.frameIntervalNanos())) {
                 Picture picture = scene.copy(layers, worker.width, worker.height);
                 worker.send(picture, ++revision);
                 scene.submitted();

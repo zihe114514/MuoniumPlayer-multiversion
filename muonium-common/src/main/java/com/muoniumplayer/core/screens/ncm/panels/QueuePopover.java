@@ -10,6 +10,8 @@ import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.screens.ncm.NCMPanel;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.TransitionCurveCache;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -43,8 +45,8 @@ import io.github.humbleui.types.RRect;
  */
 public class QueuePopover extends NCMPanel implements QueueSurface {
 
-    /** SPlayer：{@code w-[352px]}（352px）。 */
-    private static final double POPOVER_WIDTH = SPlayerStyle.px(352);
+    /** 桌面宽度为长曲名和拖动把手留位，小窗按内容区收窄。 */
+    private static final double POPOVER_WIDTH = SPlayerStyle.px(392);
     /** SPlayer：{@code h-[min(68vh,520px)]}。 */
     private static final double MAX_HEIGHT = SPlayerStyle.px(520);
     private static final double HEIGHT_FRACTION = .68;
@@ -77,13 +79,13 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     /** 列表至少给一行的高度，免得只有一首时被压没。 */
     private static final double LIST_MIN = PlayQueuePanel.SLOT_HEIGHT;
 
-    /** SPlayer：{@code animate-popover-in} 默认倍率下 150ms、{@code animate-popover-out} 100ms。 */
-    private static final double OPEN_MS = 450.0;
-    private static final double CLOSE_MS = 300.0;
+    /** SPlayer：{@code animate-popover-in} 默认倍率下 210ms、{@code animate-popover-out} 130ms。 */
+    private static final double OPEN_MS = 630.0;
+    private static final double CLOSE_MS = 390.0;
     /** 一帧最多补这么多毫秒：只挡切后台回来这类断档，正常卡顿照常按实时走。 */
     private static final double MAX_FRAME_MS = 40.0;
-    /** SPlayer：{@code translateY(6px)} —— 弹层从触发按钮的方向长出来。 */
-    private static final double TRAVEL = SPlayerStyle.px(6);
+    /** SPlayer：{@code translateY(12px)} —— 弹层从触发按钮的方向长出来。 */
+    private static final double TRAVEL = SPlayerStyle.px(12);
 
     private static final String TITLE = "播放列表";
     private static final String EMPTY = "播放列表为空";
@@ -102,6 +104,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     private final EmptyIcon emptyIcon = new EmptyIcon();
     private LabelWidget title;
     private LabelWidget count;
+    private final HeaderMark mark = new HeaderMark();
+    private final RemovalNotice removal = new RemovalNotice();
+    private static final double UNDO_HEIGHT = SPlayerStyle.px(41);
     private LabelWidget emptyLabel;
     /** 表头两行字的实际高度：标题字高 + 间距 + 副标题字高。字体没就绪时退回 CSS 行高。 */
     private double titleHeight = TITLE_LINE;
@@ -124,14 +129,20 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     private double headerHeight;
     /** 列表位这一帧的高度（含上下 {@code py-1}）。 */
     private double listHeight;
+    private final Tween heightMotion = new Tween(0, 195, TransitionCurveCache.MOTION);
+    private final Tween undoMotion = new Tween(0, 155, TransitionCurveCache.MOTION);
+    private boolean firstMeasure = true;
+    private float undoReveal;
+    private String status = "";
 
     @Override
     public void onInit() {
         this.getChildren().clear();
         this.setClickable(false);
+        enableTooltipLayer(this::isOpen);
 
         // 字体在 onInit 里取：构造期 FontManager 可能还没就绪（与 PlayQueuePanel 同一个做法）。
-        CFontRenderer titleFont = SPlayerStyle.textSm(true);
+        CFontRenderer titleFont = SPlayerStyle.textBase(true);
         CFontRenderer subtitleFont = SPlayerStyle.textXs(false);
         this.titleHeight = titleFont != null ? Math.max(TITLE_LINE, titleFont.getStringHeight(TITLE)) : TITLE_LINE;
         this.subtitleHeight = subtitleFont != null
@@ -139,9 +150,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.title = new LabelWidget(() -> this.content.inRoom() ? "一起听歌单" : TITLE, titleFont);
         this.title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
         this.count = new LabelWidget(() -> {
-            String message = this.content.status();
+            String message = status;
             String count = "共 " + this.content.getItemCount() + " 首";
-            return message.isEmpty() ? count : count + " · " + message;
+            return message.isEmpty() || this.content.canUndo() ? count : count + " · " + message;
         }, subtitleFont);
         this.emptyLabel = new LabelWidget(EMPTY, subtitleFont);
 
@@ -160,6 +171,9 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
                 .setColor(SPlayerStyle.bright())
                 .setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f)));
 
+        this.addChild(mark, removal);
+        mark.setClickable(false);
+        removal.setClickable(false).setTooltip(() -> removal.message);
         this.title.setClickable(false);
         this.addChild(this.title);
         this.title.setBeforeRenderCallback(() -> this.title.setColor(SPlayerStyle.onSurface()));
@@ -179,7 +193,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         });
         this.addChild(this.flowSort);
         this.undo = new SPlayerButton(null, () -> "撤销", SPlayerButton.Variant.TERTIARY)
-                .font(SPlayerStyle.textXs(true)).primaryTint(true);
+                .font(SPlayerStyle.textXs(true)).primaryTint(true).disabled(() -> !content.canUndo());
         this.undo.setTooltip("恢复刚移除的歌曲");
         this.undo.setOnClickCallback((x, y, button) -> {
             if (button == 0) this.content.undoRemoval();
@@ -188,6 +202,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.addChild(this.undo);
 
         this.locate = SPlayerButton.icon(SPlayerIcons.LOCATE, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, -1.5, 0)
                 .iconSize(HEADER_ICON)
                 .disabled(() -> this.content.getItemCount() == 0);
         this.locate.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -198,6 +213,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.locate.setTooltip("回到列表顶部");
 
         this.clear = SPlayerButton.icon(SPlayerIcons.TRASH, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, -1, -7)
                 .iconSize(HEADER_ICON)
                 .disabled(() -> !this.canClear());
         this.clear.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
@@ -208,6 +224,7 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         this.clear.setTooltip("清空播放列表");
 
         this.close = SPlayerButton.icon(SPlayerIcons.CLOSE, SPlayerButton.Variant.GHOST)
+                .iconMotion(0, 0, 14)
                 .iconSize(HEADER_ICON);
         this.close.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton != 0) return false;
@@ -259,6 +276,10 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
 
     public void setOpen(boolean open) {
         if (this.open == open) return;
+        if (open && !isVisible()) {
+            firstMeasure = true;
+            undoMotion.jump(0);
+        }
         this.open = open;
         // 列表的开关状态与弹层同步：重开时保留滚动位置。
         this.content.setOpen(open);
@@ -298,6 +319,12 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
             child.setAlpha(alpha);
         }
 
+        float heading = PlaybackBarMotion.smooth(animation.value(), .04, .80);
+        float caption = PlaybackBarMotion.smooth(animation.value(), .16, .96);
+        title.setAlpha(alpha * heading);
+        count.setAlpha(alpha * caption);
+        emptyIcon.setAlpha(alpha * heading);
+        emptyLabel.setAlpha(alpha * caption);
         double width = Math.min(POPOVER_WIDTH, Math.max(80.0, this.getWidth() - COLLISION_PADDING * 2.0));
         // 右缘贴触发按钮；没收到锚点就退回贴内容区右缘。
         // 锚点是绝对坐标，这里的 x 是相对本面板的：减掉自己的原点才是面板坐标系里的位置。
@@ -308,7 +335,10 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
                 Math.max(COLLISION_PADDING + width, anchor));
         double x = right - width;
 
-        this.headerHeight = HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP + this.subtitleHeight
+        boolean showUndo = this.content.canUndo();
+        undoReveal = (float) undoMotion.update(showUndo ? 1 : 0, SPlayerStyle.frameNanos());
+        double noticeHeight = UNDO_HEIGHT * undoReveal;
+        this.headerHeight = noticeHeight + HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP + this.subtitleHeight
                 + HEADER_PAD_BOTTOM;
 
         // 高度：内容有多少就多高，封顶 min(宿主高的 68%, 520px)，并给表头与上下留白让位。
@@ -320,10 +350,16 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         // measureEmbedded 会先把行与队列对齐，所以「空不空」必须在它之后判——否则队列刚从空
         // 变非空的那一帧，空状态图标会与第一行叠在一起。
         this.content.measureEmbedded(maxListHeight);
+        status = this.content.status();
         boolean empty = this.content.getItemCount() == 0;
         this.emptyIcon.setHidden(!visible || !empty);
         this.emptyLabel.setHidden(!visible || !empty);
-        this.listHeight = empty ? EMPTY_MIN : this.content.getEmbeddedListHeight() + LIST_PAD_Y * 2;
+        double targetHeight = empty ? EMPTY_MIN : content.getEmbeddedListHeight() + LIST_PAD_Y * 2;
+        if (firstMeasure) heightMotion.jump(targetHeight);
+        firstMeasure = false;
+        listHeight = Math.min(maxHeight - headerHeight,
+                heightMotion.update(targetHeight, SPlayerStyle.frameNanos()));
+        content.presentHeight(listHeight - LIST_PAD_Y * 2);
         double height = this.headerHeight + this.listHeight;
 
         // 底边贴在内容区下沿上方 SIDE_OFFSET 处；收起时往触发按钮的方向（下）沉 TRAVEL 并淡出。
@@ -339,20 +375,37 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
                 width - LIST_PAD_X * 2.0);
 
         this.surface.setBounds(width, height).setPosition(x, y).setAlpha(alpha);
-        this.title.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP);
-        this.count.setPosition(x + HEADER_PAD_X, y + HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP);
-        this.count.setMaxWidth(width - HEADER_PAD_X * 2);
+        double iconSize = SPlayerStyle.px(34);
+        boolean compact = width < SPlayerStyle.px(315);
+        double indent = compact ? 0 : iconSize + SPlayerStyle.px(10);
+        mark.setHidden(compact);
+        mark.setAlpha(alpha * heading);
+        mark.setBounds(x + HEADER_PAD_X, y + HEADER_PAD_TOP + (titleHeight + SUBTITLE_GAP + subtitleHeight - iconSize) / 2,
+                iconSize, iconSize);
+        this.title.setPosition(x + HEADER_PAD_X + indent, y + HEADER_PAD_TOP + SPlayerStyle.px(4) * (1 - heading));
+        this.count.setPosition(x + HEADER_PAD_X + indent, y + HEADER_PAD_TOP + this.titleHeight + SUBTITLE_GAP
+                + SPlayerStyle.px(5) * (1 - caption));
+        this.count.setMaxWidth(Math.max(1, width - HEADER_PAD_X * 2 - indent));
 
-        // 按钮垂直方向对齐标题那一行，而不是整块表头的中心：SPlayer 是 items-start。
+        // 工具按钮与两行标题整体居中，不随撤销条改变对齐方式。
         double buttonY = y + HEADER_PAD_TOP + (this.titleHeight - HEADER_BUTTON) * .5;
+        buttonY += (subtitleHeight + SUBTITLE_GAP) / 2;
         double buttonX = x + width - HEADER_PAD_X - HEADER_BUTTON;
         this.close.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
         buttonX -= HEADER_BUTTON + HEADER_BUTTON_GAP;
         this.clear.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
         buttonX -= HEADER_BUTTON + HEADER_BUTTON_GAP;
         this.locate.setBounds(HEADER_BUTTON, HEADER_BUTTON).setPosition(buttonX, buttonY);
-        boolean showUndo = this.content.canUndo();
-        this.undo.setHidden(!showUndo);
+        close.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), 0, .68));
+        clear.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), .07, .79));
+        locate.setAlpha(alpha * PlaybackBarMotion.smooth(animation.value(), .14, .90));
+        float strip = PlaybackBarMotion.smooth(undoReveal, .72, 1);
+        removal.setHidden(strip <= 0);
+        removal.setAlpha(alpha * strip);
+        this.undo.setHidden(strip <= 0);
+        this.undo.setAlpha(alpha * strip);
+        this.undo.setClickable(showUndo && strip > .6f);
+        if (showUndo && this.content.canUndo()) removal.message = status;
         boolean showSort = this.content.canSort();
         this.flowSort.setHidden(!showSort);
         if (showSort) {
@@ -360,13 +413,19 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
             buttonX -= sortWidth + HEADER_BUTTON_GAP;
             this.flowSort.setBounds(sortWidth, HEADER_BUTTON).setPosition(buttonX, buttonY);
         }
-        if (showUndo) {
-            double undoWidth = SPlayerStyle.px(48);
-            this.count.setMaxWidth(Math.max(0, width - HEADER_PAD_X * 2 - undoWidth));
-            this.undo.setBounds(undoWidth, this.subtitleHeight + SUBTITLE_GAP)
-                    .setPosition(x + width - HEADER_PAD_X - undoWidth, y + HEADER_PAD_TOP + this.titleHeight);
+        if (!undo.isHidden()) {
+            double undoWidth = SPlayerStyle.px(54);
+            double stripTop = y + headerHeight - SPlayerStyle.px(38) + SPlayerStyle.px(8) * (1 - undoReveal);
+            double stripHeight = SPlayerStyle.px(32);
+            removal.setBounds(x + HEADER_PAD_X, stripTop, width - HEADER_PAD_X * 2, stripHeight);
+            this.undo.setBounds(undoWidth, SPlayerStyle.px(26))
+                    .setPosition(x + width - HEADER_PAD_X - undoWidth - SPlayerStyle.px(4),
+                            stripTop + SPlayerStyle.px(3));
         }
-        this.title.setMaxWidth(Math.max(0, buttonX - x - HEADER_PAD_X - HEADER_BUTTON_GAP));
+        this.title.setMaxWidth(Math.max(0, buttonX - x - HEADER_PAD_X - indent - HEADER_BUTTON_GAP));
+        if (!status.isEmpty()) {
+            this.count.setMaxWidth(Math.max(1, buttonX - x - HEADER_PAD_X - indent - HEADER_BUTTON_GAP));
+        }
 
         // 空状态：图标在上、文字在下，整体在列表位里垂直居中。
         double centerX = x + width * .5;
@@ -387,6 +446,13 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
     protected void afterRenderChildren(double mouseX, double mouseY) {
         // 表头下面那条 border-b border-on-surface/8：压在内容之上，横贯整个弹层宽度。
         if (!this.isVisible()) return;
+        if (!undo.isHidden() && undoReveal > 0) {
+            double inset = SPlayerStyle.px(7);
+            double lineWidth = (undo.getWidth() - inset * 2) * content.undoRemaining();
+            double y = undo.getY() + undo.getHeight() - SPlayerStyle.px(1);
+            SPlayerStyle.line(undo.getX() + inset, y, undo.getX() + inset + lineWidth, y,
+                    SPlayerStyle.px(1.4), SPlayerStyle.a(SPlayerStyle.primary(), .85, undo.getAlpha()));
+        }
         SPlayerStyle.line(this.surface.getX(), this.surface.getY() + this.headerHeight,
                 this.surface.getX() + this.surface.getWidth(), this.surface.getY() + this.headerHeight,
                 SPlayerStyle.px(1), SPlayerStyle.a(SPlayerStyle.onSurface(), .08, this.surface.getAlpha()));
@@ -411,6 +477,33 @@ public class QueuePopover extends NCMPanel implements QueueSurface {
         if (!this.open || !this.isVisible()) return false;
         return this.isHovered(mouseX, mouseY, this.surface.getX(), this.surface.getY(),
                 this.surface.getWidth(), this.surface.getHeight());
+    }
+
+    private static final class HeaderMark extends AbstractWidget<HeaderMark> {
+        @Override public void onRender(double mx, double my) {
+            double r = getWidth() / 2;
+            int color = SPlayerStyle.primary();
+            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), r * .62,
+                    SPlayerStyle.a(color, .14, getAlpha()));
+            SPlayerIcons.draw(SPlayerIcons.LIST_MUSIC, getX() + r, getY() + r, r * 1.12,
+                    SPlayerStyle.a(color, 1, getAlpha()));
+        }
+    }
+
+    private static final class RemovalNotice extends AbstractWidget<RemovalNotice> {
+        String message = "";
+
+        @Override public void onRender(double mx, double my) {
+            int color = SPlayerStyle.primary();
+            double pad = SPlayerStyle.px(10);
+            double cy = getY() + getHeight() / 2;
+            SPlayerStyle.fill(getX(), getY(), getWidth(), getHeight(), pad, SPlayerStyle.a(color, .085, getAlpha()));
+            var font = SPlayerStyle.textXs(false);
+            double limit = getWidth() - SPlayerStyle.px(78);
+            if (font != null && limit > 0) {
+                SPlayerStyle.text(font, message, getX() + pad, cy, limit, SPlayerStyle.a(SPlayerStyle.onSurface(), 1, getAlpha()));
+            }
+        }
     }
 
     /** 空状态那枚 {@code IconLucideListMusic}，{@code size-8 opacity-40}。 */

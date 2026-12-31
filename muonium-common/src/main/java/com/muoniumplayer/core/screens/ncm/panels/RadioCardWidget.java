@@ -4,6 +4,7 @@ import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.dto.DjRadio;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.Textures;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
@@ -53,7 +54,7 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
     private double width = -1.0;
     /** 所属网格容器：宽度变化时失效它的排版签名（layoutGrid 分发后由面板回填）。 */
     private ScrollPanel gridContainer;
-    private float coverHover;
+    private final ActionFeedback feedback = new ActionFeedback();
     private boolean coverLoaded = false;
     /** 封面加载重试节拍器：与歌单卡同一条 20 帧（约 1/3 秒）节拍。 */
     private int coverRetryFrame = 19;
@@ -64,6 +65,7 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
 
     public RadioCardWidget(DjRadio radio, Runnable clickAction, Runnable rightClickAction) {
         this.radio = radio;
+        useClickBounds();
         this.clickAction = clickAction;
         this.rightClickAction = rightClickAction;
 
@@ -90,10 +92,12 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
         this.setShouldOverrideMouseCursor(rightClickAction != null || clickAction != null);
         this.setOnClickCallback((relativeX, relativeY, mouseButton) -> {
             if (mouseButton == 0 && clickAction != null) {
+                feedback.click();
                 clickAction.run();
                 return true;
             }
             if (mouseButton == 1 && rightClickAction != null) {
+                feedback.click();
                 rightClickAction.run();
                 return true;
             }
@@ -103,13 +107,6 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
         this.setBeforeRenderCallback(() -> {
             this.updateCoverLoad();
             this.applyWidth();
-
-            coverHover = SPlayerStyle.approach(coverHover, cover.isHovering() ? 1f : 0f);
-            final double side = this.coverSide() + COVER_HOVER_EXPANSION * coverHover;
-            final double inset = (this.getWidth() - side) * .5;
-            if (cover.getWidth() != side || cover.getX() != inset) {
-                cover.setBounds(inset, 0, side, side).setRadius(COVER_RADIUS);
-            }
 
         });
 
@@ -160,8 +157,22 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        // 全部视觉由子控件承担（封面 + 两行文字），进场推进在 beforeRender 里做；
-        // 这里只剩基类抽象方法需要落实。
+        boolean inside = gridContainer == null || isHovered(mouseX, mouseY, gridContainer.getX(),
+                gridContainer.getY(), gridContainer.getWidth(), gridContainer.getHeight());
+        feedback.update(inside && testHovered(mouseX, mouseY) && (clickAction != null || rightClickAction != null));
+        double side = coverSide() * (1 - .035 * feedback.press() + .012 * feedback.rebound())
+                + COVER_HOVER_EXPANSION * feedback.hover();
+        double inset = (getWidth() - side) * .5;
+        if (cover.getWidth() != side || cover.getRelativeX() != inset) {
+            cover.setBounds(inset, 0, side, side).setRadius(COVER_RADIUS);
+        }
+    }
+
+    @Override
+    protected void afterRenderChildren(double mouseX, double mouseY) {
+        if (feedback.hover() <= 0) return;
+        SPlayerStyle.stroke(cover.getX(), cover.getY(), cover.getWidth(), cover.getHeight(), COVER_RADIUS,
+                SPlayerStyle.px(1.6), SPlayerStyle.a(SPlayerStyle.primary(), .82 * feedback.hover(), getAlpha()));
     }
 
     private double coverSide() {
@@ -229,11 +240,13 @@ public class RadioCardWidget extends AbstractWidget<RadioCardWidget> {
 
     @Override
     public void onViewportExit() {
+        feedback.reset();
         if (!this.entrance.isFinished()) this.finishEntranceAnimation();
     }
 
     @Override
     public void finishTransientAnimations() {
+        feedback.reset();
         this.finishEntranceAnimation();
         this.entranceQueue = null;
         super.finishTransientAnimations();

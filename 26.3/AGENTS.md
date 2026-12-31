@@ -3,6 +3,10 @@
 > 继承仓库根 `AGENTS.md`；共享源码另遵守 `muonium-common/AGENTS.md`。核对：2026-11-11。
 > 26.3 是新功能宿主适配与实测基准，**不是共享层语言/API 基线**。
 
+## 运行中加载播放器
+
+本树 RuntimeHost 负责 Minecraft.gui 的屏幕切换、游戏版本与 RenderPearl 窗口提交。Fabric API 0.161.0+26.3 的 afterExtract 使用五个参数，HUD 使用提取器和 DeltaTracker，NeoForge 26.3.0.16-beta 使用 RenderGuiEvent.Post。普通安装沿用原入口与 Mixin。复用原 SkijaHost、SkijaVulkanLayer 和 DxSession，验证规则见仓库根的「主包运行期接入与版本维护」。
+
 ## API 使用与移植约束（强制）
 
 - 本树分为 **Minecraft 26.3 × Fabric** 与 **Minecraft 26.3 × NeoForge** 两个独立核实组合；分别以当前实际解析的 loader/API 依赖、映射和访问配置为准。主开发树身份不赋予本树 API 跨版本有效性。
@@ -11,6 +15,21 @@
 - 跨树/跨加载器只复用已确认一致的业务语义；底层适配按实际分别实现，不为统一代码强行套用 API。
 - 查不到准确依据时明确“未确认”，不得猜替代 API、用空实现假装支持或通过升级依赖掩盖问题。执行根规范「API 与版本事实」的证据要求。
 - 分别记录两组合的核实、编译及实测结果；未验证不得写成通过，一侧成功不得称“双加载器已兼容”。
+
+## 区块绘制与世界歌词（2026-12-29）
+
+- 26.3 Fabric Loader 0.19.5、Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 的 LevelRenderer 字节码分别核对过。两端的 `extractSectionDrawGroups(ZLjava/util/List;Ljava/util/Map;)I` 在分发器加锁后逐区块读取 SectionMesh。原版循环从位置 94 开始调用 ChunkSectionLayer.values()，位置 13 的局部变量是唯一的 SectionMesh。两端的 `DynamicGpuData.ChunkSectionInfo(int,int,int,float)` 和 `DynamicGpuData.IndexedDraw(int,int,int,int,int)` 是只含标量的不可变记录。
+- SectionDrawMixin 只在上述提取方法内筛选空层、复用完全相同的记录。两个组合的 `SectionMesh.SectionDraw` 位于局部槽 20，调用 `SectionRenderDispatcher.getRenderSectionSlice(SectionMesh, ChunkSectionLayer)` 位于偏移 140。每个组的新 `ArrayList()` 分别在 Fabric 的 471 和 NeoForge 的 468 创建。只传递上一轮的容量提示，新旧列表相互独立。
+- SectionMeshMixin 仅在原版 CompiledSectionMesh 自身保留其层掩码和弱引用。两端的 CompileTask 都会构造新网格，ResortTransparencyTask 只重排 TRANSLUCENT。仅 SOLID 与 CUTOUT 的非自定义索引、已上传且未关闭的切片可命中。分发器变更、回收、setVertexBufferUploaded(ChunkSectionLayer)、setIndexBufferUploaded(ChunkSectionLayer) 或 close() 都会使缓存失效。透明层、特殊网格和分发器子类继续从原处查询。两端均检查 `GpuBuffer.isClosed()Z`。不得跨网格持有设备资源。
+- 更换加载器、映射或渲染器后须重新核对注入点。可用 `-Dmuonium.performance.sectionCache=false` 关闭运行优化。用 `-Dmuonium.performance.verifySections=true` 在移动视角诊断中逐次与原版查询的缓冲身份和偏移比较。此类检查不参与性能计分。
+- 26.3 的 `PoseStack.isEmpty()Z` 表示回到根位，复用姿态栈前必须满足这个条件。图集页局部写入和 `DynamicTexture.upload()V`、`close()V` 会通知 DX12 副本失效。两个加载器的 `muonium.mixins.json` 和运行时导出的 LevelRenderer 都须核对。探针源码位于 [bench](bench/README.md)，不得进入交付包。
+
+### Vulkan 的 HUD 重绘与呈现
+
+- 26.3 Fabric 0.19.5 与 NeoForge 26.3.0.16-beta 分端核对过 Minecraft.renderFrame 中的 blitFromTexture、CommandEncoder.submit、GpuSurface.present 顺序，位置分别为 606/686/716 和 619/699/729。VulkanCommandEncoder.submit()V 关闭 VulkanQueue.Submission，由 vkQueueSubmit2KHR 向同一图形队列提交。VulkanGpuSurface.present()V 的 RETURN 之后才能将已排队的备用图层标为可写。
+- 普通 HUD 可复用另一个已交给 Skia 的图层。两张纹理归窗口所有，额外一张最多 32 MiB。重用上一张时不交换。主界面、实时底图、生成帧路径和同帧重复写保持原来的显式提交。窗口重建先排空队列再释放借用的表面和纹理。可用 -Dmuonium.performance.rotateVulkanHud=false 对照。
+- 窗口诊断只在 Minecraft.isGameLoadFinished()Z 为真后运行。两端的 onResourceLoadFinished(GameLoadCookie) 都更新 gameLoadFinished，避免探针自动退出时资源线程仍在创建管线。游戏内正常绘制不受这个诊断闸门影响。
+- 两端都完成Vulkan 窗口探针的 120 次逐帧颜色回读、120 次呈现、118 次图层轮换和一次窗口尺寸变化。此处验证的是游戏 Vulkan 的窗口层，Windows 独立 HUD 的提交另计。
 
 ## 配置快照
 
@@ -60,15 +79,25 @@
 保留 `Port263StaticTest`、布局、输入、渲染与打包守卫。按影响实测启动/切歌/切屏、SDL 输入、resize/失焦、世界歌词/光影及资源释放；性能结论记录场景、基线和测量数据。
 
 
-### Windows DX12 独立界面层（2026-12-18）
+### Windows 独立界面层（2026-12-28）
 
-本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。游戏窗口仍使用 RenderPearl OpenGL。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。默认关闭，Vulkan 入口不加载该 DLL。
+NeoForge 26.3.0.16-beta 的 `Minecraft.exitWorldAndClose()V` 经 `ClientLifecycleHooks.handleClientStopping` 投递 `ClientStoppingEvent`，由播放器停止播放。随后 `Minecraft.close()V` 关闭 GPU 表面与渲染器，经 `handleClientStopped` 在 `NeoForge.EVENT_BUS` 投递 `ClientStoppedEvent`。仅在后一事件等待 `ListeningStats.flush()` 完成，避开 FML 关闭模块后的类加载。
+
+Fabric 和 NeoForge 经共享 MuoniumPlayerExtension.init 登记 Display::getHwnd。SDL3 游戏窗口上的 Direct3D 12 和 Vulkan 界面由 DxPresentation 管理独立代。保留 GlSurfaceMixin 的 GgtuFrame.handled() 守卫以及 IRC 依赖的 compositeFrame(int)、composeLayers(int)。VulkanGpuSurface 的 blitFromTexture 在 SkijaVulkanLayer.renderUi 中尝试交接，afterPresent 统计真实帧。窗口线程交接，合成线程独立 Present，不读 SDL 或游戏对象。世界歌词留在游戏。普通截屏与其他指定目标 FBO、依赖游戏纹理或岛屿顶层回调的场景须检查回退。
+
+实时玻璃依赖 GL 互操作。核对日志中的 GPU layer handoff、尺寸变化和后端热切换，确认采样按游戏帧更新，独立队列仍可提交运镜。无法取得同适配器输入时保留普通独立输出能力。验证独立动画需关闭 composition.probe，分开记录 gameSwaps、dxgiPresents 与 uiBetweenUpdates。
+
+在设置 MUONIUM_DX12_NATIVE 和 MUONIUM_VULKAN_INTEROP=1 后检查 CompositionPlaybackTest 和 DxInteropTest，额外在带 IRC 的成品中分开验证独立提交和宿主耗时。诊断标记不得作为真实 UI 动画的证据。
+
+### OpenGL 窗口的旧共享纹理模式
+
+本树 Fabric Loader 0.19.5 + Fabric API 0.161.0+26.3 和 NeoForge 26.3.0.16-beta 分别核对。两端 LWJGL OpenGL 3.4.3 与 Skija 0.143.17。此兼容模式使用 RenderPearl OpenGL 和 `-Dmuonium.dx12.composition=false`，不开启独立 Vulkan。启动参数、DLL 编译和探针见 [原生模块说明](../native/d3d12/README.md)。
 
 两个加载器现有的 `GlSurfaceMixin` 都针对 `com.mojang.renderpearl.backend.opengl.GlSurface`。升级逐端核实 `present()V`、`close()V` 和 Window.getWidth/getHeight 的像素尺寸，确认 `present` 中的 SDL 窗口交换时序。HEAD 在 FBO 0 合成，RETURN 只用于探针计数，close HEAD 在 GL 仍可用时释放导入。
 
 共享根 `compat/d3d12/` 和 `render/skija/DxSession` 负责七树设备与合成，版本差异留在本树。普通 UI 由 DxCapture 在游戏线程录制，DxWorker 在独立线程回放。DxOverlay 负责异步后端生命周期，DxProbe 为可选探针。玻璃、外部纹理、置顶歌词和顶层叠加由窗口线程自有的 DxGpu 接管，GlExchange 负责双向传输，DxLyrics 使用本树 LyricPresentRenderer 的矩阵和页段。禁止把 GL 借用图、直接上下文或可变界面对象交给工作线程。窗口尺寸变化或关闭前先撤掉外部图像源并清理材质、HUD、图集借用和共享句柄。升级时独立核对窗口、类路径、Skija ABI 和驱动扩展。
 
-ABI 2 的硬件测试在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
+在运行 `:fabric:test` 前将环境变量 `MUONIUM_DX12_NATIVE` 设为当前 ABI 5 DLL 绝对路径。检查 DxInteropTest.roundTripOnWin64 确实运行，普通测试未设置此变量时只验证投影和缓冲区协议。游戏探针和真实界面另验。
 
 ### Vulkan 渲染与互操作探针（2026-12-18）
 

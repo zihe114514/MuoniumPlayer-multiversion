@@ -82,16 +82,18 @@ public final class UpdateManifest {
     private final List<Announcement> sponsorships;
     private final List<Announcement> communities;
     private final long contentRevision;
+    private final Announcement loaderPromotion;
 
     private UpdateManifest(int schema, JsonObject channels, Entry fallback,
                            List<Announcement> announcements, List<Announcement> sponsorships,
-                           List<Announcement> communities, long contentRevision) {
+                           List<Announcement> communities, Announcement loaderPromotion, long contentRevision) {
         this.schema = schema;
         this.channels = channels;
         this.fallback = fallback;
         this.announcements = announcements;
         this.sponsorships = sponsorships;
         this.communities = communities;
+        this.loaderPromotion = loaderPromotion;
         this.contentRevision = contentRevision;
     }
 
@@ -128,7 +130,7 @@ public final class UpdateManifest {
                 return null;
             }
             return new UpdateManifest(schema, channels, fallback, announcements, sponsorships,
-                    communities, readContentRevision(root.get("contentRevision")));
+                    communities, readPromotion(childObject(root, "loaderPromotion")), readContentRevision(root.get("contentRevision")));
         } catch (Throwable malformed) {
             return null;
         }
@@ -203,6 +205,21 @@ public final class UpdateManifest {
      * 整批。id 重复时保留先出现的那条 —— 数组顺序就是显示顺序，重复本身就是清单写错了，
      * 但已读记账必须稳定，不能两条抢同一个 id。</p>
      */
+    Announcement loaderPromotion() {
+        return loaderPromotion;
+    }
+
+    private static Announcement readPromotion(JsonObject object) {
+        if (object == null || !childBoolean(object, "enabled")) return null;
+        String id = cardString(object, "id");
+        String title = cardString(object, "title");
+        String link = cardString(object, "link");
+        if (id.isEmpty() || id.length() > Announcement.MAX_ID_CHARS || title.isEmpty()
+                || link.length() > Announcement.MAX_URL_CHARS || !UpdateChecker.isAllowedPage(link)) return null;
+        return new Announcement(id, "", "loader", title, cardString(object, "body"),
+                link, cardString(object, "linkText"), cardString(object, "image"), "", "cover", "", List.of());
+    }
+
     private static List<Announcement> readAnnouncements(JsonElement element) {
         if (element == null || !element.isJsonArray()) {
             return Collections.emptyList();

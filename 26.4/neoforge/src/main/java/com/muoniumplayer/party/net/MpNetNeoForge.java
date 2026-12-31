@@ -1,5 +1,7 @@
 package com.muoniumplayer.party.net;
 
+import com.muoniumplayer.compat.mc.RuntimeParty;
+
 import com.muoniumplayer.party.MpHost;
 import com.muoniumplayer.party.MpPartyClient;
 import net.minecraft.client.Minecraft;
@@ -27,6 +29,11 @@ import java.util.UUID;
 public final class MpNetNeoForge implements MpHost {
 
     private static final MpNetNeoForge INSTANCE = new MpNetNeoForge();
+
+    /** The mod bus has finished payload registration. Keep local and independent room transports. */
+    public static void prepareSession() {
+        RuntimeParty.configure(INSTANCE, null, null);
+    }
 
     /** 与 mpsync 服务端的协议版本；改协议时和 {@code MpProto} 一起动。 */
     private static final String PROTOCOL_VERSION = "1";

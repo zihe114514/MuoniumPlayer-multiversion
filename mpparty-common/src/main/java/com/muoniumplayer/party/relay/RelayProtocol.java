@@ -63,8 +63,14 @@ public final class RelayProtocol {
         public final String uuid;
         public final boolean host;
         public final String accountId;
+        public final String avatarAssetId;
 
         Member(String id, String name, String uuid, boolean host, String accountId) {
+            this(id, name, uuid, host, accountId, null);
+        }
+
+        Member(String id, String name, String uuid, boolean host, String accountId, String avatarAssetId) {
+            this.avatarAssetId = avatarAssetId;
             this.id = id;
             this.name = name;
             this.uuid = uuid;
@@ -88,6 +94,7 @@ public final class RelayProtocol {
             o.addProperty("uuid", uuid);
             o.addProperty("role", host ? ROLE_HOST : ROLE_MEMBER);
             if (accountId != null) o.addProperty("accountId", accountId);
+            if (avatarAssetId != null) o.addProperty("avatarAssetId", avatarAssetId);
             return o;
         }
     }
@@ -246,7 +253,8 @@ public final class RelayProtocol {
                 str(o, "name", "玩家"),
                 str(o, "uuid", ""),
                 ROLE_HOST.equals(str(o, "role", "")),
-                str(o, "accountId", null));
+                str(o, "accountId", null),
+                str(o, "avatarAssetId", null));
     }
 
     /** mpsync 帧本体；base64 解不开或超长返回 null。 */

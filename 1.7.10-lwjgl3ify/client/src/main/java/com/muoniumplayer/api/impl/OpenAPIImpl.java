@@ -1,6 +1,7 @@
 package com.muoniumplayer.api.impl;
 
 import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.api.features.ExtensionModule;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.api.features.ExtensionWidget;
@@ -19,11 +20,15 @@ import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-public class OpenAPIImpl extends OpenAPI {
+public class OpenAPIImpl extends OpenAPI implements HudRenderDemand.Hooks {
 
     private final List<EventHandler> eventHandlers = new CopyOnWriteArrayList<>();
     private final List<ExtensionModule> modules = new CopyOnWriteArrayList<>();
     private final List<ExtensionWidget> widgets = new CopyOnWriteArrayList<>();
+
+    private final List<EventHandler> handlerView = Collections.unmodifiableList(eventHandlers);
+    private final List<ExtensionModule> moduleView = Collections.unmodifiableList(modules);
+    private final List<ExtensionWidget> widgetView = Collections.unmodifiableList(widgets);
 
     private final GLStateManager glStateManager = new GLStateManagerImpl();
     private final ValueManager valueManager = new ValueManagerImpl();
@@ -100,15 +105,18 @@ public class OpenAPIImpl extends OpenAPI {
         return renderUtil;
     }
 
+    @Override
     public List<EventHandler> getEventHandlers() {
-        return Collections.unmodifiableList(eventHandlers);
+        return handlerView;
     }
 
+    @Override
     public List<ExtensionModule> getModules() {
-        return Collections.unmodifiableList(modules);
+        return moduleView;
     }
 
+    @Override
     public List<ExtensionWidget> getWidgets() {
-        return Collections.unmodifiableList(widgets);
+        return widgetView;
     }
 }

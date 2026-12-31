@@ -18,7 +18,7 @@ import static com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher.*;
 final class SwitchPipeline {
     record Outcome(Match match, boolean incomplete) {}
     private record Result(List<Candidate> candidates, Tuple<String, String> stream) {}
-    private record Pending(Candidate candidate, long expires) {}
+    private record Pending(Candidate candidate, long expires, MusicPlatform source) {}
 
     private final BlockingQueue<Future<Result>> completed = new LinkedBlockingQueue<>();
     private final Map<Future<Result>, Pending> pending = new LinkedHashMap<>();
@@ -27,10 +27,17 @@ final class SwitchPipeline {
     private final Map<Candidate, Tuple<String, String>> ready = new IdentityHashMap<>();
     private final Executor searches, checks;
     private final long searchNanos, checkNanos, totalNanos;
+    private final MusicPlatform preferred;
     private int searching;
     private boolean incomplete;
 
     SwitchPipeline(Executor searches, Executor checks, long searchMillis, long checkMillis, long totalMillis) {
+        this(searches, checks, searchMillis, checkMillis, totalMillis, null);
+    }
+
+    SwitchPipeline(Executor searches, Executor checks, long searchMillis, long checkMillis, long totalMillis,
+                   MusicPlatform preferred) {
+        this.preferred = preferred;
         this.searches = searches;
         this.checks = checks;
         searchNanos = TimeUnit.MILLISECONDS.toNanos(searchMillis);
@@ -45,12 +52,12 @@ final class SwitchPipeline {
         try {
             for (MusicPlatform source : sources) {
                 if (Thread.currentThread().isInterrupted() || !current.getAsBoolean()) return new Outcome(null, true);
-                if (submit(searches, new Pending(null, start + searchNanos),
+                if (submit(searches, new Pending(null, start + searchNanos, source),
                         () -> new Result(search.apply(source), null))) searching++;
             }
             while (!Thread.currentThread().isInterrupted() && current.getAsBoolean()) {
                 Future<Result> done;
-                while ((done = completed.poll()) != null) collect(done);
+                while ((done = completed.poll()) != null) collect(done, duration);
                 long now = System.nanoTime();
                 long remaining = totalNanos - (now - start);
                 for (var iter = pending.entrySet().iterator(); iter.hasNext();) {
@@ -76,7 +83,7 @@ final class SwitchPipeline {
                 long wait = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(40));
                 for (Pending job : pending.values()) wait = Math.min(wait, job.expires - now);
                 done = completed.poll(Math.max(0L, wait), TimeUnit.NANOSECONDS);
-                if (done != null) collect(done);
+                if (done != null) collect(done, duration);
             }
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
@@ -102,7 +109,7 @@ final class SwitchPipeline {
         }
     }
 
-    private void collect(Future<Result> done) throws InterruptedException {
+    private void collect(Future<Result> done, long duration) throws InterruptedException {
         Pending job = pending.remove(done);
         if (job == null) return;
         if (job.candidate == null) searching--;
@@ -112,6 +119,8 @@ final class SwitchPipeline {
                 if (result.candidates == null) { incomplete = true; return; }
                 ranked.addAll(result.candidates);
                 sortCandidates(ranked);
+                // 稳定排序只提升首选平台的高置信版本，其余保留原评分和时长顺序。
+                if (preferred != null) ranked.sort(Comparator.comparing(c -> !preferredMatch(c, duration)));
             } else if (result.stream != null) {
                 ready.put(job.candidate, result.stream);
             }
@@ -120,7 +129,25 @@ final class SwitchPipeline {
         }
     }
 
+    private boolean preferredMatch(Candidate candidate, long duration) {
+        return candidate.platform == preferred && isHighConfidence(candidate, duration);
+    }
+
     private Candidate best(long duration, boolean expired) {
+        // 并行验证照常进行。只等首选平台的搜索和强匹配，超时仍可交付已就绪的版本。
+        if (preferred != null && !expired) {
+            for (Candidate candidate : ranked) {
+                if (preferredMatch(candidate, duration) && ready.containsKey(candidate)) return candidate;
+            }
+            for (Pending job : pending.values()) {
+                if (job.source == preferred && (job.candidate == null || preferredMatch(job.candidate, duration)))
+                    return null;
+            }
+            for (Candidate candidate : ranked) {
+                if (!preferredMatch(candidate, duration)) break;
+                if (checked.size() < VALIDATION_LIMIT && !checked.contains(candidate.music.getStableKey())) return null;
+            }
+        }
         boolean higherPending = searching != 0;
         for (Candidate candidate : ranked) {
             if (ready.containsKey(candidate)) {
@@ -143,7 +170,7 @@ final class SwitchPipeline {
             if (ready.containsKey(candidate)) break;
             if (searching != 0 && !considered.add(candidate.platform)) continue;
             if (!checked.add(candidate.music.getStableKey())) continue;
-            submit(checks, new Pending(candidate, System.nanoTime() + checkNanos),
+            submit(checks, new Pending(candidate, System.nanoTime() + checkNanos, candidate.platform),
                     () -> new Result(null, check.apply(candidate.music)));
         }
     }

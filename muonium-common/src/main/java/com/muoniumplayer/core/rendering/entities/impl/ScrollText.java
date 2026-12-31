@@ -29,6 +29,7 @@ public class ScrollText implements SharedConstants {
     double scrollOffset = 0;
 
     String cachedText = "";
+    private String wrappedText;
 
     @Setter
     long waitTime = 2500;
@@ -64,6 +65,7 @@ public class ScrollText implements SharedConstants {
 
         if (!cachedText.equals(text)) {
             cachedText = text;
+            wrappedText = null;
 
             this.reset();
         }
@@ -93,7 +95,7 @@ public class ScrollText implements SharedConstants {
             try {
                 StencilClipManager.beginClip(() -> Rect.draw(x, y - exp, width, layerHeight, -1, Rect.RectType.EXPAND));
 
-                fr.drawString(text, x + scrollOffset, y, color);
+                fr.paintLabel(text, x + scrollOffset, y, color, false);
 
                 double dest = -(w - width + 4);
 
@@ -111,7 +113,8 @@ public class ScrollText implements SharedConstants {
                         this.leftGradientAlpha = Interpolations.interpolateLinear(this.leftGradientAlpha, 0f, 0.5f);
                     }
 
-                    fr.drawString(s + text, x + w + scrollOffset, y, color);
+                    if (wrappedText == null) wrappedText = s + text;
+                    fr.paintLabel(wrappedText, x + w + scrollOffset, y, color, false);
 
                     double delta = scrollOffset - dest;
 
@@ -146,7 +149,7 @@ public class ScrollText implements SharedConstants {
             isScrolling = false;
 
             scrollOffset = 0;
-            fr.drawString(text, x, y, color);
+            fr.paintLabel(text, x, y, color, false);
         }
 
     }

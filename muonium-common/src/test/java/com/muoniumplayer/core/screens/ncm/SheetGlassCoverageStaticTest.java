@@ -68,13 +68,46 @@ class SheetGlassCoverageStaticTest {
         assertFalse(button.contains("setGlassPlate"));
         assertTrue(button.contains("boolean solid = tone == Tone.PRIMARY"));
         assertTrue(button.contains("setFillAlpha(solid ? 1f : GlassLook.washAlpha("));
+        String actions = homeActions(src);
+        assertTrue(homeButton(actions, "创建好友房间").startsWith("homeButton(controls,63,0,2,true,"));
+        assertTrue(homeButton(actions, "返回房间").contains(",true,()->\"返回房间\",this::openCurrent"));
+        assertTrue(homeButton(actions, "输入邀请码").startsWith("homeButton(controls,63,1,2,false,"));
+    }
+
+    @Test
+    @DisplayName("一起听：首页支持登录引导，创建与加入分别检查权限")
+    void listenTogetherHomeChecksAccessBeforeOpeningRooms() throws Exception {
+        String src = source(PARTY, "together/ListenTogetherOverlay.java");
         assertTrue(src.contains("MpPartyClient.inRoom() || MpDirect.isActive() || MpDirect.isPendingJoin()"));
-        assertTrue(src.contains("homeButton(controls, 63, 0, 2, true, () -> \"创建好友房间\""));
-        assertTrue(src.contains("true, () -> \"返回房间\", this::openCurrent"));
-        assertTrue(src.contains("false, () -> \"输入邀请码\", this::openRelayRoom"));
-        assertTrue(src.contains("if (MpRelay.engaged() || otherRoom()) { openCurrent(); return; }"));
-        assertTrue(src.contains("boolean relayAvailable = RelayAccess.available();"),
-                "好友房间入口必须按 IRC 模组是否注册了中继地址来显隐");
+        String actions = homeActions(src);
+        assertTrue(actions.contains("booleanrelayAvailable=(RelayAccess.available()||RelayAccess.hasUi());"),
+                "IRC 提供中继地址或登录引导时才显示好友房间入口");
+        assertTrue(actions.contains("StringhostIssue=RelayAccess.roomIssue(true);"));
+        String create = homeButton(actions, "创建好友房间");
+        assertTrue(create.contains("hostIssue.equals(\"login\")?\"登录后建房\":\"创建好友房间\""));
+        int existing = create.indexOf("if(MpRelay.engaged()||otherRoom()){openCurrent();return;}");
+        int check = create.indexOf("if(checkAccess(true))return;");
+        int open = create.indexOf("openRelayRoom();");
+        assertTrue(existing >= 0 && check > existing && open > check && create.indexOf("createFriendRoom();") > open,
+                "已有会话应先返回当前房间，建房前必须经过房主权限检查");
+        assertTrue(homeButton(actions, "输入邀请码").contains("if(!checkAccess(false))openRelayRoom();"),
+                "输入邀请码前应当检查加入权限");
+    }
+
+    private static String homeActions(String src) {
+        int start = src.indexOf("private void buildHome(");
+        int end = src.indexOf("private void centered(", start);
+        assertTrue(start >= 0 && end > start, "找不到一起听首页布局");
+        return src.substring(start, end).replaceAll("\\s+", "");
+    }
+
+    /** 只检查对应按钮，避免其他入口的同名权限检查造成误判。 */
+    private static String homeButton(String actions, String label) {
+        int at = actions.indexOf("\"" + label + "\"");
+        int start = actions.lastIndexOf("homeButton(", at);
+        int end = actions.indexOf(",PartyIcons.", at);
+        assertTrue(start >= 0 && end > at, "找不到首页按钮 " + label);
+        return actions.substring(start, end);
     }
 
     @Test
@@ -88,22 +121,17 @@ class SheetGlassCoverageStaticTest {
     }
 
     @Test
-    @DisplayName("音乐来源：解灰与换源那两行走 RIM 并压薄，白色勾选徽标保持实心")
-    void sourceSheetRowsGetRim() throws Exception {
-        String src = source(PARTY, "MusicSourceOverlay.java");
-        String needle = "final RoundedRectWidget surface = new RoundedRectWidget();";
-        int rows = 0;
-        for (int at = src.indexOf(needle); at >= 0; at = src.indexOf(needle, at + 1)) {
-            rows++;
-        }
-        assertTrue(rows >= 3, "解灰/换源/状态卡这几行的底板结构变了，测试要先跟着改（现在数到 " + rows + "）");
-        assertTrue(src.contains("surface.setGlassRim(GlassLook.Surface.PLAYER);"),
-                "页脚那两行开关的底板没上边缘光，它还是两块实心深色板");
-        assertTrue(src.contains("surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));"),
-                "底板底色没压薄：贴上去的玻璃会被自己的实心色挡回去");
-        String badge = blockOf(src, "final RoundedRectWidget badge = new RoundedRectWidget();");
-        assertFalse(badge.contains("setGlass"), "白色勾选徽标上玻璃会把它融进盘面，选中记号就没了");
-        assertTrue(src.contains("import com.muoniumplayer.core.rendering.GlassLook;"), "缺 import");
+    @DisplayName("账号解析开关使用设置页的 ToggleControl，表单内部保留玻璃边缘")
+    void accountResolutionUsesSettingsControls() throws Exception {
+        String model = source("com/muoniumplayer/core/screens/hud", "PresetsHudSection.java");
+        assertTrue(model.contains("toggle(\"灰色歌曲解灰\"") && model.contains("toggle(\"跨平台自动换源\""));
+        String settings = source(PARTY, "SPlayerSettingsSheet.java");
+        assertTrue(settings.contains("case TOGGLE -> new ToggleControl(entry)"));
+        assertTrue(settings.contains("new PlatformControl(entry)"));
+        String forms = source(PARTY, "MusicSourceOverlay.java");
+        assertTrue(forms.contains("surface.setGlassRim(GlassLook.Surface.PLAYER);"));
+        assertTrue(forms.contains("surface.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1.0f));"));
+        assertFalse(forms.contains("setGlassPlate("));
     }
 
     @Test

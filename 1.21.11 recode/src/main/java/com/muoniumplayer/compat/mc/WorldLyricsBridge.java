@@ -125,12 +125,12 @@ public final class WorldLyricsBridge {
         // HUD 可能整段复用缓存，关闭歌词时仍需在渲染线程推进闲置回收。
         com.muoniumplayer.render.skija.GlLyricBatch.releaseIfIdle(System.nanoTime());
         hudCameraValid = false;
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) return;
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
             if (mc.gameRenderer == null) return;
@@ -279,7 +279,7 @@ public final class WorldLyricsBridge {
      * 就地改即生效、无 applyModelViewMatrix）。GUI 正交投影先备份后还原。</p>
      */
     public static void hudPhaseDraw() {
-        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseResources();
+        if (!HudConfig.worldLyricsEnabled) WorldLyricsRenderer.releaseWhenIdle();
         if (broken || !HudConfig.worldLyricsEnabled) return;
         if (TRACE && hudDiagFrame++ % 60 == 0) {
             Minecraft mc0 = Minecraft.getInstance();
@@ -295,7 +295,7 @@ public final class WorldLyricsBridge {
         try {
             Minecraft mc = Minecraft.getInstance();
             if (mc == null || mc.player == null || mc.level == null) {
-                WorldLyricsRenderer.releaseResources();
+                WorldLyricsRenderer.releaseWhenIdle();
                 return;
             }
             if (mc.gameRenderer == null) return;
@@ -477,7 +477,7 @@ public final class WorldLyricsBridge {
         com.muoniumplayer.core.screens.hud.HudSettingsModel.syncWorldLyricsQuality();
 
         if (!WorldLyricsState.hasLyrics()) {
-            WorldLyricsRenderer.releaseResources();
+            WorldLyricsRenderer.releaseWhenIdle();
             if (TRACE && !tracedNoLyrics) {
                 tracedNoLyrics = true;
                 System.out.println("[WorldLyrics/trace] 开关已开、世界正常，但当前没有已加载的歌词"

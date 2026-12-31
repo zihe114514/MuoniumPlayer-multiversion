@@ -45,7 +45,11 @@ public final class StudioGeometry {
         return Zone.MOVE;
     }
 
-    /** 四角把手是否也要画：能改宽高的块四边四角都有，只能整体缩放的块只给四角。 */
+    static boolean corner(Zone zone) {
+        return stretchesWidth(zone) && stretchesHeight(zone);
+    }
+
+    /** 能改宽高的块四边四角都有，只能整体缩放的块只给四角。 */
     public static boolean showsEdgeHandles(HudItem item) {
         return item.resizable();
     }
@@ -79,6 +83,7 @@ public final class StudioGeometry {
     public static List<double[]> handleRects(Rect r, double size, HudItem item) {
         double g = size * .5;
         List<double[]> handles = new ArrayList<>(8);
+        if (!item.onScreen() || !item.scalable()) return handles;
         handles.add(new double[] {r.x - g, r.y - g, size, size});
         handles.add(new double[] {r.right() - g, r.y - g, size, size});
         handles.add(new double[] {r.x - g, r.bottom() - g, size, size});

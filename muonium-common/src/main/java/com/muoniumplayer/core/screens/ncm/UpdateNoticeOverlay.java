@@ -2,20 +2,19 @@ package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
-import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.utils.KeyboardUtils;
-import com.muoniumplayer.party.ui.PartyIcons;
+import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaShapes;
 import java.net.URI;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.BooleanSupplier;
+import static com.muoniumplayer.core.screens.ncm.AnnouncementButton.Style;
+import static com.muoniumplayer.core.screens.ncm.SPlayerStyle.*;
 
 /**
  * 主菜单更新提示的 Skija 本体；宿主只转发尺寸、输入与关闭结果。
@@ -26,75 +25,31 @@ import java.util.function.BooleanSupplier;
  */
 public final class UpdateNoticeOverlay extends NCMPanel {
 
-    private static final String UPDATE_HEADING = "新版本，准备就绪";
-    private static final String FAILED_HEADING = "暂时连不上更新服务";
-    private static final String DOWNLOAD = "前往下载";
-    private static final String COPY_LINK = "复制下载链接";
-    private static final String COPY_PAGE_LINK = "复制更新页地址";
-    private static final String LATER = "先不更新";
-    private static final String RETRY = "重试检查";
-    private static final String OK = "我知道了";
     private static final String PARAGRAPH_BREAK = "\n";
-
-    /** 只限制首屏的期望高度，不再截掉清单里的更新说明；其余内容可滚动。 */
-    private static final int MAX_BODY_LINES = 8;
-    private static final double SIDE_INSET = 24.0;
-    private static final double CARD_MAX_WIDTH = 636.0;
-    private static final double BODY_TOP = 148.0;
-    private static final double BODY_PAD = 16.0;
-    private static final double VERSION_HEIGHT = 108.0;
-    private static final double NOTES_TOP = 178.0;
-    private static final double POLICY_HEIGHT = 34.0;
-    private static final double STATUS_HEIGHT = 38.0;
-    private static final double LINK_HEIGHT = 30.0;
-    private static final double FOOTER_HEIGHT = POLICY_HEIGHT + 8 + STATUS_HEIGHT + 12
-            + NcmExpressive.BUTTON_HEIGHT + 6 + LINK_HEIGHT + 14;
-
-    /** 提示类型与锁定状态在这一实例存在期间不变，重试得到新结论时由宿主重建。 */
+    private static final double LINE = UpdateNoticeLayout.LINE;
     private final boolean networkFailure;
     private final boolean forcedUpdate;
     private final NcmExpressiveLayout layout = new NcmExpressiveLayout();
     private final SheetClock clock = new SheetClock();
-    private double presentation;
-    private boolean closing;
-    private boolean resolved;
-    private boolean retryPending;
-    private String status;
-
-    private Panel dialog;
-    private Panel header;
+    private final Tween versionHover = new Tween(0, 180, SettingsMotion.CSS_EASE);
+    private final SPlayerSettingsMotion.Press pulse = new SPlayerSettingsMotion.Press();
+    private Panel dialog, header, version, bodyContent, footer;
     private ScrollPanel bodyViewport;
-    private Panel bodyContent;
-    private Panel policyPanel;
-    private Panel statusPanel;
-    private final List<LabelWidget> bodyLabels = new ArrayList<>();
-    private final List<LinkSlot> linkSlots = new ArrayList<>();
-    private String[] bodyLines = new String[0];
-    private String[] policyLines = new String[0];
-    private String[] statusLines = new String[0];
-    private double wrappedForWidth = -1;
+    private AnnouncementButton primary, secondary, copy;
+    private LoaderPromotionCard promotion;
+    private UpdateNoticeLayout box;
+    private boolean closing, resolved, retryPending;
+    private double presentation;
+    private long now, feedbackStart, retryStart;
+    private String status, detail, policy;
+    private int remaining;
+    private boolean warning;
     private String wrappedSource;
-    private boolean wrappedWithLoadedGlyphs;
+    private double wrappedForWidth;
     private CFontRenderer wrappedFont;
-    private long wrappedFontRevision = -1;
-    private double captionWidth = -1;
-    private String captionPolicy;
-    private String captionStatus;
-    private CFontRenderer captionFont;
-    private long captionFontRevision = -1;
-    private boolean captionsWithLoadedGlyphs;
-
-    private static final class LinkSlot {
-        private final Panel hitArea;
-        private final LabelWidget label;
-        private final BooleanSupplier visible;
-
-        private LinkSlot(Panel hitArea, LabelWidget label, BooleanSupplier visible) {
-            this.hitArea = hitArea;
-            this.label = label;
-            this.visible = visible;
-        }
-    }
+    private long wrappedFontRevision;
+    private boolean wrappedWithLoadedGlyphs;
+    private String[] bodyLines = new String[0];
 
     public UpdateNoticeOverlay() {
         networkFailure = UpdateChecker.state() == UpdateChecker.STATE_CHECK_FAILED;
@@ -158,318 +113,241 @@ public final class UpdateNoticeOverlay extends NCMPanel {
 
     @Override
     public void onInit() {
-        RectWidget mask = new RectWidget();
-        addChild(mask);
-        mask.setClickable(false).setColor(0x000000);
-        mask.setBeforeRenderCallback(() -> {
-            mask.setMargin(0);
-            mask.setAlpha((float) (presentation * .48));
+        setBeforeRenderCallback(() -> {
+            now = frameNanos();
+            presentation = TransitionCurveCache.MOTION.at(clock.tick());
         });
-        setBeforeRenderCallback(() -> presentation = TransitionCurveCache.MOTION.at(clock.tick()));
-        // 遮罩绝不收起、绝不记账，也不把点击传给下层主菜单。
+        dialog = NcmExpressive.shell(this, 640, () -> 480, () -> presentation, null);
         setOnClickCallback((x, y, button) -> true);
-
-        dialog = new Panel();
-        addChild(dialog);
-        dialog.setOnClickCallback((x, y, button) -> true);
         dialog.setBeforeRenderCallback(this::layoutDialog);
-        RoundedRectWidget background = NcmExpressive.surface(dialog, 0, 0,
-                dialog::getWidth, dialog::getHeight, NcmExpressive.DIALOG_RADIUS,
-                () -> NcmExpressivePalette.live().surface());
-        background.setGlassSheet(GlassLook.Surface.PLAYER);
-        background.setBeforeRenderCallback(() -> {
-            background.setMargin(0);
-            background.setColor(NcmExpressivePalette.live().surface());
-            background.setFillAlpha(GlassLook.washAlpha(GlassLook.Surface.PLAYER, 1));
-        });
-
-        header = new Panel();
+        if (!networkFailure && UpdateChecker.isCritical()) remaining = UpdateChecker.remainingSkips();
+        policy = buildPolicy();
+        header = new Panel() {
+            @Override public void onRender(double mx, double my) { drawHeader(); }
+        };
         dialog.addChild(header);
+        if (!networkFailure) {
+            promotion = new LoaderPromotionCard(false);
+            dialog.addChild(promotion);
+        }
         header.setClickable(false);
-        NcmExpressive.header(header, networkFailure ? PartyIcons.CLOUD_OFF : PartyIcons.SYNC,
-                () -> networkFailure ? "更新检查" : "MuoniumPlayer 更新",
-                () -> networkFailure ? FAILED_HEADING : UPDATE_HEADING, null);
-
+        if (!networkFailure) {
+            version = new Panel() {
+                @Override public void onRender(double mx, double my) {
+                    drawVersions(testHovered(mx, my));
+                }
+            };
+            dialog.addChild(version);
+            version.setClickable(false).setTooltip(() -> UpdateChecker.currentVersion() + " → " + UpdateChecker.latestVersion());
+        }
         bodyViewport = new ScrollPanel();
         dialog.addChild(bodyViewport);
         bodyViewport.setAlignment(ScrollPanel.Alignment.VERTICAL).setSpacing(0)
-                .setScrollStrength(34).setIndicatorInsideViewport();
-        bodyContent = new Panel();
+                .setScrollStrength(42).setIndicatorInsideViewport();
+        bodyContent = new Panel() {
+            @Override public void onRender(double mx, double my) { drawNotes(); }
+        };
         bodyViewport.addChild(bodyContent);
         bodyContent.setClickable(false);
-        if (!networkFailure) createVersionCard();
-
-        NcmExpressive.surface(bodyContent, () -> 0, () -> networkFailure ? 0 : notesTop(),
-                bodyViewport::getWidth, () -> bodyBlockHeight() + BODY_PAD * 2,
-                NcmExpressive.CARD_RADIUS, () -> NcmExpressivePalette.live().container());
-
-        buildFeedbackPanels();
-
+        footer = new Panel() {
+            @Override public void onRender(double mx, double my) { drawFeedback(); }
+        };
+        dialog.addChild(footer);
+        footer.setClickable(false).setTooltip(() -> status == null ? policy : detail);
+        copy = new AnnouncementButton(footer, NcmExpressive::labelFont, Style.LINK, SPlayerIcons.COPY,
+                () -> box.iconOnly() ? "" : "复制链接", this::copyPage);
+        copy.setTooltip(() -> networkFailure ? "复制更新页地址" : "复制下载链接");
         if (!forcedUpdate) {
-            NcmExpressive.action(dialog, "", () -> networkFailure ? OK : LATER,
-                    NcmExpressive.ActionStyle.TONAL, () -> SIDE_INSET, this::buttonsTop,
-                    this::secondaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT, this::dismissForNow);
+            secondary = new AnnouncementButton(footer, NcmExpressive::labelFont, Style.SECONDARY,
+                    networkFailure ? SPlayerIcons.CHECK : SPlayerIcons.CLOCK,
+                    () -> networkFailure ? "知道了" : "稍后更新", this::dismissForNow);
         }
-        NcmExpressive.action(dialog, networkFailure ? PartyIcons.SYNC : PartyIcons.LINK,
-                () -> networkFailure ? (retryPending ? "正在检查…" : RETRY) : DOWNLOAD,
-                NcmExpressive.ActionStyle.PRIMARY,
-                () -> dialog.getWidth() - SIDE_INSET - primaryActionWidth(), this::primaryActionTop,
-                this::primaryActionWidth, () -> NcmExpressive.BUTTON_HEIGHT,
+        primary = new AnnouncementButton(footer, NcmExpressive::actionFont, Style.DONE,
+                networkFailure ? SPlayerIcons.REFRESH : SPlayerIcons.DOWNLOAD,
+                () -> networkFailure ? (retryPending ? "检查中" : "重新检查") : "前往下载",
                 () -> { if (networkFailure) beginRetry(); else openDownloadPage(); });
-
-        if (networkFailure) {
-            addLink(COPY_PAGE_LINK, () -> true, () -> copyToClipboard(
-                    UpdateChecker.DOWNLOAD_PAGE, "更新页地址已复制到剪贴板："));
-        } else {
-            addLink(COPY_LINK, () -> true, () -> copyToClipboard(
-                    UpdateChecker.downloadPage(), "地址已复制到剪贴板："));
-        }
-    }
-
-    private void buildFeedbackPanels() {
-        // 页脚不随正文滚动。两行反馈恒预留，不因复制/重试结果到达而移动按钮。
-        policyPanel = new Panel();
-        dialog.addChild(policyPanel);
-        policyPanel.setClickable(false).setTooltip(this::buildPolicy);
-        for (int index = 0; index < 2; index++) {
-            final int line = index;
-            NcmExpressive.label(policyPanel,
-                    () -> line < policyLines.length ? policyLines[line] : "", NcmExpressive::captionFont,
-                    () -> 0, () -> 8 + line * 17,
-                    this::contentWidth, this::policyInk);
-        }
-        statusPanel = new Panel();
-        dialog.addChild(statusPanel);
-        statusPanel.setClickable(false);
-        statusPanel.setTooltip(() -> status == null ? "" : status);
-        NcmExpressive.surface(statusPanel, 0, 0, statusPanel::getWidth, statusPanel::getHeight, 12,
-                this::statusSurface);
-        NcmExpressive.icon(statusPanel, PartyIcons.INFO, NcmSheet.ICON_S,
-                () -> 16, () -> STATUS_HEIGHT * .5, this::statusInk);
-        for (int index = 0; index < 2; index++) {
-            final int line = index;
-            NcmExpressive.label(statusPanel,
-                    () -> line < statusLines.length ? statusLines[line] : "", NcmExpressive::captionFont,
-                    () -> 32, () -> 10 + line * 17, () -> Math.max(1, statusPanel.getWidth() - 44),
-                    this::statusInk);
-        }
-    }
-
-    private void createVersionCard() {
-        NcmExpressive.surface(bodyContent, 0, 0, bodyViewport::getWidth, this::versionHeight,
-                NcmExpressive.CARD_RADIUS, () -> NcmExpressivePalette.live().container());
-        NcmExpressive.label(bodyContent, () -> "当前版本", NcmExpressive::captionFont,
-                () -> 20, () -> 25, this::versionColumnWidth,
-                () -> NcmExpressivePalette.live().muted());
-        LabelWidget current = NcmExpressive.label(bodyContent,
-                () -> versionText(UpdateChecker.currentVersion()), NcmExpressive::titleFont,
-                () -> 20, () -> 68, this::versionColumnWidth,
-                () -> NcmExpressivePalette.live().containerInk());
-        current.setTooltip(UpdateChecker::currentVersion);
-        NcmExpressive.icon(bodyContent, () -> stackVersions() ? "" : PartyIcons.CHEVRON_RIGHT, NcmSheet.ICON_L,
-                () -> bodyViewport.getWidth() * .5, () -> 62,
-                () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(bodyContent, () -> UpdateChecker.isCritical() ? "关键更新" : "最新版本",
-                NcmExpressive::captionFont, () -> stackVersions() ? 20 : bodyViewport.getWidth() * .5 + 30,
-                () -> stackVersions() ? 117 : 25, this::versionColumnWidth,
-                () -> NcmExpressivePalette.live().muted());
-        LabelWidget latest = NcmExpressive.label(bodyContent,
-                () -> versionText(UpdateChecker.latestVersion()), NcmExpressive::titleFont,
-                () -> stackVersions() ? 20 : bodyViewport.getWidth() * .5 + 30,
-                () -> stackVersions() ? 158 : 68, this::versionColumnWidth,
-                () -> NcmExpressivePalette.live().containerInk());
-        latest.setTooltip(UpdateChecker::latestVersion);
-        NcmExpressive.label(bodyContent, () -> "当前渠道 · " + UpdateChecker.channel(),
-                NcmExpressive::captionFont, () -> 2, () -> versionHeight() + 20,
-                () -> Math.max(1, bodyViewport.getWidth() - 12), () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.label(bodyContent, () -> "更新说明", NcmExpressive::labelFont,
-                () -> 2, () -> versionHeight() + 50, bodyViewport::getWidth, () -> NcmExpressivePalette.live().text());
-    }
-
-    private static String versionText(String version) {
-        return version == null || version.isEmpty() ? "获取中…" : version;
-    }
-
-    private void addLink(String text, BooleanSupplier visible, Runnable action) {
-        Panel hitArea = new Panel();
-        dialog.addChild(hitArea);
-        hitArea.setShouldOverrideMouseCursor(true);
-        LabelWidget label = NcmExpressive.label(hitArea, () -> text, NcmExpressive::captionFont,
-                () -> 14, () -> LINK_HEIGHT * .5,
-                () -> Math.max(1, hitArea.getWidth() - 28), () -> {
-                    NcmExpressivePalette palette = NcmExpressivePalette.live();
-                    return NcmExpressivePalette.readableColor(
-                            hitArea.isHovering() ? palette.primaryHover() : palette.primary(), palette.surface());
-                });
-        linkSlots.add(new LinkSlot(hitArea, label, visible));
-        hitArea.setOnClickCallback((x, y, button) -> {
-            if (button != 0) return false;
-            action.run();
-            return true;
-        });
     }
 
     private void layoutDialog() {
         pollRetry();
-        double width = NcmExpressive.dialogWidth(this, CARD_MAX_WIDTH);
-        wrapBody(Math.max(1, width - SIDE_INSET * 2 - BODY_PAD * 2 - 8));
-        wrapCaptions(Math.max(1, width - SIDE_INSET * 2));
-        double preferredBody = (networkFailure ? 0 : notesTop(Math.max(1, width - SIDE_INSET * 2))) + BODY_PAD * 2
-                + Math.max(lineHeight(), Math.min(MAX_BODY_LINES, bodyLines.length) * lineHeight());
-        double preferredFooter = footerHeight(Math.max(1, width - SIDE_INSET * 2));
-        double height = NcmExpressive.dialogHeight(this,
-                BODY_TOP + preferredBody + 12 + preferredFooter);
-        dialog.setBounds(width, height);
+        double width = UpdateNoticeLayout.width(getWidth());
+        wrapBody(width - 2 * UpdateNoticeLayout.inset(width) - 10);
+        double inset = UpdateNoticeLayout.inset(width);
+        double extra = promotion == null ? 0 : promotion.place(inset, 0, width - 2 * inset, getHeight());
+        box = UpdateNoticeLayout.fit(width, getHeight() - extra, bodyLines.length, networkFailure, forcedUpdate);
+        dialog.setBounds(width, box.height() + extra);
+        if (extra > 0) promotion.setPosition(inset, box.height() - box.footer() + 6);
         dialog.center();
-        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + (1 - presentation) * 12);
+        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + 20 * (1 - presentation));
         dialog.setAlpha((float) presentation);
-
-        // 极矮窗口先让出页眉，保住底部操作；正常尺寸保持探针的分类页眉与独立标题。
-        header.setBounds(width, height);
-        double headerHeight = NcmExpressive.headerHeight(header);
-        boolean showHeader = height >= headerHeight + 8 + preferredFooter + 32;
-        header.setHidden(!showHeader);
-        header.setPosition(0, 0);
-        double top = showHeader ? headerHeight + 8 : 8;
-        bodyViewport.setBounds(contentWidth(), Math.max(0, footerTop() - top - 12));
-        bodyViewport.setPosition(SIDE_INSET, top);
-        // 行高在 ScrollPanel 排版前就定好，首帧与字形/原文重排都不会沿用上一帧的滚动范围。
-        bodyContent.setBounds(contentWidth(), (networkFailure ? 0 : notesTop())
-                + bodyBlockHeight() + BODY_PAD * 2);
-        policyPanel.setBounds(contentWidth(), POLICY_HEIGHT);
-        policyPanel.setPosition(SIDE_INSET, footerTop());
-        boolean showPolicy = buttonsTop() >= footerTop() + POLICY_HEIGHT + 8;
-        policyPanel.setHidden(!showPolicy);
-        statusPanel.setBounds(contentWidth(), STATUS_HEIGHT);
-        statusPanel.setPosition(SIDE_INSET, footerTop() + POLICY_HEIGHT + 8);
-        statusPanel.setHidden(status == null || status.isEmpty()
-                || buttonsTop() < statusPanel.getRelativeY() + STATUS_HEIGHT + 12);
-        layoutLinks();
+        double pad = box.pad(), inner = box.inner();
+        header.setBounds(pad, 0, inner, box.heading());
+        if (version != null) {
+            version.setHidden(box.versions() == 0);
+            version.setBounds(pad, box.heading(), inner, box.versions());
+            version.setAlpha((float) clock.layer(.05, .68));
+        }
+        bodyViewport.setBounds(pad, box.top(), inner, box.viewport());
+        bodyViewport.setAlpha((float) clock.layer(.12, .79));
+        bodyContent.setBounds(inner, Math.max(1, bodyLines.length) * LINE + UpdateNoticeLayout.NOTES_PADDING);
+        footer.setBounds(pad, box.height() + extra - box.footer(), inner, box.footer());
+        footer.setAlpha((float) clock.layer(.16, .84));
+        double y = box.buttonTop();
+        copy.place(now, 0, y, box.copyWidth(), 38);
+        if (secondary != null) secondary.place(now, box.secondaryX(), y, box.actionWidth(), 38);
+        primary.place(now, box.primaryX(), y + (box.stacked() ? 44 : 0), box.primaryWidth(), 38);
+        primary.angle = retryPending ? ((now - retryStart) / 2_500_000.0) % 360 : 0;
     }
 
-    private void layoutLinks() {
-        double left = SIDE_INSET;
-        for (LinkSlot slot : linkSlots) {
-            boolean visible = slot.visible.getAsBoolean();
-            slot.hitArea.setHidden(!visible);
-            if (!visible) {
-                slot.hitArea.setBounds(0, 0);
-                slot.label.setBounds(0, 0);
-                continue;
+    private void drawHeader() {
+        var p = NcmExpressivePalette.live();
+        float alpha = header.getAlpha();
+        double x = header.getX(), cy = header.getY() + box.heading() / 2;
+        boolean small = box.heading() < 70;
+        double r = small ? 17 : 22;
+        double t = clock.layer(0, .72);
+        int tone = networkFailure || UpdateChecker.isCritical() ? p.warning() : p.primary();
+        fill(x, cy - r, 2 * r, 2 * r, 13, a(tone, .14, alpha));
+        SkijaGfx.pushMatrix();
+        try {
+            SkijaGfx.translate(x + r, cy);
+            SkijaGfx.rotateZ((float) (-18 * (1 - t) + 6 * pulse.value(now)));
+            String icon = networkFailure ? SPlayerIcons.CLOUD_OFF : forcedUpdate ? SPlayerIcons.LOCK : SPlayerIcons.SPARKLES;
+            SPlayerIcons.draw(icon, 0, 0, r * (1 + .1 * pulse.value(now)), a(tone, t, alpha));
+        } finally {
+            SkijaGfx.popMatrix();
+        }
+        String title = networkFailure ? "无法检查更新" : forcedUpdate ? "需要更新才能继续"
+                : UpdateChecker.isCritical() ? "发现关键更新" : "发现新版本";
+        double left = x + 2 * r + 12;
+        double limit = box.inner() - (left - x);
+        write(small ? FontManager.pf34bold : NcmExpressive.dialogTitleFont(), title,
+                left, cy - (small ? 0 : 10), limit, a(p.text(), 1, alpha));
+        if (!small) write(NcmExpressive.captionFont(), "MuoniumPlayer  ·  " + UpdateChecker.channel(),
+                left, cy + 14, limit, a(p.muted(), 1, alpha));
+        if (!networkFailure) {
+            double baseline = bodyViewport.getY() - 17;
+            write(NcmExpressive.labelFont(), "更新说明", x, baseline, box.inner(), a(p.text(), 1, alpha));
+            if (small && box.inner() > 160) {
+                textRight(box.versions() == 0 ? UpdateChecker.latestVersion() : UpdateChecker.channel(), x + box.inner(), baseline, box.inner() - 88, a(p.muted(), 1, alpha));
             }
-            // 每帧按真实 caption 字宽定命中区，不依赖上一帧 LabelWidget 的边界。
-            CFontRenderer font = NcmExpressive.captionFont();
-            double width = Math.min(contentWidth(), font == null ? 140 : font.getStringWidthD(slot.label.getLabel()) + 28);
-            slot.hitArea.setBounds(width, LINK_HEIGHT);
-            slot.hitArea.setPosition(Math.max(left, (dialog.getWidth() - width) * .5), linkTop());
-            left += width + 12;
         }
     }
 
-    private double contentWidth() {
-        return Math.max(1, dialog.getWidth() - SIDE_INSET * 2);
+    private void drawVersions(boolean hovered) {
+        var p = NcmExpressivePalette.live();
+        float alpha = version.getAlpha();
+        double hot = versionHover.update(hovered || primary.isHovering() ? 1 : 0, now);
+        double t = clock.layer(.06, .86);
+        double x = version.getX(), y = version.getY() + (1 - t) * 7;
+        double w = box.inner(), h = box.versions(), cx = x + w / 2, cy = y + h / 2;
+        boolean shortRow = h < 62;
+        SkijaShapes.roundedRectGradient(x, y, w, h, 15, a(p.container(), .95, alpha),
+                a(mix(p.container(), p.primary(), .115 + .065 * hot), .95, alpha), true);
+        stroke(x, y, w, h, 15, 1, a(p.primary(), .12 + .14 * hot, alpha));
+        double gap = w > 430 ? 78 : 24;
+        double column = w / 2 - gap - 10;
+        for (int i = 0; i < 2; i++) {
+            double left = i == 0 ? x + 10 : cx + gap;
+            if (!shortRow) centered(NcmExpressive.captionFont(), i == 0 ? "当前版本" : "最新版本",
+                    left, cy - 15, column, a(p.muted(), 1, alpha));
+            String value = i == 0 ? UpdateChecker.currentVersion() : UpdateChecker.latestVersion();
+            centered(shortRow || column < 105 ? FontManager.pf34bold : NcmExpressive.titleFont(),
+                    value.isEmpty() ? "获取中…" : value, left, cy + (shortRow ? 0 : 11),
+                    column, a(i == 0 ? p.text() : p.primary(), 1, alpha));
+        }
+        double swing = pulse.value(now);
+        if (w > 430) for (int i = -12; i <= 12; i++) {
+            if (Math.abs(i) < 4) continue;
+            double wave = Math.sin(.93 * i + 5 * t + hot * 2 + swing);
+            double size = 3 + t * wave * wave * (15 - Math.abs(i)) * (1 + hot + swing);
+            fill(cx + i * 5 - 1, cy - size / 2, 2.4, size, 1.2, a(p.primary(), .55, alpha));
+        }
+        SPlayerIcons.draw(SPlayerIcons.CHEVRON_RIGHT, cx + hot * 3 - (1 - t) * 8, cy, 23, a(p.primary(), t, alpha));
     }
 
-    private boolean stackVersions() {
-        return bodyViewport.getWidth() < 360;
+    private void drawNotes() {
+        float alpha = bodyContent.getAlpha();
+        var p = NcmExpressivePalette.live();
+        double offset = bodyViewport.actualScrollOffset;
+        int first = Math.max(0, (int) (offset / LINE) - 1);
+        int last = Math.min(bodyLines.length, (int) Math.ceil((offset + box.viewport()) / LINE) + 1);
+        for (int i = first; i < last; i++) {
+            double rise = clock.layer(.12 + Math.min(i, 4) * .04, .85);
+            write(wrappedFont, bodyLines[i], bodyContent.getX(), bodyContent.getY() + 4 + (i + .5) * LINE
+                    + (1 - rise) * 6, wrappedForWidth, a(mix(p.text(), p.muted(), .32), rise, alpha));
+        }
     }
 
-    private double versionHeight() {
-        return stackVersions() ? 198 : VERSION_HEIGHT;
+    private void drawFeedback() {
+        var p = NcmExpressivePalette.live();
+        float alpha = footer.getAlpha();
+        double x = footer.getX(), y = footer.getY(), width = box.inner();
+        double overflow = bodyContent.getHeight() - box.viewport();
+        double scroll = bodyViewport.actualScrollOffset;
+        int clear = p.surface() & 0xFFFFFF;
+        if (scroll > 0) SkijaShapes.roundedRectGradient(x, bodyViewport.getY(), width, 12, 0,
+                a(clear, Math.min(1, scroll / 12), alpha), clear, false);
+        if (overflow > scroll) SkijaShapes.roundedRectGradient(x, bodyViewport.getY() + box.viewport() - 16,
+                width, 16, 0, clear, a(clear, Math.min(1, (overflow - scroll) / 16), alpha), false);
+        fill(x, y, width, 1, 0, a(p.text(), .08, alpha));
+        if (overflow > 0) fill(x, y, width * scroll / overflow, 2, 1, a(p.primary(), .72, alpha));
+        long elapsed = now - feedbackStart;
+        if (status != null && !retryPending && elapsed >= 3_200_000_000L) status = null;
+        double enter = status == null ? 0 : NcmPromptMotion.reveal(feedbackStart, now, 155);
+        double fade = retryPending ? 1 : 1 - NcmPromptMotion.reveal(feedbackStart + 3_000_000_000L, now, 200);
+        double amount = enter * fade;
+        double cy = y + box.buttonTop() / 2;
+        // 文案错开淡入淡出，避免复制回执和暂缓提示叠字。
+        if (amount < .5) {
+            int color = UpdateChecker.isCritical() && !networkFailure ? p.warning() : p.muted();
+            String icon = forcedUpdate ? SPlayerIcons.LOCK : SPlayerIcons.INFO;
+            float ink = (float) (alpha * (1 - 2 * amount));
+            hint(icon, policy, cy - amount * 10, color, ink);
+            if (remaining > 0 && width > 340) {
+                for (int i = 0; i < UpdateChecker.MAX_SKIP_COUNT; i++) {
+                    double rise = clock.layer(.15 + i * .06, .93);
+                    double left = x + width - 17 - (UpdateChecker.MAX_SKIP_COUNT - 1 - i) * 22;
+                    fill(left, cy - 2, 17 * rise, 4, 2, a(color, i < remaining ? .88 : .18, ink));
+                }
+            }
+        }
+        if (amount > .5) hint(retryPending ? SPlayerIcons.REFRESH : warning ? SPlayerIcons.TRIANGLE_ALERT : SPlayerIcons.CHECK,
+                status, cy + (1 - amount) * 10, warning ? p.warning() : retryPending ? p.primary() : p.success(),
+                (float) (alpha * (2 * amount - 1)));
     }
 
-    private static double notesTop(double width) {
-        return NOTES_TOP + (width < 360 ? 90 : 0);
+    private void hint(String icon, String message, double cy, int color, float alpha) {
+        double x = footer.getX();
+        SPlayerIcons.draw(icon, x + 8, cy, 15, a(color, 1, alpha));
+        write(NcmExpressive.captionFont(), message, x + 23, cy, box.inner() - 23, a(color, 1, alpha));
     }
 
-    private double notesTop() {
-        return notesTop(bodyViewport.getWidth());
+    private static void write(CFontRenderer font, String value, double x, double cy, double width, int ink) {
+        if (font != null && width > 0) text(font, value, x, cy, width, ink);
     }
 
-    private double versionColumnWidth() {
-        return Math.max(1, stackVersions() ? bodyViewport.getWidth() - 40 : bodyViewport.getWidth() * .5 - 50);
+    private static void centered(CFontRenderer font, String value, double x, double cy, double width, int ink) {
+        if (font != null && width > 0) textCentered(font, value, x, cy, width, ink);
     }
 
-    private double footerTop() {
-        return Math.max(8, dialog.getHeight() - footerHeight(contentWidth()));
+    private static void textRight(String value, double right, double cy, double width, int ink) {
+        var font = NcmExpressive.captionFont();
+        if (font != null) write(font, value, right - Math.min(width, font.getStringWidthD(value)), cy, width, ink);
     }
 
-    private double footerHeight(double width) {
-        return FOOTER_HEIGHT + (stackActions(width) ? NcmExpressive.BUTTON_HEIGHT + 8 : 0);
-    }
-
-    private boolean stackActions(double width) {
-        return !forcedUpdate && width < 320;
-    }
-
-    private double buttonsTop() {
-        // 窄窗口主次按钮纵排，保持真实字级；极矮时先舍弃正文/反馈而不是盖在动作上。
-        double extra = stackActions(contentWidth()) ? NcmExpressive.BUTTON_HEIGHT + 8 : 0;
-        return Math.max(0, dialog.getHeight() - 14 - LINK_HEIGHT - 6
-                - NcmExpressive.BUTTON_HEIGHT - extra);
-    }
-
-    private double primaryActionTop() {
-        return buttonsTop() + (stackActions(contentWidth()) ? NcmExpressive.BUTTON_HEIGHT + 8 : 0);
-    }
-
-    private double linkTop() {
-        return primaryActionTop() + NcmExpressive.BUTTON_HEIGHT + 6;
-    }
-
-    private double secondaryActionWidth() {
-        return stackActions(contentWidth()) ? contentWidth()
-                : Math.min(156, Math.max(0, (contentWidth() - 12) * .5));
-    }
-
-    private double primaryActionWidth() {
-        return forcedUpdate || stackActions(contentWidth()) ? contentWidth()
-                : Math.min(196, Math.max(0, contentWidth() - secondaryActionWidth() - 12));
-    }
-
-    private static double lineHeight() {
-        return Math.max(20, FontManager.pf32 == null ? 20 : FontManager.pf32.getFontHeight() + 8);
-    }
-
-    private double bodyBlockHeight() {
-        return Math.max(lineHeight(), bodyLines.length * lineHeight());
-    }
-
-    private int policyInk() {
-        NcmExpressivePalette palette = NcmExpressivePalette.live();
-        return !networkFailure && UpdateChecker.isCritical() ? palette.warning() : palette.muted();
-    }
-
-    private int statusSurface() {
-        NcmExpressivePalette palette = NcmExpressivePalette.live();
-        return NcmExpressivePalette.mix(palette.surface(), networkFailure ? palette.warning() : palette.primary(), .08);
-    }
-
-    private int statusInk() {
-        NcmExpressivePalette palette = NcmExpressivePalette.live();
-        return NcmExpressivePalette.readableColor(palette.muted(), statusSurface());
-    }
-
-    /** 版本、渠道与策略有独立层级；正文只放真实清单说明，显式段落分别折行。 */
     private String buildBody() {
-        if (networkFailure) {
-            return "已经连续 " + UpdateChecker.failureCount() + " 次启动都没能获取版本清单。"
-                    + PARAGRAPH_BREAK + "通常是网络、代理或 DNS 的问题，检查一下再点「重试检查」喵。";
-        }
+        if (networkFailure) return "连续 " + UpdateChecker.failureCount() + " 次启动未能获取版本信息。"
+                + PARAGRAPH_BREAK + "请检查网络、代理或 DNS 设置，也可以复制链接手动查看更新。";
         String notes = UpdateChecker.releaseNotes();
-        return notes == null || notes.trim().isEmpty() ? "这个版本暂未提供更新说明。" : notes;
+        return notes == null || notes.isBlank() ? "这个版本暂未提供更新说明。" : notes;
     }
 
     private String buildPolicy() {
-        if (networkFailure) return "更新检查暂时失败，不会改变当前安装的版本。你可以稍后重试。";
-        if (forcedUpdate) {
-            return "关键更新 · 已先不更新 " + UpdateChecker.usedSkips()
-                    + " 次，额度已用完。装好新版本再进游戏。";
-        }
-        if (UpdateChecker.isCritical()) {
-            return "关键更新 · 这个版本还可以先不更新 " + UpdateChecker.remainingSkips() + " 次。";
-        }
-        return "普通更新 · 这次更新不强制，可以稍后安装。";
+        if (networkFailure) return "检查失败不影响当前版本的使用";
+        if (forcedUpdate) return "暂缓次数已用完，请装好新版本再进游戏";
+        if (UpdateChecker.isCritical()) return "此版本还能暂缓 " + remaining + " 次";
+        return "本次更新不强制，可以稍后安装";
     }
 
     /** 原文、宽度、字形就绪与字体度量共同作键；异步清单与换字体都能立即重排。 */
@@ -486,63 +364,38 @@ public final class UpdateNoticeOverlay extends NCMPanel {
             wrappedWithLoadedGlyphs = glyphsReady;
             wrappedFont = font;
             wrappedFontRevision = revision;
-            bodyLines = wrapParagraphs(source, contentWidth, NcmExpressive.bodyFont());
-            while (bodyLabels.size() < bodyLines.length) {
-                final int line = bodyLabels.size();
-                LabelWidget label = NcmExpressive.label(bodyContent,
-                        () -> line < bodyLines.length ? bodyLines[line] : "", NcmExpressive::bodyFont,
-                        () -> BODY_PAD,
-                        () -> (networkFailure ? 0 : notesTop()) + BODY_PAD + (line + .5) * lineHeight(),
-                        () -> Math.max(1, bodyViewport.getWidth() - BODY_PAD * 2 - 8),
-                        () -> NcmExpressivePalette.live().containerInk());
-                bodyLabels.add(label);
-            }
+            bodyLines = wrapParagraphs(source, contentWidth, font);
         }
-    }
-
-    private void wrapCaptions(double width) {
-        String policy = buildPolicy();
-        String feedback = status == null ? "" : status;
-        CFontRenderer font = NcmExpressive.captionFont();
-        boolean ready = font != null && font.areGlyphsLoaded(policy) && font.areGlyphsLoaded(feedback);
-        long revision = font == null ? -1 : font.metricsRevision();
-        if (!captionsWithLoadedGlyphs || ready != captionsWithLoadedGlyphs
-                || !policy.equals(captionPolicy) || !feedback.equals(captionStatus)
-                || Math.abs(width - captionWidth) >= .5 || font != captionFont || revision != captionFontRevision) {
-            captionWidth = width;
-            captionPolicy = policy;
-            captionStatus = feedback;
-            captionFont = font;
-            captionFontRevision = revision;
-            captionsWithLoadedGlyphs = ready;
-            policyLines = captionLines(policy, width, font);
-            statusLines = captionLines(feedback, Math.max(1, width - 44), font);
-        }
-    }
-
-    private static String[] captionLines(String source, double width, CFontRenderer font) {
-        String[] lines = wrapParagraphs(source, width, font);
-        return UpdateNoticeText.caption(lines, width, font);
     }
 
     private static String[] wrapParagraphs(String source, double contentWidth, CFontRenderer font) {
         return UpdateNoticeText.wrap(source.split(PARAGRAPH_BREAK, -1), contentWidth, font);
     }
 
-    private void copyToClipboard(String text, String message) {
-        KeyboardUtils.setClipboardString(text);
-        status = message + text;
+    private void feedback(String message, String tooltip, boolean alert) {
+        status = message;
+        detail = tooltip;
+        warning = alert;
+        feedbackStart = frameNanos();
+        pulse.trigger(feedbackStart);
+    }
+
+    private void copyPage() {
+        String page = networkFailure ? UpdateChecker.DOWNLOAD_PAGE : UpdateChecker.downloadPage();
+        KeyboardUtils.setClipboardString(page);
+        feedback("链接已复制", page, false);
     }
 
     /** 重试只有 UpdateChecker 的判重入口能发起；等待期间不叠检查线程。 */
     private void beginRetry() {
         if (resolved) return;
         if (retryPending || !UpdateChecker.retryCheck()) {
-            status = "上一次检查还在跑，稍等一下喵…";
+            feedback("检查仍在进行中", "请等待本次检查完成", false);
             return;
         }
         retryPending = true;
-        status = "正在重新检查…";
+        retryStart = frameNanos();
+        feedback("正在检查更新…", "正在重新获取版本信息", false);
     }
 
     private void pollRetry() {
@@ -551,7 +404,7 @@ public final class UpdateNoticeOverlay extends NCMPanel {
         if (now == UpdateChecker.STATE_UNKNOWN) return;
         if (now == UpdateChecker.STATE_CHECK_FAILED) {
             retryPending = false;
-            status = "还是连不上喵…检查一下网络、代理或 DNS 设置吧。";
+            feedback("连接失败，请稍后重试", "请检查网络、代理或 DNS 设置", true);
             return;
         }
         retryPending = false;
@@ -559,21 +412,18 @@ public final class UpdateNoticeOverlay extends NCMPanel {
         cancel();
     }
 
-    /** 打开浏览器失败时复制白名单地址；锁定状态无论成功失败都留在当前提示。 */
     private void openDownloadPage() {
         String page = UpdateChecker.downloadPage();
         if (isAllowedAndBrowsable(page)) {
             if (forcedUpdate) {
-                status = "已在浏览器里打开下载页喵，装好新版本再进游戏吧。";
+                feedback("已打开下载页，请安装新版本", page, false);
                 return;
             }
             cancel();
             return;
         }
         KeyboardUtils.setClipboardString(page);
-        status = forcedUpdate
-                ? "打不开浏览器喵…地址已复制到剪贴板，装好新版本再进游戏：" + page
-                : "打不开浏览器喵…地址已复制到剪贴板，去浏览器里粘一下吧：" + page;
+        feedback("浏览器未打开，链接已复制", page, true);
     }
 
     /** 沿用已有浏览器兼容链路，不引入新的宿主或加载器调用。 */

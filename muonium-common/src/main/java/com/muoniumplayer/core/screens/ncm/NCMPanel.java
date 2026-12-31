@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.screens.ncm.panels.DropdownMenu;
+import com.muoniumplayer.core.screens.ncm.panels.PlayerEntrance;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
 import com.muoniumplayer.core.utils.Location;
@@ -17,6 +18,12 @@ public abstract class NCMPanel extends Panel {
      */
     private String navigationKey;
 
+    protected final PlayerEntrance pageEntrance = new PlayerEntrance();
+
+    protected void restartHeading() {
+        pageEntrance.restart();
+    }
+
     public abstract void onInit();
 
     // 仅当本次加载的回调确实在离页后被丢弃时，才在下次显示时补发一次。
@@ -28,6 +35,7 @@ public abstract class NCMPanel extends Panel {
     }
 
     final void resumeContent() {
+        restartHeading();
         Runnable retry = resumeLoad;
         resumeLoad = null;
         if (retry != null) retry.run();

@@ -93,6 +93,43 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 离场结束时释放上一页，随后接入新页。 */
     NCMPanel prevAnimatingPanel = null;
     NCMPanel currentPanel = null;
+    private Runnable chatReturn;
+    private NCMPanel chatPending, chatSaved;
+    private boolean chatSnapshot, chatAnnouncement;
+    public record ShareMenu(java.util.function.Supplier<String> label, Runnable open) {}
+    private static volatile ShareMenu shareMenu;
+    public static void bindShareMenu(ShareMenu entry) { shareMenu = entry; }
+    public static ShareMenu shareMenu() { return shareMenu; }
+
+    /** The embedded chat uses this contract if the player class was loaded after Mixin setup. */
+    public void openFromChat(PlayList playlist, Runnable back) {
+        chatReturn = java.util.Objects.requireNonNull(back);
+        if (playlist == null) {
+            openListenTogether();
+            return;
+        }
+        if (playlist.isReadOnlySelection() && !chatSnapshot) {
+            chatSaved = currentPanel;
+            chatSnapshot = true;
+        }
+        NCMPanel panel = playlist.isReadOnlySelection()
+                ? new PlaylistPanel(playlist, playlist.getName()) : new PlaylistPanel(playlist);
+        if (initialLayoutStage == 0) setCurrentPanel(panel);
+        else chatPending = panel;
+    }
+
+    private void finishChatVisit() {
+        if (chatAnnouncement) return;
+        chatReturn = null;
+        chatPending = null;
+        if (!chatSnapshot) return;
+        finishDroppedPanel(currentPanel);
+        currentPanel = chatSaved;
+        chatSaved = null;
+        chatSnapshot = false;
+        history.reset(currentPanel);
+        splayerRouteTransition.reset();
+    }
     /** 旧页被换下去那一刻的不透明度。中途再切页时它小于 1，转场就从这里接着往下淡。 */
     float prevAnimatingPanelAlpha = 0f;
     /** 这次换页是「后退」。位移方向要镜像，否则返回键看起来像又前进了一页。 */
@@ -180,6 +217,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 全渠道歌单导入面板：侧栏「导入歌单」标题行「＋」打开，自动识别平台，全程匿名。 */
     public PlaylistImportOverlay playlistImportOverlay = null;
 
+    LibraryPickerOverlay libraryPickerOverlay;
+
     /** 建一张本地歌单：只要一个名字，曲目之后从任意音源加进来。与导入面板互斥打开。 */
     public PlaylistCreateSheet playlistCreateSheet = null;
 
@@ -250,6 +289,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** 外框、侧栏、控制栏和队列分帧装配；主页最后接入，不挡住首个表面帧。 */
     private int initialLayoutStage;
     private int initialSurfaceFrames;
+    private long headerOpening;
     private final PlayerOpeningReveal openingReveal = new PlayerOpeningReveal();
     private static int prewarmStage;
     private final PlayerTransitionMetrics transitionMetrics = new PlayerTransitionMetrics();
@@ -282,7 +322,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         closing = false;
         settledAtNanos = 0L;
         if (reopening) this.initialSurfaceFrames = 0;
-        if (reopening) this.openingReveal.reset(this.initialLayoutStage);
+        if (reopening) {
+            this.headerOpening++;
+            this.openingReveal.reset(this.initialLayoutStage);
+        }
         // 只复用同一次宿主生命周期内的画面；重开和 resize 不允许旧尺寸/旧输入状态穿透。
         this.transitionContent.clear();
         this.transitionMetrics.begin(true);
@@ -475,6 +518,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void onGuiClosed() {
         cancelPointer();
         this.hostOpen = false;
+        if (controlsBar != null) controlsBar.clearQueueFlights();
         if (this.dirty) discardPreparedLayout();
         this.modelCheck.reset();
         PlayerBarCache.clearAll();
@@ -509,6 +553,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         this.panelSoloFadeActive = false;
         this.splayerRouteTransition.reset();
         PlaylistCoverHero.end();
+        finishChatVisit();
     }
 
     public void layout() {
@@ -589,6 +634,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (queueWasOpen) this.playQueuePanel.setOpen(true);
     }
 
+    public void flyToQueue(double x, double y) {
+        if (controlsBar != null && hostOpen && !closing) controlsBar.flyToQueue(x, y);
+    }
+
     public QueueSurface queueSurface() {
         return this.playQueuePanel;
     }
@@ -607,7 +656,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             case 3: this.layoutControls(); break;
             case 4: this.layoutQueue(); break;
             case 5:
-                this.setCurrentPanel(new HomePanel());
+                NCMPanel requested = chatPending;
+                chatPending = null;
+                this.setCurrentPanel(requested == null ? new HomePanel() : requested);
                 this.initialLayoutStage = 0;
                 invalidateTransitionContent();
                 this.transitionMetrics.finish(PlayerTransitionMetrics.PREPARE, started);
@@ -742,7 +793,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         PlayerIslandTransition.tick();
 
         if (closing && PlayerIslandTransition.isFinished()) {
-            api.displayScreen(null);
+            Runnable callback = chatReturn;
+            chatReturn = null;
+            if (callback == null) api.displayScreen(null);
+            else callback.run();
             return false;
         }
 
@@ -966,7 +1020,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                     && !Mouse.isButtonDown(0) && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
                     && !themeTransitionRenderer.isActive() && !splayerRouteTransition.isRunning()
                     && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive(), motionRunning);
-            drawSurface(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
+            // 模态层保留真实指针。底层控件仍推进收尾动画，不再用同一次点击点亮两层。
+            boolean covered = modal != null || musicLyricsPanel != null;
+            drawSurface(covered ? -1e6 : mouseX, covered ? -1e6 : mouseY,
+                    pageReveal, controlsReveal, motionRunning, input);
         } finally {
             PlayerBarCache.end();
             PlayerMotionPaint.end(motionRunning);
@@ -1033,6 +1090,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         boolean cachedViewport = motionRunning && this.transitionContent.canDraw(this.currentPanel,
                 this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
+        if (playlistsPanel != null) playlistsPanel.getHeaderLayer().beginOpening(headerOpening);
         this.basePanel.setAlpha(alpha);
         int baseDepth = SkijaGfx.saveDepth();
         try {
@@ -1048,7 +1106,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 currentPanelBg.getWidth(), currentPanelBg.getHeight());
         int sidebar = resolved.forTarget(Target.SIDEBAR);
         if (sidebar != 0) this.basePanel.onDWheelReceived(mouseX, mouseY, sidebar);
-        drawPageTransition(mouseX, mouseY, pageReveal, motionRunning, cachedViewport, resolved);
+        boolean overlay = (playlistsPanel != null && playlistsPanel.getHeaderLayer().isMenuOpen())
+                || (playQueuePanel != null && playQueuePanel.capturesWheel(mouseX, mouseY))
+                || (controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY));
+        drawPageTransition(overlay ? -1e6 : mouseX, overlay ? -1e6 : mouseY,
+                pageReveal, motionRunning, cachedViewport, resolved);
         drawPageControls(mouseX, mouseY, pageReveal, controlsReveal, resolved);
     }
 
@@ -1128,6 +1190,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             header.setAlpha(alpha * pageReveal);
             header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
                     Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()));
+            header.setMenuRoom(getPanelHeight() - header.getHeight() - getControlsHeight());
             header.renderWidget(mouseX, mouseY, input.forTarget(Target.HEADER));
         }
 
@@ -1443,6 +1506,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     /** Finish visual state before a dropped page can be reused from navigation history. */
     private void finishDroppedPanel(NCMPanel panel) {
         if (panel == null) return;
+        if (panel instanceof FavoritesPanel) com.muoniumplayer.core.screens.ncm.panels.FavoriteCardCache.clear();
+        if (panel instanceof HomePanel home) home.releasePromotion();
         panel.finishTransientAnimations();
         panel.setTransformations(null);
         panel.setAlpha(0f);
@@ -1523,6 +1588,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
         if (panel != null) {
             if (navigationKey != null) panel.setNavigationKey(navigationKey);
+            // 内容视口在顶栏与播放栏之间单独裁剪。提示等列表结束裁剪后再画，换页时重新计时。
+            panel.enableTooltipLayer(() -> isContentPanelActive(panel) && !scrollCapture.active()
+                    && !PlayerIslandTransition.isRunning() && !splayerRouteTransition.isRunning()
+                    && panel.openContentMenu() == null);
             if (shouldCallInit) {
                 this.currentPanel.onInit();
             } else {
@@ -1552,6 +1621,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public void navigateBack() {
+        if (chatSnapshot) {
+            keyTyped('\0', Keyboard.KEY_ESCAPE);
+            return;
+        }
         if (this.dismissTransientAction()) return;
         this.popPage();
     }
@@ -1789,7 +1862,9 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      * 走 {@code setScreen} 而不是共享的 {@code displayScreen}：后者只收 {@code ExtensionScreen}。</p>
      */
     public void openAnnouncements() {
-        GuiAnnouncements.open(this);
+        chatAnnouncement = chatReturn != null;
+        try { GuiAnnouncements.open(this); }
+        finally { chatAnnouncement = false; }
     }
 
     public void openDownloadManager() {
@@ -1805,24 +1880,36 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 打开账号管理并直接落到某个平台的账号页。 */
     public void openAccountManager(com.muoniumplayer.core.ncm.music.MusicPlatform landingPlatform) {
-        openAccountManager((SheetHeroRelay.Origin) null);
-        if (landingPlatform != null && this.accountManagerOverlay != null) {
-            this.accountManagerOverlay.openPlatform(landingPlatform);
-        }
+        openAccountManager();
+        if (landingPlatform != null && MusicSourceOverlay.OFFICIAL.contains(landingPlatform)) accountForm().openPlatform(landingPlatform);
     }
 
-    /**
-     * 打开账号管理。
-     *
-     * @param heroFrom 触发它的那颗侧栏控件在<b>按下那一刻</b>的矩形，接力板从那儿飞进来；
-     *                 没有起点就只走普通的进出场。必须在 {@code onInit()} 之前交到 ——
-     *                 那之后弹窗骨架已经建好了。
-     */
+    /** 两个侧栏入口都落到设置的同一页，表单关闭后保留滚动位置。 */
     public void openAccountManager(SheetHeroRelay.Origin heroFrom) {
-        if (this.accountManagerOverlay != null) this.accountManagerOverlay.dispose();
-        this.accountManagerOverlay = new AccountManagerOverlay();
-        this.accountManagerOverlay.claimHero(heroFrom);
-        this.accountManagerOverlay.onInit();
+        if (settingsSheet == null || settingsSheet.isDismissing()) openSettings();
+        settingsSheet.claimHero(heroFrom);
+        settingsSheet.showAccounts();
+    }
+
+    private AccountManagerOverlay accountForm() {
+        if (accountManagerOverlay != null) accountManagerOverlay.dispose();
+        accountManagerOverlay = new AccountManagerOverlay();
+        return accountManagerOverlay;
+    }
+
+    public void openGdSelector() {
+        openAccountManager();
+        accountForm().openGdSelector();
+    }
+
+    public void openYoutubeProxy() {
+        openAccountManager();
+        accountForm().showYouTubeProxySettings();
+    }
+
+    public void openLxSources() {
+        openAccountManager();
+        accountForm().showLxSources();
     }
 
     /** 打开 Spotify 设备控制面板；重复打开时先回收上一次的实例，避免两层叠在一起。 */
@@ -1963,10 +2050,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** @param heroFrom 见 {@link #openAccountManager(SheetHeroRelay.Origin)}：侧栏那枚来源按钮的矩形。 */
     public void openMusicSourceManager(SheetHeroRelay.Origin heroFrom) {
-        if (this.accountManagerOverlay != null) this.accountManagerOverlay.dispose();
-        this.accountManagerOverlay = new AccountManagerOverlay();
-        this.accountManagerOverlay.claimHero(heroFrom);
-        this.accountManagerOverlay.openCenter(true);
+        openAccountManager(heroFrom);
     }
 
     /** 音效工作台只在没有其他模态时拥有交互，画面遮挡和原始鼠标轮询使用同一个判断。 */

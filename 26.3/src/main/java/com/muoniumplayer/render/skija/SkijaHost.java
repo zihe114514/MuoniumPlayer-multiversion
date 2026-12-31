@@ -92,10 +92,21 @@ public final class SkijaHost {
                 || postCompositeOverlay != null || cineOverlay != null);
     }
 
+    public static void offerIndependentVulkan(int width, int height) {
+        if (!vulkan || disabled || inFrame || !DxSession.needsFrame()) return;
+        if (DxSession.appendOverlay(postCompositeOverlay, width, height, 0)) postCompositeOverlay = null;
+        if (DxSession.offerVulkan(width, height, pendingHudComposite && hudHasPixels && hudOffscreen != null,
+                pendingComposite && offscreen != null, postCompositeOverlay != null, cineOverlay != null,
+                hudOffscreen, offscreen)) discardVulkanFrame();
+    }
+
     // Window-local consumer. A redraw changes the generation even when another HUD request
     // in the same present is throttled. The low bit distinguishes HUD with/without the island.
     private static long hudGeneration;
     private static final HudFrameClock hudClock = new HudFrameClock();
+    private static final HudFrameClock.Cadence islandContent = new HudFrameClock.Cadence();
+    private static com.muoniumplayer.compat.d3d12.IslandReplay islandReplay;
+    private static boolean islandReplayFailed;
     private static boolean islandDue;
     private static boolean timedHud;
     private static final HudRegions hudRegions = new HudRegions();
@@ -566,6 +577,7 @@ public final class SkijaHost {
      * <p>只清跨距与跳过量，并把 {@code GL_UNPACK_ALIGNMENT} 恢复成 GL 默认值 4。
      */
     private static void resetPixelUnpackLayout() {
+        GlPixelTransfer.prepareClientMemory();
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_ROW_LENGTH, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_PIXELS, 0);
         GlStateManager._pixelStore(org.lwjgl.opengl.GL11.GL_UNPACK_SKIP_ROWS, 0);
@@ -596,7 +608,7 @@ public final class SkijaHost {
             offscreenHeight = pixelHeight;
         }
         Canvas c = offscreen.getCanvas();
-        Canvas target = vulkan ? c : DxSession.begin(c, pixelWidth, pixelHeight, false, !frameCleared);
+        Canvas target = DxSession.begin(c, pixelWidth, pixelHeight, false, !frameCleared);
         // Keep the GL target untouched until a pinned layer or a missed DX frame needs it.
         if (target != c) {
             frameCleared = true;
@@ -633,6 +645,8 @@ public final class SkijaHost {
     private static Surface wrapOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             ownedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, ownedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_LINEAR);
@@ -783,7 +797,7 @@ public final class SkijaHost {
             SkijaGfx.endFrame();
             SkijaClip.resetFrame();
             canvas.restore();
-            boolean recorded = !vulkan && DxSession.finish();
+            boolean recorded = DxSession.finish();
             if (vulkan || recorded) {
                 pendingComposite = true;
             } else if (DEBUG_DRAW_DIRECT) {
@@ -850,13 +864,15 @@ public final class SkijaHost {
 
     /** Explicit destination for the whole composite, including both glass captures. */
     public static void compositeFrame(int targetFbo) {
-        if (!DxSession.active() || DEBUG_DRAW_DIRECT || vulkan) {
+        if (!DxSession.needsFrame() || DEBUG_DRAW_DIRECT || vulkan) {
             composeLayers(targetFbo);
             return;
         }
         Window w = Minecraft.getInstance().getWindow();
-        DxSession.before(w.getWidth(), w.getHeight(), postCompositeOverlay != null || cineOverlay != null);
+        postCompositeOverlay = DxSession.beginComposite(w.getWidth(), w.getHeight(), targetFbo,
+                postCompositeOverlay, cineOverlay != null);
         try {
+            if (cineOverlay != null && DxSession.deferCine(postCompositeOverlay != null)) cineOverlay = null;
             composeLayers(targetFbo);
         } finally {
             DxSession.end(targetFbo);
@@ -886,7 +902,7 @@ public final class SkijaHost {
         frameCleared = false;
         // 渲染层停用时没有 Skija 界面也没有玻璃采集，歌词直画照旧独立执行
         //（保持停用前的行为）；渲染层活着时它插在玻璃采集之后、合成之前。
-        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.ready() && ((offscreen == null && hudOffscreen == null) || context == null))) {
+        if (disabled || DEBUG_DRAW_DIRECT || (!DxSession.liveUi() && ((offscreen == null && hudOffscreen == null) || context == null))) {
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentComposite();
             return;
         }
@@ -903,13 +919,16 @@ public final class SkijaHost {
         if (window == null) {
             return;
         }
-        if (DxSession.ready()) {
+        if (DxSession.liveUi()) {
             topHudCacheValid = false;
             frameGuiWidth = window.getGuiScaledWidth();
             frameGuiHeight = window.getGuiScaledHeight();
             frameGuiScale = (double) window.getWidth() / Math.max(1, frameGuiWidth);
-            DxSession.present(client.gui != null && client.gui.screen() != null, hadHudContent, hadContent,
-                    hudRedrewThisFrame, topOverlay, com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
+            boolean screen = client.gui != null && client.gui.screen() != null;
+            DxSession.presentWindow(targetFbo, screen, needsBase || hasIsland || hudRedrewThisFrame,
+                    hadHudContent, hadContent, hudRedrewThisFrame, topOverlay,
+                    com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentComposite,
+                    com.muoniumplayer.compat.mc.WorldLyricsHudDraw::presentDx);
             return;
         }
         if (needsBase) {
@@ -1086,6 +1105,7 @@ public final class SkijaHost {
         boolean deltaOverridden = false;
         Throwable hudFailure = null;
         int clearedGeneration = 0;
+        Surface liveHud = null;
         long reads = GlassBackdrop.sampleRequests();
         try {
             if (!vulkan) {
@@ -1114,7 +1134,7 @@ public final class SkijaHost {
                 hudOffscreenHeight = pixelHeight;
             }
             Canvas c = hudOffscreen.getCanvas();
-            canvas = vulkan ? c : DxSession.begin(c, pixelWidth, pixelHeight, true, true);
+            canvas = DxSession.begin(c, pixelWidth, pixelHeight, true, true);
             if (canvas == c) {
                 if (hudOffscreenOwned) clearHudOwnedRaw();
                 else c.clear(0x00000000);
@@ -1122,6 +1142,10 @@ public final class SkijaHost {
                 clearedGeneration = hudOffscreen.getGenerationId();
                 if (!bypassThrottle) track(hudRegions, hudOffscreen, clearedGeneration);
                 else hudRegions.abort();
+            } else if (DxSession.liveUi()) {
+                // A maintenance-only callback on the live DX surface must not publish a blank layer.
+                liveHud = DxSession.borrowedSurface(canvas, null);
+                if (liveHud != null) clearedGeneration = liveHud.getGenerationId();
             }
             canvas.save();
             float scale = (float) pixelWidth / (float) guiWidth;
@@ -1163,12 +1187,13 @@ public final class SkijaHost {
                     boolean recorded = false;
                     if (canvas != null) {
                         canvas.restore();
-                        recorded = !vulkan && DxSession.finish();
+                        recorded = DxSession.finish();
                     }
                     if (hudFailure == null && hudOffscreen != null) {
                         hudRegions.finish();
-                        hudHasPixels = recorded || clearedGeneration == 0
-                                || clearedGeneration != hudOffscreen.getGenerationId();
+                        hudHasPixels = clearedGeneration == 0 || (liveHud == null
+                                ? recorded || clearedGeneration != hudOffscreen.getGenerationId()
+                                : clearedGeneration != liveHud.getGenerationId());
                         hudSamplesBackdrop = reads != GlassBackdrop.sampleRequests();
                         if (!vulkan && !recorded && hudHasPixels) context.flushAndSubmit(hudOffscreen);
                         hudGuiWidth = guiWidth;
@@ -1192,6 +1217,8 @@ public final class SkijaHost {
     private static Surface wrapHudOwnedOffscreen(int pixelWidth, int pixelHeight) {
         try {
             hudOwnedTexture = org.lwjgl.opengl.GL11.glGenTextures();
+            // Only borrow a texture unit covered by the host snapshot.
+            org.lwjgl.opengl.GL13.glActiveTexture(org.lwjgl.opengl.GL13.GL_TEXTURE0);
             org.lwjgl.opengl.GL11.glBindTexture(org.lwjgl.opengl.GL11.GL_TEXTURE_2D, hudOwnedTexture);
             org.lwjgl.opengl.GL11.glTexParameteri(org.lwjgl.opengl.GL11.GL_TEXTURE_2D,
                     org.lwjgl.opengl.GL11.GL_TEXTURE_MIN_FILTER, org.lwjgl.opengl.GL11.GL_NEAREST);
@@ -1302,12 +1329,44 @@ public final class SkijaHost {
         double previous = RenderSystem.getFrameDeltaTime();
         hudClock.enter();
         try {
+            if (!islandReplayFailed && !vulkan && !DEBUG_DRAW_DIRECT && GlassBackdrop.realtime()
+                    && com.muoniumplayer.core.rendering.DownloadDynamicIsland.canRecordAmbientIsland()
+                    && GlassLiquidSurface.available()) {
+                // The lens is evaluated against the current topmost image even on a content hit.
+                Canvas out = SkijaGfx.canvas();
+                int w = hudOffscreenWidth, h = hudOffscreenHeight;
+                int style = com.muoniumplayer.core.settings.HudConfig.dynamicIslandStyle;
+                int cap = SkijaHudCache.fpsCap();
+                if (out != null && w > 0 && h > 0 && cap > 0) {
+                    try {
+                        if (islandReplay == null) islandReplay = new com.muoniumplayer.compat.d3d12.IslandReplay();
+                        boolean refresh = hudRedrewThisFrame || !islandReplay.matches(w, h, frameGuiScale, style);
+                        if (islandContent.due(hudClock.time(), 1_000_000_000L / cap, refresh)) {
+                            RenderSystem.setFrameDeltaTime(hudClock.islandDelta(previous));
+                            islandReplay.update(out, w, h, frameGuiScale, style, draw);
+                        } else {
+                            islandReplay.replay(out);
+                        }
+                    } catch (RuntimeException | LinkageError failure) {
+                        // A partial draw cannot be blended twice. Resume ordinary drawing on the next frame.
+                        islandReplayFailed = true;
+                        clearIslandContent();
+                        throw failure;
+                    }
+                    return;
+                }
+            }
+            clearIslandContent();
             RenderSystem.setFrameDeltaTime(hudClock.islandDelta(previous));
             draw.run();
         } finally {
             RenderSystem.setFrameDeltaTime(previous);
             hudClock.leave();
         }
+    }
+
+    public static void clearIslandContent() {
+        if (islandReplay != null) islandReplay.clear();
     }
 
     private static void renderPostCompositeOverlay(Runnable overlay, int targetFbo) {
@@ -1513,6 +1572,7 @@ public final class SkijaHost {
         private int unpackSkipPixels;
         private int unpackSkipRows;
         private int unpackAlignment;
+        private final GlPixelTransfer pixels = new GlPixelTransfer();
 
         void capture() {
             valid = false;
@@ -1622,6 +1682,7 @@ public final class SkijaHost {
             unpackAlignment = org.lwjgl.opengl.GL11.glGetInteger(
                     org.lwjgl.opengl.GL11.GL_UNPACK_ALIGNMENT);
 
+            pixels.capture();
             valid = true;
         }
 
@@ -1629,6 +1690,7 @@ public final class SkijaHost {
             if (!valid) {
                 return;
             }
+            pixels.restore();
             valid = false;
             // Offscreen GL work uses raw bindings; leave RenderPearl's FBO cache intact.
             GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, readFramebuffer);
@@ -1957,6 +2019,22 @@ public final class SkijaHost {
         return inFrame;
     }
 
+    /** True only when a real player frame is waiting for the window. */
+    public static boolean hasPlayerFrame() { return !disabled && pendingComposite; }
+
+    /** End a playback session while keeping the host context and borrowed font references valid. */
+    public static void suspendSession() {
+        hudClock.reset();
+        frameCleared = pendingComposite = pendingHudComposite = false;
+        timedHud = islandDue = postCompositeFromHud = topHudCacheValid = false;
+        postCompositeOverlay = cineOverlay = null;
+        DxSession.close();
+        com.muoniumplayer.core.screens.ncm.PlayerTransitionContentCache.clearAll();
+        if (vulkan) { discardVulkanFrame(); closeVulkanTop(); }
+        closeOffscreen();
+        GgtuFrame.release();
+    }
+
     /** 游戏关闭 / 渲染层重载时释放 GPU 资源。 */
     public static void shutdown() {
         hudClock.reset();
@@ -2011,6 +2089,10 @@ public final class SkijaHost {
     }
 
     private static void closeHudOffscreen() {
+        if (islandReplay != null) {
+            islandReplay.close();
+            islandReplay = null;
+        }
         hudRegions.abort();
         islandRegions.abort();
         composedRegions.abort();

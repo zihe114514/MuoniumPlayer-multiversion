@@ -47,8 +47,12 @@ final class SpectrumVisualMath {
         float position=count<=1?0f:index*(bands.length-1f)/(count-1f);
         int first=Math.min(bands.length-1,Math.max(0,(int)position));
         int second=Math.min(first+1,bands.length-1);
-        float fraction=position-first;
-        float value=finite01(bands[first])+(finite01(bands[second])-finite01(bands[first]))*fraction;
+        return fullLevelAt(bands,first,second,position-first);
+    }
+
+    static float fullLevelAt(float[] bands,int first,int second,float fraction) {
+        float start=finite01(bands[first]);
+        float value=start+(finite01(bands[second])-start)*fraction;
         float response=1f-(float)Math.pow(1f-value,1.5);
         return response*response;
     }

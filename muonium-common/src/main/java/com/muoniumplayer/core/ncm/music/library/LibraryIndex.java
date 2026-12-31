@@ -11,6 +11,8 @@ import java.util.function.Consumer;
 /** Immutable, lightweight scan results. Only the scan worker touches the filesystem. */
 public final class LibraryIndex {
     private static final int MAGIC = 0x4D554C02;
+    // 低两位仍为内嵌封面和歌词。按曲目标记，暂时离线的文件在重新可读时再校正。
+    private static final int FLAC_DURATION_CHECKED = 1 << 8;
     public record Source(Path path, boolean recursive, boolean single) {
         public Source {
             path = path.toAbsolutePath().normalize();
@@ -234,18 +236,30 @@ public final class LibraryIndex {
                 if (attrs.size() > 0) nearby.put(file, attrs.lastModifiedTime().toMillis() + 31 * attrs.size() + 1);
                 return FileVisitResult.CONTINUE;
             }
-            if (!LocalMusicLibrary.hasAudioExtension(file.getFileName().toString())
+            String name = file.getFileName().toString();
+            if (!LocalMusicLibrary.hasAudioExtension(name)
                     || (!file.equals(root) && hidden(file)) || !visited.add(file)) return FileVisitResult.CONTINUE;
+            boolean flac = name.regionMatches(true, name.length() - 5, ".flac", 0, 5);
             Track old = previous.get(file);
             long modified = attrs.lastModifiedTime().toMillis();
             if (old == null) fresh.add(file);
             if (!rebuild && old != null && (attrs.size() == 0 || !old.sample.isEmpty())
                     && modified == old.modified && attrs.size() == old.size) {
+                if (flac && (old.embedded & FLAC_DURATION_CHECKED) == 0) {
+                    try {
+                        long duration = LocalAudioMetadata.refreshFlacDuration(file.toFile(), old.duration);
+                        old = new Track(file, old.size, modified, old.added, old.title, old.artist, old.album,
+                                duration, true, old.key, old.sample, old.fileKey,
+                                old.embedded | FLAC_DURATION_CHECKED, old.sidecars);
+                        changed++;
+                    } catch (IOException | SecurityException failure) {
+                        error(file);
+                    }
+                }
                 tracks.add(old.online(true));
             } else {
                 LocalAudioMetadata.Result tags = LocalAudioMetadata.read(file.toFile());
                 if (tags == null) tags = new LocalAudioMetadata.Result();
-                String name = file.getFileName().toString();
                 String title = tags.title.isBlank() ? name.substring(0, name.lastIndexOf('.')) : tags.title;
                 String sample = "";
                 try {
@@ -254,7 +268,8 @@ public final class LibraryIndex {
                     error(file);
                 }
                 int flags = (tags.coverImage == null ? 0 : LibraryAssets.ART)
-                        | (tags.lyrics.isBlank() ? 0 : LibraryAssets.WORDS);
+                        | (tags.lyrics.isBlank() ? 0 : LibraryAssets.WORDS)
+                        | (flac ? FLAC_DURATION_CHECKED : 0);
                 tracks.add(new Track(file, attrs.size(), modified, old == null ? System.currentTimeMillis() : old.added,
                         limit(title), limit(tags.artist), limit(tags.album), tags.durationMillis, true,
                         old == null ? LibraryLocations.key(file) : old.key, sample,

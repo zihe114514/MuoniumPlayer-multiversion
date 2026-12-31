@@ -1,5 +1,6 @@
 package com.muoniumplayer.compat.d3d12;
 
+import com.muoniumplayer.core.lyrics3d.LyricGlyphAtlas;
 import com.muoniumplayer.render.d3d12.D3DDevice;
 import com.muoniumplayer.render.d3d12.FrameRing;
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
@@ -20,6 +21,7 @@ public final class DxGpu implements AutoCloseable {
     private final DxWorker.Targets targets = new DxWorker.Targets();
     private final Input[] inputs = new Input[16];
     private final D3DDevice device;
+    private final boolean independent;
     private DirectContext context;
     private GlExchange gl;
     public final int width, height;
@@ -31,18 +33,29 @@ public final class DxGpu implements AutoCloseable {
     private boolean closed;
     private final Map<Integer, Image> sampled = new HashMap<>();
     private Surface main, hud, top;
+    private FrameRing.Slot panelSlot, windowSlot;
+    private Paint behind;
     private Surface lyrics;
     private DxLyrics renderer;
     private boolean hasLyrics;
 
     public DxGpu(Path dll, int width, int height) {
+        this(dll, width, height, 0);
+    }
+
+    public DxGpu(Path dll, int width, int height, long displayAdapter) {
         this.width = width;
         this.height = height;
-        device = new D3DDevice(dll, GlExchange.adapter(), width, height);
+        long adapter = GlExchange.adapter();
+        independent = displayAdapter != 0;
+        if (independent && adapter != displayAdapter)
+            throw new IllegalStateException("GL and composition LUID differ");
+        device = new D3DDevice(dll, adapter, width, height);
         try {
+            if (independent) device.completedLayers();
             context = DirectContext.makeDirect3D(device.adapter(), device.device(), device.queue());
             targets.create(device, context, width, height);
-            gl = new GlExchange(frames, width, height, device.exports());
+            gl = new GlExchange(frames, width, height, device.exports(), independent);
         } catch (RuntimeException | Error error) {
             close();
             throw error;
@@ -56,7 +69,7 @@ public final class DxGpu implements AutoCloseable {
     }
 
     public Surface hud() { return hud; }
-    public Surface main() { return main; }
+    public Surface main() { return panelSlot == null ? main : targets.surface(panelSlot.index()); }
     public Surface world() { return hasLyrics ? lyrics : null; }
 
     public Canvas beginLyrics(boolean additive) {
@@ -79,14 +92,83 @@ public final class DxGpu implements AutoCloseable {
         boolean glow = false;
         for (int i = 0; i < count; i++) glow |= additive[i];
         Canvas canvas = beginLyrics(glow);
-        if (canvas == null) return false;
+        if (canvas == null || !segments(canvas, vertices, matrix, count, starts, sizes, additive, resolve)) return false;
+        commitLyrics();
+        return true;
+    }
+
+    /**
+     * Synchronous GL bridge only. Reserve the actual output while the game still owns its
+     * clean framebuffer. PLUS then blends against the exact base, including saturation and
+     * subsequent dark ink. No intermediate backdrop snapshot or full-screen lyric layer.
+     */
+    public boolean drawWindowLyrics(float[] vertices, float[] matrix, int count, int[] starts, int[] sizes,
+                                    boolean[] additive, java.util.function.IntFunction<Image> resolve) {
+        if (independent) return drawLyrics(vertices, matrix, count, starts, sizes, additive, resolve);
+        if (windowSlot != null) throw new IllegalStateException("Unconsumed window lyrics");
+        if (renderer == null) renderer = new DxLyrics();
+        boolean glow = false;
+        for (int i = 0; i < count; ++i) glow |= additive[i];
+        FrameRing.Slot slot = frames.acquire(device.returned(), device.written());
+        if (slot == null) return drawLyrics(vertices, matrix, count, starts, sizes, additive, resolve);
+        if (glow) device.acquireWindow(slot, gl.copyWindow(slot));
+        else device.acquire(slot);
+        windowSlot = slot;
+        Canvas canvas = targets.surface(slot.index()).getCanvas();
+        boolean complete = false;
+        int save = canvas.save();
+        try {
+            if (!glow) canvas.clear(0);
+            canvas.translate(0, height);
+            canvas.scale(1, -1);
+            complete = glow && count > 1
+                    ? renderer.opaque(canvas, vertices, matrix, width, height, count, starts, sizes, additive, resolve)
+                    : segments(canvas, vertices, matrix, count, starts, sizes, additive, resolve);
+            return complete;
+        } finally {
+            canvas.restoreToCount(save);
+            if (!complete) discardWindow();
+        }
+    }
+
+    private boolean segments(Canvas canvas, float[] vertices, float[] matrix, int count, int[] starts,
+                             int[] sizes, boolean[] additive, java.util.function.IntFunction<Image> resolve) {
         for (int i = 0; i < count; i++) {
             Image page = resolve.apply(i);
             if (page == null || !renderer.segment(canvas, page, matrix, width, height,
                     vertices, starts[i], sizes[i], additive[i])) return false;
         }
-        commitLyrics();
         return true;
+    }
+
+    public boolean hasWindowLyrics() { return windowSlot != null; }
+
+    private void discardWindow() {
+        FrameRing.Slot slot = windowSlot;
+        windowSlot = null;
+        Surface output = targets.surface(slot.index());
+        output.getCanvas().clear(0);
+        submit(output);
+        frames.discard(slot, device.signal(slot));
+    }
+
+    /** Complete the same slot after drawing the HUD and any top layer. */
+    public boolean presentWindow(Consumer<Canvas> overlays) {
+        if (windowSlot == null) return draw(overlays);
+        FrameRing.Slot slot = windowSlot;
+        Surface output = targets.surface(slot.index());
+        Canvas canvas = output.getCanvas();
+        int save = canvas.save();
+        try {
+            canvas.translate(0, height);
+            canvas.scale(1, -1);
+            overlays.accept(canvas);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+        windowSlot = null;
+        publish(slot, output);
+        return gl.present(revision, gl.sceneFbo) == revision;
     }
 
     public DxLyrics lyrics() { return renderer; }
@@ -94,8 +176,11 @@ public final class DxGpu implements AutoCloseable {
 
     public Canvas begin(boolean isHud, boolean clear) {
         if (isHud && hud == null) hud = layer();
-        if (!isHud && main == null) main = layer();
-        Canvas canvas = (isHud ? hud : main).getCanvas();
+        // In the independent path the panel can be drawn straight into one free
+        // output slot. The HUD must stay separate because it can be cached for many swaps.
+        if (independent && !isHud && clear && panelSlot == null) panelSlot = acquire();
+        if (!isHud && main() == null) main = layer();
+        Canvas canvas = (isHud ? hud : main()).getCanvas();
         if (clear) canvas.clear(0);
         return canvas;
     }
@@ -105,7 +190,65 @@ public final class DxGpu implements AutoCloseable {
         return top;
     }
 
-    public boolean hasSamples() { return !sampled.isEmpty(); }
+    /** Render-thread identity detached from the MC texture. Never attach the page or GL name to a worker. */
+    public static final class PageVersion {
+        private long generation;
+
+        public void changed() { ++generation; }
+    }
+
+    private static final class CachedPage {
+        final Image copy;
+        final PageVersion owner;
+        final long generation;
+        final int id;
+        boolean used = true;
+
+        CachedPage(Image copy, PageVersion owner, int id) {
+            this.copy = copy;
+            this.owner = owner;
+            this.generation = owner.generation;
+            this.id = id;
+        }
+    }
+
+    // One private DX copy per resident 1024² atlas page, including the two handoff pages.
+    private final CachedPage[] pages = new CachedPage[LyricGlyphAtlas.MAX_PAGES + 2];
+    private int pageCount;
+    private boolean sampledPage;
+
+    public boolean hasSamples() { return sampledPage || !sampled.isEmpty(); }
+
+    /** A fixed-size atlas page has an explicit mutation counter. Every other texture is frame-local. */
+    public Image glyphPage(int id, int w, int h, PageVersion version) {
+        if (version == null || w != LyricGlyphAtlas.PAGE_SIZE || h != LyricGlyphAtlas.PAGE_SIZE)
+            return texture(id, w, h);
+        for (int i = 0; i < pageCount; ++i) {
+            CachedPage page = pages[i];
+            if (page.owner != version && page.id != id) continue;
+            if (page.id == id && page.owner == version && page.generation == version.generation) {
+                sampledPage = page.used = true;
+                return page.copy;
+            }
+            dropPage(i);
+            break;
+        }
+        if (pageCount == pages.length) return texture(id, w, h);
+        Image copy = sample(id, w, h);
+        if (copy != null) {
+            pages[pageCount++] = new CachedPage(copy, version, id);
+            sampledPage = true;
+        }
+        return copy;
+    }
+
+    private void dropPage(int i) {
+        CachedPage page = pages[i];
+        pages[i] = pages[--pageCount];
+        pages[pageCount] = null;
+        if (renderer != null) renderer.forget(page.copy);
+        page.copy.close();
+    }
 
     public Image texture(int id, int w, int h) {
         Image image = sampled.get(id);
@@ -117,8 +260,27 @@ public final class DxGpu implements AutoCloseable {
     }
 
     public void endFrame() {
+        if (windowSlot != null && !closed) discardWindow();
+        if (panelSlot != null && !closed) {
+            // An explicit host FBO or a cancelled frame can consume the panel without
+            // publishing the reserved output. It must still retire behind the producer fence.
+            Surface target = main();
+            target.getCanvas().clear(0);
+            submit(target);
+            frames.discard(panelSlot, device.signal(panelSlot));
+            panelSlot = null;
+        }
         hasLyrics = false;
-        for (Image image : sampled.values()) image.close();
+        sampledPage = false;
+        for (int i = pageCount - 1; i >= 0; --i) {
+            CachedPage page = pages[i];
+            if (closed || !page.used || page.generation != page.owner.generation) dropPage(i);
+            else page.used = false;
+        }
+        for (Image image : sampled.values()) {
+            if (renderer != null) renderer.forget(image);
+            image.close();
+        }
         sampled.clear();
     }
 
@@ -265,26 +427,68 @@ public final class DxGpu implements AutoCloseable {
 
     /** Queue a GPU-side dependency. The CPU does not wait for either API in present. */
     public boolean draw(Consumer<Canvas> pass) {
-        long done = device.written();
-        FrameRing.Slot slot = frames.acquire(device.returned(), done);
+        return drawToSlot(pass, false) && gl.present(revision, gl.sceneFbo) == revision;
+    }
+
+    /** Unflipped, premultiplied pixels for the other D3D12 queue. No GL output blit. */
+    public D3DDevice.Layer drawLayer(Consumer<Canvas> pass) {
+        if (!independent) throw new IllegalStateException("Missing presentation consumer");
+        gl.release();
+        return drawToSlot(pass, true) ? device.publishLayer(frames) : null;
+    }
+
+    /** Prepend the cached HUD behind the already drawn panel, then paint the top layer. */
+    public D3DDevice.Layer publishPanel(Surface base, Surface overlay) {
+        if (panelSlot == null) throw new IllegalStateException("Missing panel slot");
+        gl.release();
+        Surface panel = main();
+        Canvas canvas = panel.getCanvas();
+        if (base != null) {
+            if (behind == null) behind = new Paint().setBlendMode(BlendMode.DST_OVER);
+            try (Image image = base.makeImageSnapshot()) { canvas.drawImage(image, 0, 0, behind); }
+        }
+        if (overlay != null) {
+            try (Image image = overlay.makeImageSnapshot()) { canvas.drawImage(image, 0, 0); }
+        }
+        publish(panelSlot, panel);
+        panelSlot = null;
+        return device.publishLayer(frames);
+    }
+
+    public boolean directPanel() { return panelSlot != null; }
+
+    private FrameRing.Slot acquire() {
+        FrameRing.Slot slot = frames.acquire(device.returned(), device.written(),
+                independent ? device.completedLayers() : 0);
+        if (slot != null) device.acquire(slot);
+        return slot;
+    }
+
+    private boolean drawToSlot(Consumer<Canvas> pass, boolean forWindow) {
+        FrameRing.Slot slot = acquire();
         if (slot == null) return false;
-        device.acquire(slot);
         Surface output = targets.surface(slot.index());
         Canvas canvas = output.getCanvas();
         canvas.clear(0);
         int save = canvas.save();
         try {
-            canvas.translate(0, height);
-            canvas.scale(1, -1);
+            if (!forWindow) {
+                canvas.translate(0, height);
+                canvas.scale(1, -1);
+            }
             pass.accept(canvas);
         } finally {
             canvas.restoreToCount(save);
         }
+        publish(slot, output);
+        return true;
+    }
+
+    private void publish(FrameRing.Slot slot, Surface output) {
         submit(output);
         long written = device.signal(slot);
         frames.submit(slot, written, ++revision);
         frames.publish(written);
-        return gl.present(revision, gl.sceneFbo) == revision;
     }
 
     public void destination(int fbo) { gl.sceneFbo = fbo; }
@@ -302,6 +506,7 @@ public final class DxGpu implements AutoCloseable {
             } finally {
                 endFrame();
                 if (renderer != null) renderer.close();
+                if (behind != null) behind.close();
                 if (straight != null) straight.close();
                 if (scratch != null) scratch.close();
                 if (lyrics != null) lyrics.close();

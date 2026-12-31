@@ -1,13 +1,11 @@
 package com.muoniumplayer.core.screens.hudstudio;
 
-import com.muoniumplayer.core.management.FontManager;
+import com.muoniumplayer.core.screens.ncm.SPlayerSettingsFonts;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.theme.SettingsPalette;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
-
-import java.util.HashMap;
-import java.util.Map;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsPalette;
 
 /** 工作室专属布局与字体。设计像素由本页换算，颜色在绘制前统一采样。 */
 final class StudioSkin {
@@ -63,11 +61,20 @@ final class StudioSkin {
         unit = value;
     }
 
-    private static SettingsPalette palette;
+    private static SettingsPalette source, palette;
+    private static EffectsPalette ink;
 
     static void beginFrame() {
-        palette = NCMTheme.settingsPalette();
+        var frame = NCMTheme.settingsPalette();
+        if (frame.equals(source)) return;
+        source = frame;
+        ink = EffectsPalette.fromColors(frame.surface(), frame.panel(), frame.surfaceAlt(), frame.outline(),
+                frame.onSurface(), frame.onSurfaceVariant(), frame.primary());
+        palette = SettingsPalette.resolve(palette, frame.lightness(), ink.primary());
     }
+
+    static int muted() { return ink.muted(); }
+    static int onPrimary() { return ink.onPrimary(); }
 
     static SettingsPalette colors() {
         return palette;
@@ -80,32 +87,17 @@ final class StudioSkin {
 
     // ──────────────── 字体 ────────────────
 
-    /** 一档字体缓存键：半像素字号 + 粗细 + 锚点字体的版本。 */
-    private record FontKey(int halfPixels, boolean bold, long revision) {
-    }
+    /** 工作室只持有本页派生字体，换字和关闭沿用全局设置的释放方式。 */
+    private static final SPlayerSettingsFonts FONTS = new SPlayerSettingsFonts();
 
-    private static final Map<FontKey, CFontRenderer> FONT_CACHE = new HashMap<>();
-
-    /**
-     * 按设计字号取一档字体，口径同设置弹层。
-     *
-     * <p>不能用 {@code SPlayerStyle.textBase} 那一组：它们是和主界面 {@code UNIT = 0.6} 配套的 0.5 倍档，
-     * 拿去填 16px 的位置字会又细又小。这里从正文字体派生精确字号，主字体、回退链、字距、假粗设置全部沿用。</p>
-     */
     static CFontRenderer font(double cssSize, boolean bold) {
-        CFontRenderer anchor = bold ? FontManager.pf16bold : FontManager.pf16;
-        if (anchor == null) return bold ? SPlayerStyle.textBase(true) : SPlayerStyle.textBase(false);
-        // 半像素对齐：窗口拖动时缩放系数连续变化，不对齐的话每一帧都是一个新键，缓存无限长。
-        long half = Math.round(cssSize * unit * 2.0);
-        FontKey key = new FontKey((int) half, bold, anchor.metricsRevision());
-        CFontRenderer cached = FONT_CACHE.get(key);
-        if (cached != null) return cached;
-        CFontRenderer made = anchor.deriveAtSize(half * .5f);
-        FONT_CACHE.put(key, made);
-        return made;
+        return FONTS.get(cssSize * unit, bold);
     }
 
-    /** 一行文字的宽度（布局轴）。 */
+    static void release() {
+        FONTS.close();
+    }
+
     static double width(CFontRenderer font, String text) {
         return text == null || text.isEmpty() ? 0 : font.getStringWidthD(text);
     }

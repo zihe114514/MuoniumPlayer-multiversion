@@ -1,5 +1,9 @@
 # 1.20.1 车道补充规范
 
+## 运行期加载约定
+
+保留游戏 Java 17。Fabric API 0.92.11+1.20.1 的 HudRenderCallback 第二参数为 float。Forge 47.4.0 只在 TickEvent 的 END 阶段驱动 tick 和原有 DX 交接。主目标 blitToScreen(II)V 对应 Fabric 的 method_1237 和 Forge 的 m_83938_。不要把 NeoForge 事件引入本树。 两种入口使用同一个主包。适配变更按仓库根的运行期维护规则逐组合验证。
+
 ## 3D 歌词世界合批（2026-12-27）
 
 Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。主目标取 `Minecraft.getMainRenderTarget()` 和 `RenderTarget.getColorTextureId()`。投影取本帧去摇晃后的 `RenderSystem.getProjectionMatrix()`，相机旋转已在根姿态中，恢复投影前完成合批。图集沿用 `AbstractTexture.getId()`。保留两处回调的单帧去重。
@@ -44,12 +48,12 @@ Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。�
 
 业务语义放共享根；本树只保留登记过的 compat、入口、Mixin 与版本测试。修改本树差异不要求伪造 26.3 改动，但要判断其他六树是否同样受影响。
 
-### Forge 侧启动救援与其他 Mixin 的边界（2026-12-24）
+### Forge 侧启动救援与核心 Mixin（2026-12-28）
 
-Forge 47.4.0 不从 `mods.toml` 的 `[[mixins]]` 加载配置。2026-12-11 的旧包没有 `MixinConfigs`，后续仍不为 Forge 启用 Fabric 的 `muonium.mixins.json`。仅启动救援通过 Forge JAR 的 `MixinConfigs` 登记独立的 `muonium.startup.mixins.json`，只含 `loader.forge.startup.StartupGateMixin`。核对生产包时检查清单、该配置和 SRG 描述符，不能从开发类路径推断实际命中。
+Forge 47.4.0 从主包清单 `MixinConfigs` 登记两份 Forge 专属配置。`muonium.startup.mixins.json` 只含启动救援，`muonium.mixins.json` 启用运镜、通透、压低原版音乐等。后者由 ModDevGradle LegacyForge 2.0.144 的 `mixin.add` 与 Mixin 0.8.5 注解处理器生成 `muonium.refmap.json`，正式包须核对 SRG 注入目标和重混淆后的 Shadow 成员。开发环境通过 `mixin.config` 登记。不得引入 Fabric 的启动、窗口和呈现适配。Forge 的帧末 DX 提交归 RenderTickEvent.END，FramebufferMixin 仅消费运镜叠层。世界歌词只走 Forge AFTER_LEVEL，不登记 Fabric 的 LevelRendererLateStageMixin。
 
 - Forge 的 `Minecraft.setInitialScreen(RealmsClient, ReloadInstance, GameConfig.QuickPlayData)` 在本树 `namedToIntermediate.tsrg` 对应 `m_278684_`。专用注入显式列出两个方法名并关闭注解重映射。在选择 Quick Play 前检查 Skija，未加载时只进入原版救援页。客户端 tick 对标题菜单另做检查。不得将该入口扩展为通用 Forge Mixin 清单。
-- 播放快捷键因此在本树改用 `compat/mc/MusicKeyPolling` 每 tick 读硬件键态（`InputConstants.isKeyDown` = `glfwGetKey`），而不是 `MusicKeybindMixin`；其余六树不变。两者不可同时启用（会双触发）。
+- 播放快捷键在本树继续使用 `compat/mc/MusicKeyPolling` 每 tick 读硬件键态（`InputConstants.isKeyDown` = `glfwGetKey`），而不是 `MusicKeybindMixin`。两者不可同时启用（会双触发）。
 - 不要为绕开这一点给 `mods.toml` 加 `[[mixins]]` 后声称已修复：那条语法在 Forge 47 不生效，Mixin 注入也不会被验证。
 
 从仓库根 PowerShell：
@@ -68,6 +72,8 @@ Forge 47.4.0 不从 `mods.toml` 的 `[[mixins]]` 加载配置。2026-12-11 的�
 
 共享改动按根规范第 8.2 节选择验证组合。本树 Mixin、输入、GUI/GL、网络或打包变更补相应双加载器运行验证，不能只看编译成功。
 
-## DX12 界面后端（2026-12-18）
+## Windows 独立界面（2026-12-28）
 
-Fabric 在 `RenderTarget.blitToScreen(II)V` TAIL 处理主目标帧末，在 `Window.close()V` HEAD 释放。Forge 47.4.0 走游戏事件总线的 `TickEvent.RenderTickEvent` END，在主目标解绑与 blit 前使用 `getMainRenderTarget().frameBufferId`，从 `GameShuttingDownEvent` 释放。不要给 Forge 加载 Fabric 的 Mixin。两端的播放器和 HUD 在原绘制点按保存的 FBO 即时合成。世界歌词继续使用本树的原版投影与几何。 配置与 ABI 2 打包见[原生模块说明](../native/d3d12/README.md)。
+两端通过 Window.getWindow() 取 GLFW 窗口。Fabric 在主 RenderTarget.blitToScreen(II)V TAIL 或 GGTU 真实帧回调执行 finishImmediateFrame，在 Window.close()V HEAD 释放。Forge 47.4.0 入口登记 usePreBlitDxPresentation，在游戏事件总线 RenderTickEvent.END、主目标解绑与 blit 前交接，原 FBO 留给兼容路径，GameShuttingDownEvent 释放。Forge 专属配置也登记 FramebufferMixin，帧尾只消费运镜叠层，禁止第二次交接。
+
+切换 Direct3D 12、Vulkan 与跟随游戏只更换模组界面后端。宿主登记、图层所有权和降级见[共享规范](../muonium-common/AGENTS.md)，原生库 ABI、打包及验证见[原生模块说明](../native/d3d12/README.md)。

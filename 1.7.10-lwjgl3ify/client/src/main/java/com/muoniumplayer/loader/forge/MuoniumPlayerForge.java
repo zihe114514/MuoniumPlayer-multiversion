@@ -146,7 +146,17 @@ public final class MuoniumPlayerForge {
 
     @SubscribeEvent
     public void onCineFrame(TickEvent.RenderTickEvent event) {
-        if (event.phase == TickEvent.Phase.END) MuoniumPlayerClient.getInstance().onCineOverlay();
+        if (event.phase != TickEvent.Phase.END) return;
+        try {
+            MuoniumPlayerClient.getInstance().onCineOverlay();
+        } finally {
+            // Forge 1614 posts END inside runGameLoop, before Framebuffer.framebufferRender.
+            if (com.muoniumplayer.render.skija.DxSession.needsFrame()) {
+                com.muoniumplayer.render.skija.DxSession.finishImmediateFrame(
+                        com.muoniumplayer.compat.lwjgl2.Display.getWidth(),
+                        com.muoniumplayer.compat.lwjgl2.Display.getHeight(), 0);
+            }
+        }
     }
 
     private boolean ownsChatScreen(net.minecraft.client.gui.GuiScreen screen) {

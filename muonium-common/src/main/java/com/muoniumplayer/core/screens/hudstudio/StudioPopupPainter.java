@@ -25,11 +25,12 @@ final class StudioPopupPainter {
     /** 画当前开着的浮层；没开就不画。 */
     static void paint(StudioEdit edit, StudioPanel.Layout layout, StudioTweens tweens,
                       double mouseX, double mouseY, float alpha, long now) {
+        double appear = tweens.popup(edit.openChoice() != null ? edit.openChoice() : edit.openColor(), now);
         if (edit.openChoice() != null && layout.of(edit.openChoice()) != null) {
-            menu(edit, layout, mouseX, mouseY, alpha);
+            menu(edit, layout, mouseX, mouseY, alpha * (float) appear, tweens, now);
         }
-        if (edit.openColor() != null) {
-            picker(edit, layout, tweens, mouseX, mouseY, alpha, now);
+        if (edit.openColor() != null && layout.of(edit.openColor()) != null) {
+            picker(edit, layout, tweens, mouseX, mouseY, alpha * (float) appear, now);
         }
     }
 
@@ -43,7 +44,7 @@ final class StudioPopupPainter {
     // ──────────────── 下拉菜单 ────────────────
 
     private static void menu(StudioEdit edit, StudioPanel.Layout layout, double mouseX, double mouseY,
-                             float alpha) {
+                             float alpha, StudioTweens tweens, long now) {
         var entry = edit.openChoice();
         String[] choices = entry.getChoices();
         ChoiceMenuLayout menu = StudioPopup.menu(choices.length, layout.of(entry).control, layout.body);
@@ -54,11 +55,11 @@ final class StudioPopupPainter {
         for (int i = 0; i < choices.length; i++) {
             double rowY = menu.itemY(i), centerY = rowY + menu.rowHeight() * .5;
             boolean selected = choices[i].equals(current);
-            if (i == hover) {
-                StudioDraw.fill(new Rect(menu.itemX(), rowY, menu.itemWidth(), menu.rowHeight()),
-                        SettingsMetrics.RADIUS_MD, StudioSkin.a(StudioSkin.colors().onSurface(), .08, alpha));
-            }
-            StudioDraw.text(font, choices[i], menu.itemX() + StudioSkin.u(12),
+            double hot = tweens.option(i, i == hover, now);
+            StudioDraw.fill(new Rect(menu.itemX(), rowY, menu.itemWidth(), menu.rowHeight()),
+                    SettingsMetrics.RADIUS_MD, StudioSkin.a(StudioSkin.colors().primary(),
+                            .10 * hot + (selected ? .085 : 0), alpha));
+            StudioDraw.text(font, choices[i], menu.itemX() + StudioSkin.u(12 + 3 * hot),
                     centerY, menu.itemWidth() - StudioSkin.u(40),
                     StudioSkin.a(selected ? StudioSkin.colors().primary() : StudioSkin.colors().onSurface(), 1, alpha));
             if (selected && SPlayerIcons.has(SPlayerIcons.CHECK)) {

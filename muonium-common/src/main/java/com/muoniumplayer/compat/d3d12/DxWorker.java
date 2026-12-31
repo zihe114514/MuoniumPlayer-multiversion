@@ -135,11 +135,17 @@ final class DxWorker {
         Surface surface(int index) { return surfaces[index]; }
 
         void create(D3DDevice device, DirectContext context, int w, int h) {
+            create(device, context, w, h, null);
+        }
+
+        void create(D3DDevice device, DirectContext context, int w, int h, VulkanOutput vulkan) {
             for (int i = 0; i < surfaces.length; i++) {
-                targets[i] = BackendRenderTarget.makeDirect3D(w, h, device.resource(i), device.format(), 1, 1);
+                targets[i] = vulkan == null
+                        ? BackendRenderTarget.makeDirect3D(w, h, device.resource(i), device.format(), 1, 1)
+                        : vulkan.target(i, w, h);
                 surfaces[i] = Surface.wrapBackendRenderTarget(context, targets[i], SurfaceOrigin.TOP_LEFT,
                         ColorType.RGBA_8888, ColorSpace.getSRGB());
-                if (surfaces[i] == null) throw new IllegalStateException("Wrapping DX12 slot " + i);
+                if (surfaces[i] == null) throw new IllegalStateException("Wrapping UI slot " + i);
             }
         }
 

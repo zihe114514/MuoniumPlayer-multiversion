@@ -6,47 +6,59 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
-import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsMotion;
 import com.muoniumplayer.core.update.Announcement;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.AnnouncementImageCache;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.core.utils.other.BrowserUtils;
-import com.muoniumplayer.party.ui.PartyIcons;
+
 import com.muoniumplayer.render.skija.SkijaGfx;
+import com.muoniumplayer.render.skija.SkijaShapes;
 import io.github.humbleui.types.Rect;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
-/** 远端公告、赞助与交流群共用一个 Expressive 内容中心，宿主只负责尺寸与输入。 */
+import static com.muoniumplayer.core.screens.ncm.AnnouncementButton.Style;
+import static com.muoniumplayer.core.screens.ncm.SPlayerStyle.*;
+
+/** 播放器公告中心。宿主转交尺寸与输入，三个专栏共用同一个滚动视口。 */
 public final class AnnouncementOverlay extends NCMPanel {
-    private static final double WIDTH = 960;
-    private static final double HEIGHT = 720;
+    private static final double WIDTH = 864;
+    private static final double HEIGHT = 648;
     private static final double DESKTOP_ASPECT = 4.0 / 3.0;
-    private static final double INSET = 28;
-    private static final double CONTENT_TOP = 178;
-    private static final double FOOTER = 76;
-    private static final double CARD_PAD = 22;
     private static final int FOLDED_LINES = 3;
     private static final String[] TABS = {"公告", "赞助", "交流群"};
-    private static final String[] GLYPHS = {PartyIcons.CHANNEL, PartyIcons.VIP, PartyIcons.GROUP};
-    private static final String[] TITLES = {"好音乐，也有新消息", "让热爱，继续发声", "音乐之外，还有同好"};
-    private static final String[] INTRO = {
-            "更新、活动与重要提醒，都在这里。",
-            "每一份支持，都是让项目继续前进的力量。",
-            "交流使用体验、分享歌单，一起把播放器变得更好。"
-    };
+    private static final String[] GLYPHS = {SPlayerIcons.MEGAPHONE, SPlayerIcons.HEART, SPlayerIcons.USERS};
+    private static final String[] TITLES = {"公告中心", "支持项目", "加入交流群"};
+    private final SPlayerSettingsFonts fonts = new SPlayerSettingsFonts();
+    private final AnnouncementButton[] tabHits = new AnnouncementButton[TABS.length];
+    private final EffectsMotion.Spring leading = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private final EffectsMotion.Spring trailing = new EffectsMotion.Spring(0, EffectsMotion.Scheme.DEFAULT_SPATIAL);
+    private final Tween headerHover = new Tween(0, 175, SettingsMotion.CSS_EASE);
+    private final SPlayerSettingsMotion.Press pulse = new SPlayerSettingsMotion.Press();
+    private AnnouncementButton close, refresh, done;
+    private Panel header, footer;
+    private double inset, pad, spin;
+    private long now, spinStart;
+    private boolean spinning;
+    private double spinUntil;
+    private final Tween topShade = new Tween(0, 130, SettingsMotion.EASE_OUT);
+    private final Tween bottomShade = new Tween(0, 130, SettingsMotion.EASE_OUT);
+    private boolean compact;
+    private int unread;
 
     private final NcmExpressiveLayout layout = new NcmExpressiveLayout();
     private final SheetClock clock = SheetClock.cascade();
     private final AnnouncementMotion motion = new AnnouncementMotion();
-    private final NcmPromptMotion tabSlide = new NcmPromptMotion(0);
     private final AnnouncementImageCache images = new AnnouncementImageCache();
     private final Map<String, Boolean> expanded = new HashMap<>();
     private final List<CardView> cards = new ArrayList<>();
-    private final List<Panel> tabHits = new ArrayList<>();
     private final double[] scrollMemory = new double[3];
 
     private AnnouncementChecker.Snapshot snapshot;
@@ -55,17 +67,13 @@ public final class AnnouncementOverlay extends NCMPanel {
     private Panel tabs;
     private Panel scrollRoot;
     private Panel content;
-    private Panel hero;
     private Panel empty;
     private ScrollPanel viewport;
-    private AbstractWidget<?> loading;
-    private AbstractWidget<?> progress;
     private double presentation;
     private boolean closing;
     private boolean released;
     private boolean refreshRequested;
     private String status = "";
-    private double slide;
     private long contentArrived;
 
     @Override
@@ -85,6 +93,7 @@ public final class AnnouncementOverlay extends NCMPanel {
         if (released) return;
         released = true;
         images.close();
+        fonts.close();
     }
 
     public void handleEscape() { dispose(); }
@@ -112,14 +121,20 @@ public final class AnnouncementOverlay extends NCMPanel {
     public void onInit() {
         setBeforeRenderCallback(() -> {
             presentation = TransitionCurveCache.MOTION.at(clock.tick());
-            slide = tabSlide.update(motion.target(), 55 / SheetClock.speed(), SPlayerStyle.frameNanos());
+            now = SPlayerStyle.frameNanos();
         });
         dialog = NcmExpressive.shell(this, WIDTH, () -> HEIGHT, () -> presentation, this::dispose);
+        useClickBounds();
+        dialog.useClickBounds();
         dialog.setBeforeRenderCallback(this::measure);
         buildHeader();
         buildTabs();
 
-        viewport = new ScrollPanel();
+        viewport = new ScrollPanel() {
+            @Override protected boolean acceptsTouchInput() {
+                return !closing && motion.acceptsInput();
+            }
+        };
         dialog.addChild(viewport);
         viewport.setAlignment(ScrollPanel.Alignment.VERTICAL).setSpacing(0).setScrollStrength(52)
                 .setIndicatorInsideViewport().setIndexedVerticalLayout();
@@ -137,167 +152,173 @@ public final class AnnouncementOverlay extends NCMPanel {
         };
         scrollRoot.addChild(content);
         content.setClickable(false);
-        buildHero();
+        content.useClickBounds();
         buildEmpty();
         buildFooter();
     }
 
     private void buildHeader() {
-        NcmExpressive.label(dialog, () -> "MUONIUMPLAYER / 内容中心", NcmExpressive::captionFont,
-                () -> INSET, () -> 28, () -> dialog.getWidth() - INSET * 2 - 64,
-                () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.label(dialog, () -> "公告中心", NcmExpressive::titleFont,
-                () -> INSET, () -> 65, () -> dialog.getWidth() - INSET * 2 - 180,
-                () -> NcmExpressivePalette.live().text());
-        NcmExpressive.rightAligned(dialog, this::unreadCaption, NcmExpressive::captionFont,
-                () -> dialog.getWidth() - INSET - 64, () -> 65, () -> 148,
-                () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.hitSurface(dialog, () -> dialog.getWidth() - INSET - 44, () -> 22,
-                () -> 44, () -> 44, 22, () -> NcmExpressivePalette.live().container(), this::dispose);
-        NcmExpressive.icon(dialog, PartyIcons.CLOSE, NcmSheet.ICON_M,
-                () -> dialog.getWidth() - INSET - 22, () -> 44,
-                () -> NcmExpressivePalette.live().muted());
+        header = new Panel() {
+            @Override public void onRender(double x, double y) {
+                drawHeading(this, x, y);
+            }
+        };
+        dialog.addChild(header);
+        header.setClickable(false);
+        close = new AnnouncementButton(dialog, fonts, Style.CLOSE, SPlayerIcons.CLOSE, () -> "", this::dispose);
+        close.setTooltip("关闭");
+    }
+
+    private void drawHeading(Panel host, double mx, double my) {
+        var p = NcmExpressivePalette.live();
+        double x = host.getX(), cy = host.getY() + host.getHeight() / 2;
+        double edge = x + host.getWidth() - 52;
+        float alpha = host.getAlpha();
+        double rise = clock.layer(.02, .60);
+        double hot = headerHover.update(host.isHovered(mx, my, x, cy - 22, 46, 44) ? 1 : 0, now);
+        double beat = pulse.value(now);
+        double r = (compact ? 17 : 22) + hot * 1.5 + beat;
+        double cx = x + (compact ? 17 : 22);
+        fill(cx - r, cy - r, 2 * r, 2 * r, 13 + hot * 5, a(p.primary(), .14 + hot * .05, alpha));
+        SkijaGfx.pushMatrix();
+        try {
+            SkijaGfx.translate(cx, cy);
+            SkijaGfx.rotateZ((float) (-18 * (1 - rise) + 7 * hot - 8 * beat));
+            SPlayerIcons.draw(GLYPHS[motion.visible()], 0, 0, r * 1.08,
+                    a(p.primary(), rise * motion.alpha(), alpha));
+        } finally {
+            SkijaGfx.popMatrix();
+        }
+        double left = x + (compact ? 45 : 58);
+        double limit = edge - left;
+        if (fonts.get(14, false) != null) {
+            double dy = 7 * (1 - rise) + motion.offset() * .22;
+            text(fonts.get(compact ? 18 : 22, true), TITLES[motion.visible()], left,
+                    cy + dy - (compact ? 0 : 10), limit, a(p.text(), motion.alpha(), alpha));
+            if (!compact) text(fonts.get(13, false), sectionSummary(), left, cy + 14 + dy, limit,
+                    a(p.muted(), motion.alpha(), alpha));
+        }
+    }
+
+    private String sectionSummary() {
+        return switch (motion.visible()) {
+            case 1 -> "自愿赞助，支持 MuoniumPlayer 的开发与维护";
+            case 2 -> "分享歌单、交流使用体验与反馈问题";
+            default -> "共 " + entries.size() + " 条公告  ·  " + (unread == 0 ? "全部已读" : unread + " 条未读");
+        };
     }
 
     private void buildTabs() {
-        tabs = new Panel();
+        tabs = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                double rate = 2.3 / SheetClock.speed();
+                boolean forward = motion.target() > leading.value(now);
+                leading.retarget(motion.target(), now, rate * (forward ? 1.1 : .85));
+                trailing.retarget(motion.target(), now, rate * (forward ? .85 : 1.1));
+                double start = leading.value(now), end = trailing.value(now) + 1;
+                fill(getX() + start * tabWidth(), getY(), (end - start) * tabWidth(), getHeight(),
+                        getHeight() / 2, a(NcmExpressivePalette.live().primary(), .15, getAlpha()));
+            }
+        };
         dialog.addChild(tabs);
         tabs.setClickable(false);
-        NcmExpressive.surface(tabs, 0, 0, tabs::getWidth, tabs::getHeight, 28,
-                () -> NcmExpressivePalette.live().container());
-        NcmExpressive.surface(tabs, () -> 5 + slide * tabWidth(), () -> 5,
-                this::tabWidth, () -> 46, 23, () -> NcmExpressivePalette.live().primary());
-        for (int index = 0; index < TABS.length; index++) {
-            final int tab = index;
-            Panel hit = new Panel();
-            tabs.addChild(hit);
-            tabHits.add(hit);
-            hit.setShouldOverrideMouseCursor(true).setBeforeRenderCallback(() -> {
-                hit.setBounds(tabWidth(), 46);
-                hit.setPosition(5 + tab * tabWidth(), 5);
-            });
-            hit.setOnClickCallback((x, y, button) -> {
-                if (button != 0) return false;
-                selectSection(tab);
-                return true;
-            });
-            NcmExpressive.icon(hit, GLYPHS[tab], NcmSheet.ICON_M,
-                    () -> tabWidth() * .5 - 30, () -> 23, () -> tabInk(tab));
-            NcmExpressive.label(hit, () -> TABS[tab], NcmExpressive::labelFont,
-                    () -> tabWidth() * .5 - 10, () -> 23, () -> Math.max(1, tabWidth() * .5),
-                    () -> tabInk(tab));
+        for (int i = 0; i < TABS.length; i++) {
+            int tab = i;
+            tabHits[i] = new AnnouncementButton(tabs, fonts, Style.TAB, GLYPHS[i],
+                    () -> TABS[tab], () -> selectSection(tab));
+            tabHits[i].active = i == 0;
         }
     }
 
-    private int tabInk(int tab) {
-        NcmExpressivePalette p = NcmExpressivePalette.live();
-        return NcmExpressivePalette.mix(p.muted(), p.onPrimary(), Math.max(0, 1 - Math.abs(slide - tab)));
-    }
-
-    private double tabWidth() { return Math.max(1, (tabs.getWidth() - 10) / 3); }
-
-    private void buildHero() {
-        hero = new Panel();
-        content.addChild(hero);
-        hero.setClickable(false);
-        NcmExpressive.surface(hero, 0, 0, hero::getWidth, hero::getHeight, 26,
-                () -> NcmExpressivePalette.live().primaryContainer());
-        NcmExpressive.label(hero, () -> sectionEyebrow(), NcmExpressive::captionFont,
-                () -> 24, () -> 26, () -> heroTextWidth(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(hero, () -> TITLES[motion.visible()], NcmExpressive::dialogTitleFont,
-                () -> 24, () -> 64, this::heroTextWidth, () -> NcmExpressivePalette.live().text());
-        NcmExpressive.label(hero, () -> INTRO[motion.visible()], NcmExpressive::captionFont,
-                () -> 24, () -> 101, this::heroTextWidth, () -> NcmExpressivePalette.live().muted());
-        NcmExpressive.medallion(hero, PartyIcons.HEADPHONES, () -> hero.getWidth() - 70,
-                () -> 68, () -> hero.getWidth() < 560 ? 0 : 84,
-                () -> NcmExpressivePalette.live().primary(), () -> NcmExpressivePalette.live().onPrimary());
-    }
-
-    private double heroTextWidth() { return Math.max(1, hero.getWidth() - (hero.getWidth() < 560 ? 48 : 158)); }
-
-    private String sectionEyebrow() {
-        if (motion.visible() == 1) return "SUPPORT / 赞助专栏";
-        if (motion.visible() == 2) return "COMMUNITY / 交流群专栏";
-        return "WHAT’S NEW / 公告专栏";
-    }
+    private double tabWidth() { return tabs.getWidth() / TABS.length; }
 
     private void buildEmpty() {
-        empty = new Panel();
+        empty = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                boolean busy = AnnouncementChecker.isFetching();
+                var p = NcmExpressivePalette.live();
+                double cx = getX() + getWidth() / 2, cy = getY() + getHeight() / 2 - 18;
+                circle(cx, cy, 28, a(p.primary(), .10, getAlpha()));
+                SkijaGfx.pushMatrix();
+                try {
+                    SkijaGfx.translate(cx, cy);
+                    if (busy) SkijaGfx.rotateZ((float) spin);
+                    SPlayerIcons.draw(busy ? SPlayerIcons.LOADER : GLYPHS[motion.visible()],
+                            0, 0, 26, a(p.primary(), 1, getAlpha()));
+                } finally {
+                    SkijaGfx.popMatrix();
+                }
+                if (fonts.get(16, true) != null) textCentered(fonts.get(16, true),
+                        busy ? "正在获取内容…" : "暂无" + TABS[motion.visible()] + "消息",
+                        getX(), cy + 52, getWidth(), a(p.muted(), 1, getAlpha()));
+            }
+        };
         content.addChild(empty);
         empty.setClickable(false);
-        loading = NcmExpressive.loading(empty, () -> empty.getWidth() * .5, () -> 78,
-                () -> 58, () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.medallion(empty, PartyIcons.NOTE, () -> empty.getWidth() * .5, () -> 78,
-                () -> AnnouncementChecker.isFetching() ? 0 : 58,
-                () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.centered(empty, this::emptyTitle, NcmExpressive::labelFont,
-                () -> empty.getWidth() * .5, () -> 136, () -> empty.getWidth() - 32,
-                () -> NcmExpressivePalette.live().text());
-        NcmExpressive.centered(empty, () -> AnnouncementChecker.isFetching()
-                        ? "正在同步远端内容，请稍候…" : "内容发布后会自动出现在这里。",
-                NcmExpressive::captionFont, () -> empty.getWidth() * .5, () -> 169,
-                () -> empty.getWidth() - 32, () -> NcmExpressivePalette.live().muted());
-        for (int index = 0; index < 2; index++) {
-            final int row = index;
-            NcmExpressive.surface(empty, () -> 16, () -> 215 + row * 65,
-                    () -> empty.getWidth() - 32, () -> 48, 18, () -> NcmExpressivePalette.live().container());
-        }
     }
 
-    private String emptyTitle() {
-        if (AnnouncementChecker.isFetching()) return "好消息，正在路上";
-        return motion.visible() == 0 ? "暂时没有新公告" : motion.visible() == 1 ? "赞助专栏待更新" : "交流群专栏待更新";
+    private void shadeEdges(NcmExpressivePalette p, double overflow) {
+        double scroll = viewport.actualScrollOffset;
+        double top = topShade.update(scroll > 1 ? 1 : 0, now);
+        double bottom = bottomShade.update(scroll < overflow - 1 ? 1 : 0, now);
+        int clear = p.surface() & 0xFFFFFF;
+        double x = viewport.getX(), y = viewport.getY();
+        float alpha = content.getAlpha();
+        if (top > .001) SkijaShapes.roundedRectGradient(x, y, contentWidth(), 16, 0,
+                a(clear, .98 * top, alpha), clear, false);
+        if (bottom > .001) SkijaShapes.roundedRectGradient(x, y + viewport.getHeight() - 24,
+                contentWidth(), 24, 0, clear, a(clear, .98 * bottom, alpha), false);
     }
 
     private void buildFooter() {
-        NcmExpressive.rule(dialog, () -> INSET, () -> dialog.getHeight() - FOOTER,
-                () -> dialog.getWidth() - INSET * 2, () -> NcmExpressivePalette.live().outline());
-        NcmExpressive.label(dialog, this::footerText, NcmExpressive::captionFont,
-                () -> INSET, () -> dialog.getHeight() - 40,
-                () -> Math.max(1, dialog.getWidth() - INSET * 2 - 260),
-                () -> NcmExpressivePalette.live().muted()).setTooltip(this::footerText);
-        NcmExpressive.action(dialog, PartyIcons.SYNC, () -> AnnouncementChecker.isFetching() ? "同步中" : "刷新",
-                NcmExpressive.ActionStyle.TONAL, () -> dialog.getWidth() - INSET - 236,
-                () -> dialog.getHeight() - 62, () -> 112, () -> 48, this::beginRefresh);
-        NcmExpressive.action(dialog, PartyIcons.CHECK, () -> "看完了", NcmExpressive.ActionStyle.PRIMARY,
-                () -> dialog.getWidth() - INSET - 112, () -> dialog.getHeight() - 62,
-                () -> 112, () -> 48, this::dispose);
-        progress = NcmExpressive.progress(dialog, () -> INSET, () -> dialog.getHeight() - 14,
-                () -> dialog.getWidth() - INSET * 2, () -> -1, AnnouncementChecker::isFetching);
+        footer = new Panel() {
+            @Override public void onRender(double mx, double my) {
+                var p = NcmExpressivePalette.live();
+                double overflow = content.getHeight() - viewport.getHeight();
+                shadeEdges(p, overflow);
+                fill(getX(), getY(), getWidth(), 1, 0, a(p.text(), .085, getAlpha()));
+                if (overflow > 0) fill(getX(), getY(), getWidth() * viewport.actualScrollOffset / overflow,
+                        2, 1, a(p.primary(), .72 * motion.alpha(), getAlpha()));
+                double width = refresh.getX() - getX() - 12;
+                if (width > 35 && fonts.get(13, false) != null) text(fonts.get(13, false), footerText(),
+                        getX(), getY() + getHeight() / 2, width, a(p.muted(), 1, getAlpha()));
+            }
+        };
+        dialog.addChild(footer);
+        footer.setClickable(false).setTooltip(this::footerText);
+        refresh = new AnnouncementButton(footer, fonts, Style.REFRESH, SPlayerIcons.REFRESH,
+                () -> compact ? "" : AnnouncementChecker.isFetching() ? "同步中" : "刷新", this::beginRefresh);
+        refresh.setTooltip("刷新");
+        done = new AnnouncementButton(footer, fonts, Style.DONE, SPlayerIcons.CHECK, () -> "看完了", this::dispose);
     }
 
     /** 所有尺寸在 ScrollPanel 排版之前提交；异步内容用不可变快照一次取齐。 */
     private void measure() {
-        long now = SPlayerStyle.frameNanos();
-        double maxWidth = Math.max(1, getWidth() - 40);
-        double maxHeight = Math.max(1, getHeight() - 32);
+        double maxWidth = Math.max(1, getWidth() - 32);
+        double maxHeight = Math.max(1, getHeight() - 28);
         double aspect = Math.min(DESKTOP_ASPECT, maxWidth / maxHeight);
         double width = Math.max(1, Math.min(WIDTH, Math.min(maxWidth, maxHeight * aspect)));
         double height = Math.max(1, Math.min(HEIGHT, Math.min(maxHeight, width / aspect)));
         dialog.setBounds(width, height);
         dialog.center();
-        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + (1 - presentation) * 18);
+        dialog.setPosition(dialog.getRelativeX(), dialog.getRelativeY() + (1 - presentation) * 22);
         dialog.setAlpha((float) presentation);
-        tabs.setBounds(contentWidth(), 56);
-        tabs.setPosition(INSET, 103);
-        viewport.setBounds(contentWidth(), Math.max(1, dialog.getHeight() - CONTENT_TOP - FOOTER - 12));
-        viewport.setPosition(INSET, CONTENT_TOP);
+        layoutControls(width, height);
 
-        boolean switched = motion.tick(now, SheetClock.speed());
+        boolean switched = !closing && motion.tick(now, SheetClock.speed());
         AnnouncementChecker.Snapshot current = AnnouncementChecker.snapshot();
-        if (switched || snapshot != current) {
+        if (snapshot == null || (!closing && (switched || snapshot != current))) {
             snapshot = current;
             entries = entriesFor(motion.visible());
             contentArrived = now;
             if (switched) viewport.targetScrollOffset = viewport.actualScrollOffset = scrollMemory[motion.visible()];
         }
+        if (!closing) unread = AnnouncementChecker.unreadCount();
         content.setAlpha((float) motion.alpha());
         content.setPosition(motion.offset(), 0);
         content.setClickable(motion.acceptsInput());
-        hero.setBounds(contentWidth() - 8, 134);
-        hero.setPosition(0, 0);
         ensureCards(entries.size());
-        double y = 150;
+        double y = 5;
         boolean changed = switched;
         for (int i = 0; i < cards.size(); i++) {
             CardView view = cards.get(i);
@@ -308,30 +329,75 @@ public final class AnnouncementOverlay extends NCMPanel {
             double oldHeight = view.row.getHeight();
             measureCard(view, entries.get(i), now);
             view.row.setPosition(0, y);
-            double reveal = NcmPromptMotion.reveal(contentArrived + Math.min(i, 5) * 25_000_000L,
-                    now, 520 / SheetClock.speed());
-            view.row.setAlpha((float) reveal);
-            view.plate.setPosition(0, (1 - reveal) * 10);
-            y += view.row.getHeight() + 14;
+            if (view.anchor) {
+                // 从长文底部收起时让读者看见同一条公告，不跌落到后面的内容。
+                double shift = Math.min(Math.max(0, viewport.actualScrollOffset - y + 5),
+                        Math.max(0, oldHeight - view.row.getHeight()));
+                viewport.actualScrollOffset -= shift;
+                viewport.targetScrollOffset = Math.max(0, viewport.targetScrollOffset - shift);
+                if (view.open.value() == 0 || viewport.actualScrollOffset <= y - 5) view.anchor = false;
+            }
+            double delay = Math.min(i, 4) * .06;
+            double reveal = clock.layer(.10 + delay, .70 + delay);
+            double arrival = NcmPromptMotion.reveal(contentArrived, now, 480 / SheetClock.speed());
+            view.row.setAlpha((float) (reveal * arrival));
+            view.plate.setPosition(0, (1 - reveal) * 16 + (1 - arrival) * 5);
+            y += view.row.getHeight() + 12;
             changed |= oldHeight != view.row.getHeight();
         }
-        boolean isEmpty = entries.isEmpty();
-        empty.setHidden(!isEmpty);
-        empty.setBounds(contentWidth() - 8, 340);
-        empty.setPosition(0, 150);
-        loading.setHidden(!AnnouncementChecker.isFetching());
-        if (isEmpty) y += 340;
-        double contentHeight = y + 4;
+        empty.setHidden(!entries.isEmpty());
+        empty.setBounds(0, 0, contentWidth(), Math.max(120, viewport.getHeight()));
+        double contentHeight = entries.isEmpty() ? empty.getHeight() : y;
         changed |= content.getWidth() != contentWidth() || content.getHeight() != contentHeight;
         content.setBounds(contentWidth(), contentHeight);
         scrollRoot.setBounds(contentWidth(), contentHeight);
         if (changed) viewport.invalidateLayout();
-        progress.setHidden(!AnnouncementChecker.isFetching());
         if (refreshRequested && !AnnouncementChecker.isFetching()) {
             refreshRequested = false;
             status = "当前内容 · " + snapshot.announcements().size() + " 条公告 / "
                     + snapshot.sponsorships().size() + " 项赞助 / " + snapshot.communities().size() + " 个交流群";
+            pulse.trigger(now);
         }
+    }
+
+    private void layoutControls(double width, double height) {
+        compact = width < 540 || height < 395;
+        inset = compact ? 14 : 26;
+        pad = compact ? 14 : 22;
+        double heading = compact ? 54 : 76;
+        double bar = compact ? 52 : 68;
+        double top = heading + (compact ? 39 : 50);
+        header.setBounds(inset, 0, contentWidth(), heading);
+        close.place(now, width - inset - 34, heading / 2 - 17, 34, 34);
+        tabs.setBounds(inset, heading, Math.min(contentWidth(), 326), compact ? 31 : 36);
+        tabs.setAlpha((float) clock.layer(.04, .52));
+        for (int i = 0; i < TABS.length; i++) {
+            tabHits[i].active = i == motion.target();
+            tabHits[i].place(now, i * tabWidth(), 0, tabWidth(), tabs.getHeight());
+        }
+        viewport.setBounds(inset, top, contentWidth() + 8, Math.max(1, height - top - bar));
+        footer.setBounds(inset, height - bar, contentWidth(), bar);
+        footer.setAlpha((float) clock.layer(.16, .74));
+        double button = compact ? 34 : 38;
+        double right = contentWidth() - (compact ? 92 : 108);
+        double refreshWidth = compact ? button : 100;
+        done.place(now, right, (bar - button) / 2, contentWidth() - right, button);
+        refresh.place(now, right - 10 - refreshWidth, (bar - button) / 2, refreshWidth, button);
+        if (!spinning && AnnouncementChecker.isFetching()) startSpin();
+        if (spinning) {
+            double rotations = (now - spinStart) / 840_000_000.0;
+            if (AnnouncementChecker.isFetching()) spinUntil = Math.floor(rotations) + 1;
+            if (rotations >= spinUntil) spinning = false;
+            spin = spinning ? 360 * rotations : 0;
+        }
+        refresh.angle = spin;
+    }
+
+    private void startSpin() {
+        if (spinning) return;
+        spinUntil = 1;
+        spinStart = now;
+        spinning = true;
     }
 
     private List<Announcement> entriesFor(int section) {
@@ -343,27 +409,28 @@ public final class AnnouncementOverlay extends NCMPanel {
                 && y >= viewport.getY() && y <= viewport.getY() + viewport.getHeight();
     }
 
-    private double contentWidth() { return Math.max(1, dialog.getWidth() - INSET * 2); }
+    private double contentWidth() { return Math.max(1, dialog.getWidth() - inset * 2); }
 
     private void selectSection(int section) {
         if (closing || section == motion.target()) return;
         scrollMemory[motion.visible()] = viewport.targetScrollOffset;
         motion.select(section);
+        pulse.trigger(frameNanos());
         status = "";
     }
 
-    private String unreadCaption() {
-        int unread = AnnouncementChecker.unreadCount();
-        return unread == 0 ? "都看过了" : unread + " 条未读";
-    }
-
     private String footerText() {
+        if (AnnouncementChecker.isFetching()) return "正在同步…";
         if (!status.isEmpty()) return status;
-        return AnnouncementChecker.isFetching() ? "正在同步远端内容…" : "远端更新 · 滚动浏览";
+        if (motion.visible() != 0) return entries.size() + (motion.visible() == 1 ? " 项赞助方式" : " 个交流群");
+        if (entries.isEmpty()) return "";
+        if (unread == 0) return "全部已读";
+        return compact ? unread + " 条未读" : "关闭后将全部公告标为已读";
     }
 
     private void beginRefresh() {
         if (AnnouncementChecker.refresh()) {
+            startSpin();
             refreshRequested = true;
             status = "";
         }
@@ -371,6 +438,15 @@ public final class AnnouncementOverlay extends NCMPanel {
 
     private void ensureCards(int count) {
         while (cards.size() < count) cards.add(buildCard());
+    }
+
+    private void toggle(CardView view) {
+        if (closing || !motion.acceptsInput() || view.full.length <= FOLDED_LINES) return;
+        view.anchor = view.expanded;
+        view.expanded = !view.expanded;
+        expanded.put(cardKey(view.data), view.expanded);
+        view.press.trigger(frameNanos());
+        pulse.trigger(frameNanos());
     }
 
     private CardView buildCard() {
@@ -382,57 +458,61 @@ public final class AnnouncementOverlay extends NCMPanel {
             @Override protected boolean shouldClickChildren(double x, double y) {
                 return !closing && motion.acceptsInput() && testHovered(x, y) && insideViewport(x, y);
             }
+            @Override public void onRender(double x, double y) {
+                double hot = view.hover.update(shouldClickChildren(x, y) ? 1 : 0, now);
+                double press = view.press.value(now);
+                var p = NcmExpressivePalette.live();
+                int tone = view.tone(p);
+                double d = 1.5 * press;
+                fill(getX() + d, getY(), getWidth() - 2 * d, getHeight(), 16,
+                        a(mix(p.container(), tone, .04 * hot + .045 * press), .96, getAlpha()));
+                stroke(getX() + d, getY(), getWidth() - 2 * d, getHeight(), 16, 1,
+                        a(tone, (view.unread ? .19 : .04) + .20 * hot + .14 * press, getAlpha()));
+                view.drawHeading(tone);
+            }
             @Override protected void beforeRenderChildren(double x, double y) {
                 ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight());
             }
             @Override protected void afterRenderChildren(double x, double y) { ScissorClipManager.end(); }
         };
         view.row.addChild(view.plate);
-        view.plate.setShouldOverrideMouseCursor(true).setOnClickCallback((x, y, button) -> {
-            if (button != 0 || !motion.acceptsInput() || view.data == null || view.full.length <= FOLDED_LINES) return true;
-            expanded.put(cardKey(view.data), !view.expanded);
+        view.plate.useClickBounds();
+        view.plate.setOnClickCallback((x, y, button) -> {
+            if (button == 0) toggle(view);
             return true;
         });
-        NcmExpressive.surface(view.plate, 0, 0, view.plate::getWidth, view.plate::getHeight, 22,
-                () -> NcmExpressivePalette.live().container());
-        view.textRail = NcmExpressive.surface(view.plate, () -> 0, () -> 18, () -> 5,
-                () -> Math.max(1, view.plate.getHeight() - 36), 2,
-                () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.medallion(view.plate, PartyIcons.NOTE, () -> 39, () -> 35, () -> 34,
-                () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.label(view.plate, () -> AnnouncementCardContent.cardMeta(view.data, motion.visible()), NcmExpressive::captionFont,
-                () -> 65, () -> 35, () -> view.plate.getWidth() - 170,
-                () -> NcmExpressivePalette.live().primary());
-        NcmExpressive.rightAligned(view.plate, () -> view.data == null ? "" : view.data.date(),
-                NcmExpressive::captionFont, () -> view.plate.getWidth() - CARD_PAD, () -> 35,
-                () -> 106, () -> NcmExpressivePalette.live().muted());
-        view.title = NcmExpressive.label(view.plate, () -> view.data == null ? "" : view.data.title(),
-                NcmExpressive::dialogTitleFont, () -> CARD_PAD, () -> 77,
-                () -> view.textWidth, () -> NcmExpressivePalette.live().containerInk());
-        view.title.setTooltip(() -> view.data == null ? "" : view.data.title());
+        view.textRail = NcmExpressive.surface(view.plate, () -> 0, () -> 19, () -> 3,
+                () -> 16 + 9 * view.hover.value(), 1.5, () -> view.tone(NcmExpressivePalette.live()));
         buildCardArtwork(view);
-        for (int index = 0; index < 3; index++) {
-            final int action = index;
-            RoundedButtonWidget button = NcmExpressive.action(view.plate, PartyIcons.LINK,
-                    () -> action < view.actions.size() ? view.actions.get(action).text() : "",
-                    action == 0 ? NcmExpressive.ActionStyle.PRIMARY : NcmExpressive.ActionStyle.TONAL,
-                    () -> CARD_PAD + (view.stackActions ? 0 : action * (view.actionWidth + 8)),
-                    () -> view.actionsTop + (view.stackActions ? action * 52 : 0),
-                    () -> view.actionWidth, () -> 44,
-                    () -> { if (action < view.actions.size()) openLink(view.actions.get(action).url()); });
+        view.body = new Panel() {
+            // 排版滚动之后才有本帧真实的屏幕位置，长文仅借用视口所需的行控件。
+            @Override public void onRender(double x, double y) {
+                int count = view.open.value() > 0 ? view.full.length : view.lines.length;
+                view.firstLine = view.paragraphs.firstLine(viewport.getY() - getY());
+                int visible = (int) Math.ceil(viewport.getHeight() / lineHeight()) + 1;
+                ensureLines(view, Math.max(0, Math.min(visible, count - view.firstLine)));
+            }
+            @Override protected void beforeRenderChildren(double x, double y) {
+                ScissorClipManager.begin(getX(), getY(), getWidth(), getHeight());
+            }
+            @Override protected void afterRenderChildren(double x, double y) { ScissorClipManager.end(); }
+            @Override protected boolean shouldRenderChildren(AbstractWidget<?> child, double x, double y) {
+                return child.getRelativeY() < getHeight();
+            }
+        };
+        view.plate.addChild(view.body);
+        view.body.setClickable(false);
+        for (int i = 0; i < 3; i++) {
+            int action = i;
+            AnnouncementButton button = new AnnouncementButton(view.plate, fonts,
+                    i == 0 ? Style.LINK : Style.SECONDARY, SPlayerIcons.EXTERNAL,
+                    () -> view.actions.get(action).text(),
+                    () -> openLink(view.actions.get(action).url()));
+            button.setTooltip(() -> action < view.actions.size() ? view.actions.get(action).text() : "");
             view.buttons.add(button);
         }
-        view.fold = NcmExpressive.hitSurface(view.plate,
-                () -> view.stackActions ? CARD_PAD : view.plate.getWidth() - CARD_PAD - 118,
-                () -> view.actionsTop + (view.stackActions ? view.actions.size() * 52 : 0),
-                () -> view.stackActions ? view.textWidth : 118, () -> 44, 22,
-                () -> NcmExpressivePalette.live().input(), () -> {
-                    if (view.data != null) expanded.put(cardKey(view.data), !view.expanded);
-                });
-        NcmExpressive.centered(view.fold, () -> view.expanded ? "收起正文" : "展开全文",
-                NcmExpressive::captionFont, () -> view.stackActions ? view.textWidth * .5 : 59,
-                () -> 22, () -> view.stackActions ? view.textWidth - 24 : 102,
-                () -> NcmExpressivePalette.live().muted());
+        view.fold = new AnnouncementButton(view.plate, fonts, Style.FOLD, SPlayerIcons.CHEVRON_DOWN,
+                () -> view.expanded ? "收起正文" : "展开全文", () -> toggle(view));
         return view;
     }
 
@@ -444,8 +524,9 @@ public final class AnnouncementOverlay extends NCMPanel {
                 images.request(url);
                 AnnouncementImageCache.State state = images.state(url);
                 view.imageState = state;
-                if (state == AnnouncementImageCache.State.READY && view.imageArrived == 0) {
-                    view.imageArrived = System.nanoTime();
+                if (state == AnnouncementImageCache.State.READY && !view.imageReady) {
+                    view.imageReady = true;
+                    view.imageArrived = now;
                 }
                 view.imageLoading.setHidden(state != AnnouncementImageCache.State.LOADING);
                 view.imageHint.setHidden(state == AnnouncementImageCache.State.READY);
@@ -453,15 +534,15 @@ public final class AnnouncementOverlay extends NCMPanel {
         };
         view.plate.addChild(view.art);
         view.art.setClickable(false);
-        NcmExpressive.surface(view.art, 0, 0, view.art::getWidth, view.art::getHeight, 18,
+        NcmExpressive.surface(view.art, 0, 0, view.art::getWidth, view.art::getHeight, 12,
                 () -> NcmExpressivePalette.live().input());
         // 背板先画，图片后画；否则子组件的填色会把异步图片盖住。
         Panel imageInk = new Panel() {
             @Override public void onRender(double x, double y) {
                 if (view.imageState != AnnouncementImageCache.State.READY || view.data == null) return;
-                float alpha = (float) NcmPromptMotion.reveal(view.imageArrived, System.nanoTime(), 360);
+                float alpha = (float) NcmPromptMotion.reveal(view.imageArrived, now, 260);
                 images.draw(view.data.image(), SkijaGfx.canvas(), Rect.makeXYWH((float) getX(), (float) getY(),
-                        (float) getWidth(), (float) getHeight()), 18, "contain".equals(view.data.imageFit()), getAlpha() * alpha);
+                        (float) getWidth(), (float) getHeight()), 12, "contain".equals(view.data.imageFit()), getAlpha() * alpha);
             }
         };
         view.art.addChild(imageInk);
@@ -470,31 +551,51 @@ public final class AnnouncementOverlay extends NCMPanel {
                 () -> view.art.getHeight() * .5 - 12, () -> 36, () -> NcmExpressivePalette.live().primary());
         view.imageHint = NcmExpressive.centered(view.art, () -> view.imageState == AnnouncementImageCache.State.FAILED
                         ? "图片暂不可用 · 文字和链接仍可使用" : "正在加载图片…",
-                NcmExpressive::captionFont, () -> view.art.getWidth() * .5, () -> view.art.getHeight() * .5 + 32,
+                () -> fonts.get(14, false), () -> view.art.getWidth() * .5, () -> view.art.getHeight() * .5 + 32,
                 () -> view.art.getWidth() - 32, () -> NcmExpressivePalette.live().muted());
     }
 
     private void measureCard(CardView view, Announcement data, long now) {
-        if (view.data != data) {
+        boolean rebound = view.data != data;
+        if (rebound) {
             view.data = data;
             view.actions = AnnouncementCardContent.actionsFor(data);
-            view.imageArrived = 0;
+            view.meta = AnnouncementCardContent.cardMeta(data, motion.visible());
+            view.imageReady = view.anchor = false;
             view.imageState = AnnouncementImageCache.State.EMPTY;
+            view.hover.jump(0);
+            view.fold.reset();
+            for (AnnouncementButton button : view.buttons) button.reset();
+            view.art.setTooltip(data.imageAlt());
         }
-        view.textWidth = Math.max(1, contentWidth() - 8 - CARD_PAD * 2);
-        CFontRenderer font = NcmExpressive.bodyFont();
+        if (!closing) view.unread = motion.visible() == 0 && !AnnouncementChecker.isRead(data.id());
+        view.textWidth = Math.max(1, contentWidth() - pad * 2);
+        CFontRenderer font = fonts.get(15.5, false);
+        CFontRenderer title = fonts.get(compact ? 17 : 19, true);
         long revision = font == null ? -1 : font.metricsRevision();
         boolean ready = font != null && font.areGlyphsLoaded(data.body());
-        boolean wrapped = !ready || font != view.font || revision != view.revision || !data.body().equals(view.source)
+        CFontRenderer strong = fonts.get(16, true);
+        boolean wrapped = rebound || !ready || font != view.font || strong != view.strong
+                || revision != view.revision || !data.body().equals(view.source)
                 || view.wrappedWidth != view.textWidth;
         if (wrapped) {
-            view.full = data.body().isEmpty() ? new String[0] : NcmExpressive.wrap(font, data.body(), view.textWidth);
+            view.strong = strong;
+            view.paragraphs = data.body().contains("\n")
+                    ? AnnouncementParagraphs.layout(data.body(), (paragraph, heading) ->
+                            NcmExpressive.wrap(heading ? strong : font, paragraph, view.textWidth))
+                    : new AnnouncementParagraphs(data.body().isEmpty() ? new String[0]
+                            : NcmExpressive.wrap(font, data.body(), view.textWidth));
+            view.full = view.paragraphs.lines();
             view.font = font;
             view.revision = revision;
             view.source = data.body();
             view.wrappedWidth = view.textWidth;
         }
-        view.expanded = expanded.getOrDefault(cardKey(data), motion.visible() != 0 || !AnnouncementChecker.isRead(data.id()));
+        if (wrapped || title != view.titleFont || title == null || !title.areGlyphsLoaded(data.title())) {
+            view.titles = data.title().isEmpty() ? new String[0] : NcmExpressive.wrap(title, data.title(), view.textWidth);
+            view.titleFont = title;
+        }
+        if (!closing) view.expanded = expanded.getOrDefault(cardKey(data), motion.visible() != 0 || view.unread);
         int count = view.expanded ? view.full.length : Math.min(FOLDED_LINES, view.full.length);
         if (wrapped || view.lines.length != count) {
             view.lines = new String[count];
@@ -504,50 +605,81 @@ public final class AnnouncementOverlay extends NCMPanel {
                         Math.max(1, view.textWidth - font.getStringWidthD("…"))) + "…";
             }
         }
-        boolean art = !data.image().isEmpty() && AnnouncementChecker.isLinkAllowed(data.image());
+        boolean art = rebound ? !data.image().isEmpty() && AnnouncementChecker.isLinkAllowed(data.image()) : view.hasImage;
         view.hasImage = art;
-        view.art.setHidden(!art);
         view.textRail.setHidden(art);
+        view.art.setHidden(!art);
         double artHeight = art ? ("contain".equals(data.imageFit())
                 ? Math.max(180, Math.min(280, view.textWidth * .38))
-                : Math.max(156, Math.min(256, view.textWidth * .34))) : 0;
-        view.art.setBounds(CARD_PAD, 103, view.textWidth, artHeight);
-        view.art.setTooltip(data.imageAlt());
-        view.bodyTop = art ? 105 + artHeight + 18 : 110;
+                : Math.max(140, Math.min(250, view.textWidth * .34))) : 0;
+        double top = 46 + view.titles.length * titleHeight() + (view.titles.length == 0 ? 0 : 6);
+        view.art.setBounds(pad, top, view.textWidth, artHeight);
+        view.bodyTop = art ? top + artHeight + (count == 0 ? 0 : 12) : top;
         boolean fold = view.full.length > FOLDED_LINES;
+        if (rebound || !fold) view.open.jump(view.expanded ? 1 : 0);
+        double openness = view.open.update(view.expanded ? 1 : 0, now);
+        int folded = Math.min(FOLDED_LINES, view.full.length);
+        double preview = view.paragraphs.height(folded);
+        double bodyHeight = preview + (view.paragraphs.height(view.full.length) - preview) * openness;
+        view.body.setBounds(pad, view.bodyTop, view.textWidth, bodyHeight);
+        view.body.setHidden(count == 0);
+        view.plate.setShouldOverrideMouseCursor(fold);
+        double bottom = layoutActions(view, fold, view.bodyTop + bodyHeight);
+        double height = bottom + pad - 2;
+        view.row.setBounds(contentWidth(), height);
+        view.plate.setBounds(contentWidth(), height);
+    }
+
+    private double layoutActions(CardView view, boolean fold, double bottom) {
+        double available = view.textWidth - (fold ? 116 : 0);
+        int count = view.actions.size();
+        boolean stack = available < count * 108;
+        double x = pad, top = bottom + 12;
+        var font = fonts.get(14, true);
+        for (int i = 0; i < view.buttons.size(); i++) {
+            AnnouncementButton button = view.buttons.get(i);
+            button.setHidden(i >= count);
+            if (i >= count) continue;
+            double natural = font == null ? 120 : font.getStringWidthD(view.actions.get(i).text()) + 54;
+            double width = stack ? view.textWidth : Math.min(Math.max(104, natural),
+                    (available - 8 * (count - 1)) / count);
+            button.place(now, x, top, width, 35);
+            if (stack) top += 42;
+            else x += width + 8;
+        }
         view.fold.setHidden(!fold);
-        view.actionsTop = view.bodyTop + count * lineHeight() + 14;
-        double actionArea = view.textWidth - (fold ? 130 : 0);
-        view.stackActions = actionArea < view.actions.size() * 104;
-        int actionRows = view.stackActions ? view.actions.size() + (fold ? 1 : 0)
-                : fold || !view.actions.isEmpty() ? 1 : 0;
-        double targetHeight = view.actionsTop + Math.max(0, actionRows * 52 - 8) + CARD_PAD;
-        if (view.height == null) view.height = new NcmPromptMotion(targetHeight);
-        double height = view.height.update(targetHeight, 38 / SheetClock.speed(), now);
-        view.row.setBounds(contentWidth() - 8, height);
-        view.plate.setBounds(contentWidth() - 8, height);
-        view.actionWidth = view.stackActions ? view.textWidth
-                : Math.max(1, Math.min(196, (actionArea - Math.max(0, view.actions.size() - 1) * 8)
-                / Math.max(1, view.actions.size())));
-        for (int i = 0; i < view.buttons.size(); i++) view.buttons.get(i).setHidden(i >= view.actions.size());
-        ensureLines(view, count);
+        view.fold.angle = 180 * view.open.value();
+        view.fold.place(now, stack ? pad : pad + available + 8, top, stack ? view.textWidth : 108, 35);
+        if (count == 0 && !fold) return bottom;
+        return stack && !fold ? top - 7 : top + 35;
     }
 
     private void ensureLines(CardView view, int count) {
         while (view.labels.size() < count) {
             int index = view.labels.size();
-            LabelWidget label = NcmExpressive.label(view.plate, () -> index < view.lines.length ? view.lines[index] : "",
-                    NcmExpressive::bodyFont, () -> CARD_PAD, () -> view.bodyTop + (index + .5) * lineHeight(),
-                    () -> view.textWidth, () -> NcmExpressivePalette.live().containerInk());
+            LabelWidget label = NcmExpressive.label(view.body,
+                    () -> view.open.value() > 0 ? view.full[view.firstLine + index] : view.lines[view.firstLine + index],
+                    () -> view.paragraphs.heading(view.firstLine + index) ? view.strong : view.font,
+                    () -> 0, () -> view.paragraphs.top(view.firstLine + index) + lineHeight() * .5,
+                    () -> view.textWidth, () -> {
+                        var p = NcmExpressivePalette.live();
+                        return view.paragraphs.heading(view.firstLine + index)
+                                ? p.containerInk() : mix(p.containerInk(), p.muted(), .38);
+                    });
             view.labels.add(label);
         }
-        for (int i = 0; i < view.labels.size(); i++) view.labels.get(i).setHidden(i >= count);
+        for (int i = 0; i < view.labels.size(); i++) {
+            LabelWidget label = view.labels.get(i);
+            label.setHidden(i >= count);
+            if (i >= count) continue;
+            int line = view.firstLine + i;
+            label.setPosition(0, view.paragraphs.top(line));
+            label.setAlpha(line < FOLDED_LINES ? 1 : (float) Math.min(1, view.open.value() * 3));
+        }
     }
 
-    private static double lineHeight() {
-        CFontRenderer font = NcmExpressive.bodyFont();
-        return Math.max(22, (font == null ? 16 : font.getFontHeight()) + 8);
-    }
+    private double titleHeight() { return compact ? 24 : 27; }
+    private double lineHeight() { return AnnouncementParagraphs.LINE_HEIGHT; }
 
     private String cardKey(Announcement data) { return motion.visible() + ":" + data.id(); }
 
@@ -561,34 +693,70 @@ public final class AnnouncementOverlay extends NCMPanel {
         }
     }
 
-    private static final class CardView {
-        private Panel row;
-        private Panel plate;
-        private Panel art;
-        private AbstractWidget<?> textRail;
-        private LabelWidget title;
+    private final class CardView {
+        private Panel row, plate, art, body;
+        private AbstractWidget<?> textRail, imageLoading;
         private LabelWidget imageHint;
-        private AbstractWidget<?> imageLoading;
-        private AbstractWidget<?> fold;
-        private final List<RoundedButtonWidget> buttons = new ArrayList<>();
+        private AnnouncementButton fold;
+        private final List<AnnouncementButton> buttons = new ArrayList<>();
         private final List<LabelWidget> labels = new ArrayList<>();
+        private final Tween open = new Tween(0, 275, SettingsMotion.CSS_EASE);
+        private final Tween hover = new Tween(0, 160, SettingsMotion.EASE_OUT);
+        private final SPlayerSettingsMotion.Press press = new SPlayerSettingsMotion.Press();
         private Announcement data;
         private List<Announcement.Action> actions = List.of();
-        private String[] full = new String[0];
-        private String[] lines = new String[0];
-        private String source = "";
-        private CFontRenderer font;
+        private String[] full = new String[0], lines = new String[0], titles = new String[0];
+        private String source = "", meta;
+        private CFontRenderer font, titleFont, strong;
+        private AnnouncementParagraphs paragraphs;
+        private int firstLine;
         private long revision = -1;
-        private double wrappedWidth = -1;
-        private double textWidth;
-        private double bodyTop;
-        private double actionsTop;
-        private double actionWidth;
-        private boolean expanded;
-        private boolean hasImage;
-        private boolean stackActions;
-        private NcmPromptMotion height;
+        private double wrappedWidth = -1, textWidth, bodyTop;
+        private boolean expanded, anchor, hasImage, imageReady, unread;
         private long imageArrived;
         private AnnouncementImageCache.State imageState = AnnouncementImageCache.State.EMPTY;
+
+        int tone(NcmExpressivePalette p) {
+            if (motion.visible() != 0) return p.primary();
+            return switch (data.kind()) {
+                case "warning" -> p.error();
+                case "event" -> p.warning();
+                case "fix" -> p.success();
+                default -> p.primary();
+            };
+        }
+
+        private String glyph() {
+            if (motion.visible() != 0) return GLYPHS[motion.visible()];
+            return switch (data.kind()) {
+                case "warning" -> SPlayerIcons.TRIANGLE_ALERT;
+                case "event" -> SPlayerIcons.RADIO;
+                case "fix" -> SPlayerIcons.CHECK;
+                case "feature" -> SPlayerIcons.SPARKLES;
+                default -> SPlayerIcons.INFO;
+            };
+        }
+
+        void drawHeading(int tone) {
+            var small = fonts.get(13, false);
+            if (small == null || titleFont == null) return;
+            var p = NcmExpressivePalette.live();
+            float alpha = plate.getAlpha();
+            double x = plate.getX() + pad, y = plate.getY(), cy = y + 27;
+            double right = x + textWidth;
+            double dateWidth = Math.min(textWidth * .38, small.getStringWidthD(data.date()));
+            SPlayerIcons.draw(glyph(), x + 8, cy, 16 + hover.value(), a(tone, 1, alpha));
+            text(fonts.get(13, true), meta, x + 23, cy,
+                    Math.max(1, textWidth - dateWidth - 42 - (unread ? 16 : 0)), a(tone, 1, alpha));
+            if (unread) {
+                double dot = right - dateWidth - 12;
+                circle(dot, cy, 6 + hover.value() * 2, a(p.primary(), .14, alpha));
+                circle(dot, cy, 3.5, a(p.primary(), 1, alpha));
+            }
+            if (dateWidth > 0) text(small, data.date(), right - dateWidth, cy, dateWidth, a(p.muted(), 1, alpha));
+            for (int i = 0; i < titles.length; i++) {
+                text(titleFont, titles[i], x, y + 46 + (i + .5) * titleHeight(), textWidth, a(p.text(), 1, alpha));
+            }
+        }
     }
 }

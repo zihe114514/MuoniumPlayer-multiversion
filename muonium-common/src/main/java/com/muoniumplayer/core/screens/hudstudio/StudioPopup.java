@@ -33,15 +33,23 @@ public final class StudioPopup {
     public static ChoiceMenuLayout menu(int count, Rect anchor, Rect limits) {
         double margin = StudioSkin.u(SCREEN_MARGIN);
         double x = Math.max(limits.x + margin, Math.min(anchor.x, limits.right() - anchor.width - margin));
-        return ChoiceMenuLayout.place(StudioSkin.unit(), count, x, anchor.width, anchor.y, anchor.bottom(),
+        var menu = ChoiceMenuLayout.place(StudioSkin.unit(), count, x, anchor.width, anchor.y, anchor.bottom(),
                 limits.y + margin, limits.bottom() - margin, ChoiceMenuLayout.Overflow.KEEP_VISIBLE);
+        if (menu.y() + menu.height() <= limits.bottom() - margin) return menu;
+        // 小窗中固定工具条占了正文高度。菜单绘制在裁剪外，可借用上方空间。
+        double top = Math.max(margin, limits.bottom() - margin - menu.height());
+        return new ChoiceMenuLayout(menu.x(), top, menu.width(), menu.height(), menu.pad(), menu.rowHeight(), count);
     }
 
     public static ColorPicker picker(HudSettingsModel.Entry entry, Rect anchor, Rect limits) {
         double margin = StudioSkin.u(SCREEN_MARGIN);
-        ColorPickerLayout layout = new ColorPickerLayout(StudioSkin.unit(),
-                new ColorPickerLayout.Anchor(anchor.right(), anchor.y, anchor.bottom()),
+        var origin = new ColorPickerLayout.Anchor(anchor.right(), anchor.y, anchor.bottom());
+        ColorPickerLayout layout = new ColorPickerLayout(StudioSkin.unit(), origin,
                 limits.x + margin, limits.y + margin, limits.right() - margin, limits.bottom() - margin);
+        if (layout.y + layout.h > limits.bottom() - margin) {
+            layout = new ColorPickerLayout(StudioSkin.unit(), origin,
+                    limits.x + margin, margin, limits.right() - margin, limits.bottom() - margin);
+        }
         return new ColorPicker(entry, new Rect(layout.x, layout.y, layout.w, layout.h),
                 new Rect(layout.svX, layout.svY, layout.svSize, layout.svSize),
                 new Rect(layout.hueX, layout.hueY, layout.hueW, layout.hueH),

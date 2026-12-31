@@ -1058,10 +1058,18 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     }
 
     private void drawScrollIndicator() {
-        if (indicatorAlpha <= .015f || indicatorMaximumOffset <= .5) return;
+        if (indicatorMaximumOffset <= .5) return;
+        paintScrollIndicator(bar.left() + bar.width() * .5, bar.thumbTop, bar.width(), bar.length,
+                indicatorMaximumOffset, indicatorAlpha, bar.highlighted(), bar.active());
+    }
+
+    /** 子类可自绘外观。滑块位置、拖动捕获和轨道命中仍由同一 Bar 管理。 */
+    protected void paintScrollIndicator(double center, double top, double width, double length, double maximum,
+                                         float opacity, boolean highlighted, boolean dragging) {
+        if (opacity <= .015f) return;
         int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
-        roundedRect(bar.left(), bar.thumbTop, bar.width(), bar.length, bar.width() * .5,
-                RenderSystem.reAlpha(color, indicatorAlpha * bar.opacity()));
+        roundedRect(center - width * .5, top, width, length, width * .5,
+                RenderSystem.reAlpha(color, opacity * bar.opacity()));
     }
 
     @Override

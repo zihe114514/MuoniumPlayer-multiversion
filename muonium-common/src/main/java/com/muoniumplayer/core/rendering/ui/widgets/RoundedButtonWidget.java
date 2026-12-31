@@ -46,6 +46,11 @@ public class RoundedButtonWidget extends RoundedRectWidget {
         this(() -> label, fr);
     }
 
+    /** Subclasses may align the existing caption with an icon instead of adding a second label. */
+    protected final LabelWidget caption() {
+        return lw;
+    }
+
     public RoundedButtonWidget setTextColor(int color) {
         lw.setColor(color);
         return this;

@@ -3,6 +3,7 @@ package com.muoniumplayer.core.screens.ncm;
 import com.muoniumplayer.compat.lwjgl2.Mouse;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.GlassLook;
+import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
@@ -28,8 +29,8 @@ import java.util.function.Supplier;
 /** Shared expressive components used by the seven player prompts. */
 public final class NcmExpressive {
     public static final double DIALOG_RADIUS = 24.0;
-    public static final double CARD_RADIUS = 18.0;
-    public static final double BUTTON_RADIUS = 25.0;
+    public static final double CARD_RADIUS = 15.0;
+    public static final double BUTTON_RADIUS = 12.0;
     public static final double BUTTON_HEIGHT = 50.0;
 
     public enum ActionStyle { PRIMARY, TONAL, NEUTRAL, DANGER }
@@ -44,11 +45,11 @@ public final class NcmExpressive {
     public static CFontRenderer captionFont() { return FontManager.pf25; }
 
     public static double dialogWidth(NCMPanel host, double preferredWidth) {
-        return Math.max(1, Math.min(preferredWidth, Math.min(host.getWidth() - 48, host.getWidth() * .74)));
+        return Math.max(1, Math.min(preferredWidth, host.getWidth() - 32));
     }
 
     public static double dialogHeight(NCMPanel host, double preferredHeight) {
-        return Math.max(1, Math.min(preferredHeight, Math.min(host.getHeight() - 40, host.getHeight() * .88)));
+        return Math.max(1, Math.min(preferredHeight, host.getHeight() - 30));
     }
 
     public static Panel shell(NCMPanel overlay, double preferredWidth, DoubleSupplier preferredHeight,
@@ -127,26 +128,16 @@ public final class NcmExpressive {
     }
 
     public static double headerHeight(Panel dialog) {
-        return dialog.getHeight() < 460 ? 100 : 140;
+        return dialog.getHeight() < 375 ? 64 : 82;
     }
 
     public static void header(Panel dialog, String glyph, Supplier<String> eyebrow,
                                Supplier<String> title, Runnable close) {
-        medallion(dialog, glyph, () -> headerHeight(dialog) < 140 ? 44 : 55,
-                () -> headerHeight(dialog) < 140 ? 35 : 55, () -> headerHeight(dialog) < 140 ? 40 : 62,
-                () -> NcmExpressivePalette.live().primaryContainer(), () -> NcmExpressivePalette.live().primary());
-        label(dialog, eyebrow, NcmExpressive::captionFont, () -> headerHeight(dialog) < 140 ? 76 : 102,
-                () -> headerHeight(dialog) < 140 ? 35 : 54,
-                () -> Math.max(1, dialog.getWidth() - (headerHeight(dialog) < 140 ? 100 : 126) - (close == null ? 0 : 52)),
-                () -> NcmExpressivePalette.live().muted());
-        label(dialog, title, NcmExpressive::dialogTitleFont, () -> 24, () -> headerHeight(dialog) - 25,
-                () -> dialog.getWidth() - 48, () -> NcmExpressivePalette.live().text());
-        if (close != null) {
-            hitSurface(dialog, () -> dialog.getWidth() - 66, () -> headerHeight(dialog) < 140 ? 14 : 34,
-                    () -> 42, () -> 42, 21, () -> NcmExpressivePalette.live().container(), close);
-            icon(dialog, PartyIcons.CLOSE, NcmSheet.ICON_M, () -> dialog.getWidth() - 45,
-                    () -> headerHeight(dialog) < 140 ? 35 : 55, () -> NcmExpressivePalette.live().muted());
-        }
+        String icon = PartyIcons.QUEUE_MUSIC.equals(glyph) ? SPlayerIcons.LIST_PLUS
+                : PartyIcons.TEXT_FORMAT.equals(glyph) ? SPlayerIcons.PENCIL
+                : PartyIcons.LINK.equals(glyph) ? SPlayerIcons.LINK : SPlayerIcons.ALBUM;
+        new PlayerPromptHeader(dialog, () -> headerHeight(dialog), icon, title, eyebrow,
+                () -> NcmExpressivePalette.live().primary(), close);
     }
 
     public static RoundedRectWidget surface(AbstractWidget<?> host, double x, double y,
@@ -313,6 +304,7 @@ public final class NcmExpressive {
                                               DoubleSupplier width, DoubleSupplier height, Runnable onClick) {
         NcmPromptMotion hover = new NcmPromptMotion(0);
         NcmPromptMotion press = new NcmPromptMotion(0);
+        SPlayerSettingsMotion.Press tap = new SPlayerSettingsMotion.Press();
         RoundedButtonWidget button = new RoundedButtonWidget("", actionFont()) {
             @Override
             public void onRender(double mouseX, double mouseY) {
@@ -321,20 +313,23 @@ public final class NcmExpressive {
                 double h = hover.update(inside ? 1 : 0, 48, now);
                 double p = press.update(inside && Mouse.isButtonDown(0) ? 1 : 0, 25, now);
                 setColor(NcmExpressivePalette.mix(actionSurface(style, false), actionSurface(style, true), h));
-                setRadius(Math.min(getHeight() * .5, BUTTON_RADIUS) - p * 3);
-                super.onRender(mouseX, mouseY);
-                Canvas canvas = SkijaGfx.canvas();
-                if (canvas != null && getWidth() > 1 && getHeight() > 1) {
-                    canvas.drawRRect(RRect.makeXYWH((float) (getX() + 1), (float) (getY() + 1),
-                            (float) Math.max(0, getWidth() - 2), (float) Math.max(0, getHeight() - 2), (float) getRadius()),
-                            SkijaGfx.stroke(withAlpha(NcmExpressivePalette.live().onPrimary(), getAlpha() * (.04 + h * .08)), 1));
-                }
+                setRadius(Math.max(0, Math.min(getHeight() * .5, BUTTON_RADIUS) + h * 2 - p * 2));
+                if (getWidth() <= 1 || getHeight() <= 1) return;
+                double push = Math.max(p, tap.value(now));
+                double inset = push * 1.8;
+                SPlayerStyle.fill(getX() + inset, getY() + inset, getWidth() - inset * 2,
+                        getHeight() - inset * 2, getRadius(), getHexColor());
+                SPlayerStyle.stroke(getX() + inset, getY() + inset, getWidth() - inset * 2,
+                        getHeight() - inset * 2, getRadius(), 1,
+                        SPlayerStyle.a(actionInk(style, this), .035 + h * .11, getAlpha()));
             }
         };
         host.addChild(button);
+        button.useClickBounds();
         button.setRadius(BUTTON_RADIUS).setShouldOverrideMouseCursor(true);
         button.setOnClickCallback((mx, my, mouseButton) -> {
             if (mouseButton != 0) return false;
+            tap.trigger(SPlayerStyle.frameNanos());
             onClick.run();
             return true;
         });
@@ -354,7 +349,7 @@ public final class NcmExpressive {
                 Rect ink = font.getGlyphBounds(value);
                 double textWidth = ink == null ? 0 : ink.getWidth();
                 double left = (button.getWidth() - iconWidth - gap - textWidth) * .5;
-                double cy = button.getHeight() * .5;
+                double cy = button.getHeight() * .5 + press.value() - hover.value() * .7;
                 int color = actionInk(style, button);
                 int argb = (Math.round(getAlpha() * 255) << 24) | (color & 0xFFFFFF);
                 if (mark != null) {
@@ -396,7 +391,7 @@ public final class NcmExpressive {
     private static int actionInk(ActionStyle style, RoundedButtonWidget button) {
         NcmExpressivePalette palette = NcmExpressivePalette.live();
         int desired = style == ActionStyle.PRIMARY ? palette.onPrimary()
-                : style == ActionStyle.DANGER ? palette.error() : palette.text();
+                : style == ActionStyle.DANGER ? palette.error() : style == ActionStyle.TONAL ? palette.primary() : palette.text();
         return NcmExpressivePalette.readableColor(desired, button.getColor().getRGB());
     }
 

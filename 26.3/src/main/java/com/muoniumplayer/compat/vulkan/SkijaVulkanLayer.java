@@ -61,10 +61,12 @@ public final class SkijaVulkanLayer implements AutoCloseable {
 
     private final VulkanDevice device;
     private DirectContext context;
-    private GpuTexture layer;
-    private GpuTextureView view;
-    private BackendRenderTarget target;
-    private Surface surface;
+    private static final boolean ROTATE_HUD =
+            Boolean.parseBoolean(System.getProperty("muonium.performance.rotateVulkanHud", "true"));
+    private static final long MAX_EXTRA_PIXELS = 8L * 1024 * 1024;
+    private Overlay front, spare;
+    private boolean readyForSkia, rotationFailed;
+    private int rotations;
     private GpuTexture backdrop;
     private Image backdropView;
     private boolean backdropFailed;
@@ -81,7 +83,16 @@ public final class SkijaVulkanLayer implements AutoCloseable {
     DirectContext context() { return context; }
     VulkanCommandEncoder encoder() { return device.createCommandEncoder(); }
     long frame() { return presented; }
-    public void afterPresent() { presented++; }
+    public void afterPresent() {
+        if (!GgtuFrame.handled()) windowPresented();
+        presented++;
+        com.muoniumplayer.render.skija.DxSession.afterSwap();
+    }
+
+    // This is called only after the game has submitted the previous swapchain blit, including
+    // the barrier on the inactive image. Both submissions use the same graphics queue.
+    void windowPresented() { readyForSkia = spare != null; }
+    int rotations() { return rotations; }
 
     /** The first swapchain blit still owns attachment. Count one slot per real frame. */
     public static void beforeGeneration(GpuTextureView color) {
@@ -156,6 +167,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             }
             if (glowFrame >= 0 && presented - glowFrame > 600) releaseGlow();
             com.muoniumplayer.compat.mc.WorldBillboard.releaseIdleVulkanCanvases();
+            SkijaHost.offerIndependentVulkan(color.getWidth(0), color.getHeight(0));
             if (!SkijaHost.hasVulkanFrame()) {
                 composedHud = 0;
                 // A glass-only HUD can request its first backdrop without producing any pixels yet.
@@ -168,10 +180,9 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             long hud = SkijaHost.vulkanHudKey();
             // A hit leaves the layer in GENERAL. MC still captures the clean scene, presents
             // world lyrics and blends the overlay into this frame's new color target.
-            boolean redraw = hud == 0 || composedHud != hud || surface == null
-                    || surface.getWidth() != color.getWidth(0) || surface.getHeight() != color.getHeight(0);
+            boolean redraw = hud == 0 || composedHud != hud || !matches(color.getWidth(0), color.getHeight(0));
             if (redraw) {
-                drawLayer(encoder, color, SkijaHost::drawVulkanFrame);
+                drawLayer(encoder, color, SkijaHost::drawVulkanFrame, hud != 0 && !needsBase && !GgtuFrame.handled());
                 composedHud = hud;
             } else if (!reuseLogged && Boolean.getBoolean("muonium.debug.glass")) {
                 reuseLogged = true;
@@ -180,7 +191,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             // A due capture can carry the layer return in the same command buffer.
             // The queue boundary before Ganesh and both dependency scopes remain intact.
             boolean queued = needsBase && captureIfAvailable(encoder, color, redraw);
-            if (redraw && !queued) transition(encoder, layer, null, 1, false, false);
+            if (redraw && !queued) transition(encoder, front.texture, null, 1, false, false);
             com.muoniumplayer.compat.mc.WorldLyricsHudDraw.presentVulkan(color);
             composite(color);
             if (!logged) {
@@ -224,27 +235,68 @@ public final class SkijaVulkanLayer implements AutoCloseable {
         System.out.println(TAG + "Skia context ready, graphics family=" + queue.queueFamilyIndex());
     }
 
+    /** One owned texture and the views borrowing it, released in reverse creation order. */
+    private static final class Overlay implements AutoCloseable {
+        final GpuTexture texture;
+        final GpuTextureView view;
+        final BackendRenderTarget target;
+        final Surface surface;
+
+        Overlay(DirectContext context, int w, int h) {
+            var gpu = RenderSystem.getDevice();
+            texture = gpu.createTexture("Muonium Vulkan overlay", GpuTexture.USAGE_RENDER_ATTACHMENT
+                    | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST,
+                    GpuFormat.RGBA8_UNORM, w, h, 1, 1);
+            try {
+                view = gpu.createTextureView(texture);
+                try {
+                    target = BackendRenderTarget.makeVulkan(w, h, ((VulkanGpuTexture) texture).vkImage(),
+                            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                            VulkanConst.toVk(texture.getFormat()),
+                            VulkanConst.textureUsageToVk(texture.usage(), texture.getFormat()), 1, 1);
+                    try {
+                        surface = Surface.wrapBackendRenderTarget(context, target, SurfaceOrigin.TOP_LEFT,
+                                ColorType.RGBA_8888, ColorSpace.getSRGB());
+                        if (surface == null) throw new IllegalStateException("Vulkan overlay unavailable");
+                    } catch (RuntimeException | Error failure) {
+                        target.close();
+                        throw failure;
+                    }
+                } catch (RuntimeException | Error failure) {
+                    view.close();
+                    throw failure;
+                }
+            } catch (RuntimeException | Error failure) {
+                texture.close();
+                throw failure;
+            }
+        }
+
+        @Override public void close() {
+            surface.close();
+            target.close();
+            view.close();
+            texture.close();
+        }
+    }
+
+    private boolean matches(int w, int h) {
+        return front != null && front.surface.getWidth() == w && front.surface.getHeight() == h;
+    }
+
     private void resize(int w, int h) {
         releaseLayer();
-        var gpu = RenderSystem.getDevice();
-        layer = gpu.createTexture("Muonium Vulkan overlay", GpuTexture.USAGE_RENDER_ATTACHMENT
-                | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_SRC | GpuTexture.USAGE_COPY_DST,
-                GpuFormat.RGBA8_UNORM, w, h, 1, 1);
-        view = gpu.createTextureView(layer);
-        target = BackendRenderTarget.makeVulkan(w, h, ((VulkanGpuTexture) layer).vkImage(),
-                VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                VulkanConst.toVk(layer.getFormat()), VulkanConst.textureUsageToVk(layer.usage(), layer.getFormat()), 1, 1);
-        surface = Surface.wrapBackendRenderTarget(context, target, SurfaceOrigin.TOP_LEFT,
-                ColorType.RGBA_8888, ColorSpace.getSRGB());
+        front = new Overlay(context, w, h);
         System.out.println(TAG + "MC texture wrapped " + w + "x" + h);
     }
 
     void draw(VulkanCommandEncoder encoder, GpuTextureView color, Consumer<Canvas> draw) {
-        drawLayer(encoder, color, draw);
-        transition(encoder, layer, null, 1, false, false);
+        drawLayer(encoder, color, draw, true);
+        transition(encoder, front.texture, null, 1, false, false);
     }
 
-    private void drawLayer(VulkanCommandEncoder encoder, GpuTextureView color, Consumer<Canvas> draw) {
+    private void drawLayer(VulkanCommandEncoder encoder, GpuTextureView color, Consumer<Canvas> draw,
+                           boolean standaloneHud) {
         RenderSystem.assertOnRenderThread();
         int w = color.getWidth(0), h = color.getHeight(0);
         if (color.texture().getFormat() != GpuFormat.RGBA8_UNORM)
@@ -254,16 +306,40 @@ public final class SkijaVulkanLayer implements AutoCloseable {
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
             init();
         }
-        boolean fresh = surface == null || surface.getWidth() != w || surface.getHeight() != h;
+        boolean fresh = !matches(w, h);
         if (fresh) resize(w, h);
 
-        // MC's initialization and previous sampling must precede Ganesh on the same graphics queue.
-        transition(encoder, layer, null, 1, true, fresh);
-        encoder.submit();
-        SkijaVulkanFrames.submit(context, surface, draw);
+        // A normal HUD has no dependency on this frame's world color. Paint into the image
+        // prepared by the previous submit. Queue the previous image's return on this frame
+        // without flushing the game in the middle of the blit. A cache hit touches neither.
+        boolean rotate = standaloneHud && ROTATE_HUD && !rotationFailed && (long) w * h <= MAX_EXTRA_PIXELS;
+        if (rotate && readyForSkia && spare != null) {
+            Overlay old = front;
+            front = spare;
+            spare = old;
+            readyForSkia = false;
+            transition(encoder, spare.texture, null, 1, true, false);
+            rotations++;
+        } else {
+            if (rotate && spare == null) {
+                try {
+                    spare = new Overlay(context, w, h);
+                } catch (RuntimeException failure) {
+                    rotationFailed = true;
+                    System.err.println(TAG + "Keeping single overlay texture: " + failure);
+                }
+                if (spare != null) transition(encoder, spare.texture, null, 1, true, true);
+            }
+            // First use, repeated writes before present, screen, live capture and GGTU still
+            // consume all preceding game commands before giving Ganesh the same image back.
+            transition(encoder, front.texture, null, 1, true, fresh);
+            encoder.submit();
+        }
+        SkijaVulkanFrames.submit(context, front.surface, draw);
     }
 
     void composite(GpuTextureView color) {
+        GpuTextureView view = front.view;
         var gpu = RenderSystem.getDevice();
         var pipeline = RenderSystem.getCompiledPipeline(BLEND);
         try (var pass = gpu.createCommandEncoder().createRenderPass(() -> "Muonium Vulkan composite", color, Optional.empty())) {
@@ -329,18 +405,14 @@ public final class SkijaVulkanLayer implements AutoCloseable {
 
     private void releaseLayer() {
         composedHud = 0;
-        if (layer == null) return;
+        readyForSkia = false;
+        if (front == null) return;
         // Only drain on resize/teardown. A Skia surface must not outlive its borrowed VkImage.
         if (vkQueueWaitIdle(device.graphicsQueue().vkQueue()) != VK_SUCCESS)
             throw new IllegalStateException("Vulkan queue drain failed");
-        if (surface != null) surface.close();
-        if (target != null) target.close();
-        if (view != null) view.close();
-        layer.close();
-        surface = null;
-        target = null;
-        view = null;
-        layer = null;
+        if (spare != null) spare.close();
+        front.close();
+        spare = front = null;
     }
 
     // Copy the clean scene after Skia has consumed the previous capture, before blending the UI.
@@ -372,7 +444,7 @@ public final class SkijaVulkanLayer implements AutoCloseable {
         }
         try (var stack = MemoryStack.stackPush()) {
             var commands = encoder.allocateAndBeginTransientCommandBuffer();
-            if (returnLayer) recordTransition(stack, commands, layer, null, 1, false, false);
+            if (returnLayer) recordTransition(stack, commands, front.texture, null, 1, false, false);
             var barriers = VkImageMemoryBarrier.calloc(2, stack);
             var source = barriers.get(0);
             var destination = barriers.get(1);

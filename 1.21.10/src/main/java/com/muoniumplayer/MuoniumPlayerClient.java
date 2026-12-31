@@ -18,6 +18,7 @@ import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.core.screens.RenderLayerNotice;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
@@ -55,7 +56,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.1.0";
+    public static final String MOD_VERSION = "3.2.3";
 
     /**
      * 本工程对应的 Minecraft 版本。刻意写死而不是问原版要：共享源码不许引用加载器 API，
@@ -260,19 +261,11 @@ public final class MuoniumPlayerClient {
         // mixin 只入队，这里在 tick 上执行（与旧轮询时机一致，避开 keyPress 之后
         // 同一次按键的 charTyped 打进刚打开的搜索框）。API 未就绪时留在队列里，下一 tick 再试。
         shortcuts.tick(mc.player != null && mc.level != null && currentScreen() == null && mc.isWindowActive(),
-                keyOpenMusic, mc.options.keyMappings, () -> {
+                keyOpenMusic, com.muoniumplayer.compat.mc.RuntimeControls.shortcuts(mc.options.keyMappings), () -> {
                     KeyMapping.resetMapping();
                     mc.options.save();
                 });
         com.muoniumplayer.core.input.MusicKeybindDispatch.drain();
-
-        // ---- Gnetum 共存兼容：检测 + 自动关其「muonium」HUD 元素缓存 + 聊天栏告知 ----
-        // Gnetum 的 HUD 分帧缓存只认走原版 GUI 管线的回调；本 mod 的 HUD 是 Skija 离屏 +
-        // 帧末合成的旁路渲染，它的缓存 FBO 里没有我们的像素，回调被跳帧 = HUD 整块消失
-        //（闪烁）。进世界后第一个 tick 查一次，改 gnetum.json 并反射 reload 即时生效。
-        // 内部自带「本次启动只查一次」「已关就不说话」闸门，未装 Gnetum 时零成本。
-        com.muoniumplayer.core.thirdparty.GnetumCompat.clientTick(
-                mc.player != null && mc.level != null, this.api);
 
         // ---- 驱动所有注册的 EventHandler（如 MuoniumPlayerEventHandler 的调度队列）----
         for (EventHandler handler : this.api.getEventHandlers()) {
@@ -471,7 +464,7 @@ public final class MuoniumPlayerClient {
      * 因此同一帧只更新一次动画。
      */
     /** 记录上一帧是否有 Screen 打开，开关界面/收起灵动岛时立即标脏 HUD 缓存，避免丢帧闪烁。 */
-    private boolean lastHudScreenOpen;
+    private final HudRenderDemand hudDemand = new HudRenderDemand();
 
     public void onHudRender() {
         if (this.api == null) {
@@ -479,33 +472,26 @@ public final class MuoniumPlayerClient {
         }
         try {
             if (hudRenderDisabled) return;
+            com.muoniumplayer.core.thirdparty.GnetumCompat.onHudRender();
             Screen open = currentScreen();
             if (open != null && !(open instanceof NCMScreen)
                     && !isHudEditorScreen(open) && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                hudDemand.suppress();
                 return;
             }
             boolean noScreen = open == null;
-            boolean screenOpenNow = !noScreen;
-            if (screenOpenNow != lastHudScreenOpen) {
-                lastHudScreenOpen = screenOpenNow;
-                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
-            }
-            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
-            boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible()
-                    && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
-                    && !com.muoniumplayer.core.ncm.music.CloudMusic.hasLiveTrack();
+            if (!hudDemand.prepare(api, noScreen, noScreen && shortcuts.visible(),
+                    noScreen && com.muoniumplayer.render.skija.GlassBackdrop.wanted())) return;
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            DownloadDynamicIsland.setHudOverlayDeferred(hudDemand.glass());
             try {
-                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                SkijaHost.renderCachedHud(!noScreen, hudDemand.idle(), this::onHudRenderUnguarded,
                         currentDelta, RenderSystem::setFrameDeltaTime);
             } finally {
                 DownloadDynamicIsland.setHudOverlayDeferred(false);
             }
-            if (deferIsland) {
+            if (hudDemand.deferIsland()) {
                 Runnable islandOverlay = () -> {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();

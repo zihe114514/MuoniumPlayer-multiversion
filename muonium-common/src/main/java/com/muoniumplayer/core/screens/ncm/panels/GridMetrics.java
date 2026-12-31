@@ -14,20 +14,21 @@ final class GridMetrics {
     private static final double COVER_HOVER_EXPANSION = 0.0;
     /** 一列的基准宽 = CoverList 的 {@code minSize 140} + 间距。 */
     private static final double GRID_COLUMN_PITCH = SPlayerStyle.px(140) + HomePanel.GRID_GAP;
-    /**
-     * 网格量化单位：1/64 L。
-     *
-     * <p>{@link ScrollPanel} 用 {@code offsetX + width > 视口宽} 判断换行，浮点累加只要多出
-     * 1e-13，每行最后一格就会被挤到下一行。把卡片宽量化到 1/64 L 后，累加是精确的，
-     * 且总量保证不超过视口宽；右侧余下的最大 1/64 L 肉眼不可见，左右边距仍然相等。</p>
-     */
     private static final double GRID_QUANTUM = 64.0;
+
+    /** 保留间距的真实小数，只对卡宽向下取整。留出一个量化单位吸收逐列累加的浮点误差。 */
+    static double fitWidth(double viewport, double gap, int columns) {
+        if (columns <= 1) return Math.max(1, Math.floor(viewport * GRID_QUANTUM) / GRID_QUANTUM);
+        double available = viewport - (columns - 1) * gap;
+        double units = Math.floor((available * GRID_QUANTUM - 1) / columns);
+        return Math.max(1, units / GRID_QUANTUM);
+    }
 
     /** 上一次计算用的网格视口宽度；-1 表示还没算过。 */
     private double viewportWidth = -1.0;
     /** 当前卡片宽，封面不额外外扩。 */
     double cardWidth = 105.0;
-    /** 封面静态边长 = cardWidth - 5。 */
+    /** 封面静态边长与卡片宽度一致。 */
     double coverSize = 100.0;
     /** 每次几何变化 +1：卡片据此判断要不要重挂宽度、重算折行。 */
     long revision;
@@ -62,18 +63,11 @@ final class GridMetrics {
         }
         this.viewportWidth = viewport;
 
-        // 密度公式沿用旧版：一列按 117L（105 卡片 + 12 间距）折算。
         final int columns = Math.max(1,
                 (int) Math.floor((viewport + HomePanel.GRID_GAP) / GRID_COLUMN_PITCH));
-        // 以 1/64 L 为单位做整数分配：保证 cols*cardW + (cols-1)*gap ≤ 视口宽，
-        // 且 ScrollPanel 里的累加是精确的 —— 浮点残差会把每行最后一格挤到下一行。
-        final long viewportUnits = (long) Math.floor(viewport * GRID_QUANTUM);
-        final long gapUnits = Math.round(HomePanel.GRID_GAP * GRID_QUANTUM);
-        final long cardUnits = Math.max(1L, (viewportUnits - (columns - 1L) * gapUnits) / columns);
-        final double cardWidth = Math.max(1.0, (double) cardUnits / GRID_QUANTUM);
+        final double cardWidth = fitWidth(viewport, HomePanel.GRID_GAP, columns);
         final double coverSize = Math.max(1.0, cardWidth - COVER_HOVER_EXPANSION);
 
-        this.viewportWidth = viewport;
         // 宽度只有零点几个 L 的变化常常量化到同一个卡片宽：这时不要 bump revision，
         // 否则拖动窗口的每一帧都会让所有可见卡片重算一次折行。
         if (cardWidth == this.cardWidth && coverSize == this.coverSize) {

@@ -817,12 +817,20 @@ class SkijaTrailGpuTest {
                         GL11.GL_TEXTURE_2D, gpu.texture, 0);
                 GL11.glReadBuffer(GL11.GL_NONE);
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, 0);
+                GL11.glDisable(GL11.GL_SCISSOR_TEST);
+                GL11.glClearColor(1, 0, 1, 0);
+                GL11.glClear(GL11.GL_COLOR_BUFFER_BIT);
+                GL11.glScissor(1, 1, 2, 2);
+                GL11.glEnable(GL11.GL_SCISSOR_TEST);
                 GL30.glColorMaski(1, false, true, false, true);
+                int binding = GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D);
                 long previousCaptures = GlassBackdrop.captures();
 
                 GlassBackdrop.captureTopmostNow(sourceFbo, 64, 64);
 
                 assertEquals(previousCaptures + 1, GlassBackdrop.captures());
+                assertTrue(GL11.glIsEnabled(GL11.GL_SCISSOR_TEST));
+                assertEquals(binding, GL11.glGetInteger(GL11.GL_TEXTURE_BINDING_2D));
                 assertEquals(0, GL11.glGetInteger(GL30.GL_READ_FRAMEBUFFER_BINDING));
                 assertEquals(gpu.fbo, GL11.glGetInteger(GL30.GL_DRAW_FRAMEBUFFER_BINDING));
                 assertEquals(GL30.GL_COLOR_ATTACHMENT1, GL11.glGetInteger(GL20.GL_DRAW_BUFFER1));
@@ -832,6 +840,25 @@ class SkijaTrailGpuTest {
                 GL30.glBindFramebuffer(GL30.GL_READ_FRAMEBUFFER, sourceFbo);
                 assertEquals(GL11.GL_NONE, GL11.glGetInteger(GL11.GL_READ_BUFFER));
                 assertEquals(GL11.GL_NO_ERROR, GL11.glGetError());
+                boolean top = GlassBackdrop.pushTopmost();
+                try {
+                    assertTrue(SkijaHost.renderOffscreen(() -> {
+                        var image = GlassBackdrop.image();
+                        assertNotNull(image);
+                        int w = image.getWidth(), h = image.getHeight();
+                        try (var target = Surface.makeRenderTarget(gpu.context, false, ImageInfo.makeN32Premul(w, h));
+                             var pixels = new io.github.humbleui.skija.Bitmap()) {
+                            target.getCanvas().clear(0);
+                            target.getCanvas().drawImage(image, 0, 0);
+                            assertTrue(pixels.allocN32Pixels(w, h));
+                            assertTrue(target.readPixels(pixels, 0, 0));
+                            assertEquals(0xffff00ff, pixels.getColor(w - 2, h / 2),
+                                    "stale scissor must not leave the edge uncaptured or transparent");
+                        }
+                    }));
+                } finally {
+                    GlassBackdrop.popTopmost(top);
+                }
             } finally {
                 GlassBackdrop.invalidate();
                 GL30.glDeleteFramebuffers(sourceFbo);

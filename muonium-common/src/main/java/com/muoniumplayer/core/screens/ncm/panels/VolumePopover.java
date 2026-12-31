@@ -3,6 +3,9 @@ package com.muoniumplayer.core.screens.ncm.panels;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
+import com.muoniumplayer.core.rendering.ui.motion.ReversibleProgress;
+import com.muoniumplayer.core.screens.ncm.SheetClock;
+import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.screens.ncm.VolumeControl;
@@ -25,7 +28,11 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
     private final DoubleSupplier availableWidth;
     private final BooleanSupplier blocked;
     private final VolumeControl control = new VolumeControl();
+    private final ReversibleProgress opening = new ReversibleProgress(480, 360, 48);
     private float reveal;
+    private int displayed = -1;
+    private String percent = "";
+    private final ActionFeedback adjustment = new ActionFeedback();
     private boolean engaged;
     /** 最近一次指针还留在键或板上的时刻；离开后等一小段再收，给「挪到滑杆」留路。 */
     private long lastHoverNanos;
@@ -63,6 +70,8 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
         this.engaged = false;
         this.control.hideVertical();
         this.lastHoverNanos = 0L;
+        adjustment.reset();
+        displayed = -1;
     }
 
     @Override
@@ -86,9 +95,10 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
         if (hovering) this.lastHoverNanos = now;
         boolean open = !modal && (hovering || this.engaged
                 || (this.lastHoverNanos != 0 && now - this.lastHoverNanos < CLOSE_DELAY_NANOS));
-        this.reveal = SPlayerStyle.approach(this.reveal, open ? 1f : 0f);
+        double phase = opening.update(open, now, SheetClock.speed());
+        this.reveal = PlaybackBarMotion.smooth(phase, 0, 1);
         if (this.reveal <= .01f) {
-            this.cancelPress();
+            if (!open) this.cancelPress();
             return;
         }
         float alpha = this.getAlpha() * this.reveal;
@@ -114,11 +124,19 @@ final class VolumePopover extends AbstractWidget<VolumePopover> {
         this.engaged = this.control.isVerticalDragging();
         // 百分比：text-xs tabular-nums，位置固定按「100%」的宽度居中，数字变化时不左右跳。
         CFontRenderer font = SPlayerStyle.textXs(false);
-        String percent = Math.round(VolumeControl.gainToPosition(CloudMusic.displayVolume()) * 100.0) + "%";
-        double percentWidth = font.getStringWidthD("100%");
-        SPlayerStyle.text(font, percent, getX() + (width - percentWidth) * .5,
-                trackTop + SLIDER_HEIGHT + SPlayerStyle.px(8) + SPlayerStyle.px(8), percentWidth + .5,
-                SPlayerStyle.a(SPlayerStyle.onSurface(), 1.0, alpha));
+        int next = (int) Math.round(VolumeControl.gainToPosition(CloudMusic.displayVolume()) * 100.0);
+        if (displayed != next) {
+            if (displayed >= 0) adjustment.click();
+            displayed = next;
+            percent = next + "%";
+        }
+        adjustment.update(engaged, engaged, now);
+        float caption = PlaybackBarMotion.smooth(phase, .18, 1);
+        double size = .92 + .08 * caption + .07 * adjustment.press() + .04 * adjustment.rebound();
+        int ink = SPlayerStyle.mix(SPlayerStyle.onSurface(), SPlayerStyle.primary(), adjustment.press());
+        SPlayerStyle.textScaled(font, percent, trackCenterX - font.getStringWidthD(percent) * size * .5,
+                trackTop + SLIDER_HEIGHT + SPlayerStyle.px(16 + 3 * (1 - caption)), width,
+                SPlayerStyle.a(ink, caption, alpha), size);
     }
 
 }

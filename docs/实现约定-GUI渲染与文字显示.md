@@ -1,5 +1,15 @@
 # MuoniumPlayer · GUI 渲染与文字显示约定
 
+## 2026-12-29 空 HUD 与独立动画
+
+26.3 用 SkijaHudCache.EmptyHud 过滤可以确定为空的 HUD。关闭全部内置显示、没有通知、下载或过渡且没有未知扩展时，首次清空后只保留空闲维护。有效内容、设置变化、缓存失效、进入界面都会唤醒下一帧。外部事件和组件仍走完整分发。教程可见性继续由 ShortcutGuide 决定，基准工具只在隔离的副本中临时屏蔽。
+
+共享的 SkijaGlBlit 将 HudRegions 已合并的最多四块不重叠区域一次提交。纹理坐标取自同一归一化矩形，程序重建强制刷新 uniform。无法确认边界时走完整视口。独立界面只把同一变换和裁剪作用域内的连续逐字动画放在一起，遇到普通绘制或结束一行先提交已录制的部分。每个字的放大变换单独恢复。合成线程只读取已封存的字形画面和播放时钟值。层引用回收时关闭各自持有的 Picture。
+
+26.3 在 OpenGL 游戏窗口和同窗口的 DX12 实时交接中，由 IslandReplay 把常驻岛前景与实时透镜分开。前景按 HUD 上限刷新，透镜每个合成帧用当前底图绘制。录制的是同一窗口的数值、裁剪、设备矩阵和图片，不保存回调。借用的纹理限制在当前帧。未启用上限、通知、下载、交接、回弹与卡片交互保留原始路径。退出常驻、尺寸、样式、GUI 比例变化或窗口关闭时清理。不能确定合成范围时全屏合成。频谱的两种布局都上报含边缘的底部区域。
+
+同一 GlassLiquidSurface 透镜有且仅有一份上次绑定，缓存键是输入 Shader 身份与全部 80 字节参数。GL 原地更新可保留相同视图。外部快照被替换或关闭前先使绑定失效。窗口更换或底图清理时释放 Paint 与 Shader。采集期间剪裁测试要在 blit 前关闭，结束后恢复，避免原版遗留的限制截断底图。
+
 ## 琉璃和液态玻璃底图（2026-12-27，#67）
 
 GlassLiquidSurface 的输入是已完成的游戏画面。不可透视的树叶也可能向颜色附件写入零或部分 alpha，RGB 仍然是屏幕颜色。镜片直接采样 RGB，仅按镜片自身透明度预乘输出，不能再除以采样 alpha。保留 GlassBackdrop 原有 GL 采集和 Vulkan 外部图像所有权。用启用原生库的 GlassLiquidSurfaceTest 比较同一暗色在三种底图 alpha 下的像素、折射和镜片透明度。
@@ -220,6 +230,14 @@ Vulkan 沿用首次窗口 blit 创建的 SkijaVulkanLayer，在真实帧入口�
 
 本次在隔离构建快照中完成七树 Fabric 测试与双端构建，客户端仅实测表中七个 Fabric 组合。OpenGL、MakeUp-UltraFast 9.6、开启超分与 2 倍插帧，按上表 Fabric 顺序，真实帧和生成帧各自命中 60/60、60/60、59/59、77/77、77/77、77/77、77/77 个标记。26.3 在 present 入口临时强制切换窗口尺寸的单独压力测试中，两次主图与窗口异尺寸的当帧未读到标记，尺寸一致后恢复。缺 Iris 的 1.20.1 和 1.21.11 对照均在 GGTU FrameGenerator.generate 中发生纹理槽 12 越界。26.1.2 与 26.2 的 Sodium 0.9.4 元数据排除 Iris 1.11.4，两版均用 Sodium 0.9.2 与 Iris 1.11.4 完成实测。
 
+### 播放器 HUD 与 Gnetum 自动缓存（2026-12-28）
+
+除 26.3 外，七棵现代树在现有播放器 HUD 回调内调用共享 `GnetumCompat.onHudRender()`。Skija 的合成结果不在 Gnetum 缓存里，跳过回调会使卡片间歇消失。不要在 tick 猜测元素键、读写 gnetum.json 或 reload。26.3 保留下节的独立入口，1.7.10 无此接线。
+
+在客户端渲染线程，仅读取 `me.decce.gnetum.Gnetum` 的静态字段 `boolean rendering` 和 `currentElement`。仅分帧渲染且当前元素非空时调用 `public static void disableCachingForCurrentElement(String)`。Gnetum 对生效中的 AUTO 修改临时默认值并丢弃当前缓存帧，显式 ON/OFF 保持原样。未解析归属的回调可能共用一个元素，按上游分组生效。只缓存反射入口，不持有元素或配置，重载后重新按当前元素处理。缺少 Gnetum 时跳过，接口不匹配时记录一次并停用此兼容。
+
+逐包核对的 Gnetum 字节码范围如下。1.20.1 Forge 2.5.2、1.21.1 NeoForge 3.3.6 和 3.3.7 在 Post 监听器前设置字符串键与 POST 类型，读取 mapModdedElementsPost。4.7.0 和 4.8.0 的 1.21.1 Fabric、1.21.11 及 26.1.2、26.2、26.4 双端由 CachedElement.begin/end 包围回调。1.20.1 Fabric、1.21.10 双端及 1.7.10 未在本次发行清单找到对应包。回归看 GnetumCompatStaticTest，游戏内另测无配置首次进世界、播放、F1、切屏、重载、关闭 Gnetum 与退出重进，逐帧查看卡片。
+
 ### 26.3 双后端 HUD 与 Gnetum（2026-12-26）
 
 范围限 26.3。Fabric 0.19.5、API 0.161.0+26.3 与 NeoForge 26.3.0.16-beta 均使用原名。分别对 compile-classpath 中的 merged 与 patched JAR 执行 javap -p -c。GameRenderer.extract 内偏移 136 调用 Gui.extractRenderState(DeltaTracker, boolean, boolean)，其中调用 Hud.extractRenderState(GuiGraphicsExtractor, DeltaTracker) 的字节码偏移分别为 104、103。两者返回 void。HudFrameMixin 在调用后、Screen 提取前驱动播放器，保留 Hud.isHidden()、LevelLoadingScreen 以及界面判定。NeoForge 的 GuiLayerManager.render(GuiGraphicsExtractor, DeltaTracker) 在 Pre 取消时直接返回，正常分支偏移 30 调用同参私有 renderInner，独立外壳只记录这一决定。两端事件继续提交原版故障提示。
@@ -263,3 +281,19 @@ OpenGL 普通玻璃模式可复用 Skia 自管或宿主自持的顶层，保持�
 HudRegions 在 reset 时清空面积。在 add 合并时逐个扣除旧矩形，最后只加一次合并后的包围框。size 只检查有效性、窗口尺寸和原有 75% 面积阈值，不按显示帧重复遍历。OpenGL 与 Vulkan 保持相同的区域判定。SkijaGlBlit 在已有 GL 状态快照内核对绘制帧缓冲、视口、颜色掩码、深度测试与写入、面剔除和混合开关，相同时跳过设置和恢复。裁剪框、纹理单元、混合因子和着色器的保护仍按原流程。没有跨帧缓存外部 GL 状态，不调整底图采集、分辨率、歌词时间或动画周期。
 
 回归覆盖 HudRegionsTest、SkijaTrailGpuTest.cachedHudBlitSamplesUnitZeroAndRestoresActiveTextureAfterRebuild 以及 Gnetum 同装的四组客户端画面读回。对照开关与逐帧计数只放在开发探针。
+
+### 私人 FM 唱片与调频刻度（2026-12-27）
+
+共享 PersonalFmPanel 在渲染前按本帧内容宽高计算 FmLayout。页眉、歌曲和推荐模式行固定。分组场景行与最近推荐共享下方纵向 ScrollPanel，首项在排版前就给出展开高度。场景行保留独立的横向滚动位置，内容完全可见时滚轮交回纵向列表。QQ 不显示网易云模式，汽水使用自己的分组快照。
+
+FmConsole 沿用 SPlayerStyle 调色和绘制。调频刻度只读当前 FM 曲目的播放进度。封面经 HomeSections.requestCover 和原封面服务加载，缺图时绘制日落封套，面板无需持有原生纹理。切歌时文字和唱片立即进场，旧图最多等新图 1200 毫秒。动画状态属于面板实例，原地重排时保留。切模式的请求结束后，即使返回同一首也应退出等待态。
+
+封面和播放键对当前歌曲切换暂停。普通换歌使用 openOrRefresh。只有支持负反馈的当前 FM 曲目才允许通过碎心图标调用 skipCurrentAndRequestNext。喜欢仍走 LikeButton。验证用 PersonalFmLayoutStaticTest、PersonalFmModeStaticTest、SheetGlassCoverageStaticTest 和宽窄窗口离屏绘制。真实账号下的推荐、反馈和播放需另作客户端验证。
+
+### 播放器统计页（2026-12-27）
+
+共享 StatisticsPanel 在 ScrollPanel 排版前按本帧宽度测量所有分区。概览、图表和榜单各自换列，最后一项单独成行时占满整行。榜单按同行最多条目确定高度。点击与悬停共用 StatisticsGeometry.rankAt 和实际行边界，反馈动画不移动命中区。歌曲与专辑沿用代表曲目播放，歌手沿用历史搜索入口。
+
+ListeningStats.snapshot(90) 在后台生成快照，客户端收到后由 StatisticsCharts 取得起始日期、每小时播放次数和最近七天收听秒数。小时分布沿用原始统计范围。记录不含可靠的音频格式，不按当前音质推算历史。热力图和七天图使用同一快照的日期，空白周格不显示读数。StatisticsMotion 从首次绘制有数据的页面开始按 SPlayerStyle.frameNanos 计时，定期刷新不重置进度。图表不持有原生资源，曲线与渐变绘制后当帧关闭。封面由原有服务和 RoundedImageWidget 管理。
+
+验证用 StatisticsGeometryTest、StatisticsArtistUiStaticTest 和 ListeningStatsTest。离屏按宽窄布局检查跨月、空记录、悬停读数、长标题和榜尾，游戏实测另查真实封面加载、导航返回与播放操作。

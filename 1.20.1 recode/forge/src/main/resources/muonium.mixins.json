@@ -3,6 +3,7 @@
   "minVersion": "0.8",
   "package": "com.muoniumplayer.mixin",
   "compatibilityLevel": "JAVA_17",
+  "refmap": "muonium.refmap.json",
   "client": [
     "MusicManagerAccessor",
     "MusicManagerDuckMixin",
@@ -17,7 +18,6 @@
     "CineWorldRollMixin",
     "CineFovMixin",
     "CineHudMixin",
-    "LevelRendererLateStageMixin",
     "SpinEntityMixin",
     "SpinPacketMixin",
     "SpinHeadMixin"

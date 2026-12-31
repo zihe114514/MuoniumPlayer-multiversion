@@ -22,18 +22,16 @@ import com.muoniumplayer.core.ncm.music.QRCodeGenerator;
 import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.rendering.FontelloIcons;
 import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.rendering.svg.AnimatedIcons;
-import com.muoniumplayer.core.rendering.svg.SmilSvg;
-import com.muoniumplayer.core.rendering.svg.SvgPlayback;
+import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
+import com.muoniumplayer.core.rendering.ui.motion.Tween;
+import com.muoniumplayer.core.screens.ncm.effects.EffectsPalette;
 import com.muoniumplayer.core.rendering.texture.AccountAvatar;
 import com.muoniumplayer.core.rendering.texture.DynamicTexture;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.container.ScrollPanel;
-import com.muoniumplayer.core.rendering.ui.widgets.AnimatedSvgWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedButtonWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedImageWidget;
@@ -66,19 +64,13 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private static final Location BODIAN_QR = Location.of("muonium/textures/account/bodian_qr.png");
 
     /** 页眉占掉的高度：图标盘 / 返回键 34 见方 + 上下留白，标题与副标题都在这一段里。 */
-    private static final double HEADER_H = 64.0;
+    private static final double HEADER_H = 54.0;
     /** 二维码白盘边长。扫码靠明暗对比，盘必须是浅色，和主题无关。 */
-    private static final double QR_PLATE = 148.0;
+    private static final double QR_PLATE = 138.0;
     private static final double STATUS_BLOCK = 30.0;
     private static final double SAVED_ROW = 60.0;
     /** 滚动区开头的让位（见 {@code plain} 的注释：悬停生长会越过上边界）。 */
     private static final double LEAD = 6.0;
-
-    // ──────────────────────── W3 视觉重排新增量 ────────────────────────
-    //
-    // 二级页原来是「二维码/身份卡 + 状态行 + 分段器」按定值直接往下摞，区块之间只隔几像素，
-    // 读不出分组。这一轮把每页拆成「分区标题 + 内容」的小节，小节之间统一让 12 的整数倍：
-    // 间距是这一版最贵的装饰 —— 不新增任何阴影/玻璃层，层级只靠留白、圆角与字号建立。
 
     /** 分区之间的呼吸。本页所有区块间距都取它的整数倍（规范：12L 的整数倍）。 */
     private static final double SECTION_GAP = 12.0;
@@ -88,24 +80,18 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private static final double SECTION_LABEL_GAP = 12.0;
     /** 「标题 + 间隙」整段高度，各页算内容高度时直接加它。 */
     private static final double SECTION_LABEL_BLOCK = SECTION_LABEL_ROW + SECTION_LABEL_GAP;
-    /** 详情页主 / 次级按钮高（规范 20~24L）；圆角 6。 */
-    private static final double DETAIL_BUTTON_H = 22.0;
-    /** Cookie / Token 页的输入框与按钮统一 20L 高（规范）。 */
-    private static final double CREDENTIAL_FIELD_H = 20.0;
+    private static final double DETAIL_BUTTON_H = 28.0;
+    private static final double CREDENTIAL_FIELD_H = 28.0;
     /** 同一组按钮之间的间隙。 */
     private static final double BUTTON_GAP = 8.0;
     /** 最底下一排按钮到弹窗下沿的留白（12 的整数倍）。 */
     private static final double FOOTER_BOTTOM = 12.0;
     /** 内容区与页脚之间也留 12。 */
     private static final double FOOTER_TOP_GAP = 12.0;
-    /** 二维码白盘下方那行说明占的高度（12 字号墨迹 + 呼吸）。 */
-    private static final double QR_CAPTION = 14.0;
-    /** 扫码分区：标题 + 白盘 + 说明行。 */
-    private static final double QR_ROW = SECTION_LABEL_BLOCK + QR_PLATE + SECTION_GAP + QR_CAPTION;
+    private static final double QR_ROW = QR_PLATE + 8;
     /** 身份卡高。 */
-    private static final double IDENTITY_CARD = 84.0;
-    /** 身份卡分区：标题 + 卡片。 */
-    private static final double IDENTITY_ROW = SECTION_LABEL_BLOCK + IDENTITY_CARD;
+    private static final double IDENTITY_CARD = 64.0;
+    private static final double IDENTITY_ROW = IDENTITY_CARD;
     /** 身份卡头像盘边长与左留白（比总览卡大一档：这是这一页的主角）。 */
     private static final double IDENTITY_AVATAR = 48.0;
     private static final double IDENTITY_AVATAR_LEFT = 16.0;
@@ -113,12 +99,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private static final double IDENTITY_TEXT_LEFT = IDENTITY_AVATAR_LEFT + IDENTITY_AVATAR + 12.0;
     /** 登录方式分段器轨道高：内缩 4×2 + 滑块 20，滑块正好和主操作按钮一样高。 */
     private static final double SEGMENT_TRACK = 28.0;
-    /** 分段器分区：标题 + 轨道。 */
-    private static final double SEGMENT_ROW = SECTION_LABEL_BLOCK + SEGMENT_TRACK;
-    /** 详情页页头：品牌圆盘直径 / 左缘 / 标题左缘（返回键 30 + 8 间隙 + 盘 34 + 10）。 */
-    private static final double DETAIL_DISC = 34.0;
-    private static final double DETAIL_DISC_LEFT = PAD + 34.0;
-    private static final double DETAIL_TITLE_LEFT = PAD + 78.0;
+    private static final double SEGMENT_ROW = SEGMENT_TRACK;
     /** 已保存账号行：头像 32、文字左缘 = 左留白 12 + 头像 32 + 间距 12。 */
     private static final double SAVED_AVATAR = 32.0;
     private static final double SAVED_TEXT_LEFT = 12.0 + SAVED_AVATAR + 12.0;
@@ -147,16 +128,8 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private boolean savedFromOverview;
     /** 二维码贴图是否已就绪。没就绪时盘里放占位图标，而不是露出一片空白。 */
     private volatile boolean qrReady;
-    /**
-     * 已经扫上了。盖在盘上的扫码动画要在此刻让位给成功动画 —— 两枚同时转就是两团糊在一起。
-     */
+    private boolean scanned;
     private volatile boolean loginSucceeded;
-    /**
-     * 盘上那枚成功动画。{@link #qrBlock} 在建这一行时把它交出来，后台线程点名起播。
-     *
-     * <p>volatile：写它的是渲染线程（建控件），读它的是登录轮询那条后台线程。</p>
-     */
-    private volatile AnimatedSvgWidget loginSuccessIcon;
     /**
      * QQ 音乐有两条互不相干的扫码链路（QQ 的 ptlogin、微信开放平台的 OAuth）。这个选择必须显式保存，
      * 才能保证选了微信之后走的是微信那条会话、而不是误用 QQ 的二维码。
@@ -179,23 +152,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     /** 二段选择器里左/右两半的文案。用「标准版 / 概念版」：用户要找的就是这两个词。 */
     private static final String[] KUGOU_VARIANTS = {"标准版", "概念版"};
 
-    /**
-     * 酷狗身份选择器的高亮底板：比轨道上下各多一圈，让「标准版 / 概念版」先被看见。
-     *
-     * <p>这一档决定了这张码由哪个 App 签，扫错了整条会话都作废，所以它不该只是一条
-     * 和别处长得一样的分段器。底板用品牌色淡染加同色描边，位置也提到二维码<b>上面</b>。</p>
-     */
-    private static final double PROFILE_PLATE_PAD = 8.0;
-    /** 底板下方那行说明的高度（12 字号墨迹 + 呼吸），留足墨迹下沿不压到下一分区。 */
-    private static final double PROFILE_CAPTION = 20.0;
-    /** 底板与说明行之间的间隙。 */
-    private static final double PROFILE_HINT_GAP = 8.0;
-    /** 选择器本体（分区标题 + 高亮底板）的高度；两个入口共用这一份口径。 */
-    private static final double PROFILE_PICKER_H = SECTION_LABEL_BLOCK + SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
-    /** 身份分区总高：选择器 + 间隙 + 说明行。 */
-    private static final double PROFILE_ROW = PROFILE_PICKER_H + PROFILE_HINT_GAP + PROFILE_CAPTION;
-    /** 身份选择器下方那句说明：固定文案，构建期量一次宽度（渲染回调里不做文本测量）。 */
-    private static final String PROFILE_HINT = "标准版对应酷狗音乐 App，概念版对应酷狗概念版 App";
+    private static final double PROFILE_ROW = 46;
 
     private enum QQLoginChannel {
         QQ,
@@ -216,19 +173,11 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         requestRunning = false;
     }
 
-    @Override
-    protected void accountAvatar(Card card, MusicPlatform platform, double size, boolean landing) {
-        if (landing) hero(card);
-        avatarSlot(card, platform, size, () -> size > 40 ? 16 : 10, () -> card.getHeight() * .5);
-    }
-
-    @Override
-    protected boolean needsLogin(MusicPlatform platform) {
+    static boolean needsLogin(MusicPlatform platform) {
         return platform == MusicPlatform.QISHUI && QishuiMusicService.isReauthRequired();
     }
 
-    @Override
-    protected void savedAccounts(MusicPlatform platform) {
+    private void savedAccounts(MusicPlatform platform) {
         if (accountPage.platform() == null) savedFromOverview = true;
         switch (platform) {
             case NETEASE -> showSavedNeteaseAccounts();
@@ -238,101 +187,10 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         }
     }
 
-    /**
-     * 右对齐的「小圆点 + 登录状态」。
-     *
-     * <p>比原来那枚胶囊轻：胶囊有底色，一列排下来像三个各自独立的状态按钮；圆点只说明「在线」，
-     * 文字才是状态本身。文案只有「已登录 / 未登录」两种，两者的墨迹宽度在构建期量一次存下来，
-     * 渲染回调里只做减法 —— 红线禁止每帧文本测量，这里也顺带避免了首帧靠上一帧宽度摆位的问题。</p>
-     *
-     * @param rightX 整组文字的右边缘（不含 chevron 区）
-     * @param centerY 文字墨迹的中心 y
-     * @return 这组状态文字的最大墨迹宽度（「已登录」「未登录」取宽者），调用方据此给标题留位
-     */
-    private double loginStateMark(final AbstractWidget<?> host, final MusicPlatform platform,
-                                  final DoubleSupplier rightX, final DoubleSupplier centerY) {
-        final double dot = 6.0;
-        final double gap = 5.0;
-        // 两串文案的墨迹宽度只在构建期量一次：渲染回调里不能再做文本测量（红线），
-        // 而且取宽者能保证两种状态切换时标题的让位量不跳。
-        final double textWidth = Math.max(FontManager.pf12.getStringWidthD("已登录"),
-                FontManager.pf12.getStringWidthD("未登录"));
-
-        final RoundedRectWidget mark = new RoundedRectWidget();
-        host.addChild(mark);
-        mark.setClickable(false);
-        mark.setRadius(dot * .5);
-        mark.setBeforeRenderCallback(() -> {
-            boolean online = MusicServices.isLoggedIn(platform) && !needsLogin(platform);
-            mark.setBounds(dot, dot);
-            mark.setPosition(rightX.getAsDouble() - textWidth - gap - dot,
-                    centerY.getAsDouble() - dot * .5);
-            mark.setColor(needsLogin(platform) ? WARN_COLOR : online ? OK_COLOR : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-        });
-
-        final LabelWidget caption = label(host, () -> needsLogin(platform) ? "已过期" : MusicServices.isLoggedIn(platform)
-                ? "已登录" : "未登录", FontManager.pf12);
-        caption.setBeforeRenderCallback(() -> {
-            // 未登录用次文色：这一栏在没登录时不该比账号名更抢眼。
-            caption.setColor(MusicServices.isLoggedIn(platform)
-                    ? NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT)
-                    : NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            caption.setPosition(rightX.getAsDouble() - textWidth, inkTop(caption, centerY.getAsDouble()));
-        });
-        return textWidth + gap + dot;
-    }
-
-    /**
-     * 二级页统一页头：返回键 + 品牌圆盘 + 平台名 + 登录状态点。
-     *
-     * <p>为什么不用 {@code subHeader()}：那个 helper 只有「返回 + 标题 + 副标题」，而这一轮的二级页
-     * 要在页头就把「这是哪个平台、现在登没登录」讲清楚。这里仍然复用它那套组合件
-     * （{@link #backButton}、{@link #veil} + {@code headerGate}、{@code label}/{@code brandMark}），
-     * 所以到场节奏、返回键位置与其它二级页逐像素一致。</p>
-     *
-     * @return 状态文字的宽度，调用方（标题）据此让位
-     */
-    private double detailHeader(final Panel dialog, final Runnable backAction, final MusicPlatform platform,
-                                final Supplier<String> titleText, final Supplier<String> subtitleText) {
-        // 返回键不套进 veil：那一层是不吃点击的，它要自己跟着底板淡入（与 subHeader 同一处理）。
+    private void detailHeader(Panel dialog, Runnable backAction, MusicPlatform platform,
+                              Supplier<String> title, Supplier<String> subtitle) {
         backButton(dialog, backAction);
-        final Panel crown = veil(dialog, this::headerGate);
-
-        // 品牌圆盘：与页眉同高的 34L 盘，颜色按品牌色轻微染色，和总览卡的头像盘是同一套语言。
-        final RoundedRectWidget disc = new RoundedRectWidget();
-        crown.addChild(disc);
-        disc.setClickable(false);
-        disc.setRadius(DETAIL_DISC * .3);
-        disc.setBeforeRenderCallback(() -> {
-            disc.setBounds(DETAIL_DISC, DETAIL_DISC);
-            disc.setPosition(DETAIL_DISC_LEFT, 18.0);
-            disc.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.GENERIC_BACKGROUND),
-                    platform.getBrandColor(), .30));
-        });
-        brandMark(disc, platform, DETAIL_DISC * BrandVectorIcons.MARK_RATIO,
-                brandGlyph(platform), brandFont(platform),
-                () -> DETAIL_DISC * .5, () -> DETAIL_DISC * .5, platform::getBrandColor);
-
-        final double stateWidth = loginStateMark(crown, platform,
-                () -> dialog.getWidth() - PAD, () -> 28.0);
-
-        final LabelWidget title = label(crown, titleText, FontManager.pf18bold);
-        title.setBeforeRenderCallback(() -> {
-            title.setColor(platform.getBrandColor());
-            title.setMaxWidth(Math.max(1, dialog.getWidth() - DETAIL_TITLE_LEFT - PAD
-                    - stateWidth - 45.0));
-            title.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            title.setPosition(DETAIL_TITLE_LEFT, inkTop(title, 28.0));
-        });
-
-        final LabelWidget subtitle = label(crown, subtitleText, FontManager.pf12);
-        subtitle.setBeforeRenderCallback(() -> {
-            subtitle.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            subtitle.setMaxWidth(Math.max(1, dialog.getWidth() - DETAIL_TITLE_LEFT - PAD * 2));
-            subtitle.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            subtitle.setPosition(DETAIL_TITLE_LEFT, inkTop(subtitle, 44.0));
-        });
-        return stateWidth;
+        formTitle(dialog, platform, title, subtitle);
     }
 
     /**
@@ -410,6 +268,10 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     @Override
     protected void showDetail(MusicPlatform platform) {
+        if (platform == MusicPlatform.APPLE && !MusicServices.isLoggedIn(platform)) {
+            showAppleCookieLogin();
+            return;
+        }
         showDetail(platform, false);
     }
 
@@ -420,6 +282,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
         requestRunning = false;
         qrReady = false;
+        scanned = false;
         // 成功动画的旗标也要跟着清：不清的话翻回来重看这张码时，盘上还压着一面对勾。
         loginSucceeded = false;
 
@@ -454,7 +317,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 : platform == MusicPlatform.APPLE
                 ? "从 music.apple.com 网页端导出 cookies.txt，复制全部内容后点下方按钮导入"
                 : platform == MusicPlatform.QQ
-                ? (wechat ? "已选择微信登录，点下方按钮获取二维码" : "先选一种登录方式")
+                ? (wechat ? "已选择微信登录，点下方按钮获取二维码" : "选择登录方式后，点击开始扫码")
                 : platform == MusicPlatform.KUGOU && kuGouConceptLogin
                 ? "已选酷狗概念版：请用概念版 App 扫码，标准版扫不开这张码"
                 : qishuiCookieOnly
@@ -466,7 +329,6 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         beginPage();
 
         // 页脚按钮排的高度随状态变。算不准的话，内容区要么被按钮盖住、要么白留一大块。
-        // 一「排」= 22 高 + 8 间隙；两颗一排时只算一行，最上面再让 12、最下面留 12。
         // 行数由调用点自己声明（footerRows）：谁和谁并排是排版决定，页高只认行数。
         final double footerRows;
         if (addAccountByQr) {
@@ -489,59 +351,56 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final double footer = FOOTER_BOTTOM + DETAIL_BUTTON_H
                 + (footerRows - 1) * (DETAIL_BUTTON_H + BUTTON_GAP) + FOOTER_TOP_GAP;
 
-        // 内容按「分区」累加，和下面挂进滚动区的顺序一一对应：
-        //   顶部 12 → [酷狗身份] → [扫码 / 身份卡] → 12 → 状态说明 → [12 → 登录方式] → 底部交给页脚的 12。
-        // 每个分区内部是「标题 20 + 间隙 12 + 内容」，所以整页的纵向节奏都是 12 的整数倍。
-        final boolean segmentVisible = qqChannelPicker;
-        double content = SECTION_GAP;
+        // 先选择登录方式，取码成功再展开白盘，未取码或失败时无需占位。
+        Tween codeReveal = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        double content = 4;
         // 酷狗的身份排在二维码<b>上面</b>：它决定这张码由哪个 App 签，先选身份再扫码才是阅读顺序。
         if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP;
-        if (qrVisible) {
-            content += QR_ROW + SECTION_GAP;
-        } else if (identityVisible) {
-            content += IDENTITY_ROW + SECTION_GAP;
-        }
+        if (identityVisible) content += IDENTITY_ROW + SECTION_GAP;
         content += STATUS_BLOCK;
-        if (segmentVisible) content += SECTION_GAP + SEGMENT_ROW;
+        if (qqChannelPicker) content += SECTION_GAP + SEGMENT_ROW;
         // 酷狗已登录时多一块「账号权益」。它的高度必须在这里一并累加——分区是挂进滚动区的，
         // 漏算的话小窗口下最后几行会被页脚盖住（与上面选择器那条同一个坑）。
         if (benefitVisible()) content += SECTION_GAP + benefitBlockHeight();
 
-        // 弹窗宽度四层统一成 468：翻页只剩高度在动，宽度横跳会把「同一层级」读成「换了个界面」。
-        // sheet 的高度是个 supplier，每帧可能被问一次；content 是累加出来的局部变量，
-        // 直接进 lambda 就不是 effectively final 了。这里先定格成常量再捕获。
-        final double sheetContent = content;
-        final Panel dialog = sheet(468, () -> HEADER_H + sheetContent + footer);
+        // 单独的取码按钮在二维码就绪时收起，超时或请求失败时原位恢复。
+        boolean soloQr = qrVisible && footerRows == 1 && (addAccountByQr
+                || platform == MusicPlatform.QQ || platform == MusicPlatform.BILIBILI || platform == MusicPlatform.BODIAN);
+        Tween footerFold = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        DoubleSupplier reserved = () -> footer - (footer - 3) * footerFold.value();
+        final double fixedHeight = HEADER_H + content;
+        final Panel dialog = sheet(qrVisible ? 306 : 358, () -> {
+            double t = codeReveal.update(qrVisible && (qrReady || loginSucceeded) ? 1 : 0, SPlayerSettingsMotion.now());
+            footerFold.update(soloQr && qrReady && statusTone != 2 ? 1 : 0, SPlayerSettingsMotion.now());
+            return fixedHeight + QR_ROW * t + reserved.getAsDouble();
+        });
         detailHeader(dialog, back(addAccountByQr ? () -> savedAccounts(platform) : this::showOverview), platform,
-                () -> addAccountByQr ? "扫码添加" + platform.getDisplayName() + "账号" : platform.getDisplayName() + "账号",
+                () -> (addAccountByQr ? "添加" : loggedIn ? "管理" : "登录") + platform.getDisplayName(),
                 () -> addAccountByQr ? "扫码成功后自动回到已保存账号"
-                        : loggedIn ? "本地已保存这个账号的登录凭据"
+                        : loggedIn ? "登录凭据已保存在本机"
                         : qishuiCookieOnly ? "未找到外部取码工具 · 可改用 Cookie 登录"
-                        : platform == MusicPlatform.APPLE ? "cookies 导入 · 完整版本机解密播放"
-                        : "请使用" + scanClientName(platform) + "扫码并确认");
+                        : platform == MusicPlatform.APPLE ? "导入 cookies.txt 以访问个人资料和歌单"
+                        : "登录后可使用你的歌单");
 
-        final Panel body = body(dialog, () -> HEADER_H, () -> footer);
+        final Panel body = body(dialog, () -> HEADER_H, reserved);
         final ScrollPanel feed = feed(body);
-        strip(feed, SECTION_GAP);
+        strip(feed, 4);
+        if (qqChannelPicker) {
+            channelSegment(strip(feed, SEGMENT_ROW));
+            strip(feed, SECTION_GAP);
+        }
         // 身份分区在最上面：先定「哪个客户端签这张码」，再看码 —— 顺序与操作顺序一致。
         if (kugouVariantPicker) {
             profileSegment(strip(feed, PROFILE_ROW));
             strip(feed, SECTION_GAP);
         }
         if (qrVisible) {
-            qrBlock(strip(feed, QR_ROW), 0, platform);
-            strip(feed, SECTION_GAP);
+            qrBlock(strip(feed, () -> QR_ROW * codeReveal.value()), platform);
         } else if (identityVisible) {
             identityBlock(strip(feed, IDENTITY_ROW), 0, platform);
             strip(feed, SECTION_GAP);
         }
-        // 状态行整块接页脚闸：它是「当前在等什么」的说明，主内容落位之后才到场；
-        // 等待语气（tone 3）下图标带一档 900ms 的呼吸 —— 静止的「正在检查…」读起来像卡住了。
-        statusLine(strip(feed, STATUS_BLOCK), () -> 6.0);
-        if (qqChannelPicker) {
-            strip(feed, SECTION_GAP);
-            channelSegment(strip(feed, SEGMENT_ROW));
-        }
+        statusLine(strip(feed, STATUS_BLOCK), qrVisible);
         // 酷狗已登录才有权益分区；高度与上面 content 里累加的是同一个函数。
         if (benefitVisible()) {
             strip(feed, SECTION_GAP);
@@ -567,7 +426,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         } else {
             paired = false;
         }
-        primaryAction(dialog, platform, loggedIn, addAccountByQr, paired);
+        primaryAction(dialog, platform, loggedIn, addAccountByQr, paired, footerFold);
         if (!addAccountByQr && platform == MusicPlatform.NETEASE) {
             if (loggedIn) {
                 // 账号数在建页时读一次：原来是每帧 load()（每次都读配置文件）再拼字符串。
@@ -634,42 +493,36 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         }
     }
 
-    /**
-     * 详情页的状态行：整块接页脚闸，等待语气下图标呼吸。
-     *
-     * <p>呼吸只动图标（正弦调 alpha），文字不动 —— 一行字一起闪就成告警了。周期走真毫秒，
-     * 「正在检查登录状态」这句话配上静止的图标，读起来像界面卡住了。</p>
-     */
-    private void statusLine(final Panel row, final DoubleSupplier top) {
-        final Panel gate = veil(row, this::footerGate);
-        icon(gate, this::statusGlyph, ICON_S, () -> PAD + ICON_S * .5, () -> top.getAsDouble() + 6.0,
-                () -> {
-                    int color = statusColor();
-                    if (statusTone != 3) return color;
-                    // 0.9s 一轮的正弦：相位从 nanoTime 起算（任意但连续），等待期间匀速呼吸。
-                    double seconds = System.nanoTime() / 1_000_000_000.0;
-                    double pulse = .5 - .5 * Math.cos(seconds * (2.0 * Math.PI / 0.9));
-                    return mix(color, NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT),
-                            pulse * .55);
-                });
-        final LabelWidget caption = label(gate, () -> statusText, FontManager.pf12);
+    private void statusLine(Panel row, boolean qr) {
+        Panel gate = veil(row, () -> cardGate(3));
+        if (qr) {
+            localNotice(row, true);
+            RoundedRectWidget dot = new RoundedRectWidget();
+            gate.addChild(dot);
+            dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
+                dot.setBounds(14, 12, 6, 6);
+                dot.setColor(statusTone == 2 ? BAD_COLOR : loginSucceeded ? OK_COLOR : accent());
+            });
+        }
+        LabelWidget caption = label(gate, () -> {
+            if (!qr || statusTone == 2) return statusText;
+            if (loginSucceeded) return "登录成功";
+            if (scanned) return "已扫码，请在手机上确认";
+            if (qrReady && accountPage.platform() == MusicPlatform.QISHUI) return statusText;
+            if (qrReady) return "等待扫码";
+            return statusText;
+        }, FontManager.pf16);
+        caption.setTooltip(() -> statusText);
+        caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
         caption.setBeforeRenderCallback(() -> {
-            caption.setColor(statusColor());
-            caption.setMaxWidth(Math.max(1, row.getWidth() - PAD * 2 - ICON_S - 5.0));
-            caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            caption.setPosition(PAD + ICON_S + 5.0, NcmSheet.inkTop(caption, top.getAsDouble() + 6.0));
+            caption.setColor(statusTone == 2 ? BAD_COLOR : statusTone == 1 ? OK_COLOR : primary());
+            caption.setMaxWidth(Math.max(1, row.getWidth() - (qr ? 124 : 36)));
+            caption.setPosition(qr ? 25 : 18, inkTop(caption, 15));
         });
     }
 
-    /**
-     * 扫码分区：分区标题 + 二维码白盘 + 一行说明。
-     *
-     * <p>白盘尺寸一点没动（扫码靠明暗对比，尺寸是可用性不是装饰），只把圆角收一档到 8、
-     * 在盘上方补一个分区标题 —— 原来这张盘直接贴在页头顶上，读不出它属于哪一组。</p>
-     */
-    private void qrBlock(final Panel row, final int slot, final MusicPlatform platform) {
-        sectionLabel(row, "扫码登录", () -> 4.0, platform::getBrandColor);
-
+    /** 扫码时不在二维码上叠加任何动效。 */
+    private void qrBlock(final Panel row, final MusicPlatform platform) {
         final RoundedRectWidget board = new RoundedRectWidget();
         row.addChild(board);
         board.setClickable(false);
@@ -686,100 +539,61 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
             image.setPosition(8, 8);
         });
 
-        // 码到手、等手机扫的这一段，盘上盖一层扫码动画：红色取景框 + 一条走完整轮的扫描带。
-        // 原来这里什么都不盖，一张静止的码摆七八秒，用户分不清是还在等扫码还是已经超时。
-        // 次序有意义：同层控件按加入顺序画，所以这两枚必须在码图<b>之后</b> addChild，
-        // 否则一张不透明的码图正好把整层动画糊在下面。
-        final AnimatedSvgWidget scan = new AnimatedSvgWidget(AnimatedIcons.qrScan());
-        board.addChild(scan);
-        scan.setBeforeRenderCallback(() -> {
-            scan.setBounds(QR_PLATE, QR_PLATE);
-            scan.setPosition(0, 0);
-        });
-
-        // 登录成功那一枚只播一轮，走完一整轮才换页 —— 见 startLoginSuccessAnimation()。
-        final AnimatedSvgWidget success = new AnimatedSvgWidget(AnimatedIcons.loginSafe());
-        board.addChild(success);
-        success.setBeforeRenderCallback(() -> {
-            success.setBounds(QR_PLATE, QR_PLATE);
-            success.setPosition(0, 0);
-        });
-        this.loginSuccessIcon = success;
-
-        // 两枚动画的显隐统一写在 board 这一格里：board 永远可见，这一格每帧都跑。
-        // 不能让控件自己 setHidden 自己 —— renderWidget 在 isHidden() 时连
-        // beforeRenderCallback 都不执行，藏下去就再也没机会翻回来。
+        Tween done = new Tween(0, 230, SettingsMotion.EASE_OUT);
         board.setBeforeRenderCallback(() -> {
-            double gate = cardGate(slot);
-            board.setBounds(QR_PLATE, QR_PLATE);
-            board.setPosition(row.getWidth() * .5 - QR_PLATE * .5 + pageSlide() * (1.0 - gate),
-                    SECTION_LABEL_BLOCK + (1.0 - gate) * 7.0);
-            // 二维码必须画在浅底上：扫码靠的是明暗对比，深色主题下铺主题底色会扫不出来。
-            board.setColor(0xF6F7F9);
+            double gate = SheetClock.window(row.getHeight() / QR_ROW, .92, 1);
+            double x = row.getWidth() >= 278 ? 13 : (row.getWidth() - QR_PLATE) * .5;
+            board.setBounds(x, 2 + 7 * (1 - gate), QR_PLATE, QR_PLATE);
+            board.setColor(0xFFFFFF);
             board.setAlpha((float) gate);
-            scan.setHidden(!qrReady || loginSucceeded);
-            success.setHidden(!loginSucceeded);
+            double complete = done.update(loginSucceeded ? 1 : 0, SPlayerSettingsMotion.now());
+            image.setAlpha((float) (1 - complete));
         });
+        Panel success = veil(board, done::value);
+        icon(success, PartyIcons.CHECK, ICON_XL, () -> QR_PLATE * .5,
+                () -> QR_PLATE * .5 + 8 * (1 - done.value()), () -> 0x16845D);
 
-        // 码还没到手时盘里不能是一片空白：一枚随状态变的图标加一行说明，用户才分得清
-        // 「正在取码」和「还没开始取」。
-        final Panel waiting = veil(board, () -> qrReady ? 0.0 : 1.0);
-        icon(waiting, () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.SYNC, ICON_XL,
-                () -> QR_PLATE * .5, () -> QR_PLATE * .5 - 12, () -> 0x9AA3B2);
-        // 白盘永远是浅色，盘内文字只能用固定深灰，不能跟着主题色走；两种文案的宽度
-        // 构建期各量一次，盘内居中就不必每帧测量（红线）。
-        final double fetchingWidth = FontManager.pf12.getStringWidthD("正在获取二维码…");
-        final double idleWidth = FontManager.pf12.getStringWidthD("点下方按钮获取二维码");
-        final Supplier<String> waitText = () -> requestRunning ? "正在获取二维码…" : "点下方按钮获取二维码";
-        final LabelWidget waitHint = label(waiting, waitText, FontManager.pf12);
-        waitHint.setBeforeRenderCallback(() -> {
-            waitHint.setColor(0x8A93A4);
-            double width = requestRunning ? fetchingWidth : idleWidth;
-            waitHint.setPosition(QR_PLATE * .5 - width * .5, inkTop(waitHint, QR_PLATE * .5 + 20));
+        // 每个步骤跟随登录会话，轮询数据只在主线程发布。
+        Panel guide = new Panel();
+        row.addChild(guide);
+        guide.setClickable(false).setBeforeRenderCallback(() -> {
+            guide.setBounds(165, 9, Math.max(1, row.getWidth() - 174), 126);
+            guide.setAlpha(row.getWidth() < 278 ? 0 : (float) SheetClock.window(row.getHeight() / QR_ROW, .9, 1));
         });
-
-        // 盘下方这行是「下一步做什么」，12 次要色、居中；页头副标题说的是「这是什么页」，
-        // 两行分工不同，所以不合并。文案会随 QQ/微信、酷狗身份切换而变 —— 只有客户端名
-        // 真的换了才重建字符串与宽度，渲染回调里只做减法。
-        final String[] captionCache = {null};
-        final String[] clientCache = {null};
-        final double[] captionWidth = {0.0};
-        final Supplier<String> caption = () -> {
-            String client = scanClientName(platform);
-            if (!client.equals(clientCache[0])) {
-                clientCache[0] = client;
-                captionCache[0] = "请使用" + client + "扫码并确认";
-                captionWidth[0] = FontManager.pf12.getStringWidthD(captionCache[0]);
-            }
-            return captionCache[0];
-        };
-        caption.get();
-        // 说明行比白盘晚一档（slot 1）：「码 → 怎么扫」依次读，退场时先收说明再收盘。
-        final Panel hintGate = veil(row, () -> cardGate(1));
-        final LabelWidget scanHint = label(hintGate, caption, FontManager.pf12);
-        scanHint.setBeforeRenderCallback(() -> {
-            scanHint.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            scanHint.setMaxWidth(Math.max(1, row.getWidth() - PAD * 2));
-            scanHint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            scanHint.setPosition(row.getWidth() * .5 - captionWidth[0] * .5,
-                    inkTop(scanHint, SECTION_LABEL_BLOCK + QR_PLATE + SECTION_GAP + QR_CAPTION * .5));
-        });
+        qrStep(guide, 0, () -> "打开" + scanClientName(platform), "使用已登录的账号");
+        qrStep(guide, 1, () -> "扫描二维码", "使用应用内的扫一扫");
+        qrStep(guide, 2, () -> "确认登录", "在手机上点击确认");
     }
 
-    /**
-     * 身份卡分区：分区标题 + 一张只读卡片（大头像 + 昵称 + ID/身份 + 会员徽标）。
-     *
-     * <p>卡只是展示当前账号，不能点 —— 所以走 {@code plain()} 关掉悬停生长之外，
-     * 底色也只按品牌色轻染 12%：它不该看起来像总览里那种可点的平台卡。</p>
-     */
-    private void identityBlock(final Panel row, final int slot, final MusicPlatform platform) {
-        sectionLabel(row, "当前账号", () -> 4.0, platform::getBrandColor);
+    private void qrStep(Panel guide, int index, Supplier<String> title, String instruction) {
+        int y = 20 + index * 41;
+        Tween lit = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        RoundedRectWidget disc = new RoundedRectWidget();
+        guide.addChild(disc);
+        disc.setClickable(false).setRadius(9).setBeforeRenderCallback(() -> {
+            boolean active = index == 0 || (index == 1 ? qrReady : scanned || loginSucceeded);
+            double t = lit.update(active ? 1 : 0, SPlayerSettingsMotion.now());
+            disc.setBounds(2, y - 9, 18, 18);
+            disc.setColor(mix(secondary(), accent(), t));
+            disc.setFillAlpha((float) (.09 + .1 * t));
+        });
+        String number = String.valueOf(index + 1);
+        line(disc, () -> number, FontManager.pf18bold, 6, 9, 6, () -> mix(secondary(), accent(), lit.value()));
+        if (index < 2) {
+            RoundedRectWidget link = new RoundedRectWidget();
+            guide.addChild(link);
+            link.setClickable(false).setBounds(10.5, y + 12, 1, 17);
+            link.setColor(secondary());
+            link.setFillAlpha(.19f);
+        }
+        line(guide, title, FontManager.pf18bold, 27, y - 5, 27, this::primary);
+        line(guide, () -> instruction, FontManager.pf16, 27, y + 7, 27, this::secondary);
+    }
 
-        // 这张卡只是展示当前账号，不能点 —— 所以也不该跟着鼠标长。
-        final Card card = plain(card(row, slot, () -> SECTION_LABEL_BLOCK, () -> IDENTITY_CARD,
-                () -> mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                        platform.getBrandColor(), .12)));
-        card.setRadius(8.0);
+    private void identityBlock(final Panel row, final int slot, final MusicPlatform platform) {
+        final Card card = plain(card(row, slot, () -> 0, () -> IDENTITY_CARD,
+                () -> NCMTheme.settingsPalette().panel()));
+        card.outlined = false;
         avatarSlot(card, platform, IDENTITY_AVATAR, () -> IDENTITY_AVATAR_LEFT,
                 () -> card.getHeight() * .5);
 
@@ -975,77 +789,23 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * 「这是二选一」，而两颗独立按钮看上去像两个可以各自开关的选项。</p>
      */
     private void channelSegment(final Panel row) {
-        sectionLabel(row, "登录方式", () -> 4.0, MusicPlatform.QQ::getBrandColor);
-        final SegmentControl.Spec spec = accountRowSpec(row);
-        // 轨道宽度构建期量好定格：spec 回调每帧都被读，把测量留在里面等于每帧做文本测量。
-        final double width = Math.max(1, segmentWidthFor(QQ_CHANNEL_GLYPHS, QQ_CHANNEL_SEGMENTS));
-        SegmentControl.attach(row, () -> {
-            spec.width = width;
-            spec.x = Math.max(0.0, (row.getWidth() - width) * .5);
+        SegmentControl.Spec spec = loginMethods(0);
+        SegmentControl.attach(veil(row, () -> cardGate(0)), () -> {
+            spec.width = Math.max(1, row.getWidth() - 26);
             return spec;
-        }, () -> qqLoginChannel == QQLoginChannel.WECHAT ? 1 : 0,
-                MusicPlatform.QQ::getBrandColor, () -> 0x4CAF72,
-                QQ_CHANNEL_GLYPHS,
-                QQ_CHANNEL_SEGMENTS,
-                index -> {
-                    // 一条会话正在跑就不换链路：否则会出现「用 QQ 的码去问微信的状态」。
-                    // 返回 false 与原来的写法等价——那一次点击不作数，继续往下透传。
-                    if (requestRunning) return false;
-                    qqLoginChannel = index == 0 ? QQLoginChannel.QQ : QQLoginChannel.WECHAT;
-                    statusText = index == 0
-                            ? "已选择 QQ 扫码，点下方按钮获取二维码"
-                            : "已选择微信登录，点下方按钮获取二维码";
-                    statusTone = 0;
-                    return true;
-                });
+        }, () -> qqLoginChannel == QQLoginChannel.WECHAT ? 1 : 0, this::accent, this::accent,
+                EMPTY_GLYPHS, new String[]{"QQ 扫码", "微信登录"}, index -> {
+            if (requestRunning) return false;
+            qqLoginChannel = index == 0 ? QQLoginChannel.QQ : QQLoginChannel.WECHAT;
+            statusText = qqLoginChannel == QQLoginChannel.QQ ? "使用手机 QQ 扫码" : "使用微信扫码";
+            statusTone = 0;
+            return true;
+        });
     }
 
-    /**
-     * 分段器的两段文案与图标。预构造常量：轨道宽度按它们构建期量一次
-     * （渲染回调里不许做文本测量，见各 segmentWidthFor 调用点）。
-     */
-    private static final String[] QQ_CHANNEL_SEGMENTS = {"QQ 扫码", "微信登录"};
-    private static final String[] QQ_CHANNEL_GLYPHS = {FontelloIcons.QQ, FontelloIcons.WECHAT};
     private static final String[] EMPTY_GLYPHS = {"", ""};
 
-    /**
-     * 分段器这一档的紧凑轨道：宽度按两段文案与它们的图标现量，居中摆，
-     * 与上方二维码白盘、下方说明行同一根中轴。
-     *
-     * <p>原来是整行减去两侧留白的全宽轨道管两个选项 —— 一颗 400 像素的滑块在 100 像素的
-     * 文案上滑，比例本身就在说「这东西失控了」。宽度 = 两侧滑块内缩 + 每格（图标（空图标不计）
-     * + 6 间隙 + 文字）取宽者 × 段数 + 端头呼吸 18。</p>
-     *
-     * <p><b>只在构建期调用</b>：里面有文本测量，spec 回调每帧被读，不能挂在里面。</p>
-     *
-     * @param glyphs 每段的图标（空串不计宽，与 {@code SegmentControl} 的间隙口径一致）
-     */
-    private double segmentWidthFor(final String[] glyphs, final String[] texts) {
-        double maxIcon = 0.0;
-        for (final String glyph : glyphs) {
-            if (glyph == null || glyph.isEmpty()) continue;
-            maxIcon = Math.max(maxIcon, FontManager.fontello16.getStringWidthD(glyph));
-        }
-        double maxText = 0.0;
-        for (final String text : texts) {
-            maxText = Math.max(maxText, FontManager.pf12bold.getStringWidthD(text));
-        }
-        double cell = maxIcon + (maxIcon == 0.0 ? 0.0 : 6.0) + maxText;
-        // 两侧滑块内缩 4×2 + 每格内容取宽者 × 段数 + 端头呼吸 18。
-        // 段数与 SegmentControl 自己的分格口径（Math.max(2, texts.length)）同源。
-        return 4.0 * 2 + cell * Math.max(2, texts.length) + 18.0;
-    }
-
-    /**
-     * 酷狗的身份分段控件（标准版 / 概念版）。
-     *
-     * <p>与 QQ 那一档的<b>关键差别</b>：这条链路两边共用同一批端点，只是签出来的凭证不同，
-     * 所以换身份时不必等人去点「开始扫码登录」——直接把当前这张码作废、按新身份重取一张。
-     * 留着旧码的话，用户点了概念版却扫到一张标准版的码，是这条入口最容易踩的坑。</p>
-     *
-     * <p>这一格排在二维码<b>上面</b>，并且垫一块品牌色淡染的高亮底板：它决定这张码由哪个
-     * 客户端签，扫错整条会话都要重来，不能和二维码下方那种「选完就可以忘」的次级选项一样低。</p>
-     */
+    /** 身份改变时先作废旧码，避免用另一种客户端扫描。 */
     private void profileSegment(final Panel row) {
         profilePicker(row, 4.0, () -> cardGate(0), () -> kuGouConceptLogin, index -> {
             boolean concept = index == 1;
@@ -1056,92 +816,25 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         });
     }
 
-    /**
-     * 酷狗身份选择器的本体：分区标题 + 高亮底板（轨道居中）+ 一行说明。
-     *
-     * <p>详情页与 Token 登录页共用这一份，两处的观感与高度口径才不会分叉：详情页把它排在
-     * 二维码上面，Token 页把它排在两个输入框上面。两页的「当前身份」各存各的（Token 页要
-     * 单独决定这张 token 按哪个客户端校验），所以选中态与回调都由调用方给。</p>
-     *
-     * @param top      分区标题的纵坐标（相对 {@code row}）
-     * @param gate     整组接哪一道入场闸
-     * @param selected 当前是否选中「概念版」
-     * @param onSelect 点了第几段；返回 false 表示这次点击不作数
-     */
+    /** 扫码与 Token 表单共用同一选择器。 */
     private void profilePicker(final Panel row, final double top, final DoubleSupplier gate,
                                final BooleanSupplier selected,
                                final IntPredicate onSelect) {
-        // 标题与轨道同接一道闸：整组一起落位，不会出现「标题先到、底板后到」。
-        final Panel layer = veil(row, gate);
-        sectionLabel(layer, "客户端版本", () -> top, MusicPlatform.KUGOU::getBrandColor);
-        final double width = Math.max(1, segmentWidthFor(EMPTY_GLYPHS, KUGOU_VARIANTS));
-        final double plateWidth = width + PROFILE_PLATE_PAD * 2;
-        final double plateHeight = SEGMENT_TRACK + PROFILE_PLATE_PAD * 2;
-        final double plateTop = top + SECTION_LABEL_BLOCK;
-
-        final RoundedRectWidget plate = new RoundedRectWidget();
-        layer.addChild(plate);
-        plate.setClickable(false).setRadius(10);
-        plate.setBeforeRenderCallback(() -> {
-            plate.setBounds(plateWidth, plateHeight);
-            plate.setPosition(Math.max(0.0, (row.getWidth() - plateWidth) * .5), plateTop);
-            // 品牌色淡染：比轨道自己的底色亮一档，一眼能看出「这一格要先定」。
-            plate.setColor(mix(NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND),
-                    MusicPlatform.KUGOU.getBrandColor(), .18));
-        });
-        stroke(plate, 10.0, MusicPlatform.KUGOU::getBrandColor, () -> .35);
-
-        final SegmentControl.Spec spec = accountRowSpec(row);
-        // 轨道落在底板正中：底板上下各多出 PROFILE_PLATE_PAD 一圈。
-        spec.y = plateTop + PROFILE_PLATE_PAD;
-        // 轨道宽度构建期量好定格（理由同 channelSegment）。
+        Panel layer = veil(row, gate);
+        SegmentControl.Spec spec = loginMethods(top);
         SegmentControl.attach(layer, () -> {
-            spec.width = width;
-            spec.x = Math.max(0.0, (row.getWidth() - width) * .5);
+            spec.width = Math.max(1, row.getWidth() - 26);
             return spec;
-        }, () -> selected.getAsBoolean() ? 1 : 0,
-                MusicPlatform.KUGOU::getBrandColor, MusicPlatform.KUGOU::getBrandColor,
-                EMPTY_GLYPHS, KUGOU_VARIANTS, onSelect);
-
-        // 说明行写在底板下面：把两个版本各自对应哪个 App 写清楚，用户才知道该拿哪部手机扫码。
-        // 文案在两页通用（详情页扫码 / Token 页校验），所以不写「会自动重取码」这种只对前者成立的句子。
-        final double hintWidth = FontManager.pf12.getStringWidthD(PROFILE_HINT);
-        final LabelWidget hint = label(layer, PROFILE_HINT, FontManager.pf12);
-        hint.setBeforeRenderCallback(() -> {
-            hint.setColor(NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT));
-            hint.setMaxWidth(Math.max(1, row.getWidth() - PAD * 2));
-            hint.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            hint.setPosition(Math.max(PAD, (row.getWidth() - hintWidth) * .5),
-                    inkTop(hint, plateTop + plateHeight + PROFILE_HINT_GAP + PROFILE_CAPTION * .5));
-        });
+        }, () -> selected.getAsBoolean() ? 1 : 0, this::accent, this::accent, EMPTY_GLYPHS, KUGOU_VARIANTS, onSelect);
+        line(layer, () -> selected.getAsBoolean() ? "请使用酷狗概念版 App" : "请使用酷狗音乐 App",
+                FontManager.pf16, 14, top + 36, 28, this::secondary);
     }
 
-    /** 账号页里这两格共用同一套摆位：28 高、圆角 8、按当帧行宽居中。 */
-    private static SegmentControl.Spec accountRowSpec(final Panel row) {
-        final SegmentControl.Spec spec = new SegmentControl.Spec();
-        // x 由调用方的 spec 回调里按 (行宽 - width) * .5 现算 —— 与二维码白盘同一根中轴。
-        spec.x = 0.0;
-        // 分区标题块之后：轨道顶正好落在「标题 20 + 间隙 12」之后。
-        spec.y = SECTION_LABEL_BLOCK;
-        // 28 = 上下内缩 4×2 + 滑块 20，滑块高度与主操作按钮一致。
-        spec.height = SEGMENT_TRACK;
-        spec.radius = 8;
-        return spec;
-    }
-
-    /**
-     * 换身份之后重开一次酷狗扫码会话。
-     *
-     * <p>不换页、不重建控件：只把 {@code accountPage} 抬一格，上一轮轮询在下一次
-     * {@link #isCurrent} 检查时自己退出，然后按新身份重新取码。{@code requestRunning}
-     * 在这里直接归零是<b>有意的</b>：老循环可能在它自己的失败分支里再写一次 false，
-     * 那只会让按钮文案闪一下，不会开出第二条并发会话（新会话已经把它置回 true，
-     * 而老循环退出前不会再取码）。</p>
-     */
     private void restartKuGouQr() {
         long token = accountPage.renew();
         requestRunning = false;
         qrReady = false;
+        scanned = false;
         statusText = kuGouConceptLogin
                 ? "已切到酷狗概念版，正在重新获取二维码…"
                 : "已切回酷狗音乐，正在重新获取二维码…";
@@ -1159,49 +852,40 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     private RoundedButtonWidget footerButton(final Panel dialog, final int row,
                                              final Supplier<String> glyph, final Supplier<String> text,
                                              final IntSupplier ink, final Runnable onClick) {
-        final RoundedButtonWidget button = action(dialog, glyph, text, FontManager.pf12bold, ink, onClick);
-        button.setRadius(6.0);
-        button.setBeforeRenderCallback(() -> {
-            button.setClickable(footerGate() > .5);
-            button.setAlpha((float) footerGate());
-            button.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), DETAIL_BUTTON_H);
-            button.setPosition(PAD + CARD_INSET,
-                    dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H
-                            - row * (DETAIL_BUTTON_H + BUTTON_GAP));
-            button.setColor(button.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        });
-        return button;
+        return footerAction(dialog, row, -1, glyph, text, ink, onClick);
     }
 
     /** 页脚第 {@code row} 行的半宽按钮；{@code right} 决定它在左半还是右半。 */
     private RoundedButtonWidget footerHalfButton(final Panel dialog, final int row, final boolean right,
                                                  final Supplier<String> glyph, final Supplier<String> text,
                                                  final IntSupplier ink, final Runnable onClick) {
-        final RoundedButtonWidget button = action(dialog, glyph, text, FontManager.pf12bold, ink, onClick);
-        button.setRadius(6.0);
+        return footerAction(dialog, row, right ? 1 : 0, glyph, text, ink, onClick);
+    }
+
+    private RoundedButtonWidget footerAction(Panel dialog, int row, int column, Supplier<String> glyph,
+                                              Supplier<String> text, IntSupplier ink, Runnable click) {
+        RoundedButtonWidget button = action(dialog, glyph, text, FontManager.pf16bold, ink, click);
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
         button.setBeforeRenderCallback(() -> {
-            double full = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
-            // 左右各占一半，中间留一道 BUTTON_GAP；空隙比两颗全宽按钮的距离近，
-            // 读起来才是「一对」，而不是两颗不相干的东西碰巧放在一行。
-            double width = Math.max(1, full * .5 - BUTTON_GAP * .5);
-            button.setClickable(footerGate() > .5);
-            button.setAlpha((float) footerGate());
-            button.setBounds(width, DETAIL_BUTTON_H);
-            button.setPosition(PAD + CARD_INSET + (right ? full - width : 0.0),
-                    dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H
-                            - row * (DETAIL_BUTTON_H + BUTTON_GAP));
-            button.setColor(button.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
+            double full = Math.max(1, dialog.getWidth() - 2 * (PAD + CARD_INSET));
+            double w = column < 0 ? full : Math.max(1, (full - BUTTON_GAP) * .5);
+            double hot = hover.update(button.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            double t = footerGate();
+            button.setClickable(!closing && t > .5);
+            button.setAlpha((float) t);
+            button.setBounds(PAD + CARD_INSET + (column == 1 ? full - w : 0),
+                    dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H - row * (DETAIL_BUTTON_H + BUTTON_GAP)
+                            + 5 * (1 - t), w, DETAIL_BUTTON_H);
+            button.setRadius(9 + hot * 2);
+            button.setColor(mix(primary(), accent(), hot));
+            button.setFillAlpha((float) (.07 + hot * .09));
         });
         return button;
     }
 
     private void primaryAction(final Panel dialog, final MusicPlatform platform,
                                final boolean loggedIn, final boolean addAccountByQr,
-                               final boolean paired) {
+                               final boolean paired, Tween footerFold) {
         final boolean signOut = loggedIn && !addAccountByQr;
         // 汽水没登录、又没装外部取码工具时，主按钮才是 Cookie 登录：不该挂一颗必然取码失败的按钮。
         final boolean qishuiCookie = platform == MusicPlatform.QISHUI && !loggedIn && !addAccountByQr
@@ -1209,6 +893,8 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // Apple 没有扫码：登录 = 导入 cookies，退出 = 清 cookies。主按钮的两种形态都指向
         // 同一个登录页（页内已登录时主按钮是退出，登录页页脚里才是重新导入）。
         final boolean appleCookie = platform == MusicPlatform.APPLE && !addAccountByQr && !signOut;
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        IntSupplier base = () -> signOut ? BAD_COLOR : accent();
         final RoundedButtonWidget button = action(dialog,
                 () -> signOut ? PartyIcons.LOGOUT : requestRunning ? PartyIcons.HOURGLASS : PartyIcons.KEY,
                 () -> signOut ? (requestRunning ? "正在退出…" : "退出登录")
@@ -1216,7 +902,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         : requestRunning ? "等待扫码…"
                         : addAccountByQr || (statusTone == 2 && !appleCookie && !qishuiCookie) ? "重新获取二维码"
                         : appleCookie ? "导入 cookies 登录" : qishuiCookie ? "Cookie 登录" : "开始扫码登录",
-                FontManager.pf12bold, () -> 0xFFFFFF,
+                FontManager.pf16bold, () -> EffectsPalette.contrast(base.getAsInt(), 0xFFFFFF) >= 4.5 ? 0xFFFFFF : 0x101010,
                 () -> {
                     if (loginSucceeded) return;
                     if (addAccountByQr) {
@@ -1236,19 +922,21 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         startQrLogin(platform, accountPage.generation());
                     }
                 });
-        // 圆角 6、高 22（规范 20~24）；paired 时占左半，给并排那颗次级让出右半。
+
         // 页脚闸直接写在按钮自己的 alpha 上：veil 子层管不住 action() 里挂在按钮上的图标与文字。
         button.setRadius(6.0);
         button.setBeforeRenderCallback(() -> {
             double full = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
             double width = paired ? full * .5 - BUTTON_GAP * .5 : full;
-            button.setClickable(footerGate() > .5);
-            button.setAlpha((float) footerGate());
+            double gate = footerGate() * (1 - footerFold.value());
+            button.setClickable(gate > .5 && !closing);
+            button.setAlpha((float) gate);
             button.setBounds(Math.max(1, width), DETAIL_BUTTON_H);
             button.setPosition(PAD + CARD_INSET,
                     dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H);
-            int base = signOut ? BAD_COLOR : platform.getBrandColor();
-            button.setColor(mix(base, 0xFFFFFF, button.isHovering() ? .16 : 0.0));
+            double hot = hover.update(button.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            button.setRadius(9 + 2 * hot);
+            button.setColor(mix(base.getAsInt(), primary(), hot * .08));
         });
     }
 
@@ -1318,7 +1006,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
     }
 
     private Panel credentialSheet(double statusTop) {
-        return sheet(468, () -> statusTop + STATUS_BLOCK + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+        return sheet(388, () -> statusTop + STATUS_BLOCK + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
     }
 
     private void showCookieLogin(boolean adding) {
@@ -1380,7 +1068,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final RoundedRectWidget field = new RoundedRectWidget();
         gate.addChild(field);
         field.setClickable(false);
-        field.setRadius(6);
+        field.setRadius(9);
         field.setBeforeRenderCallback(() -> {
             field.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
             field.setPosition(PAD + CARD_INSET, fieldTop);
@@ -1406,7 +1094,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 原来布尔硬切（.7 : 0），切走焦点时描边「啪」一下消失，像出错了一样。
         // 描边必须挂在输入框底板上：挂到 gate 那种铺满弹窗的容器上，会沿整窗边亮一圈。
         final ExponentialFollow glow = new ExponentialFollow(1.0);
-        stroke(field, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+        stroke(field, 9.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
                 glow.update(input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return input;
     }
@@ -1475,97 +1163,53 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
 
     // ── Apple Music：cookies 导入登录页 ─────────────────────────────────────
 
-    /**
-     * Apple 的 Cookie 登录页（汽水同款版式）。
-     *
-     * <p>cookies 是<b>多行</b>的 Netscape 文件，单行输入框装不下——与音源浮层那页
-     * 同一决策：导入走「从剪贴板导入」按钮直接读剪贴板，摘要行只展示当前凭据状态。
-     * 校验走 {@code AppleApiClient.probeAccount()}（amp_api.py 助手），归因三类
-     * （订阅有效 / 有效无订阅 / 网络或凭据失败）如实落状态行。</p>
-     */
+    /** 多行文件保留原始换行。仅显示粘贴状态，按下登录后才交给现有导入流程。 */
     private void showAppleCookieLogin() {
-        final long token = accountPage.open(MusicPlatform.APPLE);
+        long token = accountPage.open(MusicPlatform.APPLE);
         requestRunning = false;
-        statusText = com.muoniumplayer.core.ncm.apple.AppleMusicService.describeStatus();
-        statusTone = com.muoniumplayer.core.ncm.apple.AppleMusicService.isLoggedIn() ? 1 : 0;
+        statusTone = 0;
+        statusText = "";
         beginPage();
-
-        // 与汽水 Cookie 页同一套纵向网格与 468 页宽（见 showQishuiCookieLogin）。
-        // cookies 是多行 Netscape 文件，单行输入框装不下 —— 这里只放只读摘要，
-        // 导入动作在页脚按钮上直接读剪贴板。
-        final double contentTop = HEADER_H + SECTION_GAP;
-        final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
-        final Panel dialog = credentialSheet(statusTop);
-        detailHeader(dialog, back(() -> showDetail(MusicPlatform.APPLE)),
-                MusicPlatform.APPLE, () -> "cookies 登录",
-                () -> "music.apple.com 网页端导出 · 解锁本人歌单与逐词歌词");
-
-        // 摘要行：分区标签 + 只读凭据状态（与凭据输入行同一套摆位）。
-        final Panel gate = veil(dialog, () -> cardGate(0));
-        sectionLabel(gate, "登录凭据", () -> contentTop, MusicPlatform.APPLE::getBrandColor);
-        final double fieldTop = contentTop + SECTION_LABEL_BLOCK;
-        final RoundedRectWidget field = new RoundedRectWidget();
-        gate.addChild(field);
-        field.setClickable(false);
-        field.setRadius(6);
+        boolean online = MusicServices.isLoggedIn(MusicPlatform.APPLE);
+        Panel dialog = sheet(296, () -> 192);
+        detailHeader(dialog, back(online ? () -> showDetail(MusicPlatform.APPLE) : this::showOverview),
+                MusicPlatform.APPLE, () -> online ? "更新 Apple Music 登录" : "登录 Apple Music",
+                () -> "登录后可使用你的歌单");
+        Panel body = veil(dialog, () -> cardGate(0));
+        line(body, () -> "从已登录的 music.apple.com 导出 cookies.txt，", FontManager.pf16, 13, 57, 26, this::secondary);
+        line(body, () -> "复制文件的全部内容，粘贴后点击登录。", FontManager.pf16, 13, 70, 26, this::secondary);
+        line(body, () -> "cookies.txt", FontManager.pf16bold, 13, 93, 26, this::primary);
+        String[] draft = {null};
+        Runnable paste = () -> {
+            if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
+            String text = KeyboardUtils.getClipboardString();
+            draft[0] = text == null || text.isBlank() ? null : text;
+            statusTone = draft[0] == null ? 2 : 0;
+            statusText = draft[0] == null ? "剪贴板是空的" : "已粘贴，不显示凭据内容";
+        };
+        RoundedRectWidget field = new RoundedRectWidget();
+        dialog.addChild(field);
+        field.setRadius(6).setShouldOverrideMouseCursor(true);
+        field.onPrimaryClick(paste);
         field.setBeforeRenderCallback(() -> {
-            field.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
-            field.setPosition(PAD + CARD_INSET, fieldTop);
-            field.setColor(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND));
+            double gate = cardGate(1);
+            field.setBounds(13, 103 + 4 * (1 - gate), Math.max(1, dialog.getWidth() - 26), 24);
+            field.setAlpha((float) gate);
+            field.setClickable(gate > .5);
+            field.setColor(draft[0] == null ? primary() : accent());
+            field.setFillAlpha(field.isHovering() ? .13f : .08f);
         });
-        stroke(field, 6.0, MusicPlatform.APPLE::getBrandColor,
-                () -> requestRunning ? .62 : 0.0);
-        final LabelWidget digest = label(gate,
-                com.muoniumplayer.core.ncm.apple.AppleCookieSupport::describe, FontManager.pf12);
-        digest.setBeforeRenderCallback(() -> {
-            digest.setColor(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT));
-            digest.setMaxWidth(Math.max(1, field.getWidth() - 22));
-            digest.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
-            digest.setPosition(11, inkTop(digest, fieldTop + CREDENTIAL_FIELD_H * .5));
-        });
-
-        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
-                () -> statusTop);
-
-        // 页脚两颗：主按钮「从剪贴板导入」占右侧吃剩余（导入是这一页唯一的主动作，
-        // 用强调色），「退出登录」固定宽在左。整排接页脚闸。
-        final RoundedButtonWidget signOut = action(dialog, () -> PartyIcons.LOGOUT, () -> "退出登录",
-                FontManager.pf12bold, () -> NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT),
-                () -> logout(MusicPlatform.APPLE));
-        signOut.setRadius(6.0);
-        signOut.setBeforeRenderCallback(() -> {
-            signOut.setClickable(footerGate() > .5);
-            signOut.setAlpha((float) footerGate());
-            signOut.setBounds(QISHUI_PASTE_W, CREDENTIAL_FIELD_H);
-            signOut.setPosition(PAD + CARD_INSET, dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
-            signOut.setColor(signOut.isHovering()
-                    ? NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_HOVER)
-                    : NCMScreen.getColor(NCMScreen.ColorType.ELEMENT_BACKGROUND));
-        });
-        final RoundedButtonWidget paste = action(dialog,
-                () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.LINK,
-                () -> requestRunning ? "正在校验…" : "从剪贴板导入 cookies", FontManager.pf12bold,
-                () -> 0xFFFFFF,
-                () -> submitAppleCookiesFromClipboard(token));
-        paste.setRadius(6.0);
-        paste.setBeforeRenderCallback(() -> {
-            paste.setClickable(footerGate() > .5 && !requestRunning);
-            paste.setAlpha((float) footerGate());
-            paste.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2
-                    - QISHUI_PASTE_W - BUTTON_GAP), CREDENTIAL_FIELD_H);
-            paste.setPosition(PAD + CARD_INSET + QISHUI_PASTE_W + BUTTON_GAP,
-                    dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
-            paste.setColor(mix(MusicPlatform.APPLE.getBrandColor(), 0xFFFFFF,
-                    paste.isHovering() ? .16 : 0.0));
-        });
+        line(field, () -> draft[0] == null ? "点击粘贴文件内容" : "••••••••••••", FontManager.pf16, 9, 12, 40, this::secondary);
+        pasteIcon(field, paste);
+        line(veil(dialog, () -> cardGate(2)), () -> statusText, FontManager.pf16, 13, 141, 26, this::statusColor);
+        localNotice(dialog, false);
+        submitButton(dialog, () -> requestRunning ? "验证中…" : "登录", () -> submitAppleCookies(token, draft[0]));
     }
 
-    /** 导入动作：读剪贴板 → 后台落盘校验（/v1/me/account 实测）→ 主线程写状态行。 */
-    private void submitAppleCookiesFromClipboard(final long token) {
+    private void submitAppleCookies(long token, String cookies) {
         if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
-        final String cookies = KeyboardUtils.getClipboardString();
         if (cookies == null || cookies.trim().isEmpty()) {
-            statusText = "剪贴板是空的：先在浏览器里导出 cookies.txt 并复制全部内容";
+            statusText = "请先粘贴 cookies.txt 的内容";
             statusTone = 2;
             return;
         }
@@ -1854,7 +1498,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         final RoundedRectWidget backing = new RoundedRectWidget();
         host.addChild(backing);
         backing.setClickable(false);
-        backing.setRadius(6);
+        backing.setRadius(9);
         backing.setBeforeRenderCallback(() -> {
             backing.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
             backing.setPosition(PAD + CARD_INSET, y);
@@ -1878,7 +1522,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         // 聚焦辉光：与 credentialFieldRow 同一条 55ms 半衰期，两框切换焦点时渐变交接。
         // 挂在 backing（输入框底板）上，不挂在铺满弹窗的 gate 上。
         final ExponentialFollow glow = new ExponentialFollow(autoFocus ? 1.0 : 0.0);
-        stroke(backing, 6.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
+        stroke(backing, 9.0, () -> NCMScreen.getColor(NCMScreen.ColorType.ACCENT), () ->
                 glow.update(field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
         return field;
     }
@@ -2504,8 +2148,8 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         if (requestRunning || closing || !accountPage.accepts(platform, token)) return;
         requestRunning = true;
         qrReady = false;
+        scanned = false;
         // 上一轮的成功动画要收回去：不收回的话重新取码时盘上还压着一面对勾。
-        // 两枚动画的显隐都由 board 那一格按这两个标志摆，这里只改标志。
         loginSucceeded = false;
         publishQrStatus(platform, token, "正在获取登录二维码…", 0);
 
@@ -2533,6 +2177,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         publishQrStatus(platform, token, waitingText(platform), 3);
                     } else if (state == QrLoginState.SCANNED) {
                         transientErrors = 0;
+                        MultiThreadingUtil.runOnMainThread(() -> {
+                            if (isCurrent(platform, token)) scanned = true;
+                        });
                         publishQrStatus(platform, token, "已扫码，请在手机上确认…", 3);
                     } else if (state == QrLoginState.CONFIRMED) {
                         if (platform == MusicPlatform.QISHUI) {
@@ -2614,32 +2261,11 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         return "等待扫码 · 正在持续检查登录状态…";
     }
 
-    /**
-     * 点名让盘上的成功动画开播，并返回<b>它走完一整轮还要多少毫秒</b>。
-     *
-     * <p>登录轮询跑在后台线程，而控件只能由渲染线程动，所以这里把「起播」投回主线程，
-     * 自己只负责算出要等多久。时间轴走墙上时钟（见 {@link SvgPlayback}），因此这个等待
-     * 和帧率无关 —— 界面卡一下、掉几帧，都不会让它提前跳页，也不会让它拖长。</p>
-     *
-     * <p>素材读不到时退回原来那个固定停留时长：换页这件事不该因为一枚图标而卡住。</p>
-     */
     private long startLoginSuccessAnimation(MusicPlatform platform, long token) {
-        final SmilSvg icon = AnimatedIcons.loginSafe();
-        if (icon == null) {
-            return SUCCESS_HOLD_MILLIS;
-        }
-        final SvgPlayback playback = SvgPlayback.once(icon);
         MultiThreadingUtil.runOnMainThread(() -> {
-            if (!isCurrent(platform, token)) return;
-            // 只换时钟。显隐不用在这儿管：board 那一格每帧按 loginSucceeded 摆这两枚动画。
-            loginSucceeded = true;
-            AnimatedSvgWidget widget = loginSuccessIcon;
-            if (widget != null) {
-                widget.setPlayback(playback);
-            }
+            if (isCurrent(platform, token)) loginSucceeded = true;
         });
-        // 等的是「这一轮实际要播多久」，不是整轮时长：素材带停住相位时两者不一样。
-        return Math.round(playback.span() * 1000.0);
+        return SUCCESS_HOLD_MILLIS;
     }
 
     private void publishQrStatus(MusicPlatform platform, long token, String text, int tone) {
@@ -2783,12 +2409,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         return platform.getDisplayName() + " · 已登录";
     }
 
-    @Override
-    protected boolean hasMembership(MusicPlatform platform) {
-        return isAccountVip(platform);
-    }
-
-    private boolean isAccountVip(MusicPlatform platform) {
+    static boolean isAccountVip(MusicPlatform platform) {
         if (platform == MusicPlatform.YOUTUBE || platform == MusicPlatform.SPOTIFY) return false;
         if (platform == MusicPlatform.BODIAN) {
             return MusicServices.isLoggedIn(platform) && BodianMusicService.isVipAccount();
@@ -2818,7 +2439,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
      * <p>三个条件缺一不可：QQ 没有对应的会员字段（酷狗有自己的分支，见 {@link #isAccountVip}），而 {@code CloudMusic.profile} 在切到别的
      * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 卡上也挂一枚网易云会员标。</p>
      */
-    private boolean isNeteaseVip(MusicPlatform platform) {
+    private static boolean isNeteaseVip(MusicPlatform platform) {
         if (platform != MusicPlatform.NETEASE || !MusicServices.isLoggedIn(platform)) return false;
         User profile = CloudMusic.profile;
         return profile != null && profile.isVipMember();

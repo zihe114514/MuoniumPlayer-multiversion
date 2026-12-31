@@ -174,6 +174,13 @@ public final class MpRelay {
     }
 
     /** 当前房间的人名列表（UI 用）。 */
+    public Object memberAvatar(java.util.UUID uuid) {
+        RelayClient current = client;
+        if (!isReady() || current == null || !serverUrl().equals(RelayAccess.defaultServer())) return null;
+        var member = current.profile(uuid);
+        return member == null ? null : RelayAccess.avatar(member.accountId, member.avatarAssetId);
+    }
+
     public java.util.List<String> memberNames() {
         RelayClient c = client;
         return c == null ? java.util.Collections.emptyList() : c.memberNames();

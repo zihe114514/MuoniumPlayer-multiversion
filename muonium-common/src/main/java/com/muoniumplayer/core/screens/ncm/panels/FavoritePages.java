@@ -63,11 +63,14 @@ public final class FavoritePages {
      * <p>有界等待，只喂给 DeferredPanel 的加载态展示，不阻塞主线程。</p>
      */
     private static void awaitNeteaseAccountData() {
+        awaitNeteaseAccountData(() -> CloudMusic.profile != null && CloudMusic.playLists != null
+                && CloudMusic.likeList != null);
+    }
+
+    private static void awaitNeteaseAccountData(java.util.function.BooleanSupplier ready) {
         long deadline = System.currentTimeMillis() + NETEASE_ACCOUNT_WAIT_MILLIS;
         while (System.currentTimeMillis() < deadline) {
-            if (CloudMusic.profile != null && CloudMusic.playLists != null && CloudMusic.likeList != null) {
-                return;
-            }
+            if (ready.getAsBoolean()) return;
             try {
                 Thread.sleep(NETEASE_ACCOUNT_POLL_MILLIS);
             } catch (InterruptedException interrupted) {
@@ -163,6 +166,7 @@ public final class FavoritePages {
 
     /** Async snapshot of favorites for all three tabs. */
     public static final class FavoritesData {
+        static final FavoritesData SIGNED_OUT = new FavoritesData(List.of(), List.of(), List.of());
         final List<PlayList> playlists;
         final List<ArtistCatalogService.ArtistAlbum> albums;
         final List<ArtistCatalogService.ArtistRef> artists;
@@ -178,11 +182,20 @@ public final class FavoritePages {
     static FavoritesData loadTab(com.muoniumplayer.core.ncm.music.MusicSourceIdentity owner, int tab) {
         MusicPlatform platform = owner.platform();
         if (owner.invalidated()) return null;
-        if (platform == MusicPlatform.NETEASE) awaitNeteaseAccountData();
+        if (platform == MusicPlatform.NETEASE) {
+            // 无账号时不会发布这三个快照。歌单只消费订阅列表，专辑和歌手由红心就绪状态放行。
+            if (CloudMusic.profile == null && !MusicServices.isLoggedIn(platform)) return FavoritesData.SIGNED_OUT;
+            awaitNeteaseAccountData(() -> owner.invalidated()
+                    || tabReady(tab, CloudMusic.playLists != null, CloudMusic.likeList != null));
+        }
         if (owner.invalidated()) return null;
         return new FavoritesData(tab == 0 ? favoritePlaylists(platform) : List.of(),
                 tab == 1 ? favoriteAlbums(platform) : List.of(),
                 tab == 2 ? favoriteArtists(platform) : List.of());
+    }
+
+    static boolean tabReady(int tab, boolean playlistsReady, boolean likesReady) {
+        return tab == 0 ? playlistsReady : likesReady;
     }
 
     public static FavoritesData loadFavoritesData() {

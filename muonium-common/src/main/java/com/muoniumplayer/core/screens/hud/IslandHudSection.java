@@ -12,12 +12,13 @@ final class IslandHudSection {
     private IslandHudSection() {}
 
     static Category create() {
-        Entry islandStyleChoice = choice("灵动岛样式", "胶囊长什么样，多种风格可选。",
+        Entry islandStyleChoice = choice("灵动岛样式", "切换顶部胶囊的外观与动效",
                 () -> DownloadDynamicIsland.getStyleName(), () -> DownloadDynamicIsland.cycleStyle(), islandStyleChoices(), HudSettingsModel::setIslandStyle)
+                    .illustrate(Preview.ISLAND)
                 // 灵动岛关着时样式选择置灰保留：先看得到有哪些样式，再决定开不开。
-                .lockedWhen(() -> !HudConfig.dynamicIslandEnabled);
+                .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」");
 
-        return new Category("灵动岛", "顶部胶囊的外观、常驻内容和动画速度", 0xFF65A9FF, HudSettingsIcons.ISLAND,
+        return new Category("灵动岛", "胶囊外观、常驻信息与通知", 0xFF65A9FF, HudSettingsIcons.ISLAND,
                 style(islandStyleChoice),
                 search(),
                 notifications(),
@@ -27,55 +28,55 @@ final class IslandHudSection {
 
     private static Group style(Entry islandStyleChoice) {
         return new Group("外观与尺寸", HudSettingsIcons.TUNE,
-            toggle("灵动岛", "顶部那颗胶囊的总开关。",
+            toggle("灵动岛", "在屏幕顶部显示音乐和通知",
                     () -> HudConfig.dynamicIslandEnabled, () -> {
                         HudConfig.dynamicIslandEnabled = !HudConfig.dynamicIslandEnabled;
                         saveNow();
                     }),
             islandStyleChoice,
             // 总开关关着时，下面的参数置灰保留（而不是收起）：先看得到能调什么，再决定开不开。
-            slider(HudSetting.DYNAMIC_ISLAND_SCALE, "胶囊整体大小。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            slider(HudSetting.DYNAMIC_ISLAND_Y, "胶囊挂多高，越大越往下。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            slider(HudSetting.DYNAMIC_ISLAND_TEXT_SCALE, "胶囊里的文字大小。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
+            slider(HudSetting.DYNAMIC_ISLAND_SCALE, "等比缩放整颗胶囊")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            slider(HudSetting.DYNAMIC_ISLAND_Y, "调高后胶囊向下移")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            slider(HudSetting.DYNAMIC_ISLAND_TEXT_SCALE, "只调整岛内文字大小")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
             // 紧凑状态样式的宽度是写死的，这条滑条只对其它几款胶囊生效。
-            slider(HudSetting.DYNAMIC_ISLAND_MAX_WIDTH, "胶囊平时多宽，内容长了自己撑开。")
+            slider(HudSetting.DYNAMIC_ISLAND_MAX_WIDTH, "内容较长时会自动加宽")
                     .lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || HudConfig.dynamicIslandStyle == 2),
+                            || HudConfig.dynamicIslandStyle == 2, "需开启灵动岛，紧凑状态的宽度固定"),
             // 「音乐胶囊」样式的专属参数：换了别的样式就没有这一项，收起。
-            slider(HudSetting.ISLAND_MUSIC_CAPSULE_MAX_WIDTH, "短歌词伸展时胶囊跟着变宽，最大长度到这里为止，超出就滚动显示。",
+            slider(HudSetting.ISLAND_MUSIC_CAPSULE_MAX_WIDTH, "胶囊随短歌词伸展，超过最大长度后滚动显示",
                     () -> HudConfig.dynamicIslandEnabled && HudConfig.dynamicIslandStyle == 8),
-            slider(HudSetting.DYNAMIC_ISLAND_PROGRESS_HEIGHT, "下载进度条的粗细。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
+            slider(HudSetting.DYNAMIC_ISLAND_PROGRESS_HEIGHT, "调整下载进度条的高度")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
             // 音乐卡五款样式都有（展开交互不分样式），所以只在总开关关着时置灰。
-            slider(HudSetting.ISLAND_MINI_CARD_SCALE, "五款灵动岛展开音乐卡的整体大小。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            toggle("音乐卡 · 显示歌词", "灵动岛上显示正在唱的歌词。关掉则显示歌名和歌手。",
+            slider(HudSetting.ISLAND_MINI_CARD_SCALE, "调整灵动岛展开后的音乐卡大小")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            toggle("音乐卡 · 显示歌词", "显示当前歌词，关闭后显示歌名和歌手",
                     () -> HudConfig.islandMusicShowsLyric, () -> {
                         HudConfig.islandMusicShowsLyric = !HudConfig.islandMusicShowsLyric;
                         saveNow();
-                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            toggle("可交互展开", "打开聊天栏时可展开音乐卡，操作播放与收藏；关闭后保持收起。",
+                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            toggle("可交互展开", "在聊天栏展开音乐卡，控制播放或收藏",
                     () -> HudConfig.islandHoverExpand, () -> {
                         HudConfig.islandHoverExpand = !HudConfig.islandHoverExpand;
                         saveNow();
-                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            choice("展开方式", "选择聊天栏中音乐卡的展开方式。",
+                    }).sample(MotionSample.EXPAND).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            choice("展开方式", "在聊天栏里如何打开音乐卡",
                     HudSettingsModel::islandExpandTriggerName,
                     () -> {
                         HudConfig.islandExpandTrigger = HudConfig.islandExpandTrigger == 0 ? 1 : 0;
                         saveNow();
                     }, ISLAND_EXPAND_TRIGGER_CHOICES, HudSettingsModel::setIslandExpandTrigger)
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.islandHoverExpand));
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.islandHoverExpand, "开启灵动岛和可交互展开"));
     }
 
     // 岛内搜索不跟灵动岛总开关走：热键唤出的入口（IslandSearchOverlay.toggle）只看这一个开关，
     // 灵动岛关着时照样能用。锁住它会让人以为 Ctrl+F 不能用了。
     private static Group search() {
         return new Group("岛内搜索", HudSettingsIcons.SEARCH,
-            toggle("岛内搜索", "游戏里按 Ctrl+F 直接搜歌，按键可以在键位设置里改。灵动岛关着也能用。",
+            toggle("岛内搜索", "游戏内按 Ctrl+F 搜歌，可改键。关闭灵动岛后仍可用",
                     () -> HudConfig.islandSearchEnabled, () -> {
                         HudConfig.islandSearchEnabled = !HudConfig.islandSearchEnabled;
                         saveNow();
@@ -84,84 +85,84 @@ final class IslandHudSection {
 
     private static Group notifications() {
         return new Group("通知", HudSettingsIcons.NOTE,
-            toggle("辅助通知", "显示一些不太重要的通知。下载进度这类重要通知不受影响。",
+            toggle("辅助通知", "关闭次要提醒，不影响下载进度等重要通知",
                     () -> HudConfig.islandAuxiliaryNotices,
                     () -> {
                         HudConfig.islandAuxiliaryNotices = !HudConfig.islandAuxiliaryNotices;
                         saveNow();
-                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled).withToggleDefault(false));
+                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」").withToggleDefault(false));
     }
 
     private static Group content() {
         return new Group("常驻内容", HudSettingsIcons.TIMER,
-            toggle("常驻灵动岛", "没下载也没通知时胶囊也一直挂着。下面几项要先开它。",
+            toggle("常驻灵动岛", "无下载或通知时也保留顶部胶囊",
                     () -> HudConfig.dynamicIslandAlwaysOn, () -> {
                         HudConfig.dynamicIslandAlwaysOn = !HudConfig.dynamicIslandAlwaysOn;
                         saveNow();
-                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            toggle("常驻 · 帧率", "状态页显示当前帧率。",
+                    }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            toggle("常驻 · 帧率", "在状态页显示游戏帧率",
                     () -> HudConfig.dynamicIslandAmbientFps, () -> {
                         HudConfig.dynamicIslandAmbientFps = !HudConfig.dynamicIslandAmbientFps;
                         saveNow();
                     }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || !HudConfig.dynamicIslandAlwaysOn),
-            toggle("常驻 · 延迟", "状态页显示服务器延迟。单机或未进服时显示两个短横。",
+                            || !HudConfig.dynamicIslandAlwaysOn, "先开启「常驻灵动岛」"),
+            toggle("常驻 · 延迟", "未连接服务器时显示「--」",
                     () -> HudConfig.dynamicIslandAmbientPing, () -> {
                         HudConfig.dynamicIslandAmbientPing = !HudConfig.dynamicIslandAmbientPing;
                         saveNow();
                     }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || !HudConfig.dynamicIslandAlwaysOn),
-            toggle("常驻 · 时间", "状态页显示系统时间（时:分）。",
+                            || !HudConfig.dynamicIslandAlwaysOn, "先开启「常驻灵动岛」"),
+            toggle("常驻 · 时间", "在状态页显示系统时间",
                     () -> HudConfig.dynamicIslandAmbientClock, () -> {
                         HudConfig.dynamicIslandAmbientClock = !HudConfig.dynamicIslandAmbientClock;
                         saveNow();
                     }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || !HudConfig.dynamicIslandAlwaysOn),
-            toggle("常驻 · 正在播放", "把当前歌曲作为一页参与轮换：左侧换成封面，右侧显示歌名与歌手。",
+                            || !HudConfig.dynamicIslandAlwaysOn, "先开启「常驻灵动岛」"),
+            toggle("常驻 · 正在播放", "轮换显示封面、歌名和歌手",
                     () -> HudConfig.dynamicIslandAmbientNowPlaying, () -> {
                         HudConfig.dynamicIslandAmbientNowPlaying = !HudConfig.dynamicIslandAmbientNowPlaying;
                         saveNow();
                     }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || !HudConfig.dynamicIslandAlwaysOn),
-            toggle("常驻 · 轮换显示", "关掉之后固定停在状态页；状态三项全关时才固定显示正在播放页。",
+                            || !HudConfig.dynamicIslandAlwaysOn, "先开启「常驻灵动岛」"),
+            toggle("常驻 · 轮换显示", "关闭后固定显示状态页，没有状态项时显示歌曲",
                     () -> HudConfig.dynamicIslandAmbientRotate, () -> {
                         HudConfig.dynamicIslandAmbientRotate = !HudConfig.dynamicIslandAmbientRotate;
                         saveNow();
                     }).lockedWhen(() -> !HudConfig.dynamicIslandEnabled
-                            || !HudConfig.dynamicIslandAlwaysOn),
+                            || !HudConfig.dynamicIslandAlwaysOn, "先开启「常驻灵动岛」"),
             slider(HudSetting.DYNAMIC_ISLAND_AMBIENT_STATUS,
-                    "状态页（帧率/延迟/时间）每次停留多久。三个数字扫一眼就够，可以短一些。")
+                    "每轮显示帧率、延迟和时间的时长")
                     .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.dynamicIslandAlwaysOn
-                            || !HudConfig.dynamicIslandAmbientRotate),
+                            || !HudConfig.dynamicIslandAmbientRotate, "开启常驻灵动岛和轮换显示"),
             slider(HudSetting.DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING,
-                    "正在播放页每次停留多久。要读完歌名与歌手，通常需要比状态页更久。")
+                    "每轮显示歌名和歌手的时间")
                     .lockedWhen(() -> !HudConfig.dynamicIslandEnabled || !HudConfig.dynamicIslandAlwaysOn
-                            || !HudConfig.dynamicIslandAmbientRotate));
+                            || !HudConfig.dynamicIslandAmbientRotate, "开启常驻灵动岛和轮换显示"));
     }
 
     private static Group motion() {
         return new Group("动画速度", HudSettingsIcons.SPEED,
-            slider(HudSetting.DYNAMIC_ISLAND_COMPLETION_HOLD, "下载完成后结果停留多久再收起。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            slider(HudSetting.DYNAMIC_ISLAND_QUEUE_INTERVAL, "排队的两条通知之间至少间隔多久。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            choice("动画速度", "灵动岛弹出、收起、切换内容时的动画快慢。想分开调就选「自定义」。",
+            slider(HudSetting.DYNAMIC_ISLAND_COMPLETION_HOLD, "下载结果在岛上停留的时间")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            slider(HudSetting.DYNAMIC_ISLAND_QUEUE_INTERVAL, "两条通知之间的最短间隔")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            choice("动画速度", "选「自定义」可分别调节展开、收起和内容切换",
                     () -> islandSpeedName(), () -> cycleIslandSpeed(), new String[] {"慢", "标准", "快", "自定义"}, HudSettingsModel::setIslandSpeed,
                     new String[] {"动画慢一些，更柔和。",
                             "默认速度。",
                             "动画快一些，更利落。",
-                            "下面的三个滑块分别调弹出、收起和切换内容。"}),
-            slider(HudSetting.DYNAMIC_ISLAND_EXPAND_SPEED, "弹出得多快。数值越大越快。",
+                            "下面的三个滑块分别调弹出、收起和切换内容。"}).sample(MotionSample.EXPAND),
+            slider(HudSetting.DYNAMIC_ISLAND_EXPAND_SPEED, "调高后灵动岛展开更快",
                     HudSettingsModel::islandSpeedCustom),
-            slider(HudSetting.DYNAMIC_ISLAND_COLLAPSE_SPEED, "收起得多快。数值越大越快。",
+            slider(HudSetting.DYNAMIC_ISLAND_COLLAPSE_SPEED, "调高后灵动岛收起更快",
                     HudSettingsModel::islandSpeedCustom),
-            slider(HudSetting.DYNAMIC_ISLAND_CONTENT_SPEED, "灵动岛里内容切换的快慢。",
+            slider(HudSetting.DYNAMIC_ISLAND_CONTENT_SPEED, "切换岛内信息时的过渡速度",
                     HudSettingsModel::islandSpeedCustom),
-            slider(HudSetting.DYNAMIC_ISLAND_ENTRANCE_DURATION, "入场动画的时长。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            slider(HudSetting.DYNAMIC_ISLAND_OVERSHOOT, "入场结束时的回弹幅度，0 为不回弹。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled),
-            slider(HudSetting.DYNAMIC_ISLAND_SPINNER_SPEED, "加载图标转多快。")
-                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled));
+            slider(HudSetting.DYNAMIC_ISLAND_ENTRANCE_DURATION, "从出现到停稳的时间")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            slider(HudSetting.DYNAMIC_ISLAND_OVERSHOOT, "调节入场末尾的回弹，0 为关闭")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"),
+            slider(HudSetting.DYNAMIC_ISLAND_SPINNER_SPEED, "调节加载图标的旋转速度")
+                    .lockedWhen(() -> !HudConfig.dynamicIslandEnabled, "先开启「灵动岛」"));
     }
 }

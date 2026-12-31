@@ -15,6 +15,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 /**
  */
 public class LyricLine {
+    public transient boolean fromTtml;
+
     @Getter
     public long timestamp;  // 时间戳(ms)
 

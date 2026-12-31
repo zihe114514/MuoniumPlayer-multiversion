@@ -39,6 +39,7 @@ import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
 import com.muoniumplayer.render.skija.SkijaHost;
+import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.audio.ISound;
@@ -56,7 +57,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.1.0";
+    public static final String MOD_VERSION = "3.2.3";
     public static final String MC_VERSION = "1.7.10";
 
     private static volatile String loaderId = "forge-lwjgl3ify";
@@ -86,7 +87,7 @@ public final class MuoniumPlayerClient {
     private static final MuoniumPlayerClient INSTANCE = new MuoniumPlayerClient();
 
     private OpenAPIImpl api;
-    private boolean lastHudScreenOpen;
+    private final HudRenderDemand hudDemand = new HudRenderDemand();
     private static boolean hudRenderDisabled;
     private static boolean screenRenderDisabled;
     private static boolean noticeRenderDisabled;
@@ -352,29 +353,21 @@ public final class MuoniumPlayerClient {
                     && !(open instanceof HudStudioScreen)
                     && !DownloadDynamicIsland.isDownloadActive()
                     && !DownloadDynamicIsland.needsTrackNoticeOverlay()) {
+                hudDemand.suppress();
                 return;
             }
             boolean noScreen = rawOpen == null;
-            boolean screenOpenNow = !noScreen;
-            if (screenOpenNow != lastHudScreenOpen) {
-                lastHudScreenOpen = screenOpenNow;
-                com.muoniumplayer.render.skija.SkijaHudCache.markDirty();
-            }
-            boolean deferIsland = noScreen && DownloadDynamicIsland.needsLivePostCompositeBackdrop();
-            boolean bypassThrottle = !noScreen;
-            boolean hudIdle = noScreen && !shortcuts.visible()
-                    && !DownloadDynamicIsland.isDownloadActive()
-                    && !DownloadDynamicIsland.needsTrackNoticeOverlay()
-                    && !CloudMusic.hasLiveTrack();
+            if (!hudDemand.prepare(api, noScreen, noScreen && shortcuts.visible(),
+                    noScreen && com.muoniumplayer.render.skija.GlassBackdrop.wanted())) return;
             double currentDelta = RenderSystem.getFrameDeltaTime();
-            DownloadDynamicIsland.setHudOverlayDeferred(deferIsland);
+            DownloadDynamicIsland.setHudOverlayDeferred(hudDemand.glass());
             try {
-                SkijaHost.renderCachedHud(bypassThrottle, hudIdle, this::onHudRenderUnguarded,
+                SkijaHost.renderCachedHud(!noScreen, hudDemand.idle(), this::onHudRenderUnguarded,
                         currentDelta, RenderSystem::setFrameDeltaTime);
             } finally {
                 DownloadDynamicIsland.setHudOverlayDeferred(false);
             }
-            if (deferIsland) {
+            if (hudDemand.deferIsland()) {
                 inSkijaFrame(() -> {
                     DownloadDynamicIsland.maintainMusicCardContext();
                     RenderSystem.refreshResolution();

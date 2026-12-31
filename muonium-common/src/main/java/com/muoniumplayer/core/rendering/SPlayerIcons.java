@@ -136,6 +136,53 @@ public final class SPlayerIcons {
     /** 错误态标题上方那枚警示三角（SPlayer 的 {@code IconLucideTriangleAlert}）。 */
     public static final String TRIANGLE_ALERT = "triangle-alert";
 
+    // 一起听专用线稿，与播放器共用 24 格网、圆端描边及蒙版生命周期。
+    public static final String KEY_ROUND = "key-round";
+    public static final String DOOR_EXIT = "door-exit";
+    public static final String LOCK = "lock";
+    public static final String VOTE = "vote";
+    public static final String MAIL = "mail";
+    public static final String MAIL_DOT = "mail-dot";
+    public static final String COMPASS = "compass";
+    public static final String CIRCLE_PAUSE = "circle-pause";
+    public static final String CIRCLE_CLOSE = "circle-close";
+    public static final String BAN = "ban";
+    public static final String SHIELD = "shield";
+    public static final String CLOUD_CHECK = "cloud-check";
+    public static final String CLOUD_OFF = "cloud-off";
+    public static final String LISTEN_TOGETHER = "listen-together";
+
+    static {
+        SPlayerIconData.STROKE.put(KEY_ROUND, new String[] {
+                "M15 13a5.5 5.5 0 1 0-4-4l-8 8v4h4v-3h3v-3h2z M16.5 7h.2"});
+        SPlayerIconData.STROKE.put(DOOR_EXIT, new String[] {
+                "M10 3H5Q3 3 3 5V19Q3 21 5 21H10M10 12H22M17 7l5 5-5 5"});
+        SPlayerIconData.STROKE.put(LOCK, new String[] {
+                "M6 10H18Q20 10 20 12V19Q20 21 18 21H6Q4 21 4 19V12Q4 10 6 10ZM7 10V7a5 5 0 0 1 10 0v3M12 15v2"});
+        SPlayerIconData.STROKE.put(VOTE, new String[] {
+                "M6 4H18V14H6ZM9 9l2 2 4-4M3 13v7h18v-7M5 16h14"});
+        SPlayerIconData.STROKE.put(MAIL, new String[] {
+                "M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM3 7l9 6 9-6"});
+        SPlayerIconData.STROKE.put(MAIL_DOT, new String[] {
+                "M13 5H4q-2 0-2 2v10q0 2 2 2h16q2 0 2-2v-6M3 7l9 6 4-3M22 5a3 3 0 1 1-6 0 3 3 0 1 1 6 0"});
+        SPlayerIconData.STROKE.put(COMPASS, new String[] {
+                "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M17 7l-3 7-7 3 3-7z"});
+        SPlayerIconData.STROKE.put(CIRCLE_PAUSE, new String[] {
+                "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M10 9v6M14 9v6"});
+        SPlayerIconData.STROKE.put(CIRCLE_CLOSE, new String[] {
+                "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9l6 6M15 9l-6 6"});
+        SPlayerIconData.STROKE.put(BAN, new String[] {
+                "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M5 5l14 14"});
+        SPlayerIconData.STROKE.put(SHIELD, new String[] {
+                "M12 2Q8 5 4 5v6q0 7 8 11 8-4 8-11V5q-4 0-8-3ZM9 12l2 2 4-5"});
+        SPlayerIconData.STROKE.put(CLOUD_CHECK, new String[] {
+                "M8 19H7a5 5 0 0 1-1-10 7 7 0 0 1 14 1q3 1 2 5M11 17l3 3 6-6"});
+        SPlayerIconData.STROKE.put(CLOUD_OFF, new String[] {
+                "M3 3l18 18M9 5a7 7 0 0 1 11 5q3 1 2 5M6 9a5 5 0 0 0 1 10h9"});
+        SPlayerIconData.STROKE.put(LISTEN_TOGETHER, new String[] {
+                "M3 14v-2a9 9 0 1 1 18 0v2M3 13h4v8H5q-2 0-2-2ZM21 13h-4v8h2q2 0 2-2ZM10 13v4m4-6v8"});
+    }
+
     private static final double GRID = 24.0;
     private static final double STROKE_WIDTH = 2.0;
 

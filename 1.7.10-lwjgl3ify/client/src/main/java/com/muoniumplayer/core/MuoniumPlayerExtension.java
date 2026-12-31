@@ -31,7 +31,7 @@ public class MuoniumPlayerExtension {
 
     public static final String NAME = "MuoniumPlayer";
     public static final String AUTHOR = "MuoniumPlayer Contributors";
-    public static final String VERSION = "3.1.0";
+    public static final String VERSION = "3.2.3";
 
     @Getter
     private static final MuoniumPlayerExtension instance = new MuoniumPlayerExtension();
@@ -47,6 +47,9 @@ public class MuoniumPlayerExtension {
     }
 
     public void init(OpenAPI api) {
+        com.muoniumplayer.render.d3d12.RenderMode.requireIndependentOutput();
+        com.muoniumplayer.render.skija.DxSession.registerWindow(
+                com.muoniumplayer.compat.lwjgl2.Display::getHwnd);
         api.registerEvent(MuoniumPlayerEventHandler.getInstance());
         com.muoniumplayer.core.download.DownloadCatalog.beginSession();
         SponsorNotice.beginSession();

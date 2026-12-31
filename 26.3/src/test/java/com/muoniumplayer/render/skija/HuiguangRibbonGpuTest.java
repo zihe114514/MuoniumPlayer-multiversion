@@ -147,6 +147,24 @@ class HuiguangRibbonGpuTest {
         }
     }
 
+    @Test void oneGlProgramCoversOrdinaryAndOverflowDrawsWithoutRelinking() throws Exception {
+        assertTrue(SkijaNatives.ensureLoaded());
+        try (var gpu = new SkijaTrailGpuTest.Gpu()) {
+            int program = GlLyricBatch.linkInk();
+            try {
+                for (int i = 0; i <= LyricDrawList.UNITS; ++i) {
+                    int location = org.lwjgl.opengl.GL20.glGetUniformLocation(program, "tex" + i);
+                    assertEquals(i < LyricDrawList.UNITS, location >= 0, "sampler " + i);
+                }
+                for (String name : new String[]{"position", "uv", "tint", "material"})
+                    assertTrue(org.lwjgl.opengl.GL20.glGetAttribLocation(program, name) >= 0, name);
+                assertEquals(GL_NO_ERROR, glGetError());
+            } finally {
+                org.lwjgl.opengl.GL20.glDeleteProgram(program);
+            }
+        }
+    }
+
     @Test void directPassKeepsOrderClipsHdrAndRestoresTheGameTarget() throws Exception {
         assertTrue(SkijaNatives.ensureLoaded());
         try (var gpu = new SkijaTrailGpuTest.Gpu();
@@ -179,7 +197,7 @@ class HuiguangRibbonGpuTest {
                 var identity = new Matrix4f().get(new float[16]);
                 var s = WorldLyricsSettings.defaults();
                 s.huiguang = true;
-                for (int step = 0; step < 6; step++) {
+                for (int step = 0; step < 10; step++) {
                     if (step == 4) GlLyricBatch.release();
                     int width = step == 2 ? 479 : 768, height = step == 2 ? 247 : 384;
                     gpu.read(1, 1);
@@ -197,8 +215,17 @@ class HuiguangRibbonGpuTest {
                     assertTrue(GlLyricBatch.pending());
                     var list = scene.list();
                     assertEquals(s.blossom, list.local());
-                    float dx = step <= 1 ? -.6f : .6f;
+                    float dx = step <= 1 || step == 7 || step == 9 ? -.6f : .6f;
                     list.plane(identity, dx, 0, 0, 0, 0, 1);
+                    // Change stride, fill the store exactly, wrap, exceed it, then return
+                    // to a short draw. Off-screen vertices must never replace the visible pair.
+                    if (step == 6 || step == 8) {
+                        list.material(white, LyricDrawList.INK);
+                        int padding = GlLyricBatch.UploadRange.QUADS - 2 + (step == 8 ? 1 : 0);
+                        for (int i = 0; i < padding; i++) {
+                            list.quad(4, 4, 4.1f, 4.1f, 0, 0, 1, 0, 1, 0xffff0000, 0, 0, 1, 1);
+                        }
+                    }
                     for (int color : new int[]{0xffff0000, 0xff0000ff}) {
                         list.material(white, LyricDrawList.INK);
                         list.quad(-.08f, -.1f, .08f, .1f, 0, 0, 1, 0, 1, color, 0, 0, 1, 1);
