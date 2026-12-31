@@ -11,7 +11,7 @@
 一个 Minecraft 客户端 Mod：手机音乐 App 般的播放器、逐字歌词、灵动岛、一起听房间、无缝切歌 —— 全部画在游戏里，不弹浏览器、不切窗口。<br>
 纯客户端，普通服务器**不用装任何东西**。
 
-[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.2.3-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
+[![版本](https://img.shields.io/badge/%E7%89%88%E6%9C%AC-3.2.6-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![下载](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-melodifymc.cc.cd-e44050?style=flat-square&labelColor=2b2b33)](https://melodifymc.cc.cd/download)
 [![MC 百科](https://img.shields.io/badge/MC%E7%99%BE%E7%A7%91-class%2F30544-3d8528?style=flat-square&labelColor=2b2b33)](https://www.mcmod.cn/class/30544.html)
 [![Minecraft](https://img.shields.io/badge/Minecraft-1.7.10%20%7C%201.20.1%20%7C%201.21.1%20%7C%201.21.10%20%7C%201.21.11%20%7C%2026.1.2%20%7C%2026.2%20%7C%2026.3%20%7C%2026.4%20%7C%2026.4.1-3d8528?style=flat-square&labelColor=2b2b33)](#支持的版本)
@@ -82,6 +82,14 @@
 ---
 
 ## 功能
+
+### 3.2.6 更新公告
+
+> **Muonium Loader 0.6.13 是最后一次强制更新。此后如有新版本，你可以自行选择是否更新。**
+
+- MuoniumPlayer 3.2.6 新增 Minecraft 26.4.1 的 Fabric 和 NeoForge 支持。9 个现代游戏版本、18 个加载器组合均已更新。1.7.10 继续单独维护。
+- 同一游戏版本和加载器的网盘下载、安装与热注入共用一份 JAR。修复了部分渲染模组接管区块绘制后，普通安装可能导致的启动崩溃。
+- Loader 0.6.13 改进游戏识别。启动中的实例会自动复查，打开游戏列表时也会实时刷新。显示“识别中”的窗口需要等版本和加载器确认后才能操作。
 
 ### 3.2.3 更新公告
 
