@@ -14,6 +14,13 @@ class StorageManagerTest {
         return new StorageManager(tmp.resolve("user"), tmp.resolve(game), mode, false, "", "");
     }
 
+    @Test void missingDesktopHomeDoesNotEnableAndroidAccounts() {
+        assertFalse(AccountStorage.android("Linux", java.util.Map.of(), false));
+        assertTrue(AccountStorage.android("Linux", java.util.Map.of("ANDROID_DATA", "/data"), false));
+        assertTrue(AccountStorage.android("Android", java.util.Map.of(), false));
+        assertTrue(AccountStorage.android("Linux", java.util.Map.of(), true));
+    }
+
     @Test void modeBoundaries() {
         var standard = layout(StorageManager.Mode.SHARED, "a");
         var isolated = layout(StorageManager.Mode.ISOLATED, "a");

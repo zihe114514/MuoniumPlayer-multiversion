@@ -78,7 +78,8 @@ public final class StoragePreferences {
     public static String status() {
         if (saving.get()) return "正在保存…";
         if (!notice.isEmpty()) return notice;
-        if (UserStorage.SYSTEM_HOME == null) return "配置使用游戏目录 · 登录存储已停用";
+        if (UserStorage.LAYOUT.vault == null) return "配置使用游戏目录 · 登录存储已停用";
+        if (UserStorage.LAYOUT.androidAccounts) return "配置使用游戏目录 · 登录信息按实例明文保存";
         if (Boolean.getBoolean("muonium.storage.instanceOnly")) return "启动器已启用旧实例参数";
         return "当前 · " + ConfigPaths.accountLocation();
     }

@@ -22,6 +22,17 @@ class StoragePreferencesFallbackTest {
         launch("restart");
     }
 
+    @Test void androidAccountsPersistInPlaintextAndLogoutSurvivesRestart() throws Exception {
+        launch("login");
+        Path dir = temp.resolve("game/MuoniumPlayer/auth/android-v1");
+        assertEquals("登录测试", Files.readString(dir.resolve("kugou_auth.json")));
+        assertEquals("cookie", Files.readString(dir.resolve("apple-music/cookies.txt")));
+        launch("logged-out", "second-game");
+        launch("logout");
+        launch("logged-out");
+        launch("login");
+    }
+
     @Test void packCannotSupplyComponentPathsAndBrokenPreferencesArePreserved() throws Exception {
         Files.createDirectories(modeFile().getParent());
         Path external = Files.createDirectory(temp.resolve("external")).toRealPath();
@@ -41,7 +52,11 @@ class StoragePreferencesFallbackTest {
 
     // UserStorage freezes the layout during initialization. Exercise the real startup and async save in separate JVMs.
     private void launch(String action) throws Exception {
-        Path game = Files.createDirectories(temp.resolve("game"));
+        launch(action, "game");
+    }
+
+    private void launch(String action, String instance) throws Exception {
+        Path game = Files.createDirectories(temp.resolve(instance));
         Path home = Files.createDirectories(temp.resolve("profile"));
         String cp = classes(Probe.class) + File.pathSeparator + classes(StoragePreferences.class)
                 + File.pathSeparator + classes(Gson.class);
@@ -69,9 +84,29 @@ class StoragePreferencesFallbackTest {
             String action = args[0];
             if (action.equals("override")) System.setProperty("muonium.storage.mode", "isolated");
             var layout = UserStorage.LAYOUT;
-            if (layout.system != null || layout.settings != null || layout.vault != null || layout.sharedAccounts
+            if (layout.system != null || layout.settings != null || !layout.androidAccounts || layout.sharedAccounts
+                    || !Path.of("").toRealPath().resolve("MuoniumPlayer/auth/android-v1").equals(layout.vault)
                     || layout.runtime != null || layout.models != null) throw new AssertionError("Unexpected storage access");
             switch (action) {
+                case "login" -> {
+                    AccountStorage.save(ConfigPaths.KUGOU_AUTH.toPath(), "登录测试");
+                    AccountStorage.save(ConfigPaths.APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"), "cookie");
+                    try {
+                        AccountStorage.save(ConfigPaths.YOUTUBE_PROXY.toPath(), "private");
+                        throw new AssertionError("Proxy written in plaintext");
+                    } catch (java.io.IOException expected) {
+                        if (ConfigPaths.YOUTUBE_PROXY.exists()) throw new AssertionError("Unexpected proxy file");
+                    }
+                }
+                case "logout" -> {
+                    Path file = ConfigPaths.KUGOU_AUTH.toPath();
+                    if (!"登录测试".equals(AccountStorage.text(file))) throw new AssertionError("Lost account");
+                    AccountStorage.save(file, "updated");
+                    AccountStorage.remove(file);
+                }
+                case "logged-out" -> {
+                    if (ConfigPaths.KUGOU_AUTH.exists()) throw new AssertionError("Restored logged-out account");
+                }
                 case "write" -> {
                     settings(true);
                     select("独立实例", "独立实例");

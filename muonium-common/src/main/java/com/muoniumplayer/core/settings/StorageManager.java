@@ -11,7 +11,7 @@ final class StorageManager {
     enum Mode { SHARED, ISOLATED, PORTABLE }
     final Mode mode;
     final Path system, settings, runtime, models, vault, instance;
-    final boolean sharedAccounts;
+    final boolean sharedAccounts, androidAccounts;
 
     static StorageManager current(Path system) {
         var stored = StoragePreferences.load(system);
@@ -39,6 +39,11 @@ final class StorageManager {
         return dir;
     }
 
+    private static Path androidDirectory(Path instance) {
+        try { return instance.toRealPath().resolve("MuoniumPlayer/auth/android-v1"); }
+        catch (IOException | SecurityException unavailable) { return null; }
+    }
+
     StorageManager(Path system, Path game, Mode mode, boolean local, String runtimeParent, String modelsParent) {
         this.mode = mode;
         this.system = system;
@@ -46,7 +51,10 @@ final class StorageManager {
         settings = mode == Mode.SHARED && !local ? system : null;
         sharedAccounts = mode == Mode.SHARED && system != null;
         String id = UUID.nameUUIDFromBytes(instance.toString().getBytes(StandardCharsets.UTF_8)).toString();
-        vault = system == null ? null : sharedAccounts ? AccountStorage.sharedVault(system)
+        androidAccounts = system == null && AccountStorage.android(System.getProperty("os.name", ""),
+                System.getenv(), AccountStorage.androidMarker());
+        vault = androidAccounts ? androidDirectory(instance)
+                : system == null ? null : sharedAccounts ? AccountStorage.sharedVault(system)
                 : mode == Mode.PORTABLE ? instance.resolve("MuoniumPlayer/auth/portable/vault-v1")
                 : system.resolve("auth/instances").resolve(id).resolve("vault-v1");
         Path base = local || mode == Mode.PORTABLE || system == null ? null : system.resolve("runtime");

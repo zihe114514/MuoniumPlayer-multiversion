@@ -145,7 +145,7 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 ### 存储设置界面（2026-12-29）
 
-- 入口保持 PresetsHudSection 的 presets 分类。配置模式和外部组件路径经 StoragePreferences 存在用户根的实例偏好文件中。安卓等系统用户目录不可用的环境只在实例的 `config/muonium/storage/mode-v1.json` 保存存储模式，账号读写仍停用。禁止从整合包自动采纳可执行组件路径。诊断与目录访问在后台执行，设置页只消费统计结果。用户主动选择的模式与目录下次启动生效。
+- 入口保持 PresetsHudSection 的 presets 分类。配置模式和外部组件路径经 StoragePreferences 存在用户根的实例偏好文件中。系统用户目录不可用时，实例的 `config/muonium/storage/mode-v1.json` 只保存存储模式。安卓仅将已登记的登录信息和 Cookie 明文保存在当前实例的 `MuoniumPlayer/auth/android-v1/`，不共享、不导入旧凭据，不扩展到代理、GD 或 LX 配置。其他环境缺少系统用户根时仍停用账号读写。禁止从整合包自动采纳可执行组件路径。诊断与目录访问在后台执行，设置页只消费统计结果。用户主动选择的模式与目录下次启动生效。
 
 ## 7. 验收与交付
 

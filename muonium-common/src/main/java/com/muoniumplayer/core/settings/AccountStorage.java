@@ -15,8 +15,8 @@ public final class AccountStorage {
 
     static File directory(File local) {
         Path target = resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
-                System.getenv(), Files.exists(Path.of("/system/build.prop")));
-        // This legacy source is never a destination. The vault disables I/O without a system home.
+                System.getenv(), androidMarker());
+        // This legacy source is never a destination. Android has a separate instance directory.
         return target == null ? local : target.toFile();
     }
 
@@ -24,10 +24,20 @@ public final class AccountStorage {
         return systemHome.resolve("auth").resolve("vault-v1");
     }
 
+    static boolean androidMarker() {
+        return Files.exists(Path.of("/system/build.prop"))
+                || System.getProperty("os.version", "").toLowerCase(Locale.ROOT).contains("android");
+    }
+
+    static boolean android(String os, Map<String, String> env, boolean marker) {
+        return marker || os.toLowerCase(Locale.ROOT).contains("android")
+                || !env.getOrDefault("ANDROID_ROOT", "").isBlank()
+                || !env.getOrDefault("ANDROID_DATA", "").isBlank();
+    }
+
     static Path resolve(String osName, String home, Map<String, String> env, boolean android) {
         String os = osName.toLowerCase(Locale.ROOT);
-        if (os.contains("android") || android || !env.getOrDefault("ANDROID_ROOT", "").isBlank()
-                || !env.getOrDefault("ANDROID_DATA", "").isBlank()) return null;
+        if (android(os, env, android)) return null;
         if (home == null || home.isBlank() || !Path.of(home).isAbsolute()) return null;
         Path user = Path.of(home);
         Path root;
@@ -67,16 +77,17 @@ public final class AccountStorage {
 
     static File vault(File old) {
         originalRoot = old.toPath().toAbsolutePath().normalize();
-        File vault = UserStorage.SYSTEM_HOME == null
+        File vault = UserStorage.LAYOUT.vault == null
                 ? new File(old, "unavailable") : UserStorage.LAYOUT.vault.toFile();
         protectedRoot = vault.toPath().toAbsolutePath().normalize();
         return vault;
     }
 
     public static String status() {
-        if (UserStorage.SYSTEM_HOME == null) return "系统用户目录不可用，已停止账号读写";
+        if (UserStorage.LAYOUT.vault == null) return "系统用户目录不可用，已停止账号读写";
         if (failed) return "凭据保护异常或其他实例已更新，请重启后检查";
         if (protectedRoot == null) return "凭据保险库尚未初始化，禁止写入";
+        if (UserStorage.LAYOUT.androidAccounts) return "安卓实例明文保存，请勿分享账号目录";
         String platform = WINDOWS ? "Windows 用户级加密" : System.getProperty("os.name").startsWith("Mac")
                 ? "macOS 钥匙串" : "Linux Secret Service";
         return platform;
@@ -111,7 +122,7 @@ public final class AccountStorage {
         String id = java.util.UUID.nameUUIDFromBytes(old.toPath().toAbsolutePath().normalize().getParent().toString()
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
         Path path = protectedRoot.resolve("instances").resolve(id).resolve(old.getName());
-        importProtected(path, new Path[]{old.toPath()});
+        if (!UserStorage.LAYOUT.androidAccounts) importProtected(path, new Path[]{old.toPath()});
         return path.toFile();
     }
 
@@ -120,11 +131,24 @@ public final class AccountStorage {
     }
 
     private static void checkDirectory(Path file) throws IOException {
-        if (UserStorage.SYSTEM_HOME == null) throw new IOException("System account directory unavailable");
+        if (UserStorage.LAYOUT.vault == null) throw new IOException("System account directory unavailable");
         Path dir = file.toAbsolutePath().normalize().getParent();
-        privateDirectory(dir);
+        if (UserStorage.LAYOUT.androidAccounts) {
+            // Emulated storage may advertise POSIX attributes but reject chmod.
+            if (!androidFiles.contains(file.toAbsolutePath().normalize()))
+                throw new IOException("Only registered Android login files may use plaintext");
+            Path current = UserStorage.LAYOUT.instance.toRealPath();
+            for (Path part : current.relativize(dir)) {
+                current = current.resolve(part);
+                if (Files.notExists(current, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(current);
+                if (!Files.isDirectory(current, LinkOption.NOFOLLOW_LINKS) || !current.equals(current.toRealPath()))
+                    throw new IOException("Unsafe instance account directory");
+            }
+        } else privateDirectory(dir);
         if (!dir.toRealPath().equals(dir)) throw new IOException("Unsafe vault directory");
     }
+
+    private static final java.util.Set<Path> androidFiles = new java.util.HashSet<>();
 
     private static byte[] crypt(byte[] bytes, boolean encrypt) throws IOException {
         try {
@@ -150,7 +174,7 @@ public final class AccountStorage {
         if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Missing credential");
         byte[] cipher = Files.readAllBytes(path);
         byte[] plain;
-        try { plain = crypt(cipher, false); }
+        try { plain = UserStorage.LAYOUT.androidAccounts ? cipher.clone() : crypt(cipher, false); }
         catch (IOException e) { failed = true; throw e; }
         if (!remoteLogout()) versions.put(path, cipher);
         return plain;
@@ -170,15 +194,18 @@ public final class AccountStorage {
                 failed = true;
                 throw new IOException("Credential changed in another instance");
             }
-            if (plain != null && previous != ABSENT && java.util.Arrays.equals(plain, crypt(previous, false))) return;
-            Path marker = path.resolveSibling("." + path.getFileName() + ".imported");
-            if (!Files.exists(marker)) Files.createFile(marker);
+            if (plain != null && previous != ABSENT && java.util.Arrays.equals(plain,
+                    UserStorage.LAYOUT.androidAccounts ? previous : crypt(previous, false))) return;
+            if (!UserStorage.LAYOUT.androidAccounts) {
+                Path marker = path.resolveSibling("." + path.getFileName() + ".imported");
+                if (!Files.exists(marker)) Files.createFile(marker);
+            }
             if (plain == null) {
                 Files.deleteIfExists(path);
                 versions.put(path, ABSENT);
             } else {
-                byte[] cipher = crypt(plain, true);
-                if (!java.util.Arrays.equals(plain, crypt(cipher, false))) throw new IOException("Credential verification failed");
+                byte[] cipher = UserStorage.LAYOUT.androidAccounts ? plain : crypt(plain, true);
+                if (!UserStorage.LAYOUT.androidAccounts && !java.util.Arrays.equals(plain, crypt(cipher, false))) throw new IOException("Credential verification failed");
                 UserStorage.publish(path, cipher);
                 versions.put(path, cipher);
             }
@@ -255,7 +282,7 @@ public final class AccountStorage {
     }
 
     private static synchronized void importProtected(Path target, Path[] candidates) {
-        if (UserStorage.SYSTEM_HOME == null) return;
+        if (UserStorage.LAYOUT.vault == null) return;
         // A new isolated scope must never consume or purge another scope’s credentials.
         if (!UserStorage.LAYOUT.sharedAccounts) {
             try {
@@ -328,7 +355,7 @@ public final class AccountStorage {
         }
     }
 
-    /** Never fall back to plaintext when the OS provider is missing or the target is wrong. */
+    /** Only registered Android accounts use plaintext. Desktop provider failures remain fatal. */
     public static void save(Path target, String contents) throws IOException {
         if (remoteLogout()) return;
         try {
@@ -340,8 +367,9 @@ public final class AccountStorage {
         }
     }
 
-    static void importOnce(Path target, Path... candidates) {
+    static synchronized void importOnce(Path target, Path... candidates) {
         if (!protectedFile(target)) throw new IllegalArgumentException("Credential import outside the vault");
+        if (UserStorage.LAYOUT.androidAccounts) androidFiles.add(target.toAbsolutePath().normalize());
         importProtected(target, candidates);
     }
 }

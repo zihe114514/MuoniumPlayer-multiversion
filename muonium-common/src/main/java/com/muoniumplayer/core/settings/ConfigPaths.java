@@ -20,7 +20,8 @@ public final class ConfigPaths {
     private static final File CACHE_ROOT = MediaStorage.root(DEFAULT_CACHE);
 
     public static String accountLocation() {
-        if (UserStorage.SYSTEM_HOME == null) return "系统目录不可用";
+        if (UserStorage.LAYOUT.vault == null) return "系统目录不可用";
+        if (UserStorage.LAYOUT.androidAccounts) return "当前实例 MuoniumPlayer/auth/android-v1（明文）";
         return switch (UserStorage.LAYOUT.mode) {
             case SHARED -> "系统共享目录";
             case ISOLATED -> "实例独立保险库";
