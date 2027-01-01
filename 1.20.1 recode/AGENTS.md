@@ -50,6 +50,8 @@ Fabric 的 renderLevel 尾部和 Forge 的 AFTER_LEVEL 进入同一版本桥。�
 
 ### Forge 侧启动救援与核心 Mixin（2026-12-28）
 
+2027-01-01 核对运镜兼容性。Forge 47.4.0 的 `GameRenderer.renderLevel(FJLcom/mojang/blaze3d/vertex/PoseStack;)V`（SRG `m_109089_`）保存 `ForgeHooksClient.onCameraSetup` 返回的唯一 `ViewportEvent.ComputeCameraAngles` 后依次读取 yaw、pitch、roll。47.4.20 的 userdev 补丁也保留此顺序。`CineWorldRollMixin` 按该类型在 STORE 后接入，保留原始调用指令供 Ending Library 2.2.2 / 2.2.3 的 `render_afterCamera(float)` 定位。勿重定向该调用或硬编码局部变量槽号。
+
 Forge 47.4.0 从主包清单 `MixinConfigs` 登记两份 Forge 专属配置。`muonium.startup.mixins.json` 只含启动救援，`muonium.mixins.json` 启用运镜、通透、压低原版音乐等。后者由 ModDevGradle LegacyForge 2.0.144 的 `mixin.add` 与 Mixin 0.8.5 注解处理器生成 `muonium.refmap.json`，正式包须核对 SRG 注入目标和重混淆后的 Shadow 成员。开发环境通过 `mixin.config` 登记。不得引入 Fabric 的启动、窗口和呈现适配。Forge 的帧末 DX 提交归 RenderTickEvent.END，FramebufferMixin 仅消费运镜叠层。世界歌词只走 Forge AFTER_LEVEL，不登记 Fabric 的 LevelRendererLateStageMixin。
 
 - Forge 的 `Minecraft.setInitialScreen(RealmsClient, ReloadInstance, GameConfig.QuickPlayData)` 在本树 `namedToIntermediate.tsrg` 对应 `m_278684_`。专用注入显式列出两个方法名并关闭注解重映射。在选择 Quick Play 前检查 Skija，未加载时只进入原版救援页。客户端 tick 对标题菜单另做检查。不得将该入口扩展为通用 Forge Mixin 清单。

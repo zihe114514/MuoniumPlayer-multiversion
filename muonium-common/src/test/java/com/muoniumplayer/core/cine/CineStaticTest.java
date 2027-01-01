@@ -124,6 +124,13 @@ class CineStaticTest {
                 assertTrue(worldRoll.contains("cineAppliedPose()"));
                 assertTrue(worldRoll.contains("require = 1"));
                 assertTrue(worldRoll.contains("renderLevel(FJLcom/mojang/blaze3d/vertex/PoseStack;)V"));
+                if (loader.equals("forge")) {
+                    // Ending Library 的 render_afterCamera 依赖原始 onCameraSetup 指令。
+                    assertFalse(worldRoll.contains("@Redirect"));
+                    assertTrue(worldRoll.contains("@ModifyVariable"));
+                    assertTrue(worldRoll.contains("@At(\"STORE\")"));
+                    assertTrue(worldRoll.contains("event.getCamera()"));
+                }
                 String json = read(ProjectPaths.versionRoot().resolve(loader + "/src/main/resources/muonium.mixins.json"));
                 assertTrue(json.contains("CineWorldRollMixin"));
             }
