@@ -66,11 +66,29 @@ def releaseTool = providers.gradleProperty('ircReleaseTool')
 if (releaseTool.isPresent()) {
     def releaseTask = project.name == 'forge' ? 'reobfJar' :
             (fabric && project.minecraft_version.startsWith('1.') ? 'remapJar' : 'jar')
-    def finalJar = layout.buildDirectory.file("libs/${project.archives_base_name}-${project.minecraft_version}-${project.name}-${project.mod_version}.jar")
+    def artifactName = "${project.archives_base_name}-${project.minecraft_version}-${project.name}-${project.mod_version}.jar"
+    def rawJar = layout.buildDirectory.file("libs/${artifactName}")
+    def vipTool = providers.gradleProperty('vipStageTool')
+    def stageName = artifactName.substring(0, artifactName.length() - 4)
+    def finalJar = vipTool.isPresent() ? layout.buildDirectory.file("vip-staged/" + stageName + "/" + artifactName) : rawJar
     def key = providers.environmentVariable('IRC_SIGNING_KEY')
     def python = providers.gradleProperty('ircPython').orElse(System.getProperty('os.name').startsWith('Windows') ? 'py' : 'python3')
+    if (vipTool.isPresent()) {
+        tasks.register('stageVipDownloader', Exec) {
+            dependsOn releaseTask
+            inputs.file(rawJar)
+            outputs.file(finalJar)
+            outputs.upToDateWhen { false }
+            doFirst {
+                environment.remove('IRC_SIGNING_KEY')
+                environment.remove('MU_SIGNING_KEY')
+                commandLine python.get(), '-B', vipTool.get(), '--target', "${project.minecraft_version}-${project.name}",
+                        '--input', rawJar.get().asFile, '--output', finalJar.get().asFile
+            }
+        }
+    }
     tasks.register('signIrcPlayer', Exec) {
-        dependsOn releaseTask
+        dependsOn(vipTool.isPresent() ? 'stageVipDownloader' : releaseTask)
         doFirst {
             if (!key.isPresent()) throw new GradleException('IRC_SIGNING_KEY is required')
             def archive = finalJar.get().asFile

@@ -43,6 +43,7 @@ public final class MuoniumPlayerForge {
     private boolean graphicsClosed;
 
     public MuoniumPlayerForge() {
+        com.muoniumplayer.vip.Early.start();
         if (!FMLEnvironment.dist.isClient()) {
             return;
         }

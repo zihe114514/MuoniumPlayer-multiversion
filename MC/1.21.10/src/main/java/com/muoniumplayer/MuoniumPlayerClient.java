@@ -56,7 +56,7 @@ public final class MuoniumPlayerClient {
 
     public static final String MOD_ID = "muonium";
     public static final String MOD_NAME = "MuoniumPlayer";
-    public static final String MOD_VERSION = "3.2.6";
+    public static final String MOD_VERSION = "3.2.8";
 
     /**
      * 本工程对应的 Minecraft 版本。刻意写死而不是问原版要：共享源码不许引用加载器 API，
@@ -226,8 +226,10 @@ public final class MuoniumPlayerClient {
 
         // 4. 更新检查：守护线程上最多拉一次远端版本清单（结果缓存 30 分钟，失败静默），
         //    有新版本时由 GuiUpdateNotice 在主菜单弹一次提示。检查不可关闭，用户只能「先不更新」有限几次。
-        UpdateChecker.beginCheck(MOD_VERSION, MC_VERSION, loaderId);
-        com.muoniumplayer.compat.mc.ManagedUpdates.start(MC_VERSION, loaderId, MOD_VERSION);
+        if (!"active".equals(System.getProperty("muonium.vip." + MC_VERSION + "." + loaderId))) {
+            UpdateChecker.beginCheck(MOD_VERSION, MC_VERSION, loaderId);
+            com.muoniumplayer.compat.mc.ManagedUpdates.start(MC_VERSION, loaderId, MOD_VERSION);
+        }
 
         // 5. 公告：与更新检查读同一份远端清单，但自己拉、自己记「哪些看过」，两条路互不牵连。
         //    有未读时由 GuiAnnouncements 在主菜单弹一次，关掉即整批记为已读；拉不到什么都不提示。

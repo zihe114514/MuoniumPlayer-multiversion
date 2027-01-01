@@ -1,0 +1,4 @@
+// Build the local VIP client sources on each exact Java / loader lane.
+def lane = project.name == 'neoforge' && project.minecraft_version == '1.21.1' ? 'neo1211' : project.name
+sourceSets.main.java.srcDir(rootProject.file('../muonium-common/src/vip/java'))
+sourceSets.main.java.srcDir(rootProject.file('../muonium-common/src/vip/' + lane))

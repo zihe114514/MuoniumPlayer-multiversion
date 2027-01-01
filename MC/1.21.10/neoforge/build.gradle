@@ -340,3 +340,4 @@ apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
 apply from: rootProject.file('../gradle/resources-hygiene.gradle')
 
 apply from: rootProject.file('../gradle/optional-irc.gradle')
+apply from: rootProject.file('../gradle/vip-updater.gradle')

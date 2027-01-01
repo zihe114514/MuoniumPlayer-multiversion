@@ -40,6 +40,7 @@ import net.neoforged.neoforge.common.NeoForge;
 public final class MuoniumPlayerNeoForge {
 
     public MuoniumPlayerNeoForge(IEventBus modBus) {
+        com.muoniumplayer.vip.Early.start();
         // ---- mod 总线（加载期一次性事件）----
         modBus.addListener(this::onClientSetup);
         modBus.addListener(this::onRegisterKeyMappings);
