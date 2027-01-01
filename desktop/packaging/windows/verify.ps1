@@ -25,12 +25,13 @@ try {
 } finally { $process.Dispose() }
 
 $log = [IO.File]::ReadAllText("$Frames/desktop.log")
-if ($log -notmatch 'PlayerScreen rendered in an isolated SDL window' -or $log -notmatch 'Paused at (\d+) ms, checked again' -or
+if ($log -notmatch 'PASS streaming before EOF' -or $log -notmatch 'PASS account profile, playlists, tracks and protected credentials' -or
+        $log -notmatch 'PlayerScreen rendered in an isolated SDL window' -or $log -notmatch 'Paused at (\d+) ms, checked again' -or
         $log -match 'UnsupportedCharsetException|NoClassDefFoundError|Exception in thread|MissingReflectionRegistration|UnsatisfiedLinkError|UnsupportedFeatureError|MissingResourceRegistration|MissingJNIRegistration|Could not initialize class|Failed to get charset|Version of org.bytedeco:ffmpeg could not be found') {
     throw "Native runtime failed verification. See $Frames/desktop.log"
 }
 $receipt = [ordered]@{}
-foreach ($page in 'home','home-1152','home-1920','search','library','drop','indexed','playing','paused','lyrics','queue',
+foreach ($page in 'home','home-1152','home-720','home-1920','home-folded','search','library','drop','indexed','playing','paused','lyrics','queue',
                   'theme','effects','sources','settings','resize','return') {
     $path = Join-Path $Frames "$page.png"
     $bytes = [IO.File]::ReadAllBytes($path)
@@ -38,7 +39,8 @@ foreach ($page in 'home','home-1152','home-1920','search','library','drop','inde
     $height = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($bytes,20))
     $expected = if ($page -in 'resize','return') { '1080x680' }
         elseif ($page -eq 'home-1152') { '1152x648' }
-        elseif ($page -eq 'home-1920') { '1920x1009' }
+        elseif ($page -eq 'home-720') { '720x460' }
+        elseif ($page -in 'home-1920','home-folded') { '1920x1009' }
         else { '1440x900' }
     if ($bytes.Length -lt 15000 -or $bytes[0] -ne 137 -or "${width}x${height}" -ne $expected) {
         throw "Unexpected frame $path"

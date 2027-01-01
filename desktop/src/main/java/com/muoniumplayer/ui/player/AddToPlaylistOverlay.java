@@ -10,7 +10,7 @@ import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.source.spotify.SpotifyMusicService;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.TextureManager;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.ui.components.motion.Tween;
@@ -553,7 +553,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
             submitting = false;
             closeAfterMillis = -1L;
             showStatus("仅支持把同源歌曲加入同源歌单", FeedbackState.ERROR);
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, "歌曲与歌单不是同一个音源");
+            DesktopFeedback.showPlaylistTrackAddFailure(playlistName, "歌曲与歌单不是同一个音源");
             return;
         }
 
@@ -571,7 +571,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
             submitting = false;
             closeAfterMillis = -1L;
             showStatus("歌曲 ID 无效，无法加入歌单", FeedbackState.ERROR);
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, "歌曲 ID 无效");
+            DesktopFeedback.showPlaylistTrackAddFailure(playlistName, "歌曲 ID 无效");
             return;
         }
 
@@ -585,7 +585,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = true;
         closeAfterMillis = -1L;
         showStatus("正在加入「" + playlistName + "」…", FeedbackState.PROCESSING);
-        DownloadDynamicIsland.showPlaylistTrackAddInProgress(playlistName);
+        DesktopFeedback.showPlaylistTrackAddInProgress(playlistName);
 
         MultiThreadingUtil.runAsync(() -> {
             CloudMusicApi.PlaylistTrackOperationResult result;
@@ -624,11 +624,11 @@ public class AddToPlaylistOverlay extends NCMPanel {
             submitting = false;
             if (Boolean.TRUE.equals(added)) {
                 if (canPresentResult()) showStatus("已添加到本地歌单「" + playlistName + "」", FeedbackState.SUCCESS);
-                DownloadDynamicIsland.showPlaylistTrackAddSuccess(playlistName);
+                DesktopFeedback.showPlaylistTrackAddSuccess(playlistName);
             } else {
                 String error = failure == null ? "歌曲可能已存在，或这张本地歌单已不可用。" : "本地保存失败，请检查磁盘后重试。";
                 if (canPresentResult()) showStatus(error, FeedbackState.ERROR);
-                DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, error);
+                DesktopFeedback.showPlaylistTrackAddFailure(playlistName, error);
             }
         });
     }
@@ -647,7 +647,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = true;
         closeAfterMillis = -1L;
         showStatus("正在加入「" + playlistName + "」…", FeedbackState.PROCESSING);
-        DownloadDynamicIsland.showPlaylistTrackAddInProgress(playlistName);
+        DesktopFeedback.showPlaylistTrackAddInProgress(playlistName);
 
         final Music target = music;
         MultiThreadingUtil.runAsync(() -> {
@@ -674,7 +674,7 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = true;
         closeAfterMillis = -1L;
         showStatus("正在加入「" + playlistName + "」…", FeedbackState.PROCESSING);
-        DownloadDynamicIsland.showPlaylistTrackAddInProgress(playlistName);
+        DesktopFeedback.showPlaylistTrackAddInProgress(playlistName);
         final Music target = music;
         MultiThreadingUtil.runAsync(() -> {
             boolean accepted;
@@ -700,10 +700,10 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = false;
         String name = getPlaylistName(playlist);
         if (accepted) {
-            DownloadDynamicIsland.showPlaylistTrackAddSuccess(name);
+            DesktopFeedback.showPlaylistTrackAddSuccess(name);
             if (canPresentResult()) showStatus("QQ 音乐已确认加入「" + name + "」", FeedbackState.SUCCESS);
         } else {
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(name, "QQ 音乐未确认歌单变更");
+            DesktopFeedback.showPlaylistTrackAddFailure(name, "QQ 音乐未确认歌单变更");
             if (canPresentResult()) showStatus("QQ 音乐未确认加入成功，请检查登录状态或歌单权限。", FeedbackState.ERROR);
         }
     }
@@ -713,16 +713,16 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = false;
         String playlistName = getPlaylistName(playlist);
         if (result != null && result.isAlreadyExists() && result.isVerified()) {
-            DownloadDynamicIsland.showPlaylistTrackAlreadyExists(playlistName);
+            DesktopFeedback.showPlaylistTrackAlreadyExists(playlistName);
             if (canPresentResult()) showStatus("已确认「" + playlistName + "」中已有这首歌。", FeedbackState.ALREADY_EXISTS);
         } else if (result != null && result.isSuccess() && result.isVerified()) {
-            DownloadDynamicIsland.showPlaylistTrackAddSuccess(playlistName);
+            DesktopFeedback.showPlaylistTrackAddSuccess(playlistName);
             if (canPresentResult()) showStatus(playlist.getPlatform().getDisplayName()
                     + "已确认加入「" + playlistName + "」", FeedbackState.SUCCESS);
         } else {
             String message = result == null ? null : result.getMessage();
             if (message == null || message.trim().isEmpty()) message = "服务端未确认加入成功，请重试";
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(playlistName, message);
+            DesktopFeedback.showPlaylistTrackAddFailure(playlistName, message);
             if (canPresentResult()) showStatus("加入失败：" + message, FeedbackState.ERROR);
         }
     }
@@ -732,10 +732,10 @@ public class AddToPlaylistOverlay extends NCMPanel {
         submitting = false;
         String name = getPlaylistName(playlist);
         if (accepted) {
-            DownloadDynamicIsland.showPlaylistTrackAddSuccess(name);
+            DesktopFeedback.showPlaylistTrackAddSuccess(name);
             if (canPresentResult()) showStatus("酷狗接口返回成功，已加入「" + name + "」", FeedbackState.SUCCESS);
         } else {
-            DownloadDynamicIsland.showPlaylistTrackAddFailure(name, "酷狗接口未返回成功");
+            DesktopFeedback.showPlaylistTrackAddFailure(name, "酷狗接口未返回成功");
             if (canPresentResult()) showStatus("酷狗未确认成功，请检查网络或登录状态后重试。", FeedbackState.ERROR);
         }
     }

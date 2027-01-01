@@ -27,7 +27,7 @@ public final class LibraryRules {
         writer.execute(this::load);
     }
 
-    private void load() {
+    void load() {
         try {
             rules = UserStorage.file("userdata", "library_rules.json");
             history = UserStorage.file("userdata", "library_listens.json");

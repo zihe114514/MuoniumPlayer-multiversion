@@ -4,7 +4,7 @@ import com.muoniumplayer.platform.input.Keyboard;
 import com.muoniumplayer.render.assets.FontManager;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.font.CFontRenderer;
 import com.muoniumplayer.ui.components.container.Panel;
 import com.muoniumplayer.ui.components.widgets.RoundedButtonWidget;
@@ -170,7 +170,7 @@ public final class QishuiCloudPlaylistSheet extends NcmSheet {
                 return;
             }
             PlayerScreen.getInstance().markDirty();
-            DownloadDynamicIsland.showModelOperationResult("汽水云歌单", "已新建「" + name + "」", true);
+            DesktopFeedback.showModelOperationResult("汽水云歌单", "已新建「" + name + "」", true);
             dispose();
             // 建完直接进这张单：空列表配一句提示，与本地建单同一份顺流。
             PlayerScreen.getInstance().setCurrentPanel(new PlaylistPanel(created));
@@ -204,7 +204,7 @@ public final class QishuiCloudPlaylistSheet extends NcmSheet {
             MultiThreadingUtil.runOnMainThread(() -> {
                 busy = false;
                 PlayerScreen.getInstance().markDirty();
-                DownloadDynamicIsland.showModelOperationResult("汽水云歌单",
+                DesktopFeedback.showModelOperationResult("汽水云歌单",
                         "已改名为「" + name + "」", true);
                 dispose();
                 // 快照刷到了就用新卡片替换详情页；没刷到（刷新在途/失败）至少整页重铺，

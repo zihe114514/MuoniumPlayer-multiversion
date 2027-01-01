@@ -5,7 +5,7 @@ import com.muoniumplayer.player.CloudMusic.PlaybackSnapshot;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.lyrics.providers.LyricDisplay;
 import com.muoniumplayer.source.spotify.SpotifyConnectMirror;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.PlayerConfig;
 import repackage.processing.sound.Engine;
 
@@ -52,26 +52,16 @@ final class PlaybackControls {
     static boolean setVolume(float volume, boolean showNotice) {
         float safeVolume = Math.round(clampVolume(volume) * 100f) / 100f;
         if (ExternalPlayback.writeVolume(safeVolume) || SpotifyConnectMirror.writeVolume(safeVolume)) {
-            if (showNotice) DownloadDynamicIsland.showVolume(Math.round(CloudMusic.displayVolume() * 100f));
+            if (showNotice) DesktopFeedback.showVolume(Math.round(CloudMusic.displayVolume() * 100f));
             return true;
         }
         if (Math.abs(CloudMusic.getVolume() - safeVolume) < .0001f) return false;
         PlayerConfig.playerVolume = safeVolume;
         PlayerConfig.saveVolumeAsync();
-        AudioPlayer activePlayer = player;
-        if (activePlayer != null) {
-            activePlayer.setVolume(safeVolume);
-        }
-        // 让仍在淡出的播放牌保持同步，否则混音的电平会跳变。
-        AudioPlayer fadingPlayer = CloudMusic.fadingOutPlayer;
-        if (fadingPlayer != null && fadingPlayer != activePlayer) {
-            fadingPlayer.setVolume(safeVolume);
-        }
-        // 直播流跟随同一根滑块：LiveStreamPlayer 内部为 no-op（无直播时）。
-        LiveStreamSession.applyVolume(safeVolume);
+        applyPlayerVolume(safeVolume);
 
         if (showNotice) {
-            DownloadDynamicIsland.showVolume(Math.round(safeVolume * 100.0f));
+            DesktopFeedback.showVolume(Math.round(safeVolume * 100.0f));
         }
         return true;
     }
@@ -180,5 +170,20 @@ final class PlaybackControls {
                 && session.trackKey.equals(expected.music.getStableKey())
                 && session.trackKey.equals(music.getStableKey())
                 && (expected.player == null || expected.player == player && expected.player == session.player);
+    }
+
+    /** Remote updates affect only this music engine. Never drive Windows system volume or save again. */
+    static void applyPlayerVolume(float safeVolume) {
+        AudioPlayer activePlayer = player;
+        if (activePlayer != null) {
+            activePlayer.setVolume(safeVolume);
+        }
+        // 让仍在淡出的播放牌保持同步，否则混音的电平会跳变。
+        AudioPlayer fadingPlayer = CloudMusic.fadingOutPlayer;
+        if (fadingPlayer != null && fadingPlayer != activePlayer) {
+            fadingPlayer.setVolume(safeVolume);
+        }
+        // 直播流跟随同一根滑块：LiveStreamPlayer 内部为 no-op（无直播时）。
+        LiveStreamSession.applyVolume(safeVolume);
     }
 }

@@ -465,6 +465,10 @@ public final class ListeningStats {
         try {
             JsonObject root = JsonConfigStorage.readObject(FILE, GSON);
             if (root == null) return;
+            LISTEN_SECONDS.clear();
+            NEW_LIKES.clear();
+            TRACKS.clear();
+            Arrays.fill(PLAY_COUNTS_BY_HOUR, 0);
             if (root.has("listen") && root.get("listen").isJsonObject()) {
                 for (Map.Entry<String, JsonElement> entry : root.getAsJsonObject("listen").entrySet()) {
                     if (entry.getValue().isJsonPrimitive()) LISTEN_SECONDS.put(entry.getKey(), entry.getValue().getAsLong());
@@ -639,6 +643,17 @@ public final class ListeningStats {
     static List<String> trackKeysForTest() {
         synchronized (LOCK) {
             return Collections.unmodifiableList(new ArrayList<>(TRACKS.keySet()));
+        }
+    }
+
+    static void reloadShared() {
+        synchronized (LOCK) {
+            if (!loaded) return;
+            if (savedRevision != saveRevision) {
+                com.muoniumplayer.core.settings.ProfileChanges.refreshLater(FILE.toPath());
+                return;
+            }
+            readFileLocked();
         }
     }
 }

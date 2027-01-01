@@ -2,7 +2,7 @@ package com.muoniumplayer.player;
 
 import com.muoniumplayer.source.kugou.KuGouListenTogetherService;
 import com.muoniumplayer.source.netease.NeteaseListenTogetherService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
 import java.util.concurrent.atomic.AtomicLong;
@@ -49,11 +49,11 @@ public final class LiveStreamSession {
         }
         @Override public void dispatch(Runnable callback) { MultiThreadingUtil.runOnMainThread(callback); }
         @Override public void started(String name) {
-            DownloadDynamicIsland.showModelOperationResult("广播电台", "正在收听「" + name + "」直播", true);
+            DesktopFeedback.showModelOperationResult("广播电台", "正在收听「" + name + "」直播", true);
         }
-        @Override public void failed(String name, String reason) { DownloadDynamicIsland.showPlaybackFailure(name, reason); }
+        @Override public void failed(String name, String reason) { DesktopFeedback.showPlaybackFailure(name, reason); }
         @Override public void pauseChanged(String name, boolean paused) {
-            DownloadDynamicIsland.showModelOperationResult("广播电台", paused
+            DesktopFeedback.showModelOperationResult("广播电台", paused
                     ? "已暂停「" + name + "」（恢复时回到直播）" : "继续收听「" + name + "」", true);
         }
     });

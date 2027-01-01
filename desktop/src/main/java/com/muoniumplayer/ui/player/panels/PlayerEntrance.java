@@ -22,7 +22,7 @@ public final class PlayerEntrance {
     void advance(long now, double speed) {
         if (complete()) return;
         double millis = Math.min(80, elapsed.sampleForward(now));
-        progress = Math.min(1, progress + millis * speed / 1020);
+        progress = Math.min(1, progress + millis * speed / 360);
     }
 
     boolean complete() {

@@ -15,7 +15,7 @@ import io.github.humbleui.skija.PaintMode;
 import io.github.humbleui.skija.PaintStrokeCap;
 
 /**
- * Automix 过渡时钟与视觉：圆环覆盖层 / 灵动岛内的滚动曲线。
+ * 桌面播放器的自动混音过渡时钟。
  *
  * <p>两段曲目共用同一个圆环。其移动的接缝才是真正的交接时钟：淡出的弧线
  * 与音频淡出在完全相同的真实时间跨度内消失，同时淡入的强调弧线在其后方
@@ -29,7 +29,6 @@ public final class AutomixTransitionAnimation {
     private static final long EXIT_NANOS = 700_000_000L;
     private static final long DISMISS_NANOS = 520_000_000L;
     private static final long MIN_DURATION_MILLIS = 5_000L;
-    public static final long MIN_ISLAND_DURATION_MILLIS = 800L;
     private static final float RING_RADIUS = 66f;
 
     private static final Object LOCK = new Object();
@@ -51,9 +50,7 @@ public final class AutomixTransitionAnimation {
     /** 启动与实际 AutomixPlan 同源的动画；曲线样式直接使用这份不可变快照。 */
     public static void start(long durationMillis, double crossover, double periodMillis,
                              AutomixTransitionCurve curve) {
-        boolean island = curve != null && AutomixSettings.getTransitionAnimationStyle()
-                == AutomixSettings.TransitionAnimationStyle.CURVE;
-        if (durationMillis < (island ? MIN_ISLAND_DURATION_MILLIS : MIN_DURATION_MILLIS)) return;
+        if (durationMillis < MIN_DURATION_MILLIS) return;
         synchronized (LOCK) {
             active = new Run(System.nanoTime(), durationMillis,
                     clamp(crossover, .15, .85), clamp(periodMillis, 120.0, 4_000.0), curve);
@@ -98,17 +95,13 @@ public final class AutomixTransitionAnimation {
 
     /** 宿主在开绘制帧之前判断圆环是否真的占用顶层通道；同时回收已结束的视觉时钟。 */
     public static boolean hasStandaloneOverlay() {
-        Snapshot current = snapshot();
-        return current != null && AutomixSettings.getTransitionAnimationStyle()
-                != AutomixSettings.TransitionAnimationStyle.CURVE;
+        return snapshot() != null;
     }
 
-    /** 圆环仍是独立覆盖层；曲线只由灵动岛画布绘制，绝不再在屏幕中央弹面板。 */
     public static void render() {
         Snapshot snapshot = snapshot();
-        if (snapshot == null || AutomixSettings.getTransitionAnimationStyle()
-                == AutomixSettings.TransitionAnimationStyle.CURVE) return;
-        // 与灵动岛/频谱同一轴：布局轴几何 + 自带 correction 矩阵层，物理占屏比与
+        if (snapshot == null) return;
+        // 与频谱同一轴：布局轴几何 + 自带 correction 矩阵层，物理占屏比与
         // GUI Scale 档位无关。owned 守卫防嵌套（PlayerScreen 括号内不重复进出）。
         boolean ownedLayout = !RenderSystem.FIXED_SCALE;
         if (ownedLayout) WindowAdaptiveScale.beginForced();
@@ -125,17 +118,6 @@ public final class AutomixTransitionAnimation {
         } finally {
             if (ownedLayout) WindowAdaptiveScale.end();
         }
-    }
-
-    /** 同一份暂停/取消/退场时钟的只读帧，供灵动岛参与其自身布局与裁剪。 */
-    public static AutomixIslandRenderer.Frame islandFrame() {
-        if (AutomixSettings.getTransitionAnimationStyle()
-                != AutomixSettings.TransitionAnimationStyle.CURVE) return null;
-        Snapshot snapshot = snapshot();
-        if (snapshot == null || snapshot.run.curve == null) return null;
-        return new AutomixIslandRenderer.Frame(snapshot.run.curve,
-                clamp(snapshot.elapsed / (double) snapshot.total, 0.0, 1.0),
-                snapshot.elapsed / 1_000_000_000.0, snapshot.opacity);
     }
 
     private static Snapshot snapshot() {

@@ -7,7 +7,7 @@ import com.muoniumplayer.render.assets.FontManager;
 import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.HeartModeManager;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FoliaLucideIcons;
 import com.muoniumplayer.render.FontelloIcons;
 import com.muoniumplayer.render.MusicBrandIcons;
@@ -114,7 +114,7 @@ final class PlaylistItem extends Panel {
         this.splayerIcon = splayerIconFor(icon, lucideIcon);
         this.setBeforeRenderCallback(() -> {
             // 列表容器左右各让 px-3：行与 SPlayer 一样不顶到侧栏边。播放器缩放时按实时宽度扣。
-            double inset = SPlayerStyle.px(12);
+            double inset = SPlayerStyle.px(compact() ? 8 : 12);
             this.setBounds(Math.max(1, this.getParentWidth() - inset * 2), this.rowHeight());
             this.setPosition(inset, this.getRelativeY());
         });
@@ -125,8 +125,8 @@ final class PlaylistItem extends Panel {
         cover.setLinearFilter(true);
         cover.setClickable(false);
         cover.setBeforeRenderCallback(() -> {
-            double size = SPlayerStyle.px(36);
-            cover.setBounds(SPlayerStyle.px(12), (this.getHeight() - size) * .5, size, size);
+            double size = coverSize();
+            cover.setBounds(compact() ? (getWidth() - size) * .5 : SPlayerStyle.px(12), (this.getHeight() - size) * .5, size, size);
             cover.setRadius(SPlayerStyle.RADIUS_MD);
             if (this.showsCover()) this.requestCover();
         });
@@ -141,7 +141,7 @@ final class PlaylistItem extends Panel {
                 textureIcon.setBeforeRenderCallback(() -> {
                     textureIcon.setHidden(this.showsCover());
                     textureIcon.setColor(this.inkColor());
-                    textureIcon.setPosition(SPlayerStyle.px(22) - textureIcon.getWidth() * .5,
+                    textureIcon.setPosition(iconCenter() - textureIcon.getWidth() * .5,
                             this.getHeight() * .5 - textureIcon.getHeight() * .5);
                 });
                 textureIcon.setClickable(false);
@@ -151,7 +151,7 @@ final class PlaylistItem extends Panel {
                 glyphIcon.setBeforeRenderCallback(() -> {
                     glyphIcon.setHidden(this.showsCover());
                     glyphIcon.setColor(this.inkColor());
-                    glyphIcon.setPosition(SPlayerStyle.px(22) - glyphIcon.getWidth() * .5,
+                    glyphIcon.setPosition(iconCenter() - glyphIcon.getWidth() * .5,
                             this.getHeight() * .5 - glyphIcon.getHeight() * .5);
                 });
                 glyphIcon.setClickable(false);
@@ -163,7 +163,7 @@ final class PlaylistItem extends Panel {
 
     private boolean handleClick(double relativeX, double relativeY, int mouseButton) {
         // 行尾那颗心动按钮先于整行处理：它不是「打开这张歌单」，点了不该导航。
-        if (this.heartModeTrailing && mouseButton == 0 && this.inHeartButton(relativeX, relativeY)) {
+        if (!compact() && this.heartModeTrailing && mouseButton == 0 && this.inHeartButton(relativeX, relativeY)) {
             this.toggleHeartMode();
             return true;
         }
@@ -222,12 +222,12 @@ final class PlaylistItem extends Panel {
         heartBeat.fire();
         if (active) {
             CloudMusic.exitHeartMode();
-            DownloadDynamicIsland.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
+            DesktopFeedback.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
             return;
         }
-        DownloadDynamicIsland.showModelOperationResult("心动模式", "正在根据你的红歌曲目准备推荐…", true);
+        DesktopFeedback.showModelOperationResult("心动模式", "正在根据你的红歌曲目准备推荐…", true);
         HeartModeManager.enterAsync(null, result ->
-                DownloadDynamicIsland.showModelOperationResult("心动模式", result.message, result.success));
+                DesktopFeedback.showModelOperationResult("心动模式", result.message, result.success));
     }
 
     /**
@@ -257,6 +257,14 @@ final class PlaylistItem extends Panel {
     }
 
     /** 歌单行有封面地址时按封面行画（SPlayer 侧栏「显示歌单封面」）。 */
+    String labelAt(double x, double y) {
+        return !isHidden() && testHovered(x, y) ? label.get() : null;
+    }
+
+    private boolean compact() { return getParentWidth() < SPlayerStyle.px(105); }
+    private double iconCenter() { return compact() ? getWidth() * .5 : SPlayerStyle.px(22); }
+    private double coverSize() { return SPlayerStyle.px(compact() ? 30 : 36); }
+
     private boolean showsCover() {
         PlayList list = this.playlist;
         return list != null && list.getCoverUrl() != null && !list.getCoverUrl().trim().isEmpty();
@@ -366,10 +374,10 @@ final class PlaylistItem extends Panel {
                     SPlayerStyle.a(SPlayerStyle.primary(), .13 * feedback.press(), alpha));
         }
         int ink = this.inkColor(activeT);
-        double left = x + SPlayerStyle.px(12);
+        double left = compact() ? x + (width - (showsCover() ? coverSize() : SPlayerStyle.px(20))) * .5 : x + SPlayerStyle.px(12);
         double textX;
         if (this.showsCover()) {
-            double size = SPlayerStyle.px(36);
+            double size = coverSize();
             if (TextureManager.getInstance().getTexture(this.playlist.getCoverLocation()) == null) {
                 SPlayerStyle.fill(left, centerY - size * .5, size, size, SPlayerStyle.RADIUS_MD,
                         SPlayerStyle.a(SPlayerStyle.onSurface(), .08, alpha));
@@ -393,6 +401,10 @@ final class PlaylistItem extends Panel {
                 }
             }
             textX = left + iconBox + SPlayerStyle.px(12);
+        }
+        if (compact()) {
+            if (hint) SPlayerIcons.draw(SPlayerIcons.USER_ROUND, x + width * .5, centerY, SPlayerStyle.px(18), ink);
+            return;
         }
         String text;
         try {

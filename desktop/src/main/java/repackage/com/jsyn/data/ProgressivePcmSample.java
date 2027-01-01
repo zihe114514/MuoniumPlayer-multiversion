@@ -75,8 +75,6 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         }
         @Override public float get(long byteOffset) { return samples[(int) (byteOffset / Float.BYTES)]; }
     }
-    private static final java.lang.reflect.Constructor<? extends Storage> BACKEND = findBackend();
-
     public interface Region {
         void write(float[] samples, int offset, long byteOffset, int count);
         float get(long byteOffset);
@@ -87,33 +85,6 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
         @Override void close();
     }
 
-    /**
-     * 26.x 的确定性 unmap 后端优先；它只在 Java 25 树里存在（{@code java.lang.foreign} 不在
-     * Java 17 基线内），缺失时回落到共享的 {@link MappedProgressivePcmStorage}，让七树都能启用边下边播。
-     */
-    private static java.lang.reflect.Constructor<? extends Storage> findBackend() {
-        try {
-            return Class.forName("repackage.com.jsyn.data.Java25ProgressivePcmStorage", false,
-                    ProgressivePcmSample.class.getClassLoader()).asSubclass(Storage.class).getConstructor();
-        } catch (ReflectiveOperationException | LinkageError unavailable) {
-            try {
-                return MappedProgressivePcmStorage.class.getConstructor();
-            } catch (NoSuchMethodException baselineMissing) {
-                return null;
-            }
-        }
-    }
-
-    public static boolean supported() { return BACKEND != null; }
-
-    private static Storage openStorage() throws IOException {
-        if (!supported()) throw new IOException("Progressive PCM storage is unavailable");
-        try {
-            return BACKEND.newInstance();
-        } catch (ReflectiveOperationException | LinkageError failure) {
-            throw new IOException("Could not open progressive PCM storage", failure);
-        }
-    }
     // One producer publishes a contiguous prefix plus at most one out-of-order seek window.
     // Pack the bounds so the real-time reader never observes a new start with an old end.
     private volatile long window;
@@ -125,7 +96,7 @@ public final class ProgressivePcmSample extends FloatSample implements AutoClose
     public ProgressivePcmSample(Path dir) throws IOException {
         reservation = 0;
         unknownDuration = false;
-        this.storage = openStorage();
+        this.storage = new MappedProgressivePcmStorage();
         Path candidate = null;
         try {
             candidate = Files.createTempFile(dir, "mp-pcm-", ".stream");

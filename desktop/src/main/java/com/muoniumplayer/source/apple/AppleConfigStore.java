@@ -217,4 +217,11 @@ public final class AppleConfigStore {
         String wvdDevicePath = "";
         long updatedAt;
     }
+
+    static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            loaded = false;
+            ensureLoaded();
+        }
+    }
 }

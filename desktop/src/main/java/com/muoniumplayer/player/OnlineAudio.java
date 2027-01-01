@@ -15,7 +15,8 @@ import java.util.concurrent.Semaphore;
 /** Transport selected after the provider resolves the current account's playable track. */
 record OnlineAudio(String url, Map<String, String> headers, String type, Music song, String authorization) {
     private static final Semaphore ASSEMBLY = new Semaphore(1, true);
-    private static final java.util.Set<String> SEQUENTIAL = java.util.Set.of("mp3", "flac", "ogg", "wav", "aac");
+    private static final java.util.Set<String> SEQUENTIAL =
+            java.util.Set.of("mp3", "flac", "ogg", "opus", "wav", "aac", "webm", "mkv");
     private static final int MAX_BYTES = (int) Math.min(64L << 20, Runtime.getRuntime().maxMemory() / 20);
 
     static OnlineAudio resolve(String url, String type, Music song) {
@@ -33,10 +34,13 @@ record OnlineAudio(String url, Map<String, String> headers, String type, Music s
         return song != null && song.isApple() && url.startsWith(ApplePlaybackResolver.PSEUDO_URL_PREFIX);
     }
 
+    static boolean mp4(String type) { return "mp4".equals(type) || "m4a".equals(type); }
+
+    static boolean streamable(String type) { return type != null && (SEQUENTIAL.contains(type) || mp4(type)); }
+
     boolean buffered() {
         if (song == null) return false;
-        return apple() || !authorization.isEmpty() || song.isYouTube() || song.isBilibili()
-                || song.isBodian() || song.isQishui()
+        return apple() || !authorization.isEmpty() || song.isQishui()
                 || type == null || !SEQUENTIAL.contains(type);
     }
 

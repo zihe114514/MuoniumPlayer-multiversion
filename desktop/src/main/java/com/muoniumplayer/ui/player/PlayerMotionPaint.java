@@ -99,13 +99,6 @@ final class PlayerMotionPaint {
 
     static void prepareSurface() {
         Canvas target = SkijaGfx.canvas();
-        PlayerIslandMotion.Sample outline = new PlayerIslandMotion.Sample();
-        outline.width = 120;
-        outline.height = 42;
-        outline.radius = 12;
-        outline.timeMillis = 8;
-        outline.velocityWidth = 1600;
-        PlayerIslandExposure.draw(outline, 0xFF202020);
         target.clipRRect(RRect.makeXYWH(0, 0, 120, 42, 12), true);
         SPlayerStyle.fill(0, 0, 120, 42, 12, 0xFF202020);
         SPlayerStyle.stroke(0, 0, 120, 42, 12, .72, 0x26FFFFFF);

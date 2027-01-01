@@ -704,7 +704,7 @@ public final class QishuiCompanionDownload {
                 File archive = new File(root.getParentFile(), PACK.fileName() + ".part");
                 fetch(PACK, archive);
                 state = new State(Phase.INSTALLING, 100, null);
-                com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendInstalling();
+                com.muoniumplayer.render.DesktopFeedback.showQishuiBackendInstalling();
                 deleteStaleIncoming(root.getParentFile());
                 File incoming = new File(root.getParentFile(), INCOMING_PREFIX + Long.toHexString(System.nanoTime()));
                 unzip(archive, incoming);
@@ -734,7 +734,7 @@ public final class QishuiCompanionDownload {
                 writeVersionMarker();
             }
             state = new State(Phase.STARTING, 100, null);
-            com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendStarting();
+            com.muoniumplayer.render.DesktopFeedback.showQishuiBackendStarting();
             Process process = startBackend(root);
             if (process != null) {
                 QishuiBackendLifecycle.adoptOwnedProcess(process);
@@ -744,20 +744,20 @@ public final class QishuiCompanionDownload {
                 if (QishuiBackend.peekAvailable()) {
                     state = new State(Phase.RUNNING, 100, null);
                     log("后端已就绪 " + QishuiBackend.baseUrl());
-                    com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendReady();
+                    com.muoniumplayer.render.DesktopFeedback.showQishuiBackendReady();
                 } else {
                     state = new State(Phase.FAILED, 0, "同步账号状态时后端失去响应");
-                    com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendFailure(state.detail());
+                    com.muoniumplayer.render.DesktopFeedback.showQishuiBackendFailure(state.detail());
                     log(state.detail());
                 }
             } else {
                 state = new State(Phase.FAILED, 0, "后端进程已拉起但健康检查未通过");
-                com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendFailure(state.detail());
+                com.muoniumplayer.render.DesktopFeedback.showQishuiBackendFailure(state.detail());
                 log(state.detail());
             }
         } catch (Throwable failure) {
             state = new State(Phase.FAILED, 0, safeMessage(failure));
-            com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendFailure(safeMessage(failure));
+            com.muoniumplayer.render.DesktopFeedback.showQishuiBackendFailure(safeMessage(failure));
             log("自动安装失败：" + describe(failure));
         } finally {
             synchronized (LOCK) {
@@ -1042,7 +1042,7 @@ public final class QishuiCompanionDownload {
             return;
         }
         lastNoticeAtMillis = now;
-        com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendProgress(percent);
+        com.muoniumplayer.render.DesktopFeedback.showQishuiBackendProgress(percent);
     }
 
     /** 清掉错误安装散落在 config/muonium/ 根下的后端文件(只认名单,不误伤)。 */

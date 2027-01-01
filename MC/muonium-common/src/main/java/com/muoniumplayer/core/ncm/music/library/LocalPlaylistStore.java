@@ -409,4 +409,13 @@ public final class LocalPlaylistStore {
         return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
 
+    /** Refresh a committed playlist snapshot on the profile worker. */
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            if (dirty || inBatch) return;
+            PLAYLISTS.clear();
+            loaded = false;
+            load();
+        }
+    }
 }

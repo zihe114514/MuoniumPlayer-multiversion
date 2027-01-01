@@ -1028,7 +1028,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
                     String enumName = entry.setting != null ? entry.setting.name() : null;
                     // 额外键：滑条的枚举名（OSD_WIDTH 这种），旧搜索一直能按它找，不能丢。
                     // 拼音走 withPinyin：标签与说明都带，且命中能换算回原文位置 —— 于是输「ldd」
-                    // 或「lingdongdao」都能搜到「灵动岛」，输说明里的词的拼音也能搜到，命中处还会点亮。
+                    // 或「lingdongdao」都能搜到「状态提示」，输说明里的词的拼音也能搜到，命中处还会点亮。
                     String label = entry.getLabel();
                     documents.add(SettingsSearch.Document.withPinyin(label, entry.description,
                             group.title, category.title, enumName));

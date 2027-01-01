@@ -237,13 +237,13 @@ public final class ClosureCompilerDownload {
             announceProgress(0);
             fetch();
             state = new State(Phase.DONE, 100, null);
-            com.muoniumplayer.render.DownloadDynamicIsland.showLxTranspilerReady();
+            com.muoniumplayer.render.DesktopFeedback.showLxTranspilerReady();
             System.out.println("[MuoniumPlayer/LxTranspiler] 转译器已就位 → "
                     + cachedFile().getAbsolutePath() + "，下次转译脚本时懒加载");
         } catch (Throwable failure) {
             String detail = safeMessage(failure);
             state = new State(Phase.FAILED, 0, detail);
-            com.muoniumplayer.render.DownloadDynamicIsland.showLxTranspilerFailure(detail);
+            com.muoniumplayer.render.DesktopFeedback.showLxTranspilerFailure(detail);
             System.out.println("[MuoniumPlayer/LxTranspiler] 自动下载失败："
                     + failure.getClass().getName() + ": " + failure.getMessage()
                     + "（冷却后自动重试；期间转译环节走原始脚本降级）");
@@ -447,7 +447,7 @@ public final class ClosureCompilerDownload {
             return;
         }
         lastNoticeAtMillis = now;
-        com.muoniumplayer.render.DownloadDynamicIsland.showLxTranspilerProgress(percent);
+        com.muoniumplayer.render.DesktopFeedback.showLxTranspilerProgress(percent);
     }
 
     private static String hex(byte[] bytes) {

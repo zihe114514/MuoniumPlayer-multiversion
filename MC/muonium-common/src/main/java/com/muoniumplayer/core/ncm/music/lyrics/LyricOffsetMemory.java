@@ -2,12 +2,11 @@ package com.muoniumplayer.core.ncm.music.lyrics;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.Gson;
+import com.muoniumplayer.core.settings.JsonConfigStorage;
 import com.muoniumplayer.core.settings.ConfigPaths;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -32,6 +31,7 @@ public final class LyricOffsetMemory {
     /** 单首歌的偏移范围，±10 秒。再大就不是"对不齐"而是"换错歌"了。 */
     private static final long MAX_OFFSET_MILLIS = 10_000L;
 
+    private static final Gson GSON = new Gson();
     private static final Object LOCK = new Object();
     private static Map<String, Long> cache;
 
@@ -85,8 +85,7 @@ public final class LyricOffsetMemory {
         try {
             File source = ConfigPaths.LYRIC_OFFSETS;
             if (!source.isFile()) return cache;
-            String text = new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
-            JsonElement parsed = new JsonParser().parse(text);
+            JsonElement parsed = JsonConfigStorage.readObject(source, GSON);
             if (parsed == null || !parsed.isJsonObject()) return cache;
             for (Map.Entry<String, JsonElement> entry : parsed.getAsJsonObject().entrySet()) {
                 JsonElement value = entry.getValue();
@@ -114,10 +113,17 @@ public final class LyricOffsetMemory {
             File target = ConfigPaths.LYRIC_OFFSETS;
             File parent = target.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
-            Files.write(target.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
+            JsonConfigStorage.writeObject(target, GSON, root);
         } catch (Throwable failure) {
             // 写不进去就只留内存值,静默跳过持久化。
             System.err.println("[Music/LyricOffset] 保存失败: " + failure.getMessage());
+        }
+    }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            cache = null;
+            hydrate();
         }
     }
 }

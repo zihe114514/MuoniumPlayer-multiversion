@@ -8,7 +8,6 @@ import com.google.common.util.concurrent.ListenableFuture;
 import com.google.common.util.concurrent.ListenableFutureTask;
 import org.apache.commons.lang3.Validate;
 import com.muoniumplayer.util.logging.Logger;
-import com.muoniumplayer.render.DownloadDynamicIsland;
 import com.muoniumplayer.util.logging.LogManager;
 import java.util.Queue;
 import java.util.concurrent.Callable;
@@ -26,7 +25,6 @@ public final class DesktopTasks {
     private static final Queue<FutureTask<?>> scheduledTasks = Queues.newArrayDeque();
 
     public static void tick() {
-        DownloadDynamicIsland.maintainMusicCardContext();
         long startedAt = System.nanoTime();
         for (int count = 0; count < MAX_MAIN_TASKS_PER_LOOP; count++) {
             FutureTask<?> task;

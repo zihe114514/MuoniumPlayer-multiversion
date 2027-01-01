@@ -8,7 +8,7 @@ import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.player.model.User;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.json.JsonUtils;
 
 import javax.net.ssl.HttpsURLConnection;

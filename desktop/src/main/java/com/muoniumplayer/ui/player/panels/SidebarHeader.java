@@ -8,7 +8,7 @@ import com.muoniumplayer.render.assets.FontManager;
 import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.render.BrandVectorIcons;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.MusicBrandIcons;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.render.font.CFontRenderer;
@@ -357,7 +357,7 @@ class SidebarHeader extends Panel {
             this.menu.menuEntries.get(index).action.run();
         } else if (index >= 0 && mouseButton == 1 && this.menu.menuEntries.get(index) == this.menu.scaleEntry) {
             PlayerPreferences.resetScale();
-            DownloadDynamicIsland.showPlayerScale(PlayerPreferences.getPlayerScalePercent());
+            DesktopFeedback.showPlayerScale(PlayerPreferences.getPlayerScalePercent());
         }
         return true;
     }

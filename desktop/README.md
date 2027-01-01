@@ -7,13 +7,27 @@ MuoniumPlayer Desktop 是独立的 Windows x64 音乐播放器。安装版使用
 1. 双击 MSI 安装，选择位置。可从开始菜单或桌面启动。打开后直接进入播放器首页。
 2. 在“资料库”拖入本地音乐或文件夹，确认导入。点击歌曲播放。空格暂停或恢复，点击底栏封面打开歌词，Ctrl+F 搜索。
 3. 从右上角齿轮打开全局设置。桌面版提供常规、播放、歌词、外观、缓存管理、账号与音源、关于。音乐平台的登录及网络功能依赖相应服务。
-4. 右上角依次是最小化、最大化或还原、关闭。拖动顶栏空白处移动窗口，拖动边缘或四角调整大小。普通窗口为圆角，最大化时贴合工作区。最小化保留播放，关闭主窗口停止播放并退出。Esc 可逐层返回。可从 Windows 已安装应用列表卸载。
+4. 拖动窗口边缘调整大小，拖动顶栏空白处移动窗口。窗口变窄时，导航栏自动折叠为图标，已有的右侧播放队列会收起。点击左上角标志或按 Ctrl+B 可以手动切换，悬停图标查看名称。普通窗口为圆角，最大化时贴合工作区。
+5. 最小化保留任务栏按钮。点击右上角的叉号或按 Alt+F4 默认收起到系统托盘，播放和音量保持不变。单击托盘图标或再次启动程序回到原窗口。右键图标可以切歌、暂停、调音量、拖动进度、切换顺序、查看队列、置顶窗口或打开设置。
+6. 要完全退出，在托盘菜单选择“退出播放器”，或在主窗口按 Ctrl+Q。Esc 逐层返回。在全局设置的“常规设置”里可以更改关闭行为和窗口大小记忆。系统托盘不可用时，收起操作改为最小化。
 
-配置、缓存和账号保存在当前用户的 %LOCALAPPDATA%\MuoniumPlayerDesktop，独立于安装位置和游戏实例。卸载保留用户资料。程序目录中的 DLL 和 lib\fontconfig.bfc 需与 EXE 一起保留。
+## 在线播放
 
-## 桌面窗口
+启动时在后台准备解码组件。可顺序解码的音源在缓冲充足后开始播放，播放条会显示已缓冲的部分。使用磁盘缓存时，只有完整且校验通过的文件才会保存。格式不支持、需要额外处理或索引在文件末尾的音频可能需要等待完整下载。切换窗口或收起到托盘不会触发自动降音量。
+
+## 和游戏版共用音乐资料
+
+同一台电脑、同一 Windows 用户下，两端默认使用 `%LOCALAPPDATA%\MuoniumPlayer`。两端均更新并启用共享模式后，在一端登录、切换音乐账号、退出或修改常用播放设置，另一端通常会在几秒内刷新。网易云用户资料和在线歌单还要等待平台响应。退出账号也会通知另一端。
+
+本地歌单、曲库索引、听歌统计、搜索历史和歌词偏移使用同一份资料。音频文件保留在原位置。游戏 HUD、桌面窗口和运行组件各自管理。使用独立或便携模式的实例会保留自己的资料。此功能仅在本机生效。
+
+首次升级会保留已有的共享资料，按需从旧桌面目录补入缺失的数据。账号凭据由 Windows 当前用户加密保护。窗口偏好保存在桌面工作目录的 config/window.properties。桌面工作目录和日志仍在 `%LOCALAPPDATA%\MuoniumPlayerDesktop`，卸载保留用户资料。程序目录中的 DLL 和 `lib\fontconfig.bfc` 需与 EXE 一起保留。
+
+## 桌面窗口与托盘
 
 [窗口按钮](src/main/java/com/muoniumplayer/desktop/WindowControls.java)负责绘制和命中，[窗口轮廓](src/main/java/com/muoniumplayer/desktop/WindowCorners.java)负责 Windows 圆角。[播放器页面](src/main/java/com/muoniumplayer/ui/player/PlayerScreen.java) 为三个按钮留位，向窗口提供可拖动的顶栏空白区域。桌面端的缩放作用在内容上，窗口边缘始终与播放器贴合。
+
+[托盘图标](src/main/java/com/muoniumplayer/desktop/WindowsTray.java) 接收系统通知。[托盘面板](src/main/java/com/muoniumplayer/desktop/TrayPopup.java) 处理输入和窗口，[布局](src/main/java/com/muoniumplayer/desktop/TrayLayout.java) 与 [绘制](src/main/java/com/muoniumplayer/desktop/TrayPainter.java) 共用同一组操作。[导航栏](src/main/java/com/muoniumplayer/ui/player/panels/NavigateBar.java) 随窗口宽度切换图标和文字。
 
 ## 新功能改哪里
 

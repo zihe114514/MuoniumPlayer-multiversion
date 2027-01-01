@@ -12,7 +12,7 @@ import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FoliaLucideIcons;
 import com.muoniumplayer.render.PlayerQueueIcons;
 import com.muoniumplayer.render.SPlayerIcons;

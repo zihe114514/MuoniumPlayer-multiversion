@@ -262,9 +262,6 @@ public final class GlassBackdrop {
             return false;
         }
         // 聊天音乐卡只借用预糊背景，不依赖琉璃主题或液态折射着色器是否可编译。
-        if (com.muoniumplayer.render.DownloadDynamicIsland.needsMusicCardBackdrop()) {
-            return true;
-        }
         if (com.muoniumplayer.ui.player.PlayerTheme.getTrueGlassAmount() <= 0.001f) {
             return false;
         }
@@ -272,7 +269,6 @@ public final class GlassBackdrop {
             return false;
         }
         return com.muoniumplayer.settings.PlayerConfig.glassSurfacePlayer
-                || com.muoniumplayer.settings.PlayerConfig.glassSurfaceIsland
                 || com.muoniumplayer.settings.PlayerConfig.glassSurfaceDesktopLyric
                 || com.muoniumplayer.settings.PlayerConfig.glassSurfaceEditors;
     }

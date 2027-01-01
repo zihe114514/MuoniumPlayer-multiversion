@@ -75,21 +75,6 @@ final class PlaybackSnapshots {
     }
 
     /** 音乐卡的渲染采样可在准备期间跳过旧播放器时钟查询。 */
-    static PlaybackSnapshot getIslandSnapshot() {
-        Music music = CloudMusic.currentlyPlaying;
-        PlaybackSession session = CloudMusic.currentSession;
-        PlaybackSnapshot identity = new PlaybackSnapshot(session == null ? -1L : session.sessionId,
-                music == null ? -1L : music.getId(), 0L, music == null ? 0L : Math.max(0L, music.getDuration()),
-                false, null, music);
-        PlaybackPresentation presentation = CloudMusic.playbackPresentation();
-        PlaybackSnapshot view = CloudMusic.islandPresentationSnapshot(identity, presentation);
-        if (view.preparing) return view;
-        PlaybackSnapshot actual = current();
-        if (session != null && music != null && CloudMusic.currentSession == session && session.isActive()
-                && actual.sessionId == session.sessionId && session.trackKey.equals(music.getStableKey())
-                && actual.player != null && actual.player != session.player) return identity;
-        return CloudMusic.islandPresentationSnapshot(actual, presentation);
-    }
 
     /**
      * 这一帧有没有一个可用的播放时钟。

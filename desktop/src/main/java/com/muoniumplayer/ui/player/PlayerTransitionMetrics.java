@@ -50,7 +50,7 @@ final class PlayerTransitionMetrics {
     }
 
     void frameEnd(long started) {
-        if (started != 0L && this.opening && !PlayerIslandTransition.needsFrameBudget()
+        if (started != 0L && this.opening && !WindowEntrance.needsFrameBudget()
                 && System.nanoTime() - this.startedAt >= 1_000_000_000L) end();
     }
 

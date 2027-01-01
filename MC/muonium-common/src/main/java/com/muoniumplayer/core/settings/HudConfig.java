@@ -953,12 +953,7 @@ public final class HudConfig {
         }
         try {
             JsonObject o = JsonConfigStorage.readObject(FILE, GSON);
-            lyricPriority = new LyricPriority(getString(o, "lyricFormats", ""), getString(o, "lyricProviders", ""),
-                    getBoolean(o, "lyricSearchOthers", true), getBoolean(o, "lyricOnlineFirst", false),
-                    getBoolean(o, "lyricSourceFirst", false));
-            preferredSwitchPlatform = getString(o, "preferredSwitchPlatform", "");
-            defaultLyricSource = com.muoniumplayer.core.ncm.music.lyrics.LyricSourceMemory.clamp(
-                    getInt(o, "defaultLyricSource", 0));
+            readLyricPreferences(o);
             RenderMode.load(getString(o, "renderBackend", ""), getInt(o, "dx12Fps", 0));
             // 默认值迁移只作用于本机读档，不进 applyJson：applyJson 同时是预设/分享码的应用缝，
             // 外来预设里的值必须原样生效，不能被本机的「旧出厂值」判断改写。
@@ -1021,36 +1016,7 @@ public final class HudConfig {
             // normalBloomStrength 直接忽略：那四项描述的是已经不存在的偏移环画法，
             // 未知键本来就不会报错，读进来反而会把新口径带偏。
             lyricGlowSpread = clamp(getFloat(o, "lyricGlowSpread", lyricGlowSpread), 0.5f, 1.8f);
-            fullscreenGlowStrength = clamp01(getFloat(o, "fullscreenGlowStrength", fullscreenGlowStrength));
-            fullscreenLyricStyle = clampInt(getInt(o, "fullscreenLyricStyle", fullscreenLyricStyle), 0,
-                    FULLSCREEN_LYRIC_STYLE_MAX);
-            int legacyBackground = getInt(o, "fullscreenLyricBackground", -1);
-            int backgroundFallback = legacyBackground == 0 ? 1 : fullscreenLyricBackgroundMode;
-            fullscreenLyricBackgroundMode = clampInt(getInt(o, "fullscreenLyricBackgroundMode",
-                    backgroundFallback), 0, FULLSCREEN_LYRIC_BACKGROUND_MODE_MAX);
-            fullscreenLyricFluidStyle = clampInt(getInt(o, "fullscreenLyricFluidStyle",
-                    fullscreenLyricFluidStyle), 0, FULLSCREEN_LYRIC_FLUID_STYLE_MAX);
-            // 8/9 是渲染层的叠加层内部代号，不是合法底层档位：手改配置写进来
-            // 会画出近乎全黑的透明底并让面板标签错位，归一化回默认档。
-            if (fullscreenLyricFluidStyle == 8 || fullscreenLyricFluidStyle == 9) {
-                fullscreenLyricFluidStyle = 0;
-            }
-            fullscreenLyricFluidSaturation = clamp(getFloat(o, "fullscreenLyricFluidSaturation",
-                    fullscreenLyricFluidSaturation), 0.0f, 200.0f);
-            fullscreenLyricFluidStatic = getBoolean(o, "fullscreenLyricFluidStatic",
-                    fullscreenLyricFluidStatic);
-            fullscreenLyricFluidAudio = clamp(getFloat(o, "fullscreenLyricFluidAudio",
-                    fullscreenLyricFluidAudio), 0.0f, 200.0f);
-            fullscreenLyricBackgroundLayers = clampInt(getInt(o, "fullscreenLyricBackgroundLayers",
-                    fullscreenLyricBackgroundLayers), 0, 3);
-            fullscreenLyricLayerLatentDither = clamp(getFloat(o, "fullscreenLyricLayerLatentDither",
-                    fullscreenLyricLayerLatentDither), 0.0f, 100.0f);
-            fullscreenLyricLayerSora = clamp(getFloat(o, "fullscreenLyricLayerSora",
-                    fullscreenLyricLayerSora), 0.0f, 100.0f);
-            fullscreenLyricEdgeBlur = getBoolean(o, "fullscreenLyricEdgeBlur",
-                    fullscreenLyricEdgeBlur);
-            themeColorSource = clampInt(getInt(o, "themeColorSource", themeColorSource), 0,
-                    THEME_COLOR_SOURCE_MAX);
+            readFullscreen(o);
             osdLyricStyle = clampInt(getInt(o, "osdLyricStyle", osdLyricStyle), 0,
                     OSD_LYRIC_STYLE_MAX);
             blossomBackdropBlur = clamp01(getFloat(o, "blossomBackdropBlur", blossomBackdropBlur));
@@ -1647,5 +1613,63 @@ public final class HudConfig {
             array.add(new JsonPrimitive(present ? (values[i] & 0xFFFFFF) : cadenzaDefaultSlotColor(i)));
         }
         return array;
+    }
+
+    private static void readLyricPreferences(JsonObject o) {
+        lyricPriority = new LyricPriority(getString(o, "lyricFormats", ""), getString(o, "lyricProviders", ""),
+                getBoolean(o, "lyricSearchOthers", true), getBoolean(o, "lyricOnlineFirst", false),
+                getBoolean(o, "lyricSourceFirst", false));
+        preferredSwitchPlatform = getString(o, "preferredSwitchPlatform", "");
+        defaultLyricSource = com.muoniumplayer.core.ncm.music.lyrics.LyricSourceMemory.clamp(
+                getInt(o, "defaultLyricSource", 0));
+    }
+
+    private static void readFullscreen(JsonObject o) {
+        fullscreenGlowStrength = clamp01(getFloat(o, "fullscreenGlowStrength", fullscreenGlowStrength));
+        fullscreenLyricStyle = clampInt(getInt(o, "fullscreenLyricStyle", fullscreenLyricStyle), 0,
+                FULLSCREEN_LYRIC_STYLE_MAX);
+        int legacyBackground = getInt(o, "fullscreenLyricBackground", -1);
+        int backgroundFallback = legacyBackground == 0 ? 1 : fullscreenLyricBackgroundMode;
+        fullscreenLyricBackgroundMode = clampInt(getInt(o, "fullscreenLyricBackgroundMode",
+                backgroundFallback), 0, FULLSCREEN_LYRIC_BACKGROUND_MODE_MAX);
+        fullscreenLyricFluidStyle = clampInt(getInt(o, "fullscreenLyricFluidStyle",
+                fullscreenLyricFluidStyle), 0, FULLSCREEN_LYRIC_FLUID_STYLE_MAX);
+        // 8/9 是渲染层的叠加层内部代号，不是合法底层档位：手改配置写进来
+        // 会画出近乎全黑的透明底并让面板标签错位，归一化回默认档。
+        if (fullscreenLyricFluidStyle == 8 || fullscreenLyricFluidStyle == 9) {
+            fullscreenLyricFluidStyle = 0;
+        }
+        fullscreenLyricFluidSaturation = clamp(getFloat(o, "fullscreenLyricFluidSaturation",
+                fullscreenLyricFluidSaturation), 0.0f, 200.0f);
+        fullscreenLyricFluidStatic = getBoolean(o, "fullscreenLyricFluidStatic",
+                fullscreenLyricFluidStatic);
+        fullscreenLyricFluidAudio = clamp(getFloat(o, "fullscreenLyricFluidAudio",
+                fullscreenLyricFluidAudio), 0.0f, 200.0f);
+        fullscreenLyricBackgroundLayers = clampInt(getInt(o, "fullscreenLyricBackgroundLayers",
+                fullscreenLyricBackgroundLayers), 0, 3);
+        fullscreenLyricLayerLatentDither = clamp(getFloat(o, "fullscreenLyricLayerLatentDither",
+                fullscreenLyricLayerLatentDither), 0.0f, 100.0f);
+        fullscreenLyricLayerSora = clamp(getFloat(o, "fullscreenLyricLayerSora",
+                fullscreenLyricLayerSora), 0.0f, 100.0f);
+        fullscreenLyricEdgeBlur = getBoolean(o, "fullscreenLyricEdgeBlur",
+                fullscreenLyricEdgeBlur);
+        themeColorSource = clampInt(getInt(o, "themeColorSource", themeColorSource), 0,
+                THEME_COLOR_SOURCE_MAX);
+    }
+
+    /** Apply music options on the client thread, leaving host panels and render devices alone. */
+    public static void applyShared(JsonObject o) {
+        if (o == null) return;
+        readLyricPreferences(o);
+        readFullscreen(o);
+        lyricFontScale = clamp(getFloat(o, "lyricFontScale", lyricFontScale), 0.60f, 1.80f);
+        lyricSearchUiScale = clamp(getFloat(o, "lyricSearchUiScale", lyricSearchUiScale), 0.80f, 2.50f);
+        if (o.has("playbackFeed") && o.get("playbackFeed").isJsonPrimitive()) {
+            playbackFeed = normalizePlaybackFeed(o.get("playbackFeed").getAsString());
+        }
+        playerVolume = clamp(getFloat(o, "playerVolume", playerVolume), 0.0f, 1.0f);
+        animatedCoverEnabled = getBoolean(o, "animatedCoverEnabled", animatedCoverEnabled);
+        playerFadeSpeed = clamp(getFloat(o, "playerFadeSpeed", playerFadeSpeed), 0.30f, 3.00f);
+        playerUiSwitchSpeed = clamp(getFloat(o, "playerUiSwitchSpeed", playerUiSwitchSpeed), 0.30f, 3.00f);
     }
 }

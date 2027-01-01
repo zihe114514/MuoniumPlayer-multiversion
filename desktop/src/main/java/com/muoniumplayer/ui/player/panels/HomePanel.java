@@ -490,8 +490,8 @@ public class HomePanel extends NCMPanel {
         }
         if (screen.isContentLayoutReady()) applyPendingLayout();
         else if (laidOutPlaylists == null && pendingUi.pending != null && pendingUi.pending.playlists != null
-                && screen.isOpeningSurfaceReady() && !com.muoniumplayer.ui.player.PlayerIslandTransition.isBusy()
-                && !com.muoniumplayer.ui.player.PlayerIslandTransition.needsFrameBudget()) {
+                && screen.isOpeningSurfaceReady() && !com.muoniumplayer.ui.player.WindowEntrance.isRunning()
+                && !com.muoniumplayer.ui.player.WindowEntrance.needsFrameBudget()) {
             applyPendingLayout();
         }
         this.refreshGridLayout();
@@ -1093,7 +1093,7 @@ public class HomePanel extends NCMPanel {
         if (this.pendingCards == null) return;
 
         int total = this.pendingCards.size();
-        int batchSize = com.muoniumplayer.ui.player.PlayerIslandTransition.needsFrameBudget()
+        int batchSize = com.muoniumplayer.ui.player.WindowEntrance.needsFrameBudget()
                 || !PlayerScreen.getInstance().isContentLayoutReady() ? 1 : CARD_BUILD_BATCH;
         int end = Math.min(total, this.pendingCardIndex + batchSize);
         if (this.pendingCardIndex < end) {
@@ -1125,7 +1125,7 @@ public class HomePanel extends NCMPanel {
 
     private void buildPendingRecommendationRows() {
         int total = this.pendingHomeTracks.size();
-        int batchSize = com.muoniumplayer.ui.player.PlayerIslandTransition.needsFrameBudget()
+        int batchSize = com.muoniumplayer.ui.player.WindowEntrance.needsFrameBudget()
                 || !PlayerScreen.getInstance().isContentLayoutReady() ? 1 : MUSIC_ROW_BUILD_BATCH;
         int end = Math.min(total, this.pendingHomeTrackIndex + batchSize);
         if (this.pendingHomeTrackIndex < end) {

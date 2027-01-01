@@ -11,7 +11,7 @@ import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.source.netease.CloudMusicApi;
 import com.muoniumplayer.source.qishui.QishuiBackend;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.ConfigPaths;
 import com.muoniumplayer.settings.JsonConfigStorage;
 import com.muoniumplayer.util.json.JsonUtils;
@@ -605,7 +605,7 @@ public final class PersonalFmManager {
             return;
         }
         prefetchedNext = candidate;
-        DownloadDynamicIsland.showPersonalFmPrefetched(candidate.getName());
+        DesktopFeedback.showPersonalFmPrefetched(candidate.getName());
         CloudMusic.postView(PlaybackView::panelChanged);
     }
 

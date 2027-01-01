@@ -3,7 +3,7 @@ package com.muoniumplayer.player;
 import com.muoniumplayer.player.model.Album;
 import com.muoniumplayer.player.model.Artist;
 import com.muoniumplayer.player.model.Music;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.lyrics.LyricLine;
 import com.muoniumplayer.settings.PlayerConfig;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * {@link CloudMusic#getSnapshot()} 这一个时钟入口分叉一次。之所以这样接而不是另建一套
  * 「外部播放状态」抽象：本模组的播放态消费点是散着的（曲名 80 处、歌词 64 处、当前行 55 处），
  * 新开一条通路意味着那十几处界面全都要各写一份分支；而反过来只要写出一个真的
- * {@link Music} 和一条合法会话，桌面歌词、全屏歌词页、灵动岛、封面三级优先链、
+ * {@link Music} 和一条合法会话，桌面歌词、全屏歌词页、封面三级优先链、
  * 手动选词、歌词偏移、重取歌词这些能力是一次不改就全部可用的。</p>
  *
  * <p>反过来，它也是唯一一个会把内部播放挡在外面的地方：镜像开着的时候 {@link CloudMusic}
@@ -311,10 +311,10 @@ public final class ExternalPlayback {
             // 不会污染歌词缓存）；仍然没有才是真正的「无词」。
             if (resolution.lrclibLyrics != null && !resolution.lrclibLyrics.isEmpty()) {
                 CloudMusic.applyLyricTimeline(session, null, resolution.lrclibLyrics);
-                notifyIsland("歌词来自 LRCLIB（曲库未收录）", false);
+                reportStatus("歌词来自 LRCLIB（曲库未收录）", false);
             } else {
                 CloudMusic.applyLyricTimeline(session, null, Collections.<LyricLine>emptyList());
-                notifyIsland("曲库里没匹配到这首歌 · 无词", false);
+                reportStatus("曲库里没匹配到这首歌 · 无词", false);
             }
         } else {
             CloudMusic.loadLyric(music, session);
@@ -362,7 +362,7 @@ public final class ExternalPlayback {
     /** 让出播放态：把镜像写进去的那几个字段收干净，回到「内部播放器说了算」。 */
     private static void detach(String reasonForUser) {
         if (!mirroring && appliedTrackKey.isEmpty()) {
-            if (!reasonForUser.isEmpty()) notifyIsland(reasonForUser, true);
+            if (!reasonForUser.isEmpty()) reportStatus(reasonForUser, true);
             return;
         }
         mirroring = false;
@@ -381,7 +381,7 @@ public final class ExternalPlayback {
         raw = ExternalSnapshot.NONE;
         ExternalArtwork.clear();
         CloudMusic.clearExternalMirrorState();
-        if (!reasonForUser.isEmpty()) notifyIsland(reasonForUser, true);
+        if (!reasonForUser.isEmpty()) reportStatus(reasonForUser, true);
     }
 
     // ── 反向控制 ────────────────────────────────────────────────────────────────
@@ -481,7 +481,7 @@ public final class ExternalPlayback {
         long now = System.currentTimeMillis();
         if (now - noVolumeNoticeAtMs < 3_000L) return;
         noVolumeNoticeAtMs = now;
-        notifyIsland("这台播放器没有可调的音量（独占模式或没配上会话）", true);
+        reportStatus("这台播放器没有可调的音量（独占模式或没配上会话）", true);
     }
 
     /**
@@ -549,7 +549,7 @@ public final class ExternalPlayback {
 
     public static void toggle() {
         if (!canToggle()) {
-            notifyIsland("外部播放器不接受暂停/继续", true);
+            reportStatus("外部播放器不接受暂停/继续", true);
             return;
         }
         ExternalMediaService.sendCommand("toggle");
@@ -557,7 +557,7 @@ public final class ExternalPlayback {
 
     public static void next() {
         if (!canNext()) {
-            notifyIsland("外部播放器不接受「下一首」", true);
+            reportStatus("外部播放器不接受「下一首」", true);
             return;
         }
         ExternalMediaService.sendCommand("next");
@@ -565,7 +565,7 @@ public final class ExternalPlayback {
 
     public static void previous() {
         if (!canPrevious()) {
-            notifyIsland("外部播放器不接受「上一首」", true);
+            reportStatus("外部播放器不接受「上一首」", true);
             return;
         }
         ExternalMediaService.sendCommand("prev");
@@ -579,7 +579,7 @@ public final class ExternalPlayback {
      */
     public static void seekTo(long positionMs) {
         if (!canSeek()) {
-            notifyIsland("外部播放器不接受拖动进度", true);
+            reportStatus("外部播放器不接受拖动进度", true);
             return;
         }
         ExternalMediaService.seekTo(positionMs);
@@ -592,7 +592,7 @@ public final class ExternalPlayback {
         String label = "seek".equals(key) ? "调整进度"
                 : "next".equals(key) ? "下一首"
                 : "prev".equals(key) ? "上一首" : "播放/暂停";
-        notifyIsland("外部播放器没响应「" + label + "」"
+        reportStatus("外部播放器没响应「" + label + "」"
                 + (!ExternalMediaService.snapshot().hasSession() ? "（会话已结束）" : ""), true);
     }
 
@@ -605,7 +605,7 @@ public final class ExternalPlayback {
      */
     public static boolean refuseInternalPlayback() {
         if (!mirroring) return false;
-        notifyIsland("系统播放器镜像开启中，先关镜像才能用内置播放", true);
+        reportStatus("系统播放器镜像开启中，先关镜像才能用内置播放", true);
         return true;
     }
 
@@ -613,9 +613,9 @@ public final class ExternalPlayback {
      * @param success true 走成功外观（接管成功、状态告知）；false 走失败外观
      *                （外部播放器不接受命令、曲库里没匹配到、镜像挡下内部起播）
      */
-    private static void notifyIsland(String detail, boolean success) {
+    private static void reportStatus(String detail, boolean success) {
         try {
-            DownloadDynamicIsland.showExternalMedia(detail, success);
+            DesktopFeedback.showExternalMedia(detail, success);
         } catch (Throwable ignored) {
             // 岛没起来也不该影响镜像本身；这条通知纯属可选反馈。
         }
@@ -629,7 +629,7 @@ public final class ExternalPlayback {
         String artist = music.getArtists() == null || music.getArtists().isEmpty()
                 ? "" : music.getArtists().get(0).getName();
         String detail = artist.isEmpty() ? music.getName() : music.getName() + " - " + artist;
-        notifyIsland("正在镜像 " + ExternalMediaService.appLabel(snapshot.app()) + "：" + detail, false);
+        reportStatus("正在镜像 " + ExternalMediaService.appLabel(snapshot.app()) + "：" + detail, false);
     }
 
     private static void announceNoSessionOnce() {

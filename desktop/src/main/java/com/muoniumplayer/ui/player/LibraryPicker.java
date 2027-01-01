@@ -4,7 +4,7 @@ import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.library.LibraryIndex.Source;
 import com.muoniumplayer.library.LibraryIndex.Track;
 import com.muoniumplayer.library.MusicLibrary;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
 import javax.swing.JFileChooser;
@@ -26,7 +26,7 @@ public final class LibraryPicker {
             PlayerScreen.getInstance().openConfirmation("确认重新关联？",
                     "将「" + track.title() + "」关联到 " + path.toAbsolutePath() + "。原文件不会被改动。", "关联", () -> {
                         if (!MusicLibrary.instance().relocate(track, path))
-                            DownloadDynamicIsland.showModelOperationResult("资料库", "请等当前扫描完成后重试", false);
+                            DesktopFeedback.showModelOperationResult("资料库", "请等当前扫描完成后重试", false);
                     });
             return true;
         });
@@ -44,7 +44,7 @@ public final class LibraryPicker {
     }
 
     private static void unavailable() {
-        DownloadDynamicIsland.showModelOperationResult("资料库", "资料库正在忙，请稍后重试", false);
+        DesktopFeedback.showModelOperationResult("资料库", "资料库正在忙，请稍后重试", false);
     }
 
     public static void playlists() {
@@ -70,7 +70,7 @@ public final class LibraryPicker {
     public static CompletableFuture<Boolean> choose(boolean files, boolean recursive) {
         MusicLibrary library = MusicLibrary.instance();
         if (library.busy() || !library.ready()) {
-            DownloadDynamicIsland.showModelOperationResult("资料库", library.status(), false);
+            DesktopFeedback.showModelOperationResult("资料库", library.status(), false);
             return CompletableFuture.completedFuture(false);
         }
         return select(files ? "选择音乐文件" : recursive ? "添加音乐文件夹（包含子目录）" : "仅添加当前目录",
@@ -102,7 +102,7 @@ public final class LibraryPicker {
                     || screen.playlistCreateSheet != create || screen.playlistImportOverlay != imported) return false;
             if (failure != null) {
                 System.err.println("[MuoniumPlayer/Library] Desktop picker unavailable: " + failure);
-                DownloadDynamicIsland.showModelOperationResult("资料库", "系统文件选择器不可用", false);
+                DesktopFeedback.showModelOperationResult("资料库", "系统文件选择器不可用", false);
                 return false;
             }
             if (paths.isEmpty()) return false;

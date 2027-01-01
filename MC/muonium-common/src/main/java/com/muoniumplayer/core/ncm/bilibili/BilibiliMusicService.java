@@ -962,4 +962,10 @@ public final class BilibiliMusicService {
             this.expiresAt = expiresAt;
         }
     }
+
+    public static void reloadSharedAccount() {
+        BilibiliSessionStore.reloadSharedAccount();
+        invalidateVipCache();
+        BilibiliFavoriteService.clearAccountCaches();
+    }
 }

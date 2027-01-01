@@ -1,6 +1,7 @@
 package com.muoniumplayer.desktop;
 
 import com.muoniumplayer.host.PlayerWindow;
+import com.muoniumplayer.settings.DesktopLayout;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
 import org.lwjgl.sdl.SDL_HitTest;
@@ -15,7 +16,10 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
     private final long window;
     private final long gl;
     private int width, height, logicalWidth, logicalHeight, x, y;
-    private boolean pointerKnown, showOnPresent;
+    private boolean pointerKnown, showOnPresent, inTray;
+    private final DesktopLayout preference;
+    private boolean restoreMaximized, lastMaximized;
+    private int normalWidth, normalHeight;
     private Resolution resolution;
     private final WindowControls controls = new WindowControls();
     private SDL_HitTest hitTest;
@@ -30,6 +34,7 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
         require(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE));
         require(SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8));
         require(SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8));
+        preference = customFrame && !hidden ? new DesktopLayout() : null;
         long flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
         if (customFrame) flags |= SDL_WINDOW_BORDERLESS;
         int initialWidth = 480, initialHeight = 300;
@@ -39,8 +44,15 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
                 require(SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), bounds));
                 initialWidth = Math.max(720, Math.min(1440, Math.round(bounds.w() * .85f)));
                 initialHeight = Math.max(460, Math.min(900, Math.round(bounds.h() * .86f)));
+                if (preference != null) {
+                    initialWidth = preference.size("width", initialWidth, 720, bounds.w());
+                    initialHeight = preference.size("height", initialHeight, 460, bounds.h());
+                    restoreMaximized = preference.maximized();
+                }
             }
         }
+        normalWidth = initialWidth;
+        normalHeight = initialHeight;
         showOnPresent = !hidden;
         window = SDL_CreateWindow("MuoniumPlayer", initialWidth, initialHeight, flags | SDL_WINDOW_HIDDEN);
         require(window != 0);
@@ -89,12 +101,21 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
             logicalWidth = Math.max(1, w.get(0));
             logicalHeight = Math.max(1, h.get(0));
             controls.resize(width, height, SDL_GetWindowDisplayScale(window), maximized());
-            if (corners != null && !minimized()) corners.update(width, height, controls.radius());
+            if (!inTray && !minimized()) {
+                if (corners != null) corners.update(width, height, controls.radius());
+                lastMaximized = maximized();
+                if (!lastMaximized && !restoreMaximized && logicalWidth >= 720 && logicalHeight >= 460) {
+                    normalWidth = logicalWidth;
+                    normalHeight = logicalHeight;
+                }
+            }
             if (!pointerKnown) {
                 var mx = stack.mallocFloat(1);
                 var my = stack.mallocFloat(1);
-                SDL_GetMouseState(mx, my);
-                motion(mx.get(0), my.get(0));
+                if ((SDL_GetWindowFlags(window) & SDL_WINDOW_MOUSE_FOCUS) != 0) {
+                    SDL_GetMouseState(mx, my);
+                    motion(mx.get(0), my.get(0));
+                } else motion(-1, -1);
             } else updatePointer();
             // UI input uses framebuffer pixels, independent of the OS display scaling factor.
             if (resolution == null || width != resolution.width() || height != resolution.height()) {
@@ -124,8 +145,33 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
     @Override public void titleBar(double left, double right, double height) { controls.titleBar(left, right, height); }
     long handle() { return window; }
     WindowControls controls() { return controls; }
+    boolean pinned() { return (SDL_GetWindowFlags(window) & SDL_WINDOW_ALWAYS_ON_TOP) != 0; }
+    void togglePin() {
+        if (!SDL_SetWindowAlwaysOnTop(window, !pinned()))
+            System.err.println("[Desktop] Pin request failed: " + SDL_GetError());
+    }
+
     boolean maximized() { return (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0; }
     void minimize() { require(SDL_MinimizeWindow(window)); }
+    boolean inTray() { return inTray; }
+    boolean suspended() { return inTray || minimized(); }
+    boolean hideToTray() {
+        if (!SDL_HideWindow(window)) return false;
+        inTray = true;
+        showOnPresent = false;
+        return true;
+    }
+    void activate() {
+        if (inTray && !SDL_ShowWindow(window)) {
+            System.err.println("[Desktop] Cannot show window: " + SDL_GetError());
+            return;
+        }
+        inTray = false;
+        if (minimized()) SDL_RestoreWindow(window);
+        if (lastMaximized && !maximized()) SDL_MaximizeWindow(window);
+        SDL_RaiseWindow(window);
+        refresh();
+    }
     void restore() { require(SDL_RestoreWindow(window)); }
     void toggleMaximize() {
         if (maximized()) restore();
@@ -144,6 +190,10 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
         if (showOnPresent) {
             require(SDL_ShowWindow(window));
             showOnPresent = false;
+            if (restoreMaximized) {
+                restoreMaximized = false;
+                SDL_MaximizeWindow(window);
+            }
         }
     }
     @Override public int pixelWidth() { return width; }
@@ -153,6 +203,7 @@ final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
     @Override public Resolution resolution() { return resolution; }
 
     @Override public void close() {
+        if (preference != null) preference.save(normalWidth, normalHeight, lastMaximized);
         GL.setCapabilities(null);
         try {
             require(SDL_GL_DestroyContext(gl));

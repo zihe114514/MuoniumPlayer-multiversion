@@ -7,6 +7,12 @@
 
 两端分别拥有页面、播放、设置、图形资源和构建输入。桌面源码来自拆分时的可运行版本，之后分别维护。没有从一个产品覆盖另一个产品的步骤。移植修复时先看接收端的调用和测试，再把需要的行为带过去。
 
+## 账号与数据互通
+
+共享的是运行时资料格式。游戏侧从 [账号变更处理](../MC/muonium-common/src/main/java/com/muoniumplayer/core/ncm/music/AccountEvents.java) 进入，桌面侧看 [账号变更处理](../desktop/src/main/java/com/muoniumplayer/player/AccountEvents.java)。新增共享配置时，核对两端的 ConfigPaths 文件名、默认值和删除语义。只保存自己修改的键，保留另一端独有的值。一个文件有多项偏好时，首次打开空目录也要记录默认快照。
+
+回归时使用不同的临时工作目录和同一个临时 LOCALAPPDATA。先测单端首次启动与旧数据迁移，再保持两端运行，从两边分别测试切换音源、添加歌单、登录和退出。两端刚启动时分别改动不同偏好，确认合并后重启仍保留。账号测试仅用临时数据。桌面的原生包还需验证登录资料反序列化、凭据读写和头像加载。
+
 ## 路径变化
 
 - 旧的游戏版本目录、muonium-common、mpparty-common、mpserver-core、gradle、native、muonium-native、工具和游戏文档已整体迁到 [MC](../MC)。每棵版本树内部和相邻共享目录的相对路径保留。

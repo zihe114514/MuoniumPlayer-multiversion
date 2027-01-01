@@ -822,7 +822,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     }
 
     private boolean allowAppleLyricPointer() {
-        return allowLyricPointer() && !CoverHeroTransition.isRunning() && !PlayerIslandTransition.isRunning();
+        return allowLyricPointer() && !CoverHeroTransition.isRunning() && !WindowEntrance.isRunning();
     }
 
     private void invalidateLyricPointers() {
@@ -1801,7 +1801,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 - FontManager.music40.getStringWidthD("J");
         double volumeBarXOffset = elementsXOffset + FontManager.music40.getStringWidthD("I") - 2;
         // 两个播放器界面都委托到这个确切控件，使拖拽行为、主题颜色、
-        //悬停动画和灵动岛反馈保持同步。
+        //悬停动画和状态提示反馈保持同步。
         boolean hoveringVolumeBar = volumeControl.render(mouseX, mouseY, elementsXOffset - 8,
                 volumeBarYOffset, progressBarWidth + 12.0, alpha);
 

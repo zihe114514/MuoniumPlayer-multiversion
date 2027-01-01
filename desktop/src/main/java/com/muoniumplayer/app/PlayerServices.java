@@ -30,6 +30,13 @@ public final class PlayerServices {
         SwitchSourceSettings.load();
         com.muoniumplayer.source.lxsource.ClosureCompilerDownload.ensureDownload();
         MultiThreadingUtil.runAsync(LxSourceService::init);
+        // Stage the packaged codec on a worker, without opening an output device at launch.
+        MultiThreadingUtil.runAsync(() -> {
+            try { com.muoniumplayer.audio.ffmpeg.FfmpegRuntime.ensureLoaded(); }
+            catch (java.io.IOException | LinkageError unavailable) {
+                System.err.println("[Desktop] Decoder warmup failed: " + unavailable.getClass().getSimpleName());
+            }
+        });
         CloudMusic.quality = PlayerPreferences.getAudioQuality();
         CloudMusic.bindView(new PlayerView());
         MultiThreadingUtil.runAsync(CloudMusic::initNCM);

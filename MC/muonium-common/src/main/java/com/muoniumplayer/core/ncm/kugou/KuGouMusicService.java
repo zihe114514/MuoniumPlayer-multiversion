@@ -1713,4 +1713,13 @@ public final class KuGouMusicService {
     private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
+
+    public static void reloadSharedAccount() {
+        KuGouDevice.reloadSharedAccount();
+        clearPlaylistCache();
+        PROBED_TRACKS.clear();
+        KuGouAuth.invalidate();
+        KuGouMembership.invalidate();
+        clearAccountDetail();
+    }
 }

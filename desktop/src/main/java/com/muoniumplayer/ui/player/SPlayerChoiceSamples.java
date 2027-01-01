@@ -1,6 +1,5 @@
 package com.muoniumplayer.ui.player;
 
-import com.muoniumplayer.render.DownloadDynamicIsland.DynamicIslandStyle;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.ui.components.motion.SettingsMotion;
 import com.muoniumplayer.ui.components.motion.Tween;
@@ -36,7 +35,6 @@ final class SPlayerChoiceSamples {
         this.names = names;
         width = switch (kind) {
             case ANCHOR -> 77;
-            case ISLAND -> 101;
             case SPECTRUM, LYRICS -> 132;
             case SONG_CARD -> 110;
         };
@@ -91,7 +89,6 @@ final class SPlayerChoiceSamples {
                 double size = u * (1 + .06 * hover - .08 * down);
                 SkijaGfx.scale(size, size);
                 switch (kind) {
-                    case ISLAND -> island(names[i]);
                     case ANCHOR -> anchor(i);
                     case SPECTRUM -> spectrum(i == 1);
                     case LYRICS -> lyrics(i == 1);
@@ -102,37 +99,6 @@ final class SPlayerChoiceSamples {
             }
             textCentered(fonts.get(12.5 * u, false), names[i], left, top + 52 * u,
                     width * u, a(mix(fg, p.onSurface(), .28 * hover), 1, alpha));
-        }
-    }
-
-    private void island(String name) {
-        double wave = Math.sin(phase * 2) * energy;
-        boolean compact = name.equals(DynamicIslandStyle.COMPACT.getDisplayName());
-        boolean glass = name.equals(DynamicIslandStyle.LIQUID_GLASS.getDisplayName());
-        boolean bounce = name.equals(DynamicIslandStyle.BOUNCE.getDisplayName());
-        boolean music = name.equals(DynamicIslandStyle.MUSIC_CAPSULE.getDisplayName());
-        double w = (compact ? 47 : 74) + 4 * wave;
-        double h = compact ? 16 : bounce ? 23 + wave * 4 : 21;
-        if (glass) {
-            SkijaShapes.roundedRectGradient(-w * .5, -h * .5, w, h, h * .5,
-                    a(palette.primary(), .48, opacity), a(palette.onSurface(), .12, opacity), true);
-        } else {
-            fill(-w * .5, -h * .5, w, h, h * .5, a(palette.surface(), .90, opacity));
-        }
-        stroke(-w * .5, -h * .5, w, h, h * .5, 1, a(palette.primary(), glass ? .85 : .22, opacity));
-        if (music) {
-            SPlayerIcons.draw(SPlayerIcons.AUDIO_LINES, -23, 0, 13, accent);
-            fill(-12, -1.5, 24, 3, 1.5, ink);
-            for (int j = 0; j < 4; j++) {
-                double bar = 5 + 3 * Math.cos(j * 4.2 + phase * 3) * energy + j;
-                fill(17 + j * 3, -bar / 2, 1.8, bar, 1, accent);
-            }
-        } else {
-            circle(-w * .5 + h * .5, 0, h * .21, accent);
-            double left = -w * .5 + h;
-            double available = w - h * 1.55;
-            fill(left, bounce ? -4 : -1.5, available * (.83 + .12 * wave), 3, 1.5, ink);
-            if (bounce) fill(left, 2, available * .56, 2.5, 1.25, accent);
         }
     }
 

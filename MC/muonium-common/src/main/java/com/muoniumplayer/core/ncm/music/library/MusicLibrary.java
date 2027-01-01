@@ -304,4 +304,30 @@ public final class MusicLibrary {
         });
         return true;
     }
+
+    /** Serialize peer reloads with scans and edits. Do not rescan the filesystem or re-publish the index. */
+    public void reloadShared() {
+        edits.execute(() -> {
+            attachments.read();
+            rules.load();
+            try {
+                File file = UserStorage.file("userdata", "library_favorites.json");
+                favorites = file.isFile() ? Set.copyOf(JsonConfigStorage.readObject(file, gson).keySet()) : Set.of();
+            } catch (IOException | RuntimeException failure) {
+                favoriteError = "收藏同步失败，请检查资料库";
+            }
+        });
+        scanner.execute(() -> {
+            if (index == null) return;
+            try {
+                metadata.load();
+                raw = index.read();
+                show(metadata.apply(raw));
+                playlistRevision++;
+                com.muoniumplayer.core.ncm.music.CloudMusic.notifyLibraryChanged();
+            } catch (IOException | RuntimeException failure) {
+                status = "资料库同步失败，请检查索引";
+            }
+        });
+    }
 }

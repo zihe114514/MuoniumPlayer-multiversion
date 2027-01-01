@@ -241,4 +241,12 @@ final class BilibiliSessionStore {
             return this;
         }
     }
+
+    static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            loaded = false;
+            ensureLoaded();
+            current = new Session(data);
+        }
+    }
 }

@@ -13,7 +13,7 @@ import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.player.model.User;
 import com.muoniumplayer.source.netease.NeteaseLibrary;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FontelloIcons;
 import com.muoniumplayer.render.GlassLook;
 import com.muoniumplayer.render.SPlayerIcons;
@@ -489,7 +489,7 @@ public class PlaylistPanel extends NCMPanel {
                         musicsLoading = false;
                         if (source.hasPreview()) {
                             contentSlot.showContent();
-                            DownloadDynamicIsland.showModelOperationResult("歌单",
+                            DesktopFeedback.showModelOperationResult("歌单",
                                     "其余曲目加载中断，可在更多菜单中重试", false);
                             return;
                         }
@@ -762,7 +762,7 @@ public class PlaylistPanel extends NCMPanel {
                                         : qq ? MusicServices.QQ.deleteQQPlaylist(this.playList.getPlatformPlaylistId())
                                         : QishuiMusicService.deleteCloudPlaylist(this.playList.getPlatformPlaylistId());
                                 MultiThreadingUtil.runOnMainThread(() -> {
-                                    DownloadDynamicIsland.showModelOperationResult(netease ? "网易云歌单"
+                                    DesktopFeedback.showModelOperationResult(netease ? "网易云歌单"
                                                     : bodian ? "波点音乐歌单"
                                                     : qq ? "QQ 音乐歌单" : "汽水云歌单",
                                             ok ? "已删除「" + this.playList.getName() + "」"
@@ -845,7 +845,7 @@ public class PlaylistPanel extends NCMPanel {
                 PlayerScreen.getInstance().openConfirmation("从歌单移除？",
                         "将把选中的 " + this.batch.size() + " 首从「" + PlaylistPanel.this.playList.getName() + "」移除。",
                         "移除", () -> this.batch.remove(PlaylistPanel.this.loadedMusics(),
-                                (message, success) -> DownloadDynamicIsland.showModelOperationResult(
+                                (message, success) -> DesktopFeedback.showModelOperationResult(
                                         "批量操作", message, success)));
                 return true;
             });
@@ -1058,7 +1058,7 @@ public class PlaylistPanel extends NCMPanel {
                     else {
                         target.setSubscribed(!desired);
                         if (PlayerScreen.getInstance().getCurrentPanel() == this) {
-                            com.muoniumplayer.render.DownloadDynamicIsland.showModelOperationResult(
+                            com.muoniumplayer.render.DesktopFeedback.showModelOperationResult(
                                     "收藏歌单", "服务端未确认变更，已恢复原状态", false);
                         }
                     }

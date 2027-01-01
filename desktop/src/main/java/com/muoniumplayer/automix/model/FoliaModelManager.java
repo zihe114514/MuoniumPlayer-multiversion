@@ -2,7 +2,7 @@ package com.muoniumplayer.automix.model;
 
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.automix.inference.PortablePlatform;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.network.HttpDownloadRace;
 import com.muoniumplayer.util.network.MirrorSource;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
@@ -353,22 +353,22 @@ public final class FoliaModelManager {
             String detail; boolean ok;
             ACTIVE_DOWNLOADS.put(kind, 0.0);
             ACTIVE_INSTALLS.remove(kind);
-            DownloadDynamicIsland.beginDownload();
-            DownloadDynamicIsland.updateSpeed(kind.label + " · 准备连接");
+            DesktopFeedback.beginDownload();
+            DesktopFeedback.updateSpeed(kind.label + " · 准备连接");
             try {
                 download(kind, (done, total) -> {
                     double progress = total > 0L ? done / (double) total : 0.0;
                     ACTIVE_DOWNLOADS.put(kind, Math.max(0.0, Math.min(1.0, progress)));
-                    DownloadDynamicIsland.updateProgress(progress);
-                    DownloadDynamicIsland.updateSpeed(kind.label + " · "
+                    DesktopFeedback.updateProgress(progress);
+                    DesktopFeedback.updateSpeed(kind.label + " · "
                             + formatBytes(done) + (total > 0L ? " / " + formatBytes(total) : ""));
                 });
                 ACTIVE_DOWNLOADS.put(kind, 1.0);
                 ACTIVE_INSTALLS.add(kind);
-                DownloadDynamicIsland.finishDownload();
+                DesktopFeedback.finishDownload();
                 detail = kind.label + " 已安装"; ok = true;
             } catch (Throwable failure) {
-                DownloadDynamicIsland.cancelDownload();
+                DesktopFeedback.cancelDownload();
                 detail = kind.label + " 安装失败: " + safeMessage(failure); ok = false;
             } finally {
                 ACTIVE_DOWNLOADS.remove(kind);

@@ -135,7 +135,7 @@ public final class LocalMusicLibrary {
     /** Location 是逻辑名；本地封面要落成物理文件，得按同一规则拼出物理路径。 */
     private static File physicalCoverFile(Music music) {
         // Music.getCoverLocation() = "muonium/textures/music/<stableKey>/cover.png"。
-        // 纹理根在 assets 里，但 DownloadDynamicIsland / 静态封面的运行时贴图走的是
+        // 纹理根在 assets 里，但 DesktopFeedback / 静态封面的运行时贴图走的是
         // 可写目录；这里沿用本地缓存的目录约定，落 ConfigPaths.LOCAL_ART_DIR，
         // 由封面加载链的 LOCAL 分支显式指向这里（见 MusicCoverService）。
         try {

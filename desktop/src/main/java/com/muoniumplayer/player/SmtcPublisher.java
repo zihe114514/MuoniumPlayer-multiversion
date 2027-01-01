@@ -4,7 +4,7 @@ import com.google.gson.JsonObject;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.library.LocalMusicLibrary;
 import com.muoniumplayer.source.spotify.SpotifyConnectMirror;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.ConfigPaths;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -217,7 +217,7 @@ public final class SmtcPublisher {
         if (warnedAlreadyRunning) return;
         warnedAlreadyRunning = true;
         try {
-            DownloadDynamicIsland.showExternalMedia(
+            DesktopFeedback.showExternalMedia(
                     "系统媒体会话已被另一个实例占用，本次不再发布", false);
         } catch (Throwable ignored) {
         }

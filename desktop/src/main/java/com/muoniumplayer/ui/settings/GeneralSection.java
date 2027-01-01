@@ -3,6 +3,7 @@ package com.muoniumplayer.ui.settings;
 
 import com.muoniumplayer.player.ExternalPlayback;
 import com.muoniumplayer.render.SettingsIcons;
+import com.muoniumplayer.settings.DesktopLayout;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.settings.PlayerSetting;
 
@@ -21,8 +22,12 @@ final class GeneralSection {
 
     private static Group window() {
         return new Group("窗口与缩放", SettingsIcons.RULER,
+            toggle("关闭时收起到托盘", "继续播放音乐。右键托盘图标选择退出，或按 Ctrl+Q 退出",
+                    DesktopLayout::closeToTray, DesktopLayout::toggleCloseToTray),
+            toggle("记住窗口大小", "下次启动时恢复窗口尺寸和最大化状态",
+                    DesktopLayout::rememberSize, DesktopLayout::toggleRememberSize),
             toggle("窗口自适应缩放",
-                    "随窗口大小自动调整界面布局",
+                    "随窗口调整界面。点击左上角标志或按 Ctrl+B 切换导航栏",
                     PlayerPreferences::isWindowAdaptiveScaleEnabled,
                     PlayerPreferences::toggleWindowAdaptiveScale).sample(MotionSample.WINDOW));
     }
@@ -30,7 +35,7 @@ final class GeneralSection {
     private static Group motion() {
         return new Group("过渡与动画", SettingsIcons.SPEED,
             slider(PlayerSetting.PLAYER_FADE_SPEED,
-                    "调节播放器打开与关闭时的渐变速度").sample(MotionSample.PLAYER),
+                    "调节打开播放器时的淡入速度").sample(MotionSample.PLAYER),
             slider(PlayerSetting.PLAYER_UI_SWITCH_SPEED,
                     "调节切页、封面接力和浮层的速度").sample(MotionSample.PAGE));
     }

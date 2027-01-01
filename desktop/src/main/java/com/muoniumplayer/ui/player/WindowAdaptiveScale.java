@@ -112,42 +112,6 @@ public final class WindowAdaptiveScale {
         return smaller <= 0.0 ? 1.0 : 1.0 / smaller;
     }
 
-    // ------------------------------------------------------------------
-    // 灵动岛锚点：布局轴 → 当前上下文坐标
-    // ------------------------------------------------------------------
-
-    /**
-     * 灵动岛锚点（固定按布局轴上报）→ 当前渲染上下文的坐标。
-     *
-     * <p>锚点生产方（{@code DownloadDynamicIsland.getAnchorBounds}）不进任何固定布局括号、
-     * 也不依赖「窗口自适应缩放」开关，恒按布局轴书写；消费方（播放器展开/收回转场、岛内
-     * 搜索浮层）则工作在两种上下文之一：固定布局括号内几何本身就是布局轴（恒等），GUI 轴
-     * 模式下要乘 correction 折算成本上下文的坐标 —— 转场内部随后会再用 {@link #toLayoutX}
-     * 系列换回布局轴，两段相乘恰好把锚点送到播放器的布局坐标系。</p>
-     */
-    public static double islandToCurrentX(double value) {
-        return RenderSystem.FIXED_SCALE ? value : value * correctionX();
-    }
-
-    public static double islandToCurrentY(double value) {
-        return RenderSystem.FIXED_SCALE ? value : value * correctionY();
-    }
-
-    public static double islandToCurrentWidth(double value) {
-        return RenderSystem.FIXED_SCALE ? value : value * correctionX();
-    }
-
-    public static double islandToCurrentHeight(double value) {
-        return RenderSystem.FIXED_SCALE ? value : value * correctionY();
-    }
-
-    /** 半径用 X/Y correction 的均值折算，与 {@link #toLayoutRadius(double)} 互为镜像。 */
-    public static double islandToCurrentRadius(double value) {
-        if (RenderSystem.FIXED_SCALE) return value;
-        double scaleX = correctionX();
-        double scaleY = correctionY();
-        return scaleX <= 0.0 || scaleY <= 0.0 ? value : value * ((scaleX + scaleY) * .5);
-    }
 
     // ------------------------------------------------------------------
     // CSS px 那一档布局（folia 风格的 HUD 设置界面用）

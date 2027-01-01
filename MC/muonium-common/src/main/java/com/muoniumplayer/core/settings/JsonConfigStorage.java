@@ -22,6 +22,11 @@ public final class JsonConfigStorage {
     private JsonConfigStorage() {
     }
 
+    /** The first edit must not overwrite another process's change with an untouched default. */
+    public static void rememberDefaults(File file, JsonObject defaults) {
+        UserStorage.remember(file.toPath(), defaults);
+    }
+
     public static JsonObject readObject(File file, Gson gson) throws IOException {
         if (AccountStorage.protectedFile(file.toPath()))
             return gson.fromJson(AccountStorage.text(file.toPath()), JsonObject.class);

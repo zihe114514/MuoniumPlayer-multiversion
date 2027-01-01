@@ -31,11 +31,14 @@ final class DesktopEvents implements AutoCloseable {
 
     void poll(SDL_Event event) throws IOException {
         while (app.running() && SDL_PollEvent(event)) dispatch(event);
+        app.pumpDesktop();
     }
 
     void dispatch(SDL_Event event) throws IOException {
+        if (app.popup() != null && app.popup().dispatch(event)) return;
         switch (event.type()) {
-            case SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED -> app.requestClose();
+            case SDL_EVENT_QUIT -> app.requestClose();
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED -> hidePlayer();
             case SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED -> window.refresh();
             case SDL_EVENT_WINDOW_FOCUS_LOST -> clearInput();
             case SDL_EVENT_WINDOW_MOUSE_LEAVE -> window.motion(-1, -1);
@@ -53,7 +56,7 @@ final class DesktopEvents implements AutoCloseable {
                     if (command != null) switch (command) {
                         case MINIMIZE -> window.minimize();
                         case MAXIMIZE -> window.toggleMaximize();
-                        case CLOSE -> app.requestClose();
+                        case CLOSE -> hidePlayer();
                     }
                     return;
                 }
@@ -68,6 +71,18 @@ final class DesktopEvents implements AutoCloseable {
             }
             case SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP -> {
                 var key = event.key();
+                if (key.scancode() == org.lwjgl.sdl.SDLScancode.SDL_SCANCODE_Q
+                        && (key.mod() & org.lwjgl.sdl.SDLKeycode.SDL_KMOD_CTRL) != 0) {
+                    if (event.type() == SDL_EVENT_KEY_DOWN && !key.repeat()) app.requestClose();
+                    return;
+                }
+                if (key.scancode() == org.lwjgl.sdl.SDLScancode.SDL_SCANCODE_B
+                        && (key.mod() & org.lwjgl.sdl.SDLKeycode.SDL_KMOD_CTRL) != 0
+                        && app.screen() instanceof PlayerScreen player && !player.isModalOverlayActive()
+                        && player.musicLyricsPanel == null && player.getPlaylistsPanel() != null) {
+                    if (event.type() == SDL_EVENT_KEY_DOWN && !key.repeat()) player.getPlaylistsPanel().toggleCompact();
+                    return;
+                }
                 int code = Keyboard.keyCode(key.scancode());
                 boolean down = event.type() == SDL_EVENT_KEY_DOWN;
                 Keyboard.setPressed(code, down);
@@ -113,7 +128,14 @@ final class DesktopEvents implements AutoCloseable {
         }
     }
 
+    private void hidePlayer() throws IOException {
+        clearInput();
+        if (com.muoniumplayer.settings.DesktopLayout.closeToTray()) app.minimizeToTray();
+        else app.requestClose();
+    }
+
     private void clearInput() throws IOException {
+        com.muoniumplayer.ui.ScreenInput.focusLost();
         window.controls().cancel();
         Keyboard.releaseAll();
         for (int i = 0; i <= 4 && app.running(); ++i) {

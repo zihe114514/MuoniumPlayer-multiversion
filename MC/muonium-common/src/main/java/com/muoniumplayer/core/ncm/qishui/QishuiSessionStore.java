@@ -352,4 +352,11 @@ final class QishuiSessionStore {
             return clone;
         }
     }
+
+    static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            loaded = false;
+            ensureLoaded();
+        }
+    }
 }

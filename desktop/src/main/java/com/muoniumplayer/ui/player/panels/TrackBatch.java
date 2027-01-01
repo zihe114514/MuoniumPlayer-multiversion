@@ -7,7 +7,7 @@ import com.muoniumplayer.library.LocalPlaylistStore;
 import com.muoniumplayer.source.netease.NeteaseLibrary;
 import com.muoniumplayer.source.netease.NeteaseAccountSession;
 import com.muoniumplayer.library.PlaylistChanges;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.ui.player.PlayerScreen;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -145,7 +145,7 @@ public final class TrackBatch {
     }
 
     static void removed(PlayList playlist, Music music, boolean ok) {
-        com.muoniumplayer.render.DownloadDynamicIsland.showModelOperationResult("本地歌单",
+        com.muoniumplayer.render.DesktopFeedback.showModelOperationResult("本地歌单",
                 ok ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
                         : "移除失败，请刷新后重试", ok);
         if (ok) refreshLocal(playlist);

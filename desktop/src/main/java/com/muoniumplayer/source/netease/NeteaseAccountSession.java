@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.muoniumplayer.source.OptionsUtil;
 import com.muoniumplayer.player.CloudMusic.NeteaseRefreshResult;
 import com.muoniumplayer.player.CloudMusic;
+import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.QRCodeGenerator;
 import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.player.model.User;
@@ -17,7 +18,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 import static com.muoniumplayer.player.CloudMusic.COOKIE_FILE;
 import static com.muoniumplayer.player.CloudMusic.likeList;
-import static com.muoniumplayer.player.CloudMusic.onStop;
 import static com.muoniumplayer.player.CloudMusic.playLists;
 import static com.muoniumplayer.player.CloudMusic.profile;
 
@@ -125,6 +125,34 @@ public final class NeteaseAccountSession {
             request = generation;
         }
         localReady.run();
+        try {
+            loadProfile(request, true);
+            if (request != currentGeneration()) throw new IllegalStateException("网易云账号状态已更新");
+            if (profile == null && !java.util.Objects.equals(cookie, OptionsUtil.getCookie())) {
+                MusicServices.rejectNetease(request, cookie);
+                if (request != currentGeneration()) throw new IllegalStateException("网易云账号资料未通过验证");
+            }
+        } catch (RuntimeException | LinkageError failure) {
+            if (profile == null) MusicServices.rejectNetease(request, cookie);
+            throw failure;
+        }
+    }
+
+    /** Switch identity immediately. A late network response cannot revive a previous account. */
+    public static void adoptSharedCookie(String cookie) {
+        final long request;
+        synchronized (NeteaseAccountSession.class) {
+            clearAccount();
+            OptionsUtil.setCookie(cookie);
+            request = generation;
+        }
+        CloudMusic.notifyLibraryChanged();
+        if (!cookie.isEmpty()) {
+            com.muoniumplayer.util.other.multithreading.MultiThreadingUtil.runAsync(() -> loadProfile(request, false));
+        }
+    }
+
+    private static void loadProfile(long request, boolean localLogin) {
         if (request != currentGeneration()) return;
         User user = NeteaseAccountRepository.getUserProfile();
         if (user == null || request != currentGeneration()) return;
@@ -138,7 +166,9 @@ public final class NeteaseAccountSession {
         List<Long> likes = NeteaseAccountRepository.loadLikeList(user);
         Set<Long> cloudSongs = NeteaseAccountRepository.loadCloudSongIds();
         if (!publish(request, user, playlists, likes, cloudSongs)) return;
-        if (!OptionsUtil.getCookie().isEmpty()) onStop();
+        if (localLogin && !OptionsUtil.getCookie().isEmpty() && request == currentGeneration()) {
+            MusicServices.confirmNetease(request);
+        }
         CloudMusic.notifyLibraryChanged();
     }
 

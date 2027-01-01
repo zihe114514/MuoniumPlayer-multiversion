@@ -1,7 +1,7 @@
 package com.muoniumplayer.ui.player.panels;
 
 
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.ui.player.PlayerScreen;
@@ -34,7 +34,7 @@ final class HeaderMenu {
                     PlayerScreen.getInstance().cycleThemeFrom(
                             this.settingsButton.getX() + this.settingsButton.getWidth() * .5,
                             this.settingsButton.getY() + this.settingsButton.getHeight() * .5);
-                    DownloadDynamicIsland.showTheme(PlayerTheme.getCurrentName());
+                    DesktopFeedback.showTheme(PlayerTheme.getCurrentName());
                 }, true));
         this.menuEntries.add(new MenuEntry(SPlayerIcons.PIPETTE, () -> "主题调色板",
                 () -> PlayerScreen.getInstance().openThemePalette(), false));
@@ -44,11 +44,11 @@ final class HeaderMenu {
                 () -> "播放器大小 · " + PlayerPreferences.getPlayerScalePercent() + "%",
                 () -> {
                     PlayerPreferences.cycleScale();
-                    DownloadDynamicIsland.showPlayerScale(PlayerPreferences.getPlayerScalePercent());
+                    DesktopFeedback.showPlayerScale(PlayerPreferences.getPlayerScalePercent());
                 }, false);
         this.menuEntries.add(this.scaleEntry);
         this.menuEntries.add(new MenuEntry(SPlayerIcons.HISTORY, () -> "最近提醒",
-                () -> PlayerScreen.getInstance().openRecentNotices(DownloadDynamicIsland.recentNotices()), false));
+                () -> PlayerScreen.getInstance().openRecentNotices(DesktopFeedback.recentNotices()), false));
         this.menuEntries.add(new MenuEntry(SPlayerIcons.DOWNLOAD, () -> "下载管理",
                 () -> PlayerScreen.getInstance().openDownloadManager(), false));
     }

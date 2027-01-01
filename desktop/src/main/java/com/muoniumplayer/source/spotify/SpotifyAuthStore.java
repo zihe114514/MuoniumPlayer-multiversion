@@ -322,4 +322,12 @@ public final class SpotifyAuthStore {
         long updatedAt;
         boolean reauthRequired;
     }
+
+    static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            if (diskless) return;
+            loaded = false;
+            ensureLoaded();
+        }
+    }
 }

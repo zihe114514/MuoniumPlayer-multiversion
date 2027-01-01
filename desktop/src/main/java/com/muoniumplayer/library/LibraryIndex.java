@@ -74,6 +74,26 @@ public final class LibraryIndex {
         this.file = file;
     }
 
+    /** Seed an empty shared library once. Validate the staged index and keep the original intact. */
+    void importPrevious(Path old) throws IOException {
+        Path marker = old.resolveSibling("." + old.getFileName() + ".shared");
+        if (!Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS)
+                || !old.toRealPath().equals(old.toAbsolutePath().normalize())
+                || Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) return;
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path temp = Files.createTempFile(file.getParent(), ".library-import-", ".part");
+            try {
+                Files.copy(old, temp, StandardCopyOption.REPLACE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+                if (!Files.isRegularFile(temp, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid library index");
+                new LibraryIndex(temp).read();
+                Files.move(temp, file);
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        }
+        if (Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.createFile(marker);
+    }
+
     Snapshot read() throws IOException {
         if (Files.notExists(file)) return new Snapshot(List.of(), List.of());
         try (var in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {

@@ -33,6 +33,8 @@ public class NavigateBar extends NCMPanel {
     final SidebarSearch search;
     MusicPlatform deferredLibrary;
     private final String sourceIdentity;
+    private final SidebarSize sizing;
+    private boolean iconLayout;
     final boolean sourceChanged;
     final SidebarTransitions transitions;
     final ScrollPanel playlistPanel = new SidebarList();
@@ -60,6 +62,7 @@ public class NavigateBar extends NCMPanel {
     }
 
     public NavigateBar(NavigateBar previous) {
+        sizing = previous == null ? new SidebarSize() : previous.sizing;
         this.sourceIdentity = currentSourceIdentity();
         boolean silentBuild = silentNextBuild;
         silentNextBuild = false;
@@ -136,8 +139,18 @@ public class NavigateBar extends NCMPanel {
                 }
             }
             double panelWidth = screen.getPanelWidth();
-            // SPlayer w-60；面板很窄时按比例收，但不窄过能放下图标 + 两个字的宽度。
-            double width = Math.max(Math.min(SPlayerStyle.SIDEBAR_WIDTH, panelWidth * .2), Math.min(92.0, panelWidth * .30));
+            double normal = Math.min(SPlayerStyle.SIDEBAR_WIDTH, Math.max(92, panelWidth * .2));
+            double width = sizing.update(panelWidth, normal, System.nanoTime());
+            boolean icons = width < SPlayerStyle.px(105);
+            if (icons != iconLayout) {
+                iconLayout = icons;
+                for (var row : playlistPanel.getChildren()) {
+                    if (row instanceof SectionHeader section) section.setCompact(icons);
+                }
+                playlistPanel.invalidateLayout();
+                PlayerBarCache.SIDEBAR.reset();
+                screen.invalidateTransitionContent();
+            }
             double controlsHeight = screen.getControlsHeight();
             this.setBounds(width, Math.max(1.0, screen.getPanelHeight() - controlsHeight));
             this.setPosition(0, 0);
@@ -192,6 +205,17 @@ public class NavigateBar extends NCMPanel {
 
     private final class SidebarList extends ScrollPanel {
         private double previousOffset;
+
+        String labelAt(double x, double y) {
+            if (!testHovered(x, y)) return null;
+            for (var row : getRenderChildren()) {
+                if (row instanceof PlaylistItem item) {
+                    String title = item.labelAt(x, y);
+                    if (title != null) return title;
+                }
+            }
+            return null;
+        }
 
         @Override
         protected boolean shouldRenderChildren(AbstractWidget<?> row, double x, double y) {
@@ -405,22 +429,44 @@ public class NavigateBar extends NCMPanel {
     }
 
     /** 回到默认主页；已经在默认主页时不重建（与「主页」那一行同一口径）。 */
-    private static void goHome() {
-        PlayerScreen screen = PlayerScreen.getInstance();
-        NCMPanel current = screen.getCurrentPanel();
-        if (current instanceof HomePanel && ((HomePanel) current).isDefaultHomePage()) return;
-        screen.setCurrentPanel(new HomePanel());
+    public boolean isCompact() { return iconLayout; }
+
+    private String hint;
+    private long hintSince;
+
+    /** Paint after the page and the list clip, otherwise long playlist names are cut off by the rail. */
+    public void renderHint(double x, double y) {
+        String next = null;
+        if (testHovered(x, y) && !playlistPanel.isScrollActive()) {
+            if (y < getY() + sidebarListTop()) next = sizing.collapsed() ? "展开导航栏  Ctrl+B" : "收起导航栏  Ctrl+B";
+            else if (iconLayout) next = ((SidebarList) playlistPanel).labelAt(x, y);
+        }
+        long now = SPlayerStyle.frameNanos();
+        if (!java.util.Objects.equals(next, hint)) {
+            hintSince = now;
+            hint = next;
+        }
+        if (hint == null || hint.isBlank() || now - hintSince < 450_000_000L) return;
+        float opacity = Math.min(1, (now - hintSince - 450_000_000L) / 90_000_000f);
+        var font = SPlayerStyle.textSm(false);
+        double w = Math.min(188, font.getStringWidthD(hint) + 16);
+        double left = getX() + getWidth() + 4;
+        double top = Math.min(getHeight() - 24, Math.max(4, y - 11));
+        SPlayerStyle.fill(left, top + 1, w, 22, 5, SPlayerStyle.a(0, .12, opacity));
+        SPlayerStyle.fill(left, top, w, 22, 5, SPlayerStyle.a(SPlayerStyle.onSurface(), .98, opacity));
+        SPlayerStyle.text(font, hint, left + 8, top + 11, w - 16, SPlayerStyle.a(SPlayerStyle.surface(), 1, opacity));
     }
 
-    /**
-     * 侧栏顶端的 Logo 行（SPlayer {@code SideBarLogo}）：圆形标记 + 主色字标，悬停微放大，点击回主页。
-     * 标记是自己画的矢量（主色 30% 圆盘 + lucide music），不借用 SPlayer 的品牌标志。
-     */
+    public void toggleCompact() {
+        sizing.toggle();
+        PlayerScreen.getInstance().invalidateTransitionContent();
+    }
     private final class LogoRow extends Panel {
         private final IconGesture note = new IconGesture();
         private final WidgetFeedback.Pulse feedback = new WidgetFeedback.Pulse();
 
         private LogoRow() {
+            useClickBounds();
             this.setShouldOverrideMouseCursor(true);
             this.setBeforeRenderCallback(() -> {
                 this.setBounds(NavigateBar.this.getWidth(), sidebarListTop());
@@ -429,7 +475,7 @@ public class NavigateBar extends NCMPanel {
             this.onPrimaryClick(() -> {
                 feedback.click();
                 note.fire();
-                goHome();
+                toggleCompact();
             });
         }
 
@@ -442,13 +488,19 @@ public class NavigateBar extends NCMPanel {
             double mark = SPlayerStyle.px(30);
             double gap = SPlayerStyle.px(8);
             double natural = mark + gap + font.getStringWidthD(word);
-            double maxWidth = this.getWidth() - SPlayerStyle.px(16) * 2;
-            boolean wordVisible = natural * .76 <= maxWidth;
+            double maxWidth = this.getWidth() - SPlayerStyle.px(46);
+            boolean wordVisible = !iconLayout && natural * .69 <= maxWidth;
             double fit = wordVisible ? Math.min(1, maxWidth / (natural * 1.04)) : 1;
             double scale = fit * (1 + .04 * feedback.hover() - .06 * feedback.press());
             double groupWidth = natural * scale;
             double centerY = this.getY() + this.getHeight() * .5;
-            double startX = this.getX() + (this.getWidth() - (wordVisible ? groupWidth : mark * scale)) * .5;
+            double startX = this.getX() + (this.getWidth() - (wordVisible ? groupWidth + SPlayerStyle.px(18) : mark * scale)) * .5;
+            if (wordVisible || testHovered(mouseX, mouseY)) {
+                double side = SPlayerStyle.px(wordVisible ? 16 : 12);
+                double right = this.getX() + getWidth() - SPlayerStyle.px(wordVisible ? 15 : 7);
+                SPlayerIcons.draw(iconLayout ? SPlayerIcons.CHEVRON_RIGHT : SPlayerIcons.CHEVRON_LEFT,
+                        right, centerY, side, SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .64 + .34 * feedback.hover(), alpha));
+            }
             int primary = SPlayerStyle.primary();
             double markCenterX = startX + mark * scale * .5;
             SPlayerStyle.circle(markCenterX, centerY, mark * scale * .5, SPlayerStyle.a(primary, .30, alpha));
@@ -498,7 +550,15 @@ public class NavigateBar extends NCMPanel {
             });
         }
 
+        private boolean compact;
+
+        void setCompact(boolean value) {
+            compact = value;
+            setBounds(getWidth(), headerHeight());
+        }
+
         private double headerHeight() {
+            if (compact) return SPlayerStyle.px(action == null ? 13 : 40);
             return SPlayerStyle.px(40) + (this.divider ? SPlayerStyle.px(9) : 0);
         }
 
@@ -509,7 +569,7 @@ public class NavigateBar extends NCMPanel {
             this.action.setBeforeRenderCallback(() -> {
                 double size = SPlayerStyle.px(26);
                 double rowTop = this.divider ? SPlayerStyle.px(9) : 0;
-                this.action.setBounds(this.getWidth() - size - SPlayerStyle.px(4),
+                this.action.setBounds(compact ? (getWidth() - size) * .5 : this.getWidth() - size - SPlayerStyle.px(4),
                         rowTop + (SPlayerStyle.px(40) - size) * .5, size, size);
             });
             this.addChild(this.action);
@@ -529,6 +589,7 @@ public class NavigateBar extends NCMPanel {
                         SPlayerStyle.px(1), SPlayerStyle.a(SPlayerStyle.onSurface(), .10, alpha));
                 rowTop += SPlayerStyle.px(9);
             }
+            if (compact) return;
             SPlayerStyle.text(SPlayerStyle.textSm(false), this.title, this.getX() + SPlayerStyle.px(12),
                     rowTop + SPlayerStyle.px(20), this.getWidth() - SPlayerStyle.px(48),
                     SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .70, alpha));

@@ -4,7 +4,7 @@ import com.muoniumplayer.platform.input.Keyboard;
 import com.muoniumplayer.library.ImportedPlaylistStore;
 import com.muoniumplayer.library.PlaylistImportService;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.font.CFontRenderer;
 import com.muoniumplayer.ui.components.container.Panel;
 import com.muoniumplayer.ui.components.container.ScrollPanel;
@@ -409,7 +409,7 @@ public final class PlaylistImportOverlay extends NcmSheet {
                 PlayerScreen screen = PlayerScreen.getInstance();
                 screen.markDirty();
                 if (closing || screen.playlistImportOverlay != this) return;
-                DownloadDynamicIsland.showModelOperationResult("导入歌单",
+                DesktopFeedback.showModelOperationResult("导入歌单",
                         (isNew ? "已导入「" : "已更新「") + imported.getName() + "」", true);
                 dispose();
             });

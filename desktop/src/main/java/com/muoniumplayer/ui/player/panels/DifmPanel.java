@@ -7,7 +7,7 @@ import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.DjRadioService;
 import com.muoniumplayer.player.model.DjRadio;
 import com.muoniumplayer.player.model.Music;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FontelloIcons;
 import com.muoniumplayer.render.GlassLook;
 import com.muoniumplayer.render.SPlayerIcons;
@@ -308,12 +308,12 @@ public final class DifmPanel extends NCMPanel {
             final boolean failed = requestFailed;
             MultiThreadingUtil.runOnMainThread(() -> {
                 if (playable.isEmpty()) {
-                    DownloadDynamicIsland.showModelOperationResult("DIFM · " + channel.displayName(),
+                    DesktopFeedback.showModelOperationResult("DIFM · " + channel.displayName(),
                             failed ? "取频道曲目失败，请稍后重试" : "这个频道暂时拿不到曲目", false);
                     return;
                 }
                 CloudMusic.play(new ArrayList<>(playable), 0);
-                DownloadDynamicIsland.showModelOperationResult("DIFM · " + channel.displayName(),
+                DesktopFeedback.showModelOperationResult("DIFM · " + channel.displayName(),
                         "正在播放频道曲目 · " + playable.size() + " 首", true);
             });
         });
@@ -324,7 +324,7 @@ public final class DifmPanel extends NCMPanel {
         MultiThreadingUtil.runAsync(() -> {
             boolean ok = DjRadioService.setDifmChannelSubscribed(channel.getId(), subscribe);
             MultiThreadingUtil.runOnMainThread(() -> {
-                DownloadDynamicIsland.showModelOperationResult("DIFM 收藏",
+                DesktopFeedback.showModelOperationResult("DIFM 收藏",
                         ok
                                 ? (subscribe ? "已收藏「" : "已取消收藏「") + channel.displayName() + "」"
                                 : "收藏请求失败",

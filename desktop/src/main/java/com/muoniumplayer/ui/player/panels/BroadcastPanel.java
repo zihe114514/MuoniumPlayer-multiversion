@@ -7,7 +7,7 @@ import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.DjRadioService;
 import com.muoniumplayer.player.LiveStreamSession;
 import com.muoniumplayer.player.model.DjRadio;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FontelloIcons;
 import com.muoniumplayer.render.GlassLook;
 import com.muoniumplayer.render.SPlayerIcons;
@@ -364,12 +364,12 @@ public final class BroadcastPanel extends NCMPanel {
             final boolean failed = requestFailed;
             MultiThreadingUtil.runOnMainThread(() -> {
                 if (failed) {
-                    DownloadDynamicIsland.showModelOperationResult("广播电台 · " + channel.displayName(),
+                    DesktopFeedback.showModelOperationResult("广播电台 · " + channel.displayName(),
                             "查询直播流失败，请稍后重试", false);
                     return;
                 }
                 if (live == null || live.playUrl.isEmpty()) {
-                    DownloadDynamicIsland.showModelOperationResult("广播电台 · " + channel.displayName(),
+                    DesktopFeedback.showModelOperationResult("广播电台 · " + channel.displayName(),
                             "这个频道暂时没有直播流（未开播或已下线）", false);
                     return;
                 }
@@ -377,7 +377,7 @@ public final class BroadcastPanel extends NCMPanel {
                 boolean started = LiveStreamSession.start(channel, channel.displayName(), live.playUrl, null);
                 if (started) {
                     CloudMusic.adoptLiveStreamNowPlaying(channel, live);
-                    DownloadDynamicIsland.showModelOperationResult("广播电台 · " + channel.displayName(),
+                    DesktopFeedback.showModelOperationResult("广播电台 · " + channel.displayName(),
                             live.nowPlaying.isEmpty() ? "正在连接直播流…"
                                     : "正在播：" + live.nowPlaying, true);
                 }
@@ -395,7 +395,7 @@ public final class BroadcastPanel extends NCMPanel {
             }
             final boolean success = ok;
             MultiThreadingUtil.runOnMainThread(() -> {
-                DownloadDynamicIsland.showModelOperationResult("广播电台收藏",
+                DesktopFeedback.showModelOperationResult("广播电台收藏",
                         success
                                 ? (collect ? "已收藏「" : "已取消收藏「") + channel.displayName() + "」"
                                 : "收藏请求失败",

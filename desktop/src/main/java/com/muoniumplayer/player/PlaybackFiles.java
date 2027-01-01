@@ -4,7 +4,7 @@ import com.muoniumplayer.source.kugou.KuGouMusicApi;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.library.LocalMusicLibrary;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.MediaStorage;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -361,7 +361,7 @@ final class PlaybackFiles {
         try {
             final java.util.function.DoubleConsumer transcodeProgress = progress -> {
                 if (!quietTranscode) {
-                    DownloadDynamicIsland.updateTranscodeProgress(trackName, progress);
+                    DesktopFeedback.updateTranscodeProgress(trackName, progress);
                 }
             };
             // Open, probe and decode in one native session without a duplicate upfront probe.
@@ -371,14 +371,14 @@ final class PlaybackFiles {
                 String container = AudioContainerSupport.containerFromDemuxer(info.container());
                 openedContainer[0] = container;
                 if (!quietTranscode) {
-                    DownloadDynamicIsland.beginTranscode(trackName, container, targetFormat);
+                    DesktopFeedback.beginTranscode(trackName, container, targetFormat);
                 }
             }, PlaybackTransfer.decodeToken());
             PlaybackPerformance.elapsed(PlaybackPerformance.Metric.DECODE, decodeStart);
         } catch (IOException | LinkageError failure) {
             if (!quietTranscode) {
                 if (openedContainer[0] != null) {
-                    DownloadDynamicIsland.cancelTranscode(trackName);
+                    DesktopFeedback.cancelTranscode(trackName);
                 }
             }
             // The transaction owns only its .part; source and previous completed PCM survive.
@@ -387,7 +387,7 @@ final class PlaybackFiles {
         MusicAudioCache.enforceLimitAsync();
         if (!quietTranscode) {
             if (openedContainer[0] != null) {
-                DownloadDynamicIsland.finishTranscode(trackName, openedContainer[0], targetFormat,
+                DesktopFeedback.finishTranscode(trackName, openedContainer[0], targetFormat,
                         System.currentTimeMillis() - transcodeStartedAt);
             }
         }

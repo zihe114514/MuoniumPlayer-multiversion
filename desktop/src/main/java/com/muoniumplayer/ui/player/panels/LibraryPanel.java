@@ -3,7 +3,7 @@ package com.muoniumplayer.ui.player.panels;
 import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.library.*;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.ui.components.container.Panel;
 import com.muoniumplayer.ui.player.*;
@@ -158,7 +158,7 @@ public final class LibraryPanel extends NCMPanel {
             var lists = LocalPlaylistStore.list().stream().map(list -> Item.item(
                     SPlayerIcons.LIST_MUSIC, list.getName(), () -> {
                         LocalPlaylistStore.edit(() -> LocalPlaylistStore.addTracks(list, selected),
-                                (count, failure) -> DownloadDynamicIsland.showModelOperationResult("资料库",
+                                (count, failure) -> DesktopFeedback.showModelOperationResult("资料库",
                                         failure == null ? "已添加 " + count + " 首" : "添加失败", failure == null));
                         batch.exit();
                     })).toArray(Item[]::new);
@@ -211,7 +211,7 @@ public final class LibraryPanel extends NCMPanel {
     private void open(Group target) {
         if (target.action() != null) {
             if (library.busy() || !library.ready()) {
-                DownloadDynamicIsland.showModelOperationResult("资料库", "请等待当前任务完成", false);
+                DesktopFeedback.showModelOperationResult("资料库", "请等待当前任务完成", false);
                 return;
             }
             switch (target.action()) {

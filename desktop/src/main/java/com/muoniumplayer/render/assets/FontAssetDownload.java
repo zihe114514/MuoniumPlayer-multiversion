@@ -286,7 +286,7 @@ public final class FontAssetDownload {
             return false;
         }
         pendingFonts = null;
-        com.muoniumplayer.render.DownloadDynamicIsland.showFontAssetReady();
+        com.muoniumplayer.render.DesktopFeedback.showFontAssetReady();
         System.out.println("[MuoniumPlayer/FontAsset] 韩文回退已热启用（本会话内韩文即刻可显示）");
         return true;
     }
@@ -355,7 +355,7 @@ public final class FontAssetDownload {
                     + "，等待渲染线程热启用");
         } catch (Throwable failure) {
             state = new State(Phase.FAILED, safeMessage(failure));
-            com.muoniumplayer.render.DownloadDynamicIsland
+            com.muoniumplayer.render.DesktopFeedback
                     .showFontAssetFailure(safeMessage(failure));
             System.out.println("[MuoniumPlayer/FontAsset] 自动下载失败："
                     + failure.getClass().getName() + ": " + failure.getMessage()
@@ -574,7 +574,7 @@ public final class FontAssetDownload {
             return;
         }
         lastNoticeAtMillis = now;
-        com.muoniumplayer.render.DownloadDynamicIsland.showFontAssetProgress(percent);
+        com.muoniumplayer.render.DesktopFeedback.showFontAssetProgress(percent);
     }
 
     private static String hex(byte[] bytes) {

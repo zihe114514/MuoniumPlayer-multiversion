@@ -1102,4 +1102,9 @@ public final class BodianMusicService {
     private static boolean blank(String value) {
         return value == null || value.trim().isEmpty();
     }
+
+    public static void reloadSharedAccount() {
+        BodianSessionStore.reloadSharedAccount();
+        clearAccountCaches();
+    }
 }

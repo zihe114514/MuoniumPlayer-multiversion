@@ -885,4 +885,11 @@ public final class AppleMusicService {
         String text = value == null ? "" : value.trim();
         return text.isEmpty() ? fallback : text;
     }
+
+    public static void reloadSharedAccount() {
+        String previous = AppleConfigStore.mediaUserToken();
+        AppleConfigStore.reloadSharedAccount();
+        if (!previous.equals(AppleConfigStore.mediaUserToken())) AppleApiClient.markAccountValid();
+        clearPlaylistCache();
+    }
 }

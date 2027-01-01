@@ -1,14 +1,17 @@
 package com.muoniumplayer.ui;
 
-import com.muoniumplayer.player.FocusVolumeDucker;
 import com.muoniumplayer.ui.components.ScrollInput;
 
-/** 屏幕沿用客户端 tick 发布的失焦计数，控件只接收代次。 */
+/** Focus changes cancel pointer captures. Audio always keeps the user volume. */
 public final class ScreenInput {
     private ScreenInput() {}
 
+    private static long changes;
+
+    public static void focusLost() { ++changes; }
+
     public static long focusStamp() {
-        return FocusVolumeDucker.inactiveTicks();
+        return changes;
     }
 
     public static ScrollInput.Capture scrollCapture() {

@@ -25,7 +25,7 @@ final class DesktopSurface implements AutoCloseable {
     }
 
     boolean matches(DesktopWindow window) {
-        return width == window.pixelWidth() && height == window.pixelHeight() && !window.minimized();
+        return width == window.pixelWidth() && height == window.pixelHeight() && !window.suspended();
     }
 
     @Override public void close() {

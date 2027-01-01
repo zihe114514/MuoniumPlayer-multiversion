@@ -573,7 +573,10 @@ public final class AutomixSettings {
             loaded = true;
             try {
                 File file = ConfigPaths.AUTOMIX;
-                if (!file.isFile()) return;
+                if (!file.isFile()) {
+                    JsonConfigStorage.rememberDefaults(file, settingsSnapshot());
+                    return;
+                }
                 JsonObject root = JsonConfigStorage.readObject(file, GSON);
                 if (root == null) return;
                 boolean migrateEngine = !root.has("engine") || root.get("engine").isJsonNull();
@@ -641,30 +644,42 @@ public final class AutomixSettings {
         }
     }
 
+    private static JsonObject settingsSnapshot() {
+        JsonObject root = new JsonObject();
+        root.addProperty("enabled", enabled);
+        root.addProperty("engine", engine.name());
+        root.addProperty("performanceMode", performanceMode);
+        root.addProperty("advancedMode", advancedMode);
+        root.addProperty("learnedEq", learnedEq);
+        root.addProperty("transitionAnimation", transitionAnimation);
+        root.addProperty("transitionAnimationStyle", transitionAnimationStyle.name());
+        root.addProperty("cueMarker", cueMarker);
+        root.addProperty("modelInferenceStatus", modelInferenceStatus);
+        root.addProperty("beatAlign", beatAlign);
+        root.addProperty("bassSwap", bassSwap);
+        root.addProperty("tempoLock", tempoLock);
+        root.addProperty("vocalDuck", vocalDuck);
+        root.addProperty("pitchMatch", pitchMatch);
+        root.addProperty("skipIntro", skipIntro);
+        root.addProperty("overlapSeconds", overlapSeconds);
+        root.addProperty("modelsPath", modelsDirectory == null ? "" : modelsDirectory);
+        return root;
+    }
+
     private static void saveLocked() {
         try {
             File parent = ConfigPaths.AUTOMIX.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) return;
-            JsonObject root = new JsonObject();
-            root.addProperty("enabled", enabled);
-            root.addProperty("engine", engine.name());
-            root.addProperty("performanceMode", performanceMode);
-            root.addProperty("advancedMode", advancedMode);
-            root.addProperty("learnedEq", learnedEq);
-            root.addProperty("transitionAnimation", transitionAnimation);
-            root.addProperty("transitionAnimationStyle", transitionAnimationStyle.name());
-            root.addProperty("cueMarker", cueMarker);
-            root.addProperty("modelInferenceStatus", modelInferenceStatus);
-            root.addProperty("beatAlign", beatAlign);
-            root.addProperty("bassSwap", bassSwap);
-            root.addProperty("tempoLock", tempoLock);
-            root.addProperty("vocalDuck", vocalDuck);
-            root.addProperty("pitchMatch", pitchMatch);
-            root.addProperty("skipIntro", skipIntro);
-            root.addProperty("overlapSeconds", overlapSeconds);
-            root.addProperty("modelsPath", modelsDirectory == null ? "" : modelsDirectory);
-            JsonConfigStorage.writeObject(ConfigPaths.AUTOMIX, GSON, root);
+            JsonConfigStorage.writeObject(ConfigPaths.AUTOMIX, GSON, settingsSnapshot());
         } catch (Throwable ignored) {
+        }
+    }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            if (!loaded) return;
+            loaded = false;
+            load();
         }
     }
 }

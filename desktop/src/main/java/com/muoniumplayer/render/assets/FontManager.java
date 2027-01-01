@@ -78,30 +78,6 @@ public class FontManager extends AbstractManager {
     public static CFontRenderer qqMusicIcon20;
     /** 与 {@link #musicBrand52} 配套：QQ 音乐的品牌字形在合并字体的 E030 段。 */
     public static CFontRenderer qqMusicIcon68;
-    /**
-     * 灵动岛状态/结果图标（合并字体 E060 段，原 island-status-icons：U+E901~E904 与 U+E803/E807/E808）。
-     *
-     * <p>两档字号分别给常驻状态栏的小图标（12）和左侧通知托盘（16）用，
-     * 字形是按字号栅格化的，共用一档会在其中一处明显发虚。</p>
-     */
-    public static CFontRenderer islandIcon12, islandIcon16;
-    /**
-     * 灵动岛音量/仪表图标（合并字体 E070 段，原 island-volume-icons）。
-     *
-     * <p>历史上与状态图标是两份字体：码位在 U+E902~U+E904 上撞车而字形完全不同
-     * （对勾/链条/心跳 对 仪表盘/喇叭三档）。合并时按源字体分块重映射，撞车消除，
-     * 两族字形如今同住一份 {@code muonium-icons.ttf} 的不同段。</p>
-     *
-     * <p>字号按「落屏边长 × 2」选：图集是 2 倍超采样、
-     * 落屏时固定再乘 0.5，只有额外倍率恰好为 1 时每个图集像素才正对一个屏幕像素。常驻条目的
-     * 图标方格是 9px（{@code 18}），通知托盘与常驻左侧标记是 12px（{@code 24}）。之前只注册
-     * 12/16 两档、再在绘制时放大 1.4~1.9 倍，正是图标发虚的原因。</p>
-     */
-    public static CFontRenderer islandVolumeIcon18, islandVolumeIcon24;
-    /** {@link #islandVolumeIcon18} 的名义字号；图标几何要按它换算 em 方格，不能写死。 */
-    public static final int ISLAND_VOLUME_ICON_SMALL = 18;
-    /** {@link #islandVolumeIcon24} 的名义字号。 */
-    public static final int ISLAND_VOLUME_ICON_LARGE = 24;
 
     /**
      * 一起听界面的图标（合并字体 E0C0 段，原 party-icons，Material Icons round 一档）。
@@ -444,10 +420,6 @@ public class FontManager extends AbstractManager {
         queueIcon38 = create(38, "muonium-icons");
         actionIcon34 = create(34, "muonium-icons");
         actionIcon38 = create(38, "muonium-icons");
-        islandIcon12 = create(12, "muonium-icons");
-        islandIcon16 = create(16, "muonium-icons");
-        islandVolumeIcon18 = create(ISLAND_VOLUME_ICON_SMALL, "muonium-icons");
-        islandVolumeIcon24 = create(ISLAND_VOLUME_ICON_LARGE, "muonium-icons");
 
         partyIcon24 = create(24, "muonium-icons");
         partyIcon32 = create(32, "muonium-icons");

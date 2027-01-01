@@ -56,7 +56,7 @@ import com.muoniumplayer.source.spi.SongUrl;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.player.model.User;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.lyrics.LyricLine;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.download.AudioDownloadProgress;
@@ -168,9 +168,6 @@ public class CloudMusic implements SharedConstants {
      */
     private static final AtomicReference<PlaybackResumePoint> pendingResume = new AtomicReference<>();
     /** UI-only direction hint; actual playback ownership is still published by beginNewSession. */
-    private static volatile int pendingIslandTrackDirection;
-    private static volatile String pendingIslandTrackFrom;
-    private static volatile long pendingIslandTrackAt;
 
     public static volatile Quality quality = Quality.LOSSLESS;
 
@@ -353,6 +350,22 @@ public class CloudMusic implements SharedConstants {
         postView(PlaybackView::libraryChanged);
     }
 
+    static void refreshSharedOffset() {
+        Music current = currentlyPlaying;
+        if (current == null) return;
+        long offset = LyricOffsetMemory.read(current.getStableKey());
+        postView(view -> {
+            if (currentlyPlaying == current) previewLyricOffsetMillis(offset);
+        });
+    }
+
+    public static void applySharedSettings(com.google.gson.JsonObject settings) {
+        float previous = getVolume();
+        PlayerConfig.applyShared(settings);
+        float volume = getVolume();
+        if (Math.abs(previous - volume) >= .0001f) PlaybackControls.applyPlayerVolume(volume);
+    }
+
     public static void notifyLibraryChanged() {
         postView(PlaybackView::libraryChanged);
     }
@@ -509,7 +522,6 @@ public class CloudMusic implements SharedConstants {
         // 一个官方客户端里并不存在的回退按钮。
         if (personalFmActive) return;
         if (!awaitingPlaybackAction && requestManualAutomixStep(-1)) {
-            noteIslandTrackSelection(-1);
             return;
         }
 
@@ -543,12 +555,10 @@ public class CloudMusic implements SharedConstants {
 
         // 手动切歌优先交给已经预解码好的 automix 备用轨，避免"关闭播放器 → 重新解析下载解码"的静音断点。
         if (!awaitingPlaybackAction && player != null && requestManualAutomixSkip()) {
-            noteIslandTrackSelection(1);
             return;
         }
 
         if (!awaitingPlaybackAction && requestManualAutomixStep(1)) {
-            noteIslandTrackSelection(1);
             return;
         }
 
@@ -1044,7 +1054,6 @@ public class CloudMusic implements SharedConstants {
                 if (!restart && active == null) return;
                 previous = curIdx >= 0 && curIdx < queue.size() ? queue.get(curIdx) : null;
                 context = playedFrom;
-                if (expected == null) noteIslandTrackSelection(direction);
                 discardResumeOffset();
                 dontAdd = !restart;
                 curIdx = target;
@@ -1064,48 +1073,6 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /**
-     * Record a UI-only direction hint after the command passed room and queue gates.
-     * The hint is consumed only when a new local playback session becomes audible.
-     */
-    private static void noteIslandTrackSelection(int direction) {
-        Music current = currentlyPlaying;
-        pendingIslandTrackFrom = current == null ? null : current.getStableKey();
-        pendingIslandTrackDirection = direction < 0 ? -1 : 1;
-        pendingIslandTrackAt = System.currentTimeMillis();
-    }
-
-    /** Discard stale direction hints when playback identity changes without consuming them. */
-    public static void discardIslandTrackDirection() {
-        pendingIslandTrackDirection = 0;
-        pendingIslandTrackFrom = null;
-        pendingIslandTrackAt = 0L;
-    }
-
-    /** Consume a manual direction only when the transition starts from the track that was selected. */
-    public static int islandTrackDirection() {
-        if (pendingIslandTrackDirection == 0 || pendingIslandTrackAt <= 0L
-                || System.currentTimeMillis() - pendingIslandTrackAt > 10_000L) {
-            discardIslandTrackDirection();
-            return 0;
-        }
-        return pendingIslandTrackDirection;
-    }
-
-    public static String islandTrackDirectionFrom() {
-        return islandTrackDirection() == 0 ? null : pendingIslandTrackFrom;
-    }
-
-    public static int consumeIslandTrackDirection(String fromTrackKey, String newTrackKey) {
-        int direction = pendingIslandTrackDirection;
-        String expectedFrom = pendingIslandTrackFrom;
-        long at = pendingIslandTrackAt;
-        discardIslandTrackDirection();
-        if (direction == 0 || newTrackKey == null || newTrackKey.equals(fromTrackKey)
-                || at <= 0L || System.currentTimeMillis() - at > 10_000L
-                || expectedFrom != null && !expectedFrom.equals(fromTrackKey)) return 0;
-        return direction;
-    }
 
     /**
      * 请求正在播放的 {@code PlayThread} 用已经预解码好的下一首完成一次无缝交接。
@@ -1179,7 +1146,7 @@ public class CloudMusic implements SharedConstants {
         startPlaybackList(playList, curIdx, true);
     }
 
-    /** 异步重载音频输出并在灵动岛回报结果（供设置页、播放栏菜单与输出信息弹层调用）。 */
+    /** 异步重载音频输出并在状态提示回报结果（供设置页、播放栏菜单与输出信息弹层调用）。 */
     public static void reloadAudioOutputAsync() {
         PlaybackOutput.requestReload(CloudMusic::deviceNotice);
     }
@@ -1197,7 +1164,7 @@ public class CloudMusic implements SharedConstants {
     }
 
     private static void deviceNotice(String detail, boolean success) {
-        DownloadDynamicIsland.showModelOperationResult("音频输出", detail, success);
+        DesktopFeedback.showModelOperationResult("音频输出", detail, success);
     }
 
     /** {@link #togglePlayPause()} 的结果，供界面与快捷键决定要不要给反馈。 */
@@ -1402,7 +1369,7 @@ public class CloudMusic implements SharedConstants {
         System.out.println("[NCM] 搜索起播：已接入" + (usedRecent ? "最近播放" : "搜索结果")
                 + " " + appended + " 首");
         if (usedRecent) {
-            DownloadDynamicIsland.showSearchQueueFromRecentPlays(appended);
+            DesktopFeedback.showSearchQueueFromRecentPlays(appended);
         }
     }
 
@@ -1671,6 +1638,7 @@ public class CloudMusic implements SharedConstants {
     /** Hosts with closeable module loaders must finish before their classes become inaccessible. */
     public static void shutdownPlayback() {
         if (!playbackShutdown.compareAndSet(false, true)) return;
+        AccountEvents.stop();
         try {
             finishPlaybackForExit();
         } finally {
@@ -1759,8 +1727,6 @@ public class CloudMusic implements SharedConstants {
         private long presentationRevision = Long.MIN_VALUE;
         private long presentationAfter;
         private volatile Quality scheduledQuality = quality;
-        private volatile long islandRequestNanos;
-        private volatile long islandRequestSession = Long.MIN_VALUE;
         /** 后台预备任务运行期间为 true，确保同一时间只有一次预备在进行。 */
         private volatile boolean arming;
         /** 当前预备的所有权令牌；队列修订时取消其独占分析任务。 */
@@ -1895,7 +1861,7 @@ public class CloudMusic implements SharedConstants {
             } catch (Throwable failure) {
                 // 最后一道防线。播放链路里任何漏网的 Throwable（解码器 LinkageError、内存不足、
                 // 第三方源解析里意外的 Error）如果直接逃出 run()，Play Thread 会静默死亡：
-                // playing 留在 true、灵动岛不收尾、也不会有任何提示，表现为"下载完成却不播放"。
+                // playing 留在 true、状态提示不收尾、也不会有任何提示，表现为"下载完成却不播放"。
                 // 这里统一提示一次并复位成"等待用户操作"，与解析失败不自动跳下一首保持一致。
                 if (!isPlaybackCancelled() && !playListChanged()) {
                     handlePlayerInitializationError(currentlyPlaying, failure);
@@ -2073,10 +2039,10 @@ public class CloudMusic implements SharedConstants {
                 }
             }
             if (exhausted) {
-                DownloadDynamicIsland.showListenTogetherNothingPlayable(consecutiveRoomSkips);
+                DesktopFeedback.showListenTogetherNothingPlayable(consecutiveRoomSkips);
                 consecutiveRoomSkips = 0;
             } else {
-                DownloadDynamicIsland.showListenTogetherVipSkip(song.getName(), NeteaseListenTogetherService.skipReason());
+                DesktopFeedback.showListenTogetherVipSkip(song.getName(), NeteaseListenTogetherService.skipReason());
             }
             return !exhausted;
         }
@@ -2140,8 +2106,6 @@ public class CloudMusic implements SharedConstants {
             synchronized (PLAYER_STATE_LOCK) {
                 if (isPlaybackCancelled() || playThread != this || playListChanged()) return false;
                 session = CloudMusic.beginNewSession(song);
-                islandRequestNanos = preparingRequestNanos;
-                islandRequestSession = session.sessionId;
                 currentlyPlaying = song;
             }
             // 起播即销账：这一首已经轮到它播了，用户为它点的那次"下一首播放"到此兑现。
@@ -2159,7 +2123,7 @@ public class CloudMusic implements SharedConstants {
             if (!isSessionUsable(session)) return false;
             if (cached != null) {
                 if (initializeAndPlaySong(song, null, session, cached.file())) {
-                    if (isSessionUsable(session)) DownloadDynamicIsland.showPlaybackQuality(
+                    if (isSessionUsable(session)) DesktopFeedback.showPlaybackQuality(
                             song.getPlaybackQuality().getDisplayName(), cached.format());
                     return true;
                 }
@@ -2185,7 +2149,7 @@ public class CloudMusic implements SharedConstants {
                             // 让路是「暂时不能换」不是「没版权」：照搬 handleUnplayableSong
                             // 的「没有可用音频源」会让用户以为歌坏了，几分钟后重播同一首
                             // 却又能放 —— 归因要说清是自定义源还没准备好。
-                            DownloadDynamicIsland.showPlaybackFailure(song.getName(),
+                            DesktopFeedback.showPlaybackFailure(song.getName(),
                                     "自定义源正在准备，稍后重播即可");
                         } else if (tryApplePreviewFallback(song, session)) {
                             // Apple 试听兜底：完整链与整条候选表都落空，30 秒官方 preview
@@ -2243,7 +2207,7 @@ public class CloudMusic implements SharedConstants {
                     // 汽水的「只有试听」多半是本机后端未就绪或没登录，不是账号的错。
                     // （已切走/换列表的场景不加提示：isPlaybackCancelled 检查在最外层收尾。）
                     if (!isPlaybackCancelled() && !playListChanged()) {
-                        DownloadDynamicIsland.showPlaybackFailure(song.getName(),
+                        DesktopFeedback.showPlaybackFailure(song.getName(),
                                 trialFailureReason(song));
                     }
                 }
@@ -2266,14 +2230,14 @@ public class CloudMusic implements SharedConstants {
                         else if (isSessionUsable(session) && !isPlaybackCancelled())
                             CrossSourceSwitcher.expireKnownReplacement(original, song);
                         if (!started && lastStreamIncomplete) {
-                            DownloadDynamicIsland.showPlaybackFailure(song.getName(),
+                            DesktopFeedback.showPlaybackFailure(song.getName(),
                                     "换到的平台同样只有试听片段");
                         }
                     } else if (brokenStream == null && !isPlaybackCancelled() && !playListChanged()) {
                         // 二次救援搜空了却一声不吭 = 用户看着「正在换源」无声死去，
                         // 比「不可换源」分支（上面有归因文案）更差。与手动路径同款说明。
                         if (!song.isKuGou()) {
-                            DownloadDynamicIsland.showCrossSourceFailure(song.getName(),
+                            DesktopFeedback.showCrossSourceFailure(song.getName(),
                                     "候选源没有匹配到可播放版本");
                         }
                     }
@@ -2288,7 +2252,7 @@ public class CloudMusic implements SharedConstants {
                 }
             }
             if (started && isSessionUsable(session)) {
-                DownloadDynamicIsland.showPlaybackQuality(
+                DesktopFeedback.showPlaybackQuality(
                         song.getPlaybackQuality().getDisplayName(),
                         lastKuGouRecoveryFormat == null ? playUrl.getB() : lastKuGouRecoveryFormat);
             }
@@ -2338,8 +2302,6 @@ public class CloudMusic implements SharedConstants {
                             songs, curIdx, oldSong, replacement.music)) return false;
                 }
                 session = CloudMusic.beginNewSession(replacement.music);
-                islandRequestNanos = preparingRequestNanos;
-                islandRequestSession = session.sessionId;
                 currentlyPlaying = replacement.music;
             }
             publishCoverColors(replacement.music);
@@ -2747,15 +2709,15 @@ public class CloudMusic implements SharedConstants {
             AccessDenied denied = accessFailure(song);
             if (denied != null) {
                 PlaybackPerformance.Count.ACCESS_DENIED.mark();
-                DownloadDynamicIsland.showPlaybackFailure(song.getName(), denied.getMessage());
+                DesktopFeedback.showPlaybackFailure(song.getName(), denied.getMessage());
                 return;
             }
             if (song.isKuGou()) {
-                DownloadDynamicIsland.showPlaybackFailure(song.getName(), song.kuGouPlaybackFailureHint());
+                DesktopFeedback.showPlaybackFailure(song.getName(), song.kuGouPlaybackFailureHint());
                 return;
             }
             api.printMessage(EnumChatColor.RED + "无法播放: " + song.getName() + " - " + song.getArtistsName());
-            DownloadDynamicIsland.showPlaybackFailure(song.getName(), "没有可用音频源");
+            DesktopFeedback.showPlaybackFailure(song.getName(), "没有可用音频源");
 
             System.err.printf("%s无法播放: %s - %s, 未获取到可用音频\n", EnumChatColor.RED, song.getName(), song.getArtistsName());
         }
@@ -2768,12 +2730,12 @@ public class CloudMusic implements SharedConstants {
         private void handlePlayerInitializationError(Music song, Throwable e) {
             if (e instanceof AccessDenied) {
                 PlaybackPerformance.Count.ACCESS_DENIED.mark();
-                DownloadDynamicIsland.showPlaybackFailure(song.getName(), e.getMessage());
+                DesktopFeedback.showPlaybackFailure(song.getName(), e.getMessage());
                 return;
             }
             e.printStackTrace();
             String message = rootCauseMessage(e);
-            DownloadDynamicIsland.showPlaybackFailure(song == null ? "当前歌曲" : song.getName(),
+            DesktopFeedback.showPlaybackFailure(song == null ? "当前歌曲" : song.getName(),
                     e instanceof KuGouNoStream ? e.getMessage()
                             : describePlayerInitializationFailure(song, e, message));
             System.err.printf(EnumChatColor.RED + "[NCM] Failed to initiate audio player! Error: %s\n", message);
@@ -2874,7 +2836,7 @@ public class CloudMusic implements SharedConstants {
                 // 已被下一首复用/替换的播放器回调不能结束新会话。
                 if (ownedPlayer == callbackPlayer && isSessionUsable(targetSession)) {
                     if (callbackPlayer.progressiveFailure() != null) {
-                        DownloadDynamicIsland.showPlaybackFailure(song.getName(), "音频下载中断");
+                        DesktopFeedback.showPlaybackFailure(song.getName(), "音频下载中断");
                     }
                     this.notifyWaitLock();
                 }
@@ -3528,7 +3490,7 @@ public class CloudMusic implements SharedConstants {
                 seekDuringFadeRequested = false;
                 deck = null;   // 所有权移交给已预备的曲目
                 System.out.println("[Automix] armed " + song.getName() + " · " + track.plan.summary);
-                DownloadDynamicIsland.showAutomixArmed(song.getName());
+                DesktopFeedback.showAutomixArmed(song.getName());
             } catch (Throwable failure) {
                 if (!(failure instanceof CancellationException)) {
                     System.err.println("[Automix] unable to arm " + (song == null ? "next track" : song.getName())
@@ -3632,7 +3594,7 @@ public class CloudMusic implements SharedConstants {
             }
             System.out.println("[Automix] arm switching for " + song.getName()
                     + ": no playable stream on " + song.getSource());
-            // 没换成时这一路不出灵动岛提示：队列真轮到它时 playSong 会把原因说清楚。
+            // 没换成时这一路不出状态提示提示：队列真轮到它时 playSong 会把原因说清楚。
             armCrossSourceRescue(song, index, armGeneration, armRevision, null);
         }
 
@@ -3645,14 +3607,14 @@ public class CloudMusic implements SharedConstants {
          * 这首歌时 {@code playSong} 的三级触发还会兜底并给出提示。{@code armTrialSwitches}
          * 防候选表乒乓连环换（智能过度）。</p>
          *
-         * @param failureHint 本轮不救场时给灵动岛的一句话原因；{@code null} 表示这条路上不说话，
+         * @param failureHint 本轮不救场时给状态提示的一句话原因；{@code null} 表示这条路上不说话，
          *                    留给 {@code playSong} 收尾
          */
         private void armCrossSourceRescue(Music song, int index, long armGeneration, long armRevision,
                                           String failureHint) {
             if (armTrialSwitches >= 2) {
                 if (failureHint != null) {
-                    DownloadDynamicIsland.showPlaybackFailure(song.getName(), failureHint);
+                    DesktopFeedback.showPlaybackFailure(song.getName(), failureHint);
                 }
                 return;
             }
@@ -3670,7 +3632,7 @@ public class CloudMusic implements SharedConstants {
                 if (!PlaybackQueueEdits.replaceSource(playList, index, song, replacement.music)) return;
                 armTrialSwitches++;
             }
-            DownloadDynamicIsland.showCrossSourceSwitched(replacement.music.getName(),
+            DesktopFeedback.showCrossSourceSwitched(replacement.music.getName(),
                     replacement.platformLabel);
         }
 
@@ -4121,7 +4083,7 @@ public class CloudMusic implements SharedConstants {
             System.out.println("[Automix] 整曲包络到货，接缝重算 -> " + track.song.getName()
                     + " · 旧 fire " + old.fireMillis + "ms cue " + old.incomingCueMillis
                     + "ms → " + fresh.summary);
-            DownloadDynamicIsland.showAutomixArmed(track.song.getName());
+            DesktopFeedback.showAutomixArmed(track.song.getName());
         }
         /** 独立于自动预备的用户意图。所有权发布/撤销与播放器提交共用 PLAYER_STATE_LOCK。 */
         private static final class ManualSelection {
@@ -4996,8 +4958,6 @@ public class CloudMusic implements SharedConstants {
                 track.song.setPlaybackQuality(Music.PlaybackQuality.STANDARD);
             }
             PlaybackSession nextSession = CloudMusic.beginNewSession(track.song);
-            islandRequestNanos = selection == null ? System.nanoTime() : selection.requestNanos;
-            islandRequestSession = nextSession.sessionId;
             session = nextSession;
             nextSession.player = incoming;
             nextSession.audioActive = true;
@@ -5020,18 +4980,14 @@ public class CloudMusic implements SharedConstants {
             AutomixPlan plan = handover.plan();
             long effectiveOverlap = handover.overlapMillis();
             // 在封面、歌词与上报工作之前对齐视觉时钟；UI 不等待这些异步内容。
-            boolean curveAnimation = AutomixSettings.getTransitionAnimationStyle()
-                    == AutomixSettings.TransitionAnimationStyle.CURVE;
-            if (AutomixSettings.isTransitionAnimationEnabled()
-                    && (effectiveOverlap >= 5_000L || curveAnimation
-                    && effectiveOverlap >= AutomixTransitionAnimation.MIN_ISLAND_DURATION_MILLIS)) {
-                if (curveAnimation || AutomixSettings.isFoliaEngine() && plan.style != null
+            if (AutomixSettings.isTransitionAnimationEnabled() && effectiveOverlap >= 5_000L) {
+                if (AutomixSettings.isFoliaEngine() && plan.style != null
                         && plan.style != FoliaTransitionStyle.PLAIN_BLEND) {
                     AutomixTransitionCurve curve = AutomixTransitionCurve.from(plan);
                     AutomixTransitionAnimation.start(effectiveOverlap, curve.crossover(),
                             plan.animationPeriodMillis, curve);
                 } else if (!AutomixSettings.isFoliaEngine()) {
-                    DownloadDynamicIsland.showAutomixHandover(track.song.getName());
+                    DesktopFeedback.showAutomixHandover(track.song.getName());
                 }
             }
 
@@ -5040,7 +4996,7 @@ public class CloudMusic implements SharedConstants {
             incoming.setAfterPlayed(() -> {
                 if (ownedPlayer == callbackPlayer && isSessionUsable(callbackSession)) {
                     if (callbackPlayer.progressiveFailure() != null) {
-                        DownloadDynamicIsland.showPlaybackFailure(track.song.getName(), "音频下载中断");
+                        DesktopFeedback.showPlaybackFailure(track.song.getName(), "音频下载中断");
                     }
                     this.notifyWaitLock();
                 }
@@ -5083,7 +5039,7 @@ public class CloudMusic implements SharedConstants {
             synchronized (PLAYER_STATE_LOCK) {
                 if (selection != null && selection == manualSelection) {
                     manualSelection = null;
-                    DownloadDynamicIsland.showPlaybackFailure(selection.selectedSong.getName(), "新歌启动失败，保留原曲");
+                    DesktopFeedback.showPlaybackFailure(selection.selectedSong.getName(), "新歌启动失败，保留原曲");
                 } else if (selection != null && selection == naturalSelection) {
                     naturalSelection = null;
                     schedule.deferNatural(System.currentTimeMillis());
@@ -5407,41 +5363,6 @@ public class CloudMusic implements SharedConstants {
         }
     }
 
-    /** 音乐卡在已受理的切歌请求上响应；不等待封面、取流或新声部淡入。 */
-    public static PlaybackSnapshot islandPresentationSnapshot(PlaybackSnapshot actual) {
-        if (actual == null) return null;
-        return islandPresentationSnapshot(actual, playbackPresentation());
-    }
-
-    static PlaybackSnapshot islandPresentationSnapshot(PlaybackSnapshot actual, PlaybackPresentation presentation) {
-        PlaybackSession session = currentSession;
-        if (presentation.preparing && presentation.displayTrack != null && session != null && session.isActive()
-                && session.sessionId == actual.sessionId && actual.music != null
-                && session.trackKey.equals(actual.music.getStableKey())) {
-            Music requested = presentation.displayTrack;
-            return new PlaybackSnapshot(-1L, requested.getId(), 0L, Math.max(0L, requested.getDuration()),
-                    false, null, requested, true, presentation.requestNanos);
-        }
-        Thread active = playThread;
-        if (active instanceof PlayThread) {
-            PlayThread owner = (PlayThread) active;
-            if (owner.preparingSong && !awaitingPlaybackAction && !doBreak && !owner.cancelled.get() && owner.session == session
-                    && session != null && session.isActive() && actual.music != null
-                    && session.sessionId == actual.sessionId && session.trackKey.equals(actual.music.getStableKey())
-                    && currentlyPlaying == actual.music && !isAudibleSnapshot(actual)) {
-                return new PlaybackSnapshot(actual.sessionId, actual.songId, 0L,
-                        Math.max(0L, actual.music.getDuration()), false, null, actual.music, true, owner.islandRequestNanos);
-            }
-            if (owner.islandRequestSession == actual.sessionId && owner.islandRequestNanos > 0L
-                    && session != null && session.sessionId == actual.sessionId && session.isActive()
-                    && actual.music != null && session.trackKey.equals(actual.music.getStableKey())
-                    && (actual.player == null || actual.player == session.player)) {
-                return new PlaybackSnapshot(actual.sessionId, actual.songId, actual.positionMs, actual.durationMs,
-                        actual.playing, actual.player, actual.music, false, owner.islandRequestNanos);
-            }
-        }
-        return actual;
-    }
 
     /** True only after the new session has started producing audio, not when play is merely requested. */
     public static boolean isAudibleSnapshot(PlaybackSnapshot snapshot) {
@@ -5453,9 +5374,6 @@ public class CloudMusic implements SharedConstants {
     }
 
     /** 音乐卡的渲染采样可在准备期间跳过旧播放器时钟查询。 */
-    public static PlaybackSnapshot getIslandSnapshot() {
-        return PlaybackSnapshots.getIslandSnapshot();
-    }
 
     /**
      * 这一帧有没有一个可用的播放时钟。
@@ -5529,7 +5447,7 @@ public class CloudMusic implements SharedConstants {
     }
 
     /**
-     * 直播起播后把「正在播放」指向频道的替身模型：底栏歌名、灵动岛、桌面歌词读的
+     * 直播起播后把「正在播放」指向频道的替身模型：底栏歌名、桌面歌词读的
      * {@code currentlyPlaying} 因此显示频道名。引擎字段（player/queue/session）一律不动
      * ——出声的是 LiveStreamPlayer，这里只是把展示层对齐。
      */

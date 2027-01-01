@@ -4,7 +4,7 @@ import com.muoniumplayer.source.OptionsUtil;
 import com.muoniumplayer.player.AudioPlayer;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -53,13 +53,13 @@ public final class NeteasePlaybackHistoryReporter {
             }
             // 上报开始也给一条反馈：走的是和上报结果同一条最低优先级排队通道，不会抢占任何
             // 用户主动触发的卡片，只是让"正在上报"这一段有可见状态而不是凭空出现结果。
-            DownloadDynamicIsland.showNeteaseUploadStarted("听歌历史上报");
+            DesktopFeedback.showNeteaseUploadStarted("听歌历史上报");
             NeteaseClientLogUploader.UploadResult result =
                     NeteaseClientLogUploader.uploadPlayView(startedSong, startedSource);
             if (result.isSuccess()) {
-                DownloadDynamicIsland.showRecentPlayUploadSuccess(result.getElapsedMillis());
+                DesktopFeedback.showRecentPlayUploadSuccess(result.getElapsedMillis());
             } else {
-                DownloadDynamicIsland.showRecentPlayUploadFailure(result.getElapsedMillis(), result.getMessage());
+                DesktopFeedback.showRecentPlayUploadFailure(result.getElapsedMillis(), result.getMessage());
             }
         });
     }
@@ -106,14 +106,14 @@ public final class NeteasePlaybackHistoryReporter {
                 ZstdNativeDownload.ensureJar();
                 return;
             }
-            DownloadDynamicIsland.showNeteaseUploadStarted("听歌时长上报");
+            DesktopFeedback.showNeteaseUploadStarted("听歌时长上报");
             NeteaseClientLogUploader.UploadResult result =
                     NeteaseClientLogUploader.uploadPlayDuration(song, source, finalPlayedSeconds, finalReason);
             if (result.isSuccess()) {
-                DownloadDynamicIsland.showListeningDurationUploadSuccess(finalPlayedSeconds,
+                DesktopFeedback.showListeningDurationUploadSuccess(finalPlayedSeconds,
                         result.getElapsedMillis());
             } else {
-                DownloadDynamicIsland.showListeningDurationUploadFailure(finalPlayedSeconds,
+                DesktopFeedback.showListeningDurationUploadFailure(finalPlayedSeconds,
                         result.getElapsedMillis(), result.getMessage());
             }
         });

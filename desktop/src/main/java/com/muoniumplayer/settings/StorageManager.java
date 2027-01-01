@@ -57,30 +57,9 @@ final class StorageManager {
                 : system == null ? null : sharedAccounts ? AccountStorage.sharedVault(system)
                 : mode == Mode.PORTABLE ? instance.resolve("MuoniumPlayer/auth/portable/vault-v1")
                 : system.resolve("auth/instances").resolve(id).resolve("vault-v1");
-        Path base = local || mode == Mode.PORTABLE || system == null ? null : system.resolve("runtime");
-        runtime = external(runtimeParent, "MuoniumPlayer-runtime", base);
-        models = external(modelsParent, "MuoniumPlayer-models", runtime);
-    }
-
-    private Path external(String value, String folder, Path fallback) {
-        if (value.isBlank() || mode == Mode.PORTABLE) return fallback;
-        try {
-            Path parent = Path.of(value);
-            if (!parent.isAbsolute() || !parent.equals(parent.toRealPath()) || !Files.isDirectory(parent)
-                    || forbidden(parent) || insideManagedFolder(parent)) throw new IOException("Invalid parent");
-            Path dir = parent.resolve(folder);
-            Path mark = dir.resolve(".managed-v1");
-            if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) {
-                Files.createDirectory(dir);
-                Files.createFile(mark);
-            }
-            if (!dir.equals(dir.toRealPath()) || !Files.isRegularFile(mark, LinkOption.NOFOLLOW_LINKS)
-                    || !Files.isWritable(dir)) throw new IOException("Unmanaged directory");
-            return dir;
-        } catch (IOException | RuntimeException invalid) {
-            System.err.println("[Muonium] Cannot use " + folder + ", retaining default location");
-            return fallback;
-        }
+        // A desktop build owns all of its executable dependencies and model directories.
+        runtime = null;
+        models = null;
     }
 
     static boolean insideManagedFolder(Path parent) {

@@ -6,7 +6,7 @@ import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.library.LocalPlaylistStore;
 import com.muoniumplayer.ui.player.LibraryPicker;
 import com.muoniumplayer.player.switching.CrossSourceSwitcher;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.ui.components.AbstractWidget;
 import com.muoniumplayer.ui.player.PlayerScreen;
@@ -83,7 +83,7 @@ public final class TrackMenu {
                             PlayerScreen.getInstance().openConfirmation("恢复原始标签？", "将清除这首歌在资料库里保存的在线补全信息。",
                                     "恢复", () -> {
                                         if (!library.metadata(indexed, null))
-                                            DownloadDynamicIsland.showModelOperationResult("资料库", "请稍后重试", false);
+                                            DesktopFeedback.showModelOperationResult("资料库", "请稍后重试", false);
                                     })));
                 } else if (indexed.available()) {
                     items.add(DropdownMenu.Item.item(SPlayerIcons.SEARCH, "在线补全信息",
@@ -219,7 +219,7 @@ public final class TrackMenu {
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!change.finish(removed, false)) return;
                     PlayerScreen screen = PlayerScreen.getInstance();
-                    DownloadDynamicIsland.showModelOperationResult("波点音乐歌单",
+                    DesktopFeedback.showModelOperationResult("波点音乐歌单",
                             removed ? "已从「" + playlist.getName() + "」移除《" + music.getName() + "》"
                                     : "移除失败：上游未确认写入", removed);
                     if (removed && screen.getCurrentPanel() instanceof PlaylistPanel page
@@ -232,7 +232,7 @@ public final class TrackMenu {
     private static void copy(String text, String doneMessage) {
         if (text == null || text.isEmpty()) return;
         KeyboardUtils.setClipboardString(text);
-        DownloadDynamicIsland.showModelOperationResult("已复制到剪贴板", doneMessage, true);
+        DesktopFeedback.showModelOperationResult("已复制到剪贴板", doneMessage, true);
     }
 
     /**

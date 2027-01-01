@@ -164,7 +164,7 @@ public enum PlayerBarCache {
         }
         // 收起只消费已就绪的图。展开先让控件走完真实布局，再按最终分辨率每帧最多建一块。
         if (moving && live) return false;
-        if (image == null && (live || prepared || PlayerIslandTransition.isClosing()
+        if (image == null && (live || prepared
                 || now - stableSince < (moving ? 24_000_000L : SETTLE_NANOS))) return false;
         boolean drawing = false;
         long animated = RoundedImageWidget.animatedDraws();

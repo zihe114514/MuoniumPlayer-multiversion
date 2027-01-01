@@ -246,4 +246,8 @@ public final class BodianSessionStore {
     private static String clean(String value) {
         return value == null ? "" : value.trim();
     }
+
+    static synchronized void reloadSharedAccount() {
+        data = load();
+    }
 }

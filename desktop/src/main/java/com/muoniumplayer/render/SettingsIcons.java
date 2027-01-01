@@ -59,7 +59,6 @@ public final class SettingsIcons {
     public static final String SUBTITLES = "\ue08d";
 
     /** 响铃：灵动岛分类。 */
-    public static final String ISLAND = "\ue08e";
 
     /** 唱片：封面分类。 */
     public static final String ALBUM = "\ue08f";

@@ -9,7 +9,7 @@ import com.muoniumplayer.settings.PlayerConfig;
  * <p>与 {@link SPlayerRouteTransition} 一样使用毫秒计时，避免切换帧率时节奏改变。</p>
  *
  * <p><b>为什么是一个 t 而不是进场一套、退场一套。</b>进场没播完就按 ESC 时，界面要从当前位置
- * 原路折回，而不是跳回全亮再重新淡出 —— 这也是 {@link PlayerIslandTransition} 早先立下的规矩。
+ * 原路折回，而不是跳回全亮再重新淡出 —— 这也是 {@link WindowEntrance} 早先立下的规矩。
  * 退场比进场短一档，是「关闭要比打开果断」的老惯例。</p>
  *
  * <p><b>各层内容不各自计时。</b>页眉、卡片、页脚都是同一条 {@code t} 上取不同的时间窗

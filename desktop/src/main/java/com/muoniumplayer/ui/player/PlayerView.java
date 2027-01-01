@@ -58,4 +58,22 @@ public final class PlayerView implements PlaybackView {
         LoginRenderer login = PlayerScreen.getInstance().loginRenderer;
         return login != null && login.loginThread == owner && !login.closing ? login : null;
     }
+
+    @Override
+    public void sharedProfile(boolean sourceChanged) {
+        PlayerScreen screen = PlayerScreen.getInstance();
+        if (sourceChanged) screen.handleSourceChanged();
+        else screen.markDirty();
+        libraryChanged();
+    }
+
+    @Override
+    public void sharedSettings(com.google.gson.JsonObject settings) {
+        com.muoniumplayer.player.CloudMusic.applySharedSettings(settings);
+    }
+
+    @Override
+    public void sharedTheme(com.google.gson.JsonObject theme) {
+        PlayerTheme.applyShared(theme);
+    }
 }

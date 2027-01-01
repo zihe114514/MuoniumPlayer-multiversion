@@ -22,7 +22,7 @@ import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.automix.ui.AutomixCuePainter;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FoliaLucideIcons;
 import com.muoniumplayer.render.GlassLook;
 import com.muoniumplayer.render.SPlayerIcons;
@@ -41,7 +41,7 @@ import com.muoniumplayer.ui.player.PlayerScreen;
 import com.muoniumplayer.ui.player.PlayerTheme;
 import com.muoniumplayer.ui.player.SPlayerButton;
 import com.muoniumplayer.ui.player.SPlayerStyle;
-import com.muoniumplayer.ui.player.PlayerIslandTransition;
+import com.muoniumplayer.ui.player.WindowEntrance;
 import com.muoniumplayer.ui.player.PlayerBarCache;
 import com.muoniumplayer.ui.player.SheetClock;
 import com.muoniumplayer.ui.player.TrackSelectionMotion;
@@ -607,7 +607,7 @@ public class ControlsBar extends NCMPanel {
                 // it sooner, but never adds a second slice or competes with the player entrance.
                 if (!presentation.preparing && presentation.displayTrack != null
                         && PlayerScreen.getInstance().musicLyricsPanel == null
-                        && !PlayerIslandTransition.isRunning() && !CoverHeroTransition.isRunning()) {
+                        && !WindowEntrance.isRunning() && !CoverHeroTransition.isRunning()) {
                     String trackKey = presentation.displayKey();
                     if (!trackKey.equals(lyricPrewarmTrackKey)) {
                         lyricPrewarmTrackKey = trackKey;
@@ -790,7 +790,7 @@ public class ControlsBar extends NCMPanel {
         prev.onPrimaryClick(() -> {
             // 直播没有上一首：按了只提示，不吞掉点击的反馈。
             if (com.muoniumplayer.player.LiveStreamSession.isActive()) {
-                DownloadDynamicIsland.showModelOperationResult("广播电台",
+                DesktopFeedback.showModelOperationResult("广播电台",
                         "广播电台没有上一首/下一首，切台请在广播页点选", true);
                 return;
             }
@@ -800,7 +800,7 @@ public class ControlsBar extends NCMPanel {
         next.onPrimaryClick(() -> {
             // 直播没有下一首：同上一首，给一句说明而不是静默吞掉。
             if (com.muoniumplayer.player.LiveStreamSession.isActive()) {
-                DownloadDynamicIsland.showModelOperationResult("广播电台",
+                DesktopFeedback.showModelOperationResult("广播电台",
                         "广播电台没有上一首/下一首，切台请在广播页点选", true);
                 return;
             }
@@ -817,13 +817,13 @@ public class ControlsBar extends NCMPanel {
             if (mouseButton == 0) {
                 if (CloudMusic.isHeartModeActive()) {
                     CloudMusic.exitHeartMode();
-                    DownloadDynamicIsland.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
+                    DesktopFeedback.showModelOperationResult("心动模式", "已退出，恢复原来的播放顺序", true);
                 } else if (!CloudMusic.isPersonalFmActive()) CloudMusic.cyclePlayMode();
             } else if (mouseButton == 1) {
                 // 右键切换无缝交接，就在它所应用的模式旁边。
                 boolean enabled = !AutomixSettings.isEnabled();
                 AutomixSettings.setEnabled(enabled);
-                DownloadDynamicIsland.showAutomixToggle(enabled, enabled
+                DesktopFeedback.showAutomixToggle(enabled, enabled
                         ? String.format(java.util.Locale.ROOT, "重叠 %.1fs · 下一首将提前解码",
                                 AutomixSettings.getOverlapSeconds())
                         : "切歌恢复为原有的直接切换");
@@ -1745,7 +1745,7 @@ public class ControlsBar extends NCMPanel {
                     if (rejectedQuality) {
                         // 不切、也不关菜单：用户多半是怀疑这一档被吞了，留在看得见的位置上
                         // 并说清楚原因，比换一个「看起来没反应」的界面有用得多。
-                        DownloadDynamicIsland.showPlaybackQuality("这首歌没有「" + formatQuality(option) + "」",
+                        DesktopFeedback.showPlaybackQuality("这首歌没有「" + formatQuality(option) + "」",
                                 "酷狗没有给这一档，换一档或换一首");
                         return true;
                     }
@@ -1753,7 +1753,7 @@ public class ControlsBar extends NCMPanel {
                     PlayerPreferences.setAudioQuality(option);
                     // 收起同样走动画，弹出层由 isQualityMenuVisible() 保留到播完。
                     qualityMenuOpen = false;
-                    DownloadDynamicIsland.showPlaybackQuality("已切换 " + formatQuality(option), "下次播放生效");
+                    DesktopFeedback.showPlaybackQuality("已切换 " + formatQuality(option), "下次播放生效");
                     return true;
                 });
     }

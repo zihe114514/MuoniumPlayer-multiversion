@@ -79,4 +79,12 @@ public final class SwitchSourceSettings {
         } catch (Throwable ignored) {
         }
     }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            if (!loaded) return;
+            loaded = false;
+            load();
+        }
+    }
 }

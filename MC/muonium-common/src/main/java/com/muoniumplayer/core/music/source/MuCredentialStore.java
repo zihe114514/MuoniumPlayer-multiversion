@@ -51,14 +51,21 @@ public final class MuCredentialStore {
         return qqMusicKey;
     }
 
-    public synchronized void load() {
-        if (!Files.exists(file) || !Files.isRegularFile(file)) {
-            MuLog.debug("No music auth file at " + file);
-            return;
+    public synchronized void load() { reload(); }
+
+    /** Reload both services together, as QQ and NetEase share one encrypted document. */
+    public synchronized boolean reload() {
+        if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            neteaseCookie = qqMusicId = qqMusicKey = qqRefreshKey = qqRefreshToken = qqOpenid = qqUnionid = "";
+            qqLoginType = 0;
+            qqExpiredAt = 0;
+            savePending = false;
+            return true;
         }
+        if (!Files.isRegularFile(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
         try (InputStreamReader reader = new InputStreamReader(new java.io.ByteArrayInputStream(com.muoniumplayer.core.settings.AccountStorage.read(file)), StandardCharsets.UTF_8)) {
             JsonObject json = GSON.fromJson(reader, JsonObject.class);
-            if (json == null) return;
+            if (json == null) return false;
             neteaseCookie = stringOrEmpty(json, "neteaseCookie");
             qqMusicId = stringOrEmpty(json, "qqMusicId");
             qqMusicKey = stringOrEmpty(json, "qqMusicKey");
@@ -69,9 +76,10 @@ public final class MuCredentialStore {
             qqLoginType = intOr(json, "qqLoginType", 0);
             qqExpiredAt = longOr(json, "qqExpiredAt", 0L);
             savePending = false;
-            MuLog.debug("Loaded music auth from " + file);
+            return true;
         } catch (Exception e) {
             MuLog.error("Failed to load music auth file", e);
+            return false;
         }
     }
 
@@ -178,4 +186,6 @@ public final class MuCredentialStore {
             return fallback;
         }
     }
+
+    public synchronized boolean savePending() { return savePending; }
 }

@@ -2,7 +2,10 @@ package com.muoniumplayer.desktop;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -30,6 +33,27 @@ public final class DesktopLauncher {
         if (!verify && args.length != 0) throw new IllegalArgumentException("Expected --verify, --verify-window or no arguments");
         Path profile = verify ? Files.createTempDirectory("MuoniumDesktop-check-") : userDirectory();
         Path home = Files.createDirectories(profile).toRealPath();
+        if (verify) {
+            startSession(home, command, logToFile, true, buttons);
+            return;
+        }
+        // Acquire before opening desktop.log so a second launch cannot truncate the live log.
+        try (var channel = FileChannel.open(home.resolve(".desktop.lock"), StandardOpenOption.CREATE,
+                StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
+             var lock = channel.tryLock()) {
+            if (lock == null) {
+                for (int i = 0; i < 100; i++) {
+                    if (WindowsTray.activateExisting(home)) return;
+                    Thread.sleep(80);
+                }
+                throw new IOException("Could not activate the existing player");
+            }
+            startSession(home, command, logToFile, false, false);
+        }
+    }
+
+    private static void startSession(Path home, List<String> command, boolean logToFile, boolean verify,
+                                     boolean buttons) throws Exception {
         var session = new ProcessBuilder(command).directory(home.toFile());
         var environment = session.environment();
         environment.put("MUONIUM_DESKTOP_PROFILE", home.toString());
@@ -41,7 +65,8 @@ public final class DesktopLauncher {
             logs = Path.of(System.getProperty("muonium.desktop.frames", home.resolve("frames").toString()))
                     .toAbsolutePath().normalize();
             environment.put("MUONIUM_DESKTOP_FRAMES", logs.toString());
-            environment.put("LOCALAPPDATA", home.toString());
+            // The verification child exercises the real shared layout inside an empty test OS profile.
+            environment.put("LOCALAPPDATA", Files.createDirectories(home.resolve("test-user")).toString());
         }
         if (logToFile) {
             session.redirectErrorStream(true).redirectOutput(Files.createDirectories(logs).resolve("desktop.log").toFile());

@@ -154,17 +154,6 @@ public final class SkijaGfx {
         }
     }
 
-    /** A live DX12 island can already be running on an overridden canvas. Restore that owner on exit. */
-    public static void recordIsland(Canvas target, Runnable draw) {
-        Canvas destination = CANVAS_OVERRIDE.get();
-        if (destination != null) CANVAS_OVERRIDE.remove();
-        try {
-            if (!drawTo(target, draw)) throw new IllegalStateException("No island recording target");
-        } finally {
-            if (destination != null) CANVAS_OVERRIDE.set(destination);
-        }
-    }
-
     private static boolean drawTo(Canvas target, Runnable draw) {
         if (target == null || draw == null || CANVAS_OVERRIDE.get() != null) return false;
         int matrixBase = matrixDepth;

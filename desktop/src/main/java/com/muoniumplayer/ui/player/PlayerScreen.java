@@ -73,7 +73,6 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     private static PlayerScreen instance = new PlayerScreen();
 
     float alpha = 0f;
-    boolean closing = false;
 
     Panel basePanel = new Panel();
 
@@ -226,6 +225,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     private boolean hostOpen;
+    private boolean narrowWindow;
     private long contentHostGeneration;
     private long transitionContentGeneration;
     /** 外框、侧栏、控制栏和队列分帧装配；主页最后接入，不挡住首个表面帧。 */
@@ -236,7 +236,6 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     private static int prewarmStage;
     private final PlayerTransitionMetrics transitionMetrics = new PlayerTransitionMetrics();
     private final PlayerTransitionContentCache transitionContent = PlayerTransitionContentCache.get();
-    private boolean transitionWasRunning;
     private boolean contentHitStateStale;
     private double lastContentMouseX = Double.NaN, lastContentMouseY = Double.NaN;
 
@@ -255,14 +254,8 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             this.initialLayoutStage = PlayerOpeningReveal.nextStage(prewarmStage, this.currentPanel != null);
         }
         // resize 也会再次进入 initGui。收起方向由下一帧按新尺寸重定向，不重启展开。
-        if (!reopening && this.closing && PlayerIslandTransition.isClosing()) {
-            this.transitionContent.clear();
-            PlayerBarCache.clearAll();
-            return;
-        }
         this.hostOpen = true;
         alpha = 0f;
-        closing = false;
         settledAtNanos = 0L;
         if (reopening) this.initialSurfaceFrames = 0;
         if (reopening) {
@@ -272,7 +265,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         // 只复用同一次宿主生命周期内的画面；重开和 resize 不允许旧尺寸/旧输入状态穿透。
         this.transitionContent.clear();
         this.transitionMetrics.begin(true);
-        PlayerIslandTransition.open(PlayerConfig.playerFadeSpeed);
+        WindowEntrance.start(PlayerConfig.playerFadeSpeed);
         if (reopening && this.currentPanel instanceof HomePanel) {
             ((HomePanel) this.currentPanel).onHostOpened();
         }
@@ -336,7 +329,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     public boolean isContentPanelActive(NCMPanel panel) {
-        return this.hostOpen && !this.closing && this.currentPanel == panel;
+        return this.hostOpen && this.currentPanel == panel;
     }
 
     public long getContentHostGeneration() {
@@ -352,9 +345,9 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     public boolean isContentLayoutReady() {
-        return this.hostOpen && !this.closing && this.initialLayoutStage == 0
+        return this.hostOpen && this.initialLayoutStage == 0
                 && this.openingReveal.isComplete()
-                && !PlayerIslandTransition.needsFrameBudget() && settleGraceElapsed();
+                && !WindowEntrance.needsFrameBudget() && settleGraceElapsed();
     }
 
     public void invalidateTransitionContent() {
@@ -407,7 +400,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         // 重活挪到画面完全停稳之后。
         boolean settled = settleGraceElapsed();
         if (this.initialLayoutStage != 0 || !this.hostOpen || !this.openingReveal.isComplete()) return;
-        if ((this.dirty || libraryDirty) && (PlayerIslandTransition.isRunning() || !settled)) {
+        if ((this.dirty || libraryDirty) && (WindowEntrance.isRunning() || !settled)) {
             return;
         }
         if (libraryDirty) {
@@ -437,24 +430,16 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     /** 上一次展开转场落定的单调时刻；0 = 尚未落定。 */
     private static long settledAtNanos;
     /** 落定后的静默期：材质交接走完再补布局。 */
-    private static final long SETTLE_GRACE_NANOS = 200_000_000L;
+    private static final long SETTLE_GRACE_NANOS = 80_000_000L;
 
     private static boolean settleGraceElapsed() {
-        if (PlayerIslandTransition.isRunning()) {
+        if (WindowEntrance.isRunning()) {
             settledAtNanos = 0L;
             return false;
-        }
-        if (PlayerIslandTransition.contentAlpha() < 0.999) {
-            settledAtNanos = 0L;
-            return true;
         }
         long now = System.nanoTime();
-        if (settledAtNanos == 0L) {
-            settledAtNanos = now;
-            return false;
-        }
-        return PlayerIslandTransition.surfaceHandoff() >= 0.999
-                && now - settledAtNanos >= SETTLE_GRACE_NANOS;
+        if (settledAtNanos == 0L) settledAtNanos = now;
+        return now - settledAtNanos >= SETTLE_GRACE_NANOS;
     }
 
     @Override
@@ -474,19 +459,13 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         this.transitionMetrics.end();
         StartupPerformance.player().close();
         this.transitionContent.clear();
-        this.transitionWasRunning = false;
         this.contentHitStateStale = false;
         if (this.musicLyricsPanel != null) {
             this.musicLyricsPanel.dispose();
             this.musicLyricsPanel = null;
         }
         controls().repeatEvents(false);
-        // closing 是「屏幕正在收尾」的标志：displayScreen(null) 之后屏幕生命周期已经结束，
-        // 该标志必须随之清零。留着不清的后果是 PlayerIslandTransition.isBusy()（= 动画中
-        // 或收尾中）永久为 true —— 灵动岛快捷搜索的 open 闸被整场拒绝、布局预热被永久顺延。
-        // 此刻撞击脉冲已由转场 tick 在 t=0 时交给 beginPlayerAbsorbImpact 接管，不依赖本标志。
-        this.closing = false;
-        PlayerIslandTransition.abort();
+        WindowEntrance.finish();
         CoverHeroTransition.abort();
         // 切页中收起时，重开直接显示目标页，避免离场旧页和飞行中的卡片再闪一次。
         this.finishDroppedPanel(this.prevAnimatingPanel);
@@ -576,7 +555,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     public void flyToQueue(double x, double y) {
-        if (controlsBar != null && hostOpen && !closing) controlsBar.flyToQueue(x, y);
+        if (controlsBar != null && hostOpen) controlsBar.flyToQueue(x, y);
     }
 
     public QueueSurface queueSurface() {
@@ -584,7 +563,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     private void advanceInitialLayout() {
-        if (this.initialLayoutStage == 0 || this.closing || !this.hostOpen) return;
+        if (this.initialLayoutStage == 0 || !this.hostOpen) return;
         // 首个表面帧只画轮廓。装配留到后续帧，且不同时补多个阶段。
         if (++this.initialSurfaceFrames <= 1) {
             if (initialLayoutStage < 5) com.muoniumplayer.player.HomeRecommendations.beginOpening();
@@ -711,9 +690,6 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             WindowAdaptiveScale.end();
         }
         this.advanceInitialLayout();
-        if (this.isContentLayoutReady() && this.currentPanel != null && !this.dirty) {
-            this.transitionContent.prepareEffect();
-        }
         this.transitionMetrics.frameEnd(frameStarted);
     }
 
@@ -729,18 +705,14 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         TouchGestures.get().advance(System.nanoTime(), coordinates.mouseX(), coordinates.mouseY(),
                 held && !suppressHeldTouch);
         this.updatePanelScaleAnimation();
+        boolean narrow = getPanelWidth() < 500;
+        if (narrow && !narrowWindow && playQueuePanel != null && playQueuePanel.isOpen())
+            playQueuePanel.setOpen(false);
+        narrowWindow = narrow;
         // 两条时钟互不接管：外层从岛展开/收回，内部主页 -> 全屏歌词页。
-        PlayerIslandTransition.tick();
-
-        if (closing && PlayerIslandTransition.isFinished()) {
-            api.displayScreen(null);
-            return false;
-        }
-
-        if (!PlayerIslandTransition.isClosing()) {
-            this.openingReveal.advance(this.initialLayoutStage, PlayerIslandTransition.lastFrameMillis());
-        }
-        alpha = (float) PlayerIslandTransition.contentAlpha() * this.initialContentReveal();
+        WindowEntrance.tick(System.nanoTime());
+        this.openingReveal.advance(this.initialLayoutStage, WindowEntrance.lastFrameMillis());
+        alpha = this.initialContentReveal();
         float pageReveal = this.initialPageReveal();
         float controlsReveal = this.initialControlsReveal();
 
@@ -750,7 +722,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             ((HomePanel) this.currentPanel).pumpPendingUi();
         }
         this.checkDirty();
-        if (!PlayerIslandTransition.needsFrameBudget()) {
+        if (!WindowEntrance.needsFrameBudget()) {
             com.muoniumplayer.render.assets.FontAssetDownload.pollFromRenderThread();
         }
 
@@ -758,7 +730,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         // 才算真的「打开了播放器」，在动画中间糊一张卡片会跟展开过程打架。内部自带
         // 「本次启动只弹一次」「确实还缺组件」「没有别的模态占着」三道闸，条件不满足时
         // 只是一次布尔判断。
-        if (!closing && musicLyricsPanel == null && !PlayerIslandTransition.isRunning() && settleGraceElapsed()
+        if (musicLyricsPanel == null && !WindowEntrance.isRunning() && settleGraceElapsed()
                 && !isModalOverlayActive() && com.muoniumplayer.settings.MediaStorage.firstChoice()) {
             openSettings();
             settingsSheet.showStorage();
@@ -766,7 +738,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
 
         AbstractWidget<?> touchInputRoot = layers.beginFrame();
         checkPointerOwner();
-        scrollCapture.beginFrame(controls().buttonDown(0) && !closing && (musicLyricsPanel == null || touchInputRoot != null)
+        scrollCapture.beginFrame(controls().buttonDown(0) && (musicLyricsPanel == null || touchInputRoot != null)
                 && touchInputRoot == captureLayer);
         try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
             SPlayerStyle.beginFrame(System.nanoTime());
@@ -783,7 +755,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     private void renderCurrentPanelViewport(double mouseX, double mouseY, int dWheel, int baseDWheel,
-                                            boolean motionRunning, boolean cachedViewport,
+                                            boolean motionRunning,
                                             float alpha, float currentAlpha) {
         this.currentPanel.setAlpha(currentAlpha);
         // Move hit rectangles with the page, leaving the outer clip fixed.
@@ -797,12 +769,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         StencilClipManager.beginClip(() -> Rect.draw(this.currentPanelBg.getX(), this.currentPanelBg.getY(),
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), -1));
 
-        // 运动期沿用转场采样。静止期仅复用完全不透明、命中状态与像素均稳定的歌单网格。
-        boolean cacheFrame = motionRunning && this.transitionContent.isArmed();
         long contentStarted = this.transitionMetrics.start();
-        boolean cached = cacheFrame && this.transitionContent.draw(this.currentPanel,
-                this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), alpha);
         NCMPanel drawnPage = this.currentPanel;
         long drawnGeneration = this.transitionContentGeneration;
         boolean canCapture = !motionRunning && this.isContentLayoutReady() && alpha >= .999f
@@ -821,10 +788,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
                 this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight(), nearContent(mouseX, mouseY));
         long animatedBefore = RoundedImageWidget.animatedDraws();
         boolean partial = false;
-        if (!cached && !reused) {
-            if (cachedViewport) {
-                this.basePanel.renderWidget(mouseX, mouseY, 0);
-            }
+        if (!reused) {
             if (staticGrid && this.currentPanel instanceof HomePanel home
                     && this.transitionContent.canReplayTiles(home, drawnGeneration, idle)) {
                 home.renderWithTiles(this.transitionContent, mouseX, mouseY);
@@ -833,11 +797,8 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
                 this.currentPanel.renderWidget(mouseX, mouseY, baseDWheel);
             }
             this.contentHitStateStale = false;
-        } else if (cached) {
-            this.contentHitStateStale = true;
-            this.transitionMetrics.cachedFrame();
         }
-        this.transitionMetrics.finish(cached || reused ? PlayerTransitionMetrics.COMPOSITE
+        this.transitionMetrics.finish(reused ? PlayerTransitionMetrics.COMPOSITE
                 : PlayerTransitionMetrics.CONTENT, contentStarted);
 
         if (canCapture && !reused && !partial && drawnPage == this.currentPanel && drawnGeneration == this.transitionContentGeneration
@@ -908,7 +869,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
                              AbstractWidget<?> modal, int wheel) {
         double mouseX = coordinates.mouseX();
         double mouseY = coordinates.mouseY();
-        if (!PlayerIslandTransition.isRunning() && contentHoverChanged(mouseX, mouseY)) {
+        if (!WindowEntrance.isRunning() && contentHoverChanged(mouseX, mouseY)) {
             // Hover changes invalidate the composite, but untouched cards still have valid pixels.
             ++this.transitionContentGeneration;
         }
@@ -926,16 +887,12 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         boolean controlsCapture = wheel != 0 && controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY);
         boolean menu = headerMenu || (currentPanel != null && currentPanel.openContentMenu() != null);
         if (controlsBar != null) {
-            controlsBar.prepareInput(modal != null || musicLyricsPanel != null || menu || closing
+            controlsBar.prepareInput(modal != null || musicLyricsPanel != null || menu
                     || initialLayoutStage != 0 || scrollCapture.active(), ScreenInput.focusStamp());
         }
         PlayerWheel input = PlayerWheel.route(wheel, modal != null, musicLyricsPanel != null,
                 menu, controlsCapture, queueCapturesWheel);
-        boolean motionRunning = PlayerIslandTransition.isRunning();
-        if (motionRunning && !this.transitionWasRunning) {
-            this.transitionContent.arm(this.currentPanel, this.transitionContentGeneration);
-        }
-        this.transitionWasRunning = motionRunning;
+        boolean motionRunning = WindowEntrance.isRunning();
         if (wheel != 0 || controls().buttonDown(0) || isModalOverlayActive()
                 || this.musicLyricsPanel != null || this.prevAnimatingPanel != null
                 || this.panelSoloFadeActive
@@ -963,7 +920,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             PlayerBarCache.end();
             PlayerMotionPaint.end(motionRunning);
         }
-        if (!closing && alpha > .01f) {
+        if (alpha > .01f) {
             StartupPerformance.player().surface(System.nanoTime());
             if (initialLayoutStage == 0 && openingReveal.isComplete() && !motionRunning) {
                 StartupPerformance.player().interactive(System.nanoTime());
@@ -975,67 +932,25 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
         layers.draw(input.forTarget(Target.MODAL),
                 (panel, unit, delta) -> drawModal(panel, unit, mouseX, mouseY, delta, cornerRadius));
+        if (modal == null && musicLyricsPanel == null) {
+            if (playlistsPanel != null) playlistsPanel.renderHint(mouseX, mouseY);
+            com.muoniumplayer.render.DesktopFeedback.paint(getPanelWidth(), getPanelHeight() - getControlsHeight());
+        }
     }
 
     private void drawSurface(double mouseX, double mouseY, float pageReveal, float controlsReveal,
                              boolean motionRunning, PlayerWheel input) {
-        double[] surface = PlayerIslandTransition.surfaceBounds();
-        double surfaceX = surface[0];
-        double surfaceY = surface[1];
-        double surfaceWidth = surface[2];
-        double surfaceHeight = surface[3];
-        double surfaceRadius = surface[4];
-        double contentScale = PlayerIslandTransition.contentScale();
-        double surfaceCenterX = surfaceX + surfaceWidth * .5;
-        double surfaceCenterY = surfaceY + surfaceHeight * .5;
-        double targetCenterX = this.getPanelX() + this.getPanelWidth() * .5;
-        double targetCenterY = this.getPanelY() + this.getPanelHeight() * .5;
-        PlayerIslandTransition.renderSurface();
-        if (!shouldDrawPlayerContent()) {
-            PlayerIslandTransition.renderSurfaceDetail();
-            return;
-        }
-        // 裁剪必须在缩放矩阵外：surfaceBounds 已经是屏幕坐标；
-        // 矩阵只负责把 target 面板内容压进这块 surface。
-        StencilClipManager.beginClip(() -> roundedRect(surfaceX, surfaceY,
-                surfaceWidth, surfaceHeight, surfaceRadius, -1));
-        try {
-            api.getGLStateManager().pushMatrix();
-            try {
-                if (contentScale != 1.0 || surfaceCenterX != targetCenterX || surfaceCenterY != targetCenterY) {
-                    api.getGLStateManager().translate(surfaceCenterX, surfaceCenterY, 0);
-                    api.getGLStateManager().scale(contentScale, contentScale, 1);
-                    api.getGLStateManager().translate(-targetCenterX, -targetCenterY, 0);
-                }
-                if (this.musicLyricsPanel == null || CoverHeroTransition.scrimAlpha() < .999) {
-                    drawPageStack(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
-                }
-            } finally {
-                api.getGLStateManager().popMatrix();
-            }
-            PlayerIslandTransition.renderSurfaceDetail();
-        } finally {
-            StencilClipManager.endClip();
+        if (!shouldDrawPlayerContent()) return;
+        if (this.musicLyricsPanel == null || CoverHeroTransition.scrimAlpha() < .999) {
+            drawPageStack(mouseX, mouseY, pageReveal, controlsReveal, motionRunning, input);
         }
     }
 
     private void drawPageStack(double mouseX, double mouseY, float pageReveal, float controlsReveal,
                                boolean motionRunning, PlayerWheel input) {
-        boolean cachedViewport = motionRunning && this.transitionContent.canDraw(this.currentPanel,
-                this.transitionContentGeneration, this.currentPanelBg.getX(), this.currentPanelBg.getY(),
-                this.currentPanelBg.getWidth(), this.currentPanelBg.getHeight());
         if (playlistsPanel != null) playlistsPanel.getHeaderLayer().beginOpening(headerOpening);
         this.basePanel.setAlpha(alpha);
-        int baseDepth = SkijaGfx.saveDepth();
-        try {
-            if (cachedViewport) {
-                SkijaGfx.pushMatrix();
-                this.transitionContent.excludeViewport();
-            }
-            this.basePanel.renderWidget(mouseX, mouseY, 0);
-        } finally {
-            if (cachedViewport) SkijaGfx.restoreDepthTo(baseDepth);
-        }
+        this.basePanel.renderWidget(mouseX, mouseY, 0);
         PlayerWheel resolved = input.resolveBase(mouseX, mouseY, currentPanelBg.getX(), currentPanelBg.getY(),
                 currentPanelBg.getWidth(), currentPanelBg.getHeight());
         int sidebar = resolved.forTarget(Target.SIDEBAR);
@@ -1044,12 +959,12 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
                 || (playQueuePanel != null && playQueuePanel.capturesWheel(mouseX, mouseY))
                 || (controlsBar != null && controlsBar.capturesWheel(mouseX, mouseY));
         drawPageTransition(overlay ? -1e6 : mouseX, overlay ? -1e6 : mouseY,
-                pageReveal, motionRunning, cachedViewport, resolved);
+                pageReveal, motionRunning, resolved);
         drawPageControls(mouseX, mouseY, pageReveal, controlsReveal, resolved);
     }
 
     private void drawPageTransition(double mouseX, double mouseY, float pageReveal,
-                                    boolean motionRunning, boolean cachedViewport, PlayerWheel input) {
+                                    boolean motionRunning, PlayerWheel input) {
         // 先淡出旧页，再接入新页。封面接力与换源使用同一时钟。
         this.splayerRouteTransition.step(Math.min(40.0, SPlayerStyle.frameMillis()), PlayerConfig.playerUiSwitchSpeed);
         if (this.splayerRouteTransition.consumeCompletedLeave() && this.prevAnimatingPanel != null) {
@@ -1084,7 +999,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             float currentAlpha = Math.min(this.basePanel.getAlpha() * pageReveal,
                     this.splayerRouteTransition.newAlpha());
             this.renderCurrentPanelViewport(mouseX, mouseY, input.delta(), input.forTarget(Target.PAGE),
-                    motionRunning, cachedViewport, alpha, currentAlpha);
+                    motionRunning, alpha, currentAlpha);
         }
         if (!this.splayerRouteTransition.isRunning()) {
             this.panelSoloFadeActive = false;
@@ -1209,7 +1124,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
 
     private boolean shouldDrawPlayerContent() {
         // 展开时尽早接入低透明度内容，避免整页到 7.5% 才突然出现。收起仍沿用原阈值。
-        return alpha > (PlayerIslandTransition.isOpening() ? .012f : .075f);
+        return alpha > .01f;
     }
 
     /** 由主题按钮传入绝对 GUI 坐标，保证涟漪确实从按钮处开始。 */
@@ -1230,12 +1145,10 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             // 背景覆盖率恒为 1，材质切换没有跳变也没有中段凹陷。
             // isRunning 必须单独挡：落定后立刻 ESC 时 handoff 还在回卷半路上（>0），
             // 而 isRunning 已经为真 —— 不挡的话假高光会画在正在移动的表面上。
-            double handoff = PlayerIslandTransition.surfaceHandoff();
-            if (PlayerIslandTransition.isRunning() || handoff <= 0.001
-                    || GlassLook.amount(GlassLook.Surface.PLAYER) > 0.001f) return;
+            if (WindowEntrance.isRunning() || GlassLook.amount(GlassLook.Surface.PLAYER) > 0.001f) return;
             // 边缘光滑块只在真玻璃铺上来的时候吃：没有真背景时这套高光就是「玻璃」本身，
             // 拿它去压暗会让原来那几款液态玻璃主题凭空变淡。
-            float amount = (float) (PlayerTheme.getLiquidGlassAmount() * handoff) * this.getAlpha()
+            float amount = (float) (PlayerTheme.getLiquidGlassAmount()) * this.getAlpha()
                     * GlassLook.edgeGlow(GlassLook.Surface.PLAYER);
             if (amount <= 0.001f) return;
             themeTransitionRenderer.renderLiquidGlassSurface(this.getX(), this.getY(),
@@ -1266,8 +1179,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             // 落定后的材质交接窗里按 handoff 淡入：转场贴图（renderSurface）在更下面
             // 保持全浓度垫底，这里铺上来把它盖住 —— 覆盖式交接，背景浓度恒定，
             // 不会两层半透明叠出「先变亮再回落」的中段凹陷。
-            double handoff = PlayerIslandTransition.surfaceHandoff();
-            float alpha = (float) (this.getAlpha() * handoff);
+            float alpha = this.getAlpha();
             if (alpha <= 0.004f) return;
             GlassLook.paintFrost(GlassLook.Surface.PLAYER, this.getX(), this.getY(),
                     this.getWidth(), this.getHeight(), getPlayerCornerRadius(), alpha);
@@ -1287,7 +1199,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     }
 
     public boolean isContentRequestCurrent(long ticket) {
-        return this.hostOpen && !this.closing && this.navigationRequests.isCurrent(ticket);
+        return this.hostOpen && this.navigationRequests.isCurrent(ticket);
     }
 
     public void runSidebarAction(String key, Runnable action) {
@@ -1503,7 +1415,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
             if (navigationKey != null) panel.setNavigationKey(navigationKey);
             // 内容视口在顶栏与播放栏之间单独裁剪。提示等列表结束裁剪后再画，换页时重新计时。
             panel.enableTooltipLayer(() -> isContentPanelActive(panel) && !scrollCapture.active()
-                    && !PlayerIslandTransition.isRunning() && !splayerRouteTransition.isRunning()
+                    && !WindowEntrance.isRunning() && !splayerRouteTransition.isRunning()
                     && panel.openContentMenu() == null);
             if (shouldCallInit) {
                 this.currentPanel.onInit();
@@ -1926,15 +1838,8 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
 
     @Override
     public void keyTyped(char typedChar, int keyCode) {
-        if (this.closing) return;
         if (this.initialLayoutStage != 0) {
-            if (keyCode == controls().escapeKey()) {
-                this.closing = true;
-                this.transitionMetrics.begin(false);
-                PlayerIslandTransition.close();
-            } else if (keyCode == controls().spaceKey()) {
-                CloudMusic.togglePlayPause();
-            }
+            if (keyCode == controls().spaceKey()) CloudMusic.togglePlayPause();
             return;
         }
         if (keyCode != controls().escapeKey()) this.transitionContent.clear();
@@ -1974,13 +1879,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
 
             if (this.musicLyricsPanel != null)
                 this.musicLyricsPanel.close();
-            else {
-                closing = true;
-                this.transitionMetrics.begin(false);
-                this.transitionContent.arm(this.currentPanel, this.transitionContentGeneration);
-                this.transitionWasRunning = true;
-                PlayerIslandTransition.close();
-            }
+            return;
 
         }
 
@@ -2071,7 +1970,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
     @Override
     public void mouseClicked(int mX, int mY, int mouseButton) {
         this.transitionContent.clear();
-        if (closing || this.initialLayoutStage != 0) return;
+        if (this.initialLayoutStage != 0) return;
         PlayerCoordinates coordinates = PlayerCoordinates.forEvent(mX, mY);
         double mouseX = coordinates.mouseX();
         double mouseY = coordinates.mouseY();
@@ -2218,7 +2117,7 @@ public class PlayerScreen extends ExtensionScreen implements SharedConstants, Sh
         super.mouseReleased(mX, mY, state);
         if (state != 0 && (!pendingClickActive || state != pendingClickButton)) return;
         boolean sameOwner = pointer.release(pointerOwner(), ScreenInput.focusStamp());
-        if (!sameOwner || closing) {
+        if (!sameOwner) {
             cancelPointer();
             return;
         }

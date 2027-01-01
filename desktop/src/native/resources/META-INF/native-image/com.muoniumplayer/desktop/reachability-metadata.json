@@ -80,10 +80,10 @@
         {"name": "youtubeIcon34"}
       ]
     },
-    {"type": "com.muoniumplayer.player.model.Album", "fields": [{"name": "id"}, {"name": "name"}, {"name": "picUrl"}, {"name": "translatedName"}]},
-    {"type": "com.muoniumplayer.player.model.Artist", "fields": [{"name": "aliasName"}, {"name": "id"}, {"name": "name"}, {"name": "translatedName"}]},
+    {"type": "com.muoniumplayer.player.model.Album", "unsafeAllocated": true, "fields": [{"name": "id"}, {"name": "name"}, {"name": "picUrl"}, {"name": "translatedName"}]},
+    {"type": "com.muoniumplayer.player.model.Artist", "unsafeAllocated": true, "fields": [{"name": "aliasName"}, {"name": "id"}, {"name": "name"}, {"name": "translatedName"}]},
     {
-      "type": "com.muoniumplayer.player.model.Music",
+      "type": "com.muoniumplayer.player.model.Music", "unsafeAllocated": true,
       "fields": [
         {"name": "additionalTitle"},
         {"name": "album"},
@@ -100,8 +100,25 @@
         {"name": "translatedName"}
       ]
     },
-    {"type": "com.muoniumplayer.player.model.PlayList", "fields": [{"name": "count"}, {"name": "coverUrl"}, {"name": "createTime"}, {"name": "creator"}, {"name": "description"}, {"name": "id"}, {"name": "name"}, {"name": "playCount"}]},
-    {"type": "com.muoniumplayer.player.model.User", "fields": [{"name": "avatarUrl"}, {"name": "id"}, {"name": "name"}, {"name": "signature"}, {"name": "vip"}]},
+    {"type": "com.muoniumplayer.player.model.PlayList", "unsafeAllocated": true, "fields": [{"name": "subscribed"}, {"name": "count"}, {"name": "coverUrl"}, {"name": "createTime"}, {"name": "creator"}, {"name": "description"}, {"name": "id"}, {"name": "name"}, {"name": "playCount"}]},
+    {"type": "com.muoniumplayer.player.model.User", "unsafeAllocated": true, "fields": [{"name": "avatarUrl"}, {"name": "id"}, {"name": "name"}, {"name": "signature"}, {"name": "vip"}]},
+    {"type": "com.muoniumplayer.automix.analysis.FoliaTrackProfile", "fields": [{"name": "barPhaseMillis"}, {"name": "beatConfidence"}, {"name": "beatPhaseMillis"}, {"name": "beatsPerBar"}, {"name": "bpm"}, {"name": "cacheKey"}, {"name": "durationMillis"}, {"name": "endsHot"}, {"name": "headBarPhaseMillis"}, {"name": "headBeatPhaseMillis"}, {"name": "headLufs"}, {"name": "introKeyConfidence"}, {"name": "introKeyMajor"}, {"name": "introKeyTonic"}, {"name": "leadInMillis"}, {"name": "outroBeatConfidence"}, {"name": "outroBpm"}, {"name": "outroKeyConfidence"}, {"name": "outroKeyMajor"}, {"name": "outroKeyTonic"}, {"name": "outroLandingMillis"}, {"name": "outroSlopeDbPerSecond"}, {"name": "sectionMillis"}, {"name": "startsHot"}, {"name": "stems"}, {"name": "tailLufs"}, {"name": "tailStartMillis"}, {"name": "toneHigh"}, {"name": "toneLow"}, {"name": "toneMid"}, {"name": "version"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.automix.inference.FoliaStemProfile", "fields": [{"name": "bassEndMillis"}, {"name": "confidence"}, {"name": "drumEndMillis"}, {"name": "materialFrames"}, {"name": "sustainedVocalEndMillis"}, {"name": "version"}, {"name": "vocalEndMillis"}, {"name": "vocalProjection"}, {"name": "vocalStartMillis"}, {"name": "windowLengthMillis"}, {"name": "windowStartMillis"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.library.LibraryAttachments$Choice", "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String", "java.lang.String"]}, {"name": "cover", "parameterTypes": []}, {"name": "lyrics", "parameterTypes": []}], "fields": [{"name": "cover"}, {"name": "lyrics"}]},
+    {"type": "com.muoniumplayer.library.LibraryMetadata$Details", "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String", "java.lang.String", "java.lang.String", "long"]}, {"name": "album", "parameterTypes": []}, {"name": "artist", "parameterTypes": []}, {"name": "duration", "parameterTypes": []}, {"name": "title", "parameterTypes": []}], "fields": [{"name": "album"}, {"name": "artist"}, {"name": "duration"}, {"name": "title"}]},
+    {"type": "com.muoniumplayer.library.SmartPlaylist", "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String", "java.lang.String", "java.lang.String", "java.util.Set", "boolean", "com.muoniumplayer.library.SmartPlaylist$Sort", "int"]}, {"name": "any", "parameterTypes": []}, {"name": "conditions", "parameterTypes": []}, {"name": "id", "parameterTypes": []}, {"name": "keyword", "parameterTypes": []}, {"name": "limit", "parameterTypes": []}, {"name": "name", "parameterTypes": []}, {"name": "sort", "parameterTypes": []}], "fields": [{"name": "any"}, {"name": "conditions"}, {"name": "id"}, {"name": "keyword"}, {"name": "limit"}, {"name": "name"}, {"name": "sort"}]},
+    {"type": "com.muoniumplayer.library.SmartPlaylist$Condition", "fields": [{"name": "ART"}, {"name": "LONG"}, {"name": "LOSSLESS"}, {"name": "LYRICS"}, {"name": "NEVER"}, {"name": "NO_ART"}, {"name": "NO_LYRICS"}, {"name": "OFFLINE"}, {"name": "OFTEN"}, {"name": "OLD"}, {"name": "ONLINE"}, {"name": "PLAYED"}, {"name": "RECENT"}, {"name": "STAR"}]},
+    {"type": "com.muoniumplayer.library.SmartPlaylist$Listen", "methods": [{"name": "<init>", "parameterTypes": ["int", "long"]}, {"name": "count", "parameterTypes": []}, {"name": "last", "parameterTypes": []}], "fields": [{"name": "count"}, {"name": "last"}]},
+    {"type": "com.muoniumplayer.library.SmartPlaylist$Sort", "fields": [{"name": "ADDED"}, {"name": "COUNT"}, {"name": "DURATION"}, {"name": "LAST"}, {"name": "NAME"}]},
+    {"type": "com.muoniumplayer.settings.StoragePreferences$LocalMode", "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String"]}, {"name": "mode", "parameterTypes": []}], "fields": [{"name": "mode"}]},
+    {"type": "com.muoniumplayer.settings.StoragePreferences$Selection", "methods": [{"name": "<init>", "parameterTypes": ["java.lang.String", "java.lang.String", "java.lang.String"]}, {"name": "mode", "parameterTypes": []}, {"name": "modelsParent", "parameterTypes": []}, {"name": "runtimeParent", "parameterTypes": []}], "fields": [{"name": "mode"}, {"name": "modelsParent"}, {"name": "runtimeParent"}]},
+    {"type": "com.muoniumplayer.source.apple.AppleConfigStore$Data", "fields": [{"name": "mediaUserToken"}, {"name": "nativeEngineEnabled"}, {"name": "previewFallback"}, {"name": "proxy"}, {"name": "storefront"}, {"name": "updatedAt"}, {"name": "wvdDevicePath"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.bilibili.BilibiliSessionStore$Data", "fields": [{"name": "avatarUrl"}, {"name": "cookies"}, {"name": "nickname"}, {"name": "updatedAt"}, {"name": "userId"}, {"name": "vip"}, {"name": "vipLabel"}, {"name": "vipType"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.bodian.BodianSessionStore$Data", "fields": [{"name": "accounts"}, {"name": "active"}, {"name": "deviceId"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.qishui.QishuiSessionStore$Data", "fields": [{"name": "avatarUrl"}, {"name": "cookies"}, {"name": "douyinId"}, {"name": "nickname"}, {"name": "reauthRequired"}, {"name": "updatedAt"}, {"name": "userId"}, {"name": "verifiedAt"}, {"name": "vip"}, {"name": "vipStage"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.spotify.SpotifyAuthStore$Data", "fields": [{"name": "accessToken"}, {"name": "accountId"}, {"name": "accountName"}, {"name": "authorizedAt"}, {"name": "avatarUrl"}, {"name": "expiresAt"}, {"name": "reauthRequired"}, {"name": "refreshToken"}, {"name": "scope"}, {"name": "updatedAt"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.spotify.SpotifyConfigStore$Data", "fields": [{"name": "clientId"}, {"name": "market"}, {"name": "updatedAt"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
+    {"type": "com.muoniumplayer.source.youtube.YouTubeSessionStore$Data", "fields": [{"name": "accountName"}, {"name": "avatarUrl"}, {"name": "channelHandle"}, {"name": "cookies"}, {"name": "reauthRequired"}, {"name": "updatedAt"}, {"name": "verifiedAt"}], "methods": [{"name": "<init>", "parameterTypes": []}]},
     {"type": "com.muoniumplayer.desktop.DesktopPlayer", "jniAccessible": true, "methods": [{"name": "main", "parameterTypes": ["java.lang.String[]"]}]},
     {"type": "com.muoniumplayer.ffmpeg.bridge.FfmpegServiceProvider", "methods": [{"name": "<init>", "parameterTypes": []}]},
     {"type": "com.sun.crypto.provider.AESCipher$General", "methods": [{"name": "<init>", "parameterTypes": []}]},
@@ -634,9 +651,9 @@
     {"type": "org.bytedeco.ffmpeg.avformat.AVStreamGroupLCEVC"},
     {"type": "org.bytedeco.ffmpeg.avformat.AVStreamGroupTileGrid"},
     {"type": "org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_ByteBuffer_int"},
-    {"type": "org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_BytePointer_int"},
+    {"type": "org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_BytePointer_int", "jniAccessible": true, "methods": [{"name": "call", "parameterTypes": ["org.bytedeco.javacpp.Pointer", "org.bytedeco.javacpp.BytePointer", "int"]}]},
     {"type": "org.bytedeco.ffmpeg.avformat.Read_packet_Pointer_byte___int"},
-    {"type": "org.bytedeco.ffmpeg.avformat.Seek_Pointer_long_int"},
+    {"type": "org.bytedeco.ffmpeg.avformat.Seek_Pointer_long_int", "jniAccessible": true, "methods": [{"name": "call", "parameterTypes": ["org.bytedeco.javacpp.Pointer", "long", "int"]}]},
     {"type": "org.bytedeco.ffmpeg.avformat.Write_packet_Pointer_ByteBuffer_int"},
     {"type": "org.bytedeco.ffmpeg.avformat.Write_packet_Pointer_BytePointer_int"},
     {"type": "org.bytedeco.ffmpeg.avformat.Write_packet_Pointer_byte___int"},
@@ -762,6 +779,7 @@
     {"type": "org.bytedeco.javacpp.LongPointer"},
     {
       "type": "org.bytedeco.javacpp.Pointer",
+      "unsafeAllocated": true,
       "jniAccessible": true,
       "fields": [
         {"name": "address"},
@@ -811,6 +829,10 @@
     {"type": "sun.awt.image.BufImgSurfaceData$ICMColorData", "jniAccessible": true, "fields": [{"name": "pData"}], "methods": [{"name": "<init>", "parameterTypes": ["long"]}]},
     {"type": "sun.awt.image.ByteComponentRaster", "jniAccessible": true, "fields": [{"name": "data"}, {"name": "dataOffsets"}, {"name": "pixelStride"}, {"name": "scanlineStride"}, {"name": "type"}]},
     {"type": "sun.awt.image.IntegerComponentRaster", "jniAccessible": true, "fields": [{"name": "data"}, {"name": "dataOffsets"}, {"name": "pixelStride"}, {"name": "scanlineStride"}, {"name": "type"}]},
+    {"type": "java.awt.image.DirectColorModel", "jniAccessible": true},
+    {"type": "java.awt.image.PackedColorModel", "jniAccessible": true},
+    {"type": "sun.awt.image.BytePackedRaster", "jniAccessible": true, "fields": [{"name": "data"}, {"name": "dataBitOffset"}, {"name": "pixelBitStride"}, {"name": "scanlineStride"}, {"name": "type"}]},
+    {"type": "sun.awt.image.ShortComponentRaster", "jniAccessible": true, "fields": [{"name": "data"}, {"name": "dataOffsets"}, {"name": "pixelStride"}, {"name": "scanlineStride"}, {"name": "type"}]},
     {"type": "sun.awt.image.SunVolatileImage", "jniAccessible": true, "fields": [{"name": "volSurfaceManager"}]},
     {"type": "sun.awt.image.VolatileSurfaceManager", "jniAccessible": true, "fields": [{"name": "sdCurrent"}]},
     {

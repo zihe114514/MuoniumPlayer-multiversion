@@ -238,7 +238,18 @@ public final class KuGouDevice {
         }
     }
 
-    private static void ensureLoaded() {
+    static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            token = userId = nickname = avatarUrl = vipExpiresAt = "";
+            vipType = 0;
+            loaded = false;
+            loadDevice(false);
+        }
+    }
+
+    private static void ensureLoaded() { loadDevice(true); }
+
+    private static void loadDevice(boolean initialize) {
         if (loaded) return;
         synchronized (LOCK) {
             if (loaded) return;
@@ -269,7 +280,7 @@ public final class KuGouDevice {
             if (KuGouSign.isBlank(dev)) dev = randomHex(10);
             if (KuGouSign.isBlank(mac)) mac = randomHex(6).replaceAll("(.{2})", "$1:").substring(0, 17);
             loaded = true;
-            persist();
+            if (initialize) persist();
         }
     }
 

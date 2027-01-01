@@ -98,17 +98,48 @@ public final class MusicCoverService {
     private static final int MAX_PALETTE_REFRESH_ATTEMPTS = 512;
 
     // Queue copies can outlive the original Music. Only reuse the palette of the exact installed texture.
-    private record Installed(java.lang.ref.WeakReference<ITextureObject> texture, CoverColors colors) {}
+    private record Installed(java.lang.ref.WeakReference<ITextureObject> texture, CoverColors colors, byte[] thumbnail) {}
     private static final java.util.LinkedHashMap<Location, Installed> PALETTES =
             new java.util.LinkedHashMap<>(128, .75f, true);
 
-    private static void rememberPalette(Location location, CoverColors colors) {
+    private static void rememberPalette(Location location, CoverColors colors, byte[] thumbnail) {
         var texture = TextureManager.getInstance().getTexture(location);
         if (texture == null) return;
         synchronized (PALETTES) {
-            PALETTES.put(location, new Installed(new java.lang.ref.WeakReference<>(texture), colors));
+            PALETTES.put(location, new Installed(new java.lang.ref.WeakReference<>(texture), colors, thumbnail));
             if (PALETTES.size() > 128) PALETTES.remove(PALETTES.keySet().iterator().next());
         }
+    }
+
+    public static final int THUMBNAIL = 80;
+
+    /** CPU copy for the tray. Built on the cover worker, retained only with the matching palette. */
+    private static byte[] thumbnail(Textures.Pixels pixels) {
+        int side = Math.min(pixels.width(), pixels.height());
+        int left = (pixels.width() - side) / 2, top = (pixels.height() - side) / 2;
+        var out = new byte[THUMBNAIL * THUMBNAIL * 4];
+        for (int y = 0, i = 0; y < THUMBNAIL; y++) {
+            int row = (top + y * side / THUMBNAIL) * pixels.width() + left;
+            for (int x = 0; x < THUMBNAIL; x++) {
+                int pixel = pixels.argb()[row + x * side / THUMBNAIL];
+                int alpha = pixel >>> 24;
+                out[i++] = (byte) ((pixel & 255) * alpha / 255);
+                out[i++] = (byte) (((pixel >>> 8) & 255) * alpha / 255);
+                out[i++] = (byte) (((pixel >>> 16) & 255) * alpha / 255);
+                out[i++] = (byte) alpha;
+            }
+        }
+        return out;
+    }
+
+    public static byte[] trayThumbnail(Music music) {
+        if (music == null) return null;
+        Location key = music.getCoverLocation();
+        Installed entry;
+        synchronized (PALETTES) { entry = PALETTES.get(key); }
+        if (entry == null) return null;
+        var texture = entry.texture.get();
+        return texture != null && TextureManager.getInstance().getTexture(key) == texture ? entry.thumbnail : null;
     }
 
     private static void restorePalette(Music music, Location location) {
@@ -776,7 +807,11 @@ public final class MusicCoverService {
         if (failure instanceof java.util.concurrent.CompletionException && failure.getCause() != null) {
             failure = failure.getCause();
         }
-        System.err.println("[Music] 封面任务失败: " + failure.getClass().getSimpleName());
+        String cause = failure.getClass().getSimpleName();
+        // Class names help diagnose native image registration. Never print a signed URL or request headers.
+        if (failure instanceof NoClassDefFoundError missing && missing.getMessage() != null
+                && missing.getMessage().matches("[A-Za-z0-9_$./]+")) cause += " " + missing.getMessage();
+        System.err.println("[Music] 封面任务失败: " + cause);
     }
 
     private static CompletableFuture<CoverCache.Cover> readCover(Music song, int size, boolean reload) throws IOException {
@@ -796,6 +831,7 @@ public final class MusicCoverService {
     private static void loadCoverTextures(Music owner, CoverCache.Cover data, CoverRequests.Ticket ticket,
                                           Location musicCover, Location musicCoverBlur, long started) {
         var coverImage = data.pixels();
+        byte[] thumbnail = thumbnail(coverImage);
         CoverColors colors = data.colors();
         ticket.publish(music -> {
             colors.applyTo(music);
@@ -805,7 +841,7 @@ public final class MusicCoverService {
         if (blur == null) return;
         Textures.enqueueUpload(() -> ticket.upload(() -> {
             Textures.loadTexture(musicCover, coverImage);
-            rememberPalette(musicCover, colors);
+            rememberPalette(musicCover, colors, thumbnail);
             PlaybackPerformance.elapsed(PlaybackPerformance.Metric.COVER, started);
         }), playing(owner));
         data.background().thenAccept(background -> {

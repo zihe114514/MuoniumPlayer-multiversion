@@ -211,6 +211,7 @@ public final class AccountStorage {
             if (plain == null) {
                 Files.deleteIfExists(path);
                 versions.put(path, ABSENT);
+                ProfileChanges.published(path);
             } else {
                 byte[] cipher = UserStorage.LAYOUT.androidAccounts ? plain : crypt(plain, true);
                 if (!UserStorage.LAYOUT.androidAccounts && !java.util.Arrays.equals(plain, crypt(cipher, false))) throw new IOException("Credential verification failed");
@@ -218,6 +219,13 @@ public final class AccountStorage {
                 versions.put(path, cipher);
             }
         });
+    }
+
+    /** A peer removed this entry. Drop the old revision so a later explicit login can be saved. */
+    public static synchronized void acknowledgeRemoval(Path path) {
+        if (protectedFile(path) && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+            versions.put(path, ABSENT);
+        }
     }
 
     public static void remove(Path path) throws IOException {

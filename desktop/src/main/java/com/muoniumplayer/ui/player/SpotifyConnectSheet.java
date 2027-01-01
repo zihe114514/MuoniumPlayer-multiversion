@@ -22,7 +22,7 @@ import java.util.List;
  *
  * <p>三块内容：当前播放卡（曲名/进度/传输控制/音量）、设备列表（每台可「转移播放」）、
  * 以及「接管到播放器」开关——开关打开即 {@link SpotifyConnectMirror} 的镜像模式，
- * 底栏进度条、歌词页、灵动岛从此跟随 Spotify 播放。</p>
+ * 底栏进度条、歌词页、状态提示从此跟随 Spotify 播放。</p>
  *
  * <p><b>数据不是这棵控件树自己拉的</b>：每 2.5 秒捶一次 {@link SpotifyConnectService#refreshAsync}
  * （自带在飞去重，与镜像轮询共用同一条快照缓存），所有标签用 Supplier 每帧现读缓存。
@@ -377,7 +377,7 @@ public final class SpotifyConnectSheet extends NcmSheet {
         });
         final LabelWidget description = label(surface, () ->
                 SpotifyConnectMirror.isMirroring()
-                        ? "接管中：进度条、歌词、灵动岛跟随 Spotify；内置播放已让位"
+                        ? "接管中：进度条和歌词跟随 Spotify；内置播放已让位"
                         : "播放器界面的进度条与歌词跟随 Spotify 播放（不落盘，重启播放器需重新打开）",
                 FontManager.pf10bold);
         description.setBeforeRenderCallback(() -> {

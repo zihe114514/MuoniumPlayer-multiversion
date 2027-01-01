@@ -924,4 +924,9 @@ public final class SpotifyMusicService {
         String text = value == null ? "" : value.trim();
         return text.isEmpty() ? fallback : text;
     }
+
+    public static void reloadSharedAccount() {
+        SpotifyAuthStore.reloadSharedAccount();
+        clearPlaylistCache();
+    }
 }

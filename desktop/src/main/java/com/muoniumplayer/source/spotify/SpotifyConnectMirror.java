@@ -3,7 +3,7 @@ package com.muoniumplayer.source.spotify;
 import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.ExternalPlayback;
 import com.muoniumplayer.player.model.Music;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
 /**
@@ -407,7 +407,7 @@ public final class SpotifyConnectMirror {
 
     private static void notify(String detail) {
         try {
-            DownloadDynamicIsland.showExternalMedia(detail, false);
+            DesktopFeedback.showExternalMedia(detail, false);
         } catch (Throwable ignored) {
             // 岛没起来也不该影响镜像本身。
         }

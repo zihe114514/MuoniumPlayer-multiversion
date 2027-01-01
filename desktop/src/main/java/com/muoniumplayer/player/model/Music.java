@@ -27,7 +27,7 @@ import com.muoniumplayer.source.youtube.YouTubeMusicService;
 import com.muoniumplayer.library.LocalMusicLibrary;
 import com.muoniumplayer.player.switching.NeteaseGreyUnblocker;
 import com.muoniumplayer.player.switching.NeteaseUnblockSettings;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.Location;
 import com.muoniumplayer.util.Tuple;
 
@@ -1823,18 +1823,18 @@ public class Music {
         return resolveWithTimeout(new Callable<Tuple<String, String>>() {
             @Override
             public Tuple<String, String> call() throws Exception {
-                DownloadDynamicIsland.showGdSourceResolving("GD音乐台 · " + platform.toUpperCase(Locale.ROOT));
+                DesktopFeedback.showGdSourceResolving("GD音乐台 · " + platform.toUpperCase(Locale.ROOT));
                 // 受保护解析：先走选中源上文档记载的码率阶梯，再
                 //按标题/艺术家在一个健康源重新匹配。只有整条链完全失败才上报失败。
                 GdStudioMusicService.ResolveResult result = GdStudioMusicService.resolveTrackWithFallback(
                         platform, getSourceId(), getName(), getArtistsName(), requestedQuality);
                 if (result == null) {
                     String reason = GdStudioMusicService.getHealth(platform).lastError;
-                    DownloadDynamicIsland.showGdSourceFailure("GD音乐台",
+                    DesktopFeedback.showGdSourceFailure("GD音乐台",
                             reason.isEmpty() ? "当前平台未返回可播放链接" : reason);
                     return null;
                 }
-                DownloadDynamicIsland.showGdSourceResolved(result.isFallback()
+                DesktopFeedback.showGdSourceResolved(result.isFallback()
                         ? "已回退 " + GdStudioMusicService.displayName(result.platform)
                         : "GD音乐台 · " + result.platform.toUpperCase(Locale.ROOT), result.format);
                 playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
@@ -1858,7 +1858,7 @@ public class Music {
                 GdStudioMusicService.ResolveResult result = GdStudioMusicService.resolveCrossSource(
                         platform, getName(), getArtistsName(), requestedQuality);
                 if (result == null) return null;
-                DownloadDynamicIsland.showGdSourceResolved("已回退 "
+                DesktopFeedback.showGdSourceResolved("已回退 "
                         + GdStudioMusicService.displayName(result.platform), result.format);
                 playbackQuality = detectSourcePlaybackQuality(result.format, requestedQuality);
                 considerHighestQuality(result.format, 0L);

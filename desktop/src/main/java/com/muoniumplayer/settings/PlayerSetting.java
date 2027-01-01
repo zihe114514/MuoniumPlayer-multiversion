@@ -35,20 +35,6 @@ public enum PlayerSetting {
     EDGE_FADE("淡出高度", 10.00f, 80.00f),
     SCROLL_SMOOTHNESS("滚动柔和", 0.00f, 1.00f),
     SECONDARY_OPACITY("副歌词透明", 0.30f, 1.00f),
-    DYNAMIC_ISLAND_SCALE("灵动岛大小", 0.60f, 1.35f),
-    DYNAMIC_ISLAND_TEXT_SCALE("灵动岛字体", 0.82f, 1.18f),
-    DYNAMIC_ISLAND_MAX_WIDTH("灵动岛基础宽度", 160.0f, 720.0f),
-    DYNAMIC_ISLAND_PROGRESS_HEIGHT("进度条粗细", 0.75f, 4.00f),
-    DYNAMIC_ISLAND_COMPLETION_HOLD("完成停留", 0.50f, 6.00f),
-    DYNAMIC_ISLAND_QUEUE_INTERVAL("排队间隔", 0.50f, 6.00f),
-    DYNAMIC_ISLAND_EXPAND_SPEED("弹出速度", 0.40f, 2.50f),
-    DYNAMIC_ISLAND_COLLAPSE_SPEED("收起速度", 0.40f, 2.50f),
-    DYNAMIC_ISLAND_CONTENT_SPEED("内容切换速度", 0.40f, 2.50f),
-    DYNAMIC_ISLAND_ENTRANCE_DURATION("入场时长(ms)", 160.0f, 1200.0f),
-    DYNAMIC_ISLAND_OVERSHOOT("入场回弹", 0.00f, 2.00f),
-    DYNAMIC_ISLAND_SPINNER_SPEED("加载转速", 0.30f, 3.00f),
-    DYNAMIC_ISLAND_AMBIENT_STATUS("常驻状态时长(s)", 2.00f, 30.00f),
-    DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING("常驻歌曲时长(s)", 2.00f, 30.00f),
 
     /** 播放器界面打开/关闭那层整屏淡入淡出的速度倍率。1.0 = 历史默认速度。 */
     PLAYER_FADE_SPEED("界面淡入淡出速度", 0.30f, 3.00f),
@@ -95,8 +81,6 @@ public enum PlayerSetting {
     // 四处界面各自的模糊倍率：乘在 GLASS_BLUR 那一档之上，1 = 与全局同档。
     /** 播放器主面板的模糊倍率。 */
     GLASS_BLUR_PLAYER("面板模糊倍率", 0.25f, 2.00f),
-    /** 灵动岛的模糊倍率。岛小，默认比面板轻。 */
-    GLASS_BLUR_ISLAND("灵动岛模糊倍率", 0.25f, 2.00f),
     /** 桌面歌词卡片的模糊倍率。 */
     GLASS_BLUR_LYRIC("歌词卡模糊倍率", 0.25f, 2.00f),
     /** 三套 HUD 编辑器的模糊倍率。 */
@@ -121,21 +105,16 @@ public enum PlayerSetting {
     WORLD_LYRICS_GLOW_STRENGTH("3D歌词 发光强度", 0.00f, 1.00f),
     WORLD_LYRICS_GLOW_SPREAD("3D歌词 发光扩散", 0.00f, 3.00f),
     /** 岛顶部相对默认位置的偏移。 */
-    DYNAMIC_ISLAND_Y("灵动岛位置", -20.0f, 400.0f),
     // ---- 通透模式 ----
     /** 节拍最大压扁幅度：百分比，0 关闭压缩。开关与落盘在 TransparentMode，这里只出滑条。 */
     TRANSPARENT_COMPRESSION("通透模式 压缩幅度", 0.0f, 90.0f),
     /** 节拍最大变宽幅度：最大压缩时额外涨出的横向宽度百分比。 */
     TRANSPARENT_WIDTH("通透模式 变宽幅度", 0.0f, 200.0f),
-    // ---- 灵动岛音乐卡 ----
-    ISLAND_MINI_CARD_SCALE("音乐卡缩放", 0.50f, 2.00f),
     // ---- 陀螺模式 ----
     /** 每个拍点步进的转角（度）：90 就是一圈四拍。开关与档位存共享层 MusicSpin，这里只出滑条。 */
     SPIN_STEP("陀螺模式 每拍转角", 30.0f, 360.0f),
     /** 不按节拍时的基础恒速（度/秒）：0 退回纯拍点步进，节拍间完全停住。 */
     SPIN_BASE_SPEED("陀螺模式 过渡转速", 0.0f, 360.0f),
-    // ---- 音乐胶囊 ----
-    ISLAND_MUSIC_CAPSULE_MAX_WIDTH("音乐胶囊最大长度", 160.0f, 720.0f),
     // ---- 3D 歌词随机距离区间（issue #45）：同样接在枚举末尾，理由见 GLASS_FUSION ----
     WORLD_LYRICS_DISTANCE_MIN("3D歌词 最近距离", 3.0f, 48.0f),
     WORLD_LYRICS_DISTANCE_MAX("3D歌词 最远距离", 3.0f, 48.0f),
@@ -184,21 +163,6 @@ public enum PlayerSetting {
             case EDGE_FADE: return PlayerConfig.edgeFadeSize;
             case SCROLL_SMOOTHNESS: return PlayerConfig.scrollSmoothness;
             case SECONDARY_OPACITY: return PlayerConfig.secondaryOpacity;
-            case DYNAMIC_ISLAND_SCALE: return PlayerConfig.dynamicIslandScale;
-            case DYNAMIC_ISLAND_Y: return PlayerConfig.dynamicIslandY;
-            case DYNAMIC_ISLAND_TEXT_SCALE: return PlayerConfig.dynamicIslandTextScale;
-            case DYNAMIC_ISLAND_MAX_WIDTH: return PlayerConfig.dynamicIslandMaxWidth;
-            case DYNAMIC_ISLAND_PROGRESS_HEIGHT: return PlayerConfig.dynamicIslandProgressHeight;
-            case DYNAMIC_ISLAND_COMPLETION_HOLD: return PlayerConfig.dynamicIslandCompletionHoldSeconds;
-            case DYNAMIC_ISLAND_QUEUE_INTERVAL: return PlayerConfig.dynamicIslandQueueIntervalSeconds;
-            case DYNAMIC_ISLAND_EXPAND_SPEED: return PlayerConfig.dynamicIslandExpandSpeed;
-            case DYNAMIC_ISLAND_COLLAPSE_SPEED: return PlayerConfig.dynamicIslandCollapseSpeed;
-            case DYNAMIC_ISLAND_CONTENT_SPEED: return PlayerConfig.dynamicIslandContentSpeed;
-            case DYNAMIC_ISLAND_ENTRANCE_DURATION: return PlayerConfig.dynamicIslandEntranceDuration;
-            case DYNAMIC_ISLAND_OVERSHOOT: return PlayerConfig.dynamicIslandOvershoot;
-            case DYNAMIC_ISLAND_SPINNER_SPEED: return PlayerConfig.dynamicIslandSpinnerSpeed;
-            case DYNAMIC_ISLAND_AMBIENT_STATUS: return PlayerConfig.dynamicIslandAmbientStatusSeconds;
-            case DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING: return PlayerConfig.dynamicIslandAmbientNowPlayingSeconds;
             case PLAYER_FADE_SPEED: return PlayerConfig.playerFadeSpeed;
             case PLAYER_UI_SWITCH_SPEED: return PlayerConfig.playerUiSwitchSpeed;
             case LYRIC_SEARCH_UI_SCALE: return PlayerConfig.lyricSearchUiScale;
@@ -226,7 +190,6 @@ public enum PlayerSetting {
             case GLASS_TINT: return PlayerConfig.glassTintStrength;
             case GLASS_EDGE_GLOW: return PlayerConfig.glassEdgeGlow;
             case GLASS_BLUR_PLAYER: return PlayerConfig.glassBlurPlayer;
-            case GLASS_BLUR_ISLAND: return PlayerConfig.glassBlurIsland;
             case GLASS_BLUR_LYRIC: return PlayerConfig.glassBlurDesktopLyric;
             case GLASS_BLUR_EDITORS: return PlayerConfig.glassBlurEditors;
             case GLASS_BLOOM: return PlayerConfig.glassBloom;
@@ -241,8 +204,6 @@ public enum PlayerSetting {
             case WORLD_LYRICS_GLOW_SPREAD: return PlayerConfig.worldLyricsGlowSpread;
             case TRANSPARENT_COMPRESSION: return TransparentMode.compressionPercent();
             case TRANSPARENT_WIDTH: return TransparentMode.widthPercent();
-            case ISLAND_MINI_CARD_SCALE: return PlayerConfig.islandMiniCardScale;
-            case ISLAND_MUSIC_CAPSULE_MAX_WIDTH: return PlayerConfig.islandMusicCapsuleMaxWidth;
             case WORLD_LYRICS_DISTANCE_MIN: return PlayerConfig.worldLyricsDistanceMin;
             case WORLD_LYRICS_DISTANCE_MAX: return PlayerConfig.worldLyricsDistanceMax;
             case WORLD_LYRICS_DISTANCE_STEP: return PlayerConfig.worldLyricsDistanceStepPercent;
@@ -273,21 +234,6 @@ public enum PlayerSetting {
             case EDGE_FADE: PlayerConfig.edgeFadeSize = clamped; break;
             case SCROLL_SMOOTHNESS: PlayerConfig.scrollSmoothness = clamped; break;
             case SECONDARY_OPACITY: PlayerConfig.secondaryOpacity = clamped; break;
-            case DYNAMIC_ISLAND_SCALE: PlayerConfig.dynamicIslandScale = clamped; break;
-            case DYNAMIC_ISLAND_Y: PlayerConfig.dynamicIslandY = clamped; break;
-            case DYNAMIC_ISLAND_TEXT_SCALE: PlayerConfig.dynamicIslandTextScale = clamped; break;
-            case DYNAMIC_ISLAND_MAX_WIDTH: PlayerConfig.dynamicIslandMaxWidth = clamped; break;
-            case DYNAMIC_ISLAND_PROGRESS_HEIGHT: PlayerConfig.dynamicIslandProgressHeight = clamped; break;
-            case DYNAMIC_ISLAND_COMPLETION_HOLD: PlayerConfig.dynamicIslandCompletionHoldSeconds = clamped; break;
-            case DYNAMIC_ISLAND_QUEUE_INTERVAL: PlayerConfig.dynamicIslandQueueIntervalSeconds = clamped; break;
-            case DYNAMIC_ISLAND_EXPAND_SPEED: PlayerConfig.dynamicIslandExpandSpeed = clamped; break;
-            case DYNAMIC_ISLAND_COLLAPSE_SPEED: PlayerConfig.dynamicIslandCollapseSpeed = clamped; break;
-            case DYNAMIC_ISLAND_CONTENT_SPEED: PlayerConfig.dynamicIslandContentSpeed = clamped; break;
-            case DYNAMIC_ISLAND_ENTRANCE_DURATION: PlayerConfig.dynamicIslandEntranceDuration = clamped; break;
-            case DYNAMIC_ISLAND_OVERSHOOT: PlayerConfig.dynamicIslandOvershoot = clamped; break;
-            case DYNAMIC_ISLAND_SPINNER_SPEED: PlayerConfig.dynamicIslandSpinnerSpeed = clamped; break;
-            case DYNAMIC_ISLAND_AMBIENT_STATUS: PlayerConfig.dynamicIslandAmbientStatusSeconds = clamped; break;
-            case DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING: PlayerConfig.dynamicIslandAmbientNowPlayingSeconds = clamped; break;
             case PLAYER_FADE_SPEED: PlayerConfig.playerFadeSpeed = clamped; break;
             case PLAYER_UI_SWITCH_SPEED: PlayerConfig.playerUiSwitchSpeed = clamped; break;
             case LYRIC_SEARCH_UI_SCALE: PlayerConfig.lyricSearchUiScale = clamped; break;
@@ -317,7 +263,6 @@ public enum PlayerSetting {
             case GLASS_TINT: PlayerConfig.glassTintStrength = clamped; break;
             case GLASS_EDGE_GLOW: PlayerConfig.glassEdgeGlow = clamped; break;
             case GLASS_BLUR_PLAYER: PlayerConfig.glassBlurPlayer = clamped; break;
-            case GLASS_BLUR_ISLAND: PlayerConfig.glassBlurIsland = clamped; break;
             case GLASS_BLUR_LYRIC: PlayerConfig.glassBlurDesktopLyric = clamped; break;
             case GLASS_BLUR_EDITORS: PlayerConfig.glassBlurEditors = clamped; break;
             case GLASS_BLOOM: PlayerConfig.glassBloom = clamped; break;
@@ -334,10 +279,6 @@ public enum PlayerSetting {
             case WORLD_LYRICS_GLOW_SPREAD: PlayerConfig.worldLyricsGlowSpread = clamped; break;
             case TRANSPARENT_COMPRESSION: TransparentMode.setCompressionPercent(clamped); break;
             case TRANSPARENT_WIDTH: TransparentMode.setWidthPercent(clamped); break;
-            case ISLAND_MINI_CARD_SCALE: PlayerConfig.islandMiniCardScale = clamped; break;
-            case ISLAND_MUSIC_CAPSULE_MAX_WIDTH:
-                if (Float.isFinite(value)) PlayerConfig.islandMusicCapsuleMaxWidth = clamped;
-                break;
             // 随机距离的上下限互不越过：拖「最近」超过「最远」会让区间退化成一点，
             // 看起来像随机失效（与 PARTITA_STAGGER 同一条纪律）。
             case WORLD_LYRICS_DISTANCE_MIN:

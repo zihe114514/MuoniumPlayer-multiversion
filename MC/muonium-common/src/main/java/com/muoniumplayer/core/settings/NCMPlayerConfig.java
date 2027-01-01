@@ -97,11 +97,19 @@ public final class NCMPlayerConfig {
     private NCMPlayerConfig() {
     }
 
+    /** Called on the profile worker after an atomic change from another process. */
+    public static synchronized void reloadShared() {
+        if (!UserStorage.usingSharedSettings() || !FILE.isFile()) return;
+        loaded = false;
+        load();
+    }
+
     public static synchronized void load() {
         if (loaded) return;
         loaded = true;
 
         if (!FILE.exists()) {
+            JsonConfigStorage.rememberDefaults(FILE, settingsSnapshot());
             com.muoniumplayer.core.ncm.music.TrackLoudnessNormalization.setEnabled(
                     trackLoudnessNormalizationEnabled);
             return;
@@ -133,12 +141,10 @@ public final class NCMPlayerConfig {
             if (object != null && object.has("neteaseListeningHistorySyncAsked")) {
                 neteaseListeningHistorySyncAsked = object.get("neteaseListeningHistorySyncAsked").getAsBoolean();
             }
-            if (object != null && object.has("kuGouPrivUrlFallback")) {
-                kuGouPrivUrlFallback = object.get("kuGouPrivUrlFallback").getAsBoolean();
-            }
-            if (object != null && object.has("kuGouAuthStreamDisabled")) {
-                kuGouAuthStreamDisabled = object.get("kuGouAuthStreamDisabled").getAsBoolean();
-            }
+            kuGouPrivUrlFallback = object != null && object.has("kuGouPrivUrlFallback")
+                    && object.get("kuGouPrivUrlFallback").getAsBoolean();
+            kuGouAuthStreamDisabled = object != null && object.has("kuGouAuthStreamDisabled")
+                    && object.get("kuGouAuthStreamDisabled").getAsBoolean();
             if (object != null && object.has("musicCacheLimitGigabytes")) {
                 musicCacheLimitGigabytes = normalizeCacheLimit(object.get("musicCacheLimitGigabytes").getAsInt());
             }
@@ -421,24 +427,28 @@ public final class NCMPlayerConfig {
         return Math.max(MIN_SCALE, Math.min(MAX_SCALE, steppedPercent / 100.0f));
     }
 
+    private static JsonObject settingsSnapshot() {
+        JsonObject object = new JsonObject();
+        object.addProperty("playerScale", playerScale);
+        object.addProperty("windowAdaptiveScale", windowAdaptiveScale);
+        object.addProperty("audioQuality", getAudioQuality().name());
+        object.addProperty("trackLoudnessNormalizationEnabled", trackLoudnessNormalizationEnabled);
+        object.addProperty("neteaseListeningHistorySyncEnabled", neteaseListeningHistorySyncEnabled);
+        object.addProperty("neteaseListeningHistorySyncAsked", neteaseListeningHistorySyncAsked);
+        object.addProperty("qishuiRecentlyPlayedReportEnabled", qishuiRecentlyPlayedReportEnabled);
+        object.addProperty("musicCacheLimitGigabytes", musicCacheLimitGigabytes);
+        object.addProperty("nowPlayingTagsInEnglish", nowPlayingTagsInEnglish);
+        object.addProperty("musicSourcePlatform", getMusicSourcePlatform().name());
+        // 只在开着的时候写这一行：默认关是这条路径的常态，不必给配置文件添一个恒为 false 的键。
+        if (kuGouPrivUrlFallback) object.addProperty("kuGouPrivUrlFallback", true);
+        // 与上一条镜像：默认开，只在关掉时写键。
+        if (kuGouAuthStreamDisabled) object.addProperty("kuGouAuthStreamDisabled", true);
+        return object;
+    }
+
     private static void save() {
         try {
-            JsonObject object = new JsonObject();
-            object.addProperty("playerScale", playerScale);
-            object.addProperty("windowAdaptiveScale", windowAdaptiveScale);
-            object.addProperty("audioQuality", getAudioQuality().name());
-            object.addProperty("trackLoudnessNormalizationEnabled", trackLoudnessNormalizationEnabled);
-            object.addProperty("neteaseListeningHistorySyncEnabled", neteaseListeningHistorySyncEnabled);
-            object.addProperty("neteaseListeningHistorySyncAsked", neteaseListeningHistorySyncAsked);
-            object.addProperty("qishuiRecentlyPlayedReportEnabled", qishuiRecentlyPlayedReportEnabled);
-            object.addProperty("musicCacheLimitGigabytes", musicCacheLimitGigabytes);
-            object.addProperty("nowPlayingTagsInEnglish", nowPlayingTagsInEnglish);
-            object.addProperty("musicSourcePlatform", getMusicSourcePlatform().name());
-            // 只在开着的时候写这一行：默认关是这条路径的常态，不必给配置文件添一个恒为 false 的键。
-            if (kuGouPrivUrlFallback) object.addProperty("kuGouPrivUrlFallback", true);
-            // 与上一条镜像：默认开，只在关掉时写键。
-            if (kuGouAuthStreamDisabled) object.addProperty("kuGouAuthStreamDisabled", true);
-            JsonConfigStorage.writeObject(FILE, GSON, object);
+            JsonConfigStorage.writeObject(FILE, GSON, settingsSnapshot());
 
         } catch (Throwable ignored) {
         }

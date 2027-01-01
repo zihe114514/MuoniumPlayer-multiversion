@@ -277,7 +277,10 @@ public final class FocusVolumeDucker {
             if (loaded) return;
             try {
                 File file = ConfigPaths.FOCUS_VOLUME_DUCKER;
-                if (!file.isFile()) return;
+                if (!file.isFile()) {
+                    JsonConfigStorage.rememberDefaults(file, settingsSnapshot());
+                    return;
+                }
                 JsonObject root = JsonConfigStorage.readObject(file, GSON);
                 if (root == null) return;
                 if (root.has("enabled") && !root.get("enabled").isJsonNull()) {
@@ -294,15 +297,27 @@ public final class FocusVolumeDucker {
         }
     }
 
+    private static JsonObject settingsSnapshot() {
+        JsonObject root = new JsonObject();
+        root.addProperty("enabled", enabled);
+        root.addProperty("levelPercent", levelPercent);
+        return root;
+    }
+
     private static void saveLocked() {
         try {
             File parent = ConfigPaths.FOCUS_VOLUME_DUCKER.getParentFile();
             if (parent != null && !parent.exists() && !parent.mkdirs() && !parent.isDirectory()) return;
-            JsonObject root = new JsonObject();
-            root.addProperty("enabled", enabled);
-            root.addProperty("levelPercent", levelPercent);
-            JsonConfigStorage.writeObject(ConfigPaths.FOCUS_VOLUME_DUCKER, GSON, root);
+            JsonConfigStorage.writeObject(ConfigPaths.FOCUS_VOLUME_DUCKER, GSON, settingsSnapshot());
         } catch (Throwable ignored) {
+        }
+    }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            if (!loaded) return;
+            loaded = false;
+            load();
         }
     }
 }

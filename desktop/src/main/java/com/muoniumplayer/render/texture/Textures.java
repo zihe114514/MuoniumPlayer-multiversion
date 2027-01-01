@@ -40,7 +40,7 @@ public class Textures implements SharedConstants {
         if (UPLOADS.pending() == 0) return;
         long started = System.nanoTime();
         // Interpolations.calcFrameDelta publishes units of ten milliseconds.
-        UPLOADS.drainFrame(com.muoniumplayer.ui.player.PlayerIslandTransition.needsFrameBudget(),
+        UPLOADS.drainFrame(com.muoniumplayer.ui.player.WindowEntrance.needsFrameBudget(),
                 com.muoniumplayer.render.skija.SkijaImages.usesRasterTextures(),
                 com.muoniumplayer.render.rendersystem.RenderSystem.getFrameDeltaTime() * 10.0);
         com.muoniumplayer.player.PlaybackPerformance.elapsed(

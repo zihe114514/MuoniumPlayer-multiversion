@@ -9,7 +9,7 @@ import com.muoniumplayer.player.MusicSourceIdentity;
 import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.library.PlaylistRefreshResult;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.ui.player.NCMPanel;
 import com.muoniumplayer.ui.player.PlayerScreen;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
@@ -36,10 +36,10 @@ final class SidebarRefresh {
         MusicSourceIdentity source = MusicSourceIdentity.current();
         Request request = new Request(source, screen.getContentHostGeneration(), screen.getCurrentPanel());
         if (source.platform() == MusicPlatform.YOUTUBE) {
-            DownloadDynamicIsland.showPlaylistRefreshFailure("YouTube 模式没有账号歌单可刷新");
+            DesktopFeedback.showPlaylistRefreshFailure("YouTube 模式没有账号歌单可刷新");
             return;
         }
-        DownloadDynamicIsland.showPlaylistRefreshInProgress();
+        DesktopFeedback.showPlaylistRefreshInProgress();
         if (spinning()) return;
         switch (source.platform()) {
             case QQ -> start(request, MusicServices.QQ.areQQUserPlaylistsLoading(),
@@ -88,9 +88,9 @@ final class SidebarRefresh {
         if (result.isSuccess()) {
             screen.markDirty();
             if (screen.isContentPanelActive(request.panel())) screen.reloadCurrentPanel();
-            DownloadDynamicIsland.showPlaylistRefreshSuccess(result.getPlaylistCount(), result.getElapsedMillis());
+            DesktopFeedback.showPlaylistRefreshSuccess(result.getPlaylistCount(), result.getElapsedMillis());
         } else {
-            DownloadDynamicIsland.showPlaylistRefreshFailure(result.getMessage());
+            DesktopFeedback.showPlaylistRefreshFailure(result.getMessage());
         }
     }
 

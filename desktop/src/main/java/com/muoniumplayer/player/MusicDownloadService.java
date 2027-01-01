@@ -17,7 +17,7 @@ import java.util.Map;
 /**
  * 下载实现及其既有的进度发布契约。
  *
- * <p>播放器内下载状态和灵动岛通知都
+ * <p>播放器内下载状态和状态提示通知都
  * 在传输生命周期中的原有点发布。</p>
  */
 final class MusicDownloadService {

@@ -31,17 +31,25 @@ public final class NeteaseAccountRepository {
     public static User getUserProfile() {
         long generation = NeteaseAccountSession.currentGeneration();
         String cookie = OptionsUtil.getCookie();
-        JsonObject jsonObject = CloudMusicApi.loginStatus().toJsonObject();
-        JsonObject data = jsonObject.getAsJsonObject("data");
-        if ((!data.has("account") || data.get("account") instanceof JsonNull)
-                || (!data.has("profile") || data.get("profile") instanceof JsonNull)) {
+        User result = parseLogin(CloudMusicApi.loginStatus().toJsonObject());
+        if (result == null) {
             synchronized (NeteaseAccountSession.class) {
                 if (generation == NeteaseAccountSession.currentGeneration()
                         && java.util.Objects.equals(cookie, OptionsUtil.getCookie())) OptionsUtil.setCookie("");
             }
             return null;
         }
-        return JsonUtils.parse(data.getAsJsonObject("profile"), User.class);
+        return result;
+    }
+
+    static User parseLogin(JsonObject response) {
+        if (response == null || !(response.get("data") instanceof JsonObject data))
+            throw new IllegalStateException("网易云未返回登录资料，请稍后重试");
+        if (!data.has("account") || data.get("account") instanceof JsonNull
+                || !(data.get("profile") instanceof JsonObject profile)) return null;
+        User result = JsonUtils.parse(profile, User.class);
+        if (result == null || result.getId() <= 0) throw new IllegalStateException("网易云账号资料不完整");
+        return result;
     }
 
     static List<PlayList> loadUserPlaylists(User user) {

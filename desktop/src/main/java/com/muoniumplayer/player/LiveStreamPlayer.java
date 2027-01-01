@@ -14,7 +14,6 @@ import java.net.SocketTimeoutException;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.function.DoubleSupplier;
 import java.util.function.LongSupplier;
 
 /**
@@ -66,11 +65,10 @@ public class LiveStreamPlayer {
         StreamingPcmSink sink(AudioInfo info) throws IOException;
     }
 
-    record Services(Backend backend, DoubleSupplier focusGain, LongSupplier nanoTime,
+    record Services(Backend backend, LongSupplier nanoTime,
                     int maxFailures, long retryMillis) {
         Services {
             Objects.requireNonNull(backend);
-            Objects.requireNonNull(focusGain);
             Objects.requireNonNull(nanoTime);
             if (maxFailures < 1 || retryMillis < 0) throw new IllegalArgumentException("Invalid retry policy");
         }
@@ -95,7 +93,7 @@ public class LiveStreamPlayer {
 
     public LiveStreamPlayer(String streamUrl, String stationName, float initialVolume, Listener listener) {
         this(streamUrl, stationName, initialVolume, listener,
-                new Services(new NativeBackend(), FocusVolumeDucker::gain, System::nanoTime,
+                new Services(new NativeBackend(), System::nanoTime,
                         RadioStreamPolicy.MAX_CONSECUTIVE_FAILURES, RadioStreamPolicy.RETRY_MILLIS));
     }
 
@@ -297,8 +295,7 @@ public class LiveStreamPlayer {
 
     /** Gain is applied before every submission, including the first; no EngineOutputTap is used. */
     private void applyOutputGain(float[] samples, int validSamples) {
-        double focus = services.focusGain().getAsDouble();
-        float gain = volume * (Double.isFinite(focus) ? (float) Math.max(0d, Math.min(1d, focus)) : 0f);
+        float gain = volume;
         for (int i = 0; i < validSamples; i++) samples[i] *= gain;
     }
 

@@ -28,6 +28,8 @@ public class SoundFile extends AudioSample {
 	private final VocalMaterialSample vocalMaterial;
     private final repackage.com.jsyn.data.ProgressivePcmSample progressive;
     private final int estimatedFrames;
+    // Keep more than one low-water window ahead of the cursor even on the fastest start.
+    public static final int FAST_START_FRAMES = 14_400; // 300 ms at 48 kHz
     private boolean fastInitialBuffer;
     private volatile int rebufferCount;
     private volatile long waitStarted;
@@ -75,7 +77,7 @@ public class SoundFile extends AudioSample {
     @Override protected void configurePlaybackCommand(repackage.com.jsyn.ports.QueueDataCommand command) {
         if (progressive == null) return;
         waitStarted = 0;
-        final int initial = fastInitialBuffer && startFrame == 0 ? 19_200 : 24_000;
+        final int initial = fastInitialBuffer && startFrame == 0 ? FAST_START_FRAMES : 24_000;
         fastInitialBuffer = false;
         command.setFrameAvailability(new java.util.function.IntUnaryOperator() {
             private boolean buffering = true;

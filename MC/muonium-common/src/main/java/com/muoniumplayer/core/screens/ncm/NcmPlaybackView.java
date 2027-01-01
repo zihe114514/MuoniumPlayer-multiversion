@@ -58,4 +58,22 @@ public final class NcmPlaybackView implements PlaybackView {
         LoginRenderer login = NCMScreen.getInstance().loginRenderer;
         return login != null && login.loginThread == owner && !login.closing ? login : null;
     }
+
+    @Override
+    public void sharedProfile(boolean sourceChanged) {
+        NCMScreen screen = NCMScreen.getInstance();
+        if (sourceChanged) screen.handleSourceChanged();
+        else screen.markDirty();
+        libraryChanged();
+    }
+
+    @Override
+    public void sharedSettings(com.google.gson.JsonObject settings) {
+        com.muoniumplayer.core.ncm.music.CloudMusic.applySharedSettings(settings);
+    }
+
+    @Override
+    public void sharedTheme(com.google.gson.JsonObject theme) {
+        NCMTheme.applyShared(theme);
+    }
 }

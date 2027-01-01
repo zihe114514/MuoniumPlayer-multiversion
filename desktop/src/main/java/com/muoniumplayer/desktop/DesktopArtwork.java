@@ -14,6 +14,8 @@ import static org.lwjgl.system.MemoryUtil.memFree;
 final class DesktopArtwork {
     private DesktopArtwork() {}
 
+    static Image icon() throws IOException { return load("/assets/muonium/icon.png"); }
+
     static Image cover() throws IOException { return load("/muonium/textures/first-light.png"); }
 
     private static Image load(String resource) throws IOException {
@@ -24,7 +26,7 @@ final class DesktopArtwork {
     }
 
     static void setWindowIcon(DesktopWindow window) throws IOException {
-        try (var image = load("/assets/muonium/icon.png"); var bitmap = Bitmap.makeFromImage(image)) {
+        try (var image = icon(); var bitmap = Bitmap.makeFromImage(image)) {
             int w = bitmap.getWidth(), h = bitmap.getHeight();
             var pixels = memAlloc(Math.multiplyExact(4, Math.multiplyExact(w, h)));
             try {

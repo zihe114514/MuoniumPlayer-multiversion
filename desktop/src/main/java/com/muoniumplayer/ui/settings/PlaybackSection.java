@@ -5,10 +5,9 @@ import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.switching.CrossSourceSwitcher;
-import com.muoniumplayer.player.FocusVolumeDucker;
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.automix.ui.AutomixTransitionAnimation;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SettingsIcons;
 
 import java.util.function.BooleanSupplier;
@@ -26,7 +25,6 @@ final class PlaybackSection {
                 automix(),
                 transitions(),
                 vocalModel(),
-                focus(),
                 output());
     }
 
@@ -137,23 +135,10 @@ final class PlaybackSection {
             button("从本机查找模型", "导入已有模型，无需重新下载", SettingsModel::scanModels).caption("查找"),
             button(FoliaModelManager::directoryLabel, "更换模型目录，不影响歌曲缓存", () -> {
                 String detail = FoliaModelManager.chooseDirectory();
-                DownloadDynamicIsland.showCacheSweep(detail, true);
+                DesktopFeedback.showCacheSweep(detail, true);
             }).caption("更改目录"),
             button("恢复默认模型位置", "使用当前存储模式的默认目录", () -> FoliaModelManager.resetDirectory()).caption("恢复默认"),
             button("删除所有模型", "5 秒内再次确认，退出所有实例并重启后卸载。保留自定义目录和歌曲缓存", SettingsModel::deleteModels).caption(SettingsModel::deleteModelsCaption));
-    }
-
-    private static Group focus() {
-        return new Group("窗口失焦时", SettingsIcons.TUNE,
-            toggle("失焦压低音乐", "切换到其他窗口时降低音量，返回后恢复",
-                    FocusVolumeDucker::isEnabled,
-                    () -> FocusVolumeDucker.setEnabled(!FocusVolumeDucker.isEnabled())),
-            choice("压低到", "窗口失焦时的音量，可设为静音",
-                    FocusVolumeDucker::getLevelLabel,
-                    FocusVolumeDucker::cycleLevel,
-                    FocusVolumeDucker.levelLabels(),
-                    FocusVolumeDucker::setLevelByLabel).sample(MotionSample.DUCK)
-                    .lockedWhen(() -> !FocusVolumeDucker.isEnabled(), "先开启「失焦压低音乐」"));
     }
 
     private static Group output() {

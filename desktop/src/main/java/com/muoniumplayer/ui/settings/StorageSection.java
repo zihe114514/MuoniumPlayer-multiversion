@@ -80,10 +80,10 @@ final class StorageSection {
                 action("LX 自定义解析", "导入和管理 LX Music 音源脚本", () -> PlayerScreen.getInstance().openLxSources())
                         .caption(() -> LxSourceService.isEnabled() ? "已启用" : "管理脚本")),
             new Group("账号安全", SettingsIcons.VISIBILITY,
-                info("跨实例退出", "当前登录状态同步方式", com.muoniumplayer.player.MusicServices::syncStatus),
+                info("账号与设置同步", "同一台电脑上的同一系统用户自动共享账号和音乐偏好", com.muoniumplayer.player.MusicServices::syncStatus),
                 info("账号存储", "登录凭据按存储模式加密保存", () -> com.muoniumplayer.settings.ConfigPaths.accountLocation()),
                 info("凭据加密", "账号和 Cookie 仅以密文保存", com.muoniumplayer.settings.AccountStorage::status),
-                info("旧凭据清理", "启动时自动清除旧凭据及历史副本", com.muoniumplayer.settings.AccountStorage::cleanupStatus)),
+                info("账号迁移", "优先保留共享账号和已退出状态", com.muoniumplayer.settings.AccountStorage::cleanupStatus)),
             new Group("隐私", SettingsIcons.INFO,
                 info("备份范围", "账号不进入普通备份", () -> "仅备份已登记的设置与用户数据，排除凭据、代理和自定义音源脚本。")));
     }

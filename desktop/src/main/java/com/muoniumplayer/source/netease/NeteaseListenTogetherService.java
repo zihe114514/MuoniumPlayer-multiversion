@@ -12,7 +12,7 @@ import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.User;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.json.JsonUtils;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -224,7 +224,7 @@ public final class NeteaseListenTogetherService {
                 }
                 refreshMembersQuietly();
                 finishTransition(token, "房间已就绪 · 把链接发给朋友即可");
-                DownloadDynamicIsland.showNetworkConnectionSuccess("一起听房间 " + newRoomId);
+                DesktopFeedback.showNetworkConnectionSuccess("一起听房间 " + newRoomId);
             } catch (Throwable throwable) {
                 failTransition(token, "创建房间失败：" + reason(throwable));
             }
@@ -271,7 +271,7 @@ public final class NeteaseListenTogetherService {
                 }
                 refreshMembersQuietly();
                 finishTransition(token, "已加入房间 · 点「同步一次」对齐播放列表");
-                DownloadDynamicIsland.showNetworkConnectionSuccess("一起听房间 " + targetRoom);
+                DesktopFeedback.showNetworkConnectionSuccess("一起听房间 " + targetRoom);
             } catch (Throwable throwable) {
                 failTransition(token, "加入房间失败：" + reason(throwable));
             }
@@ -396,7 +396,7 @@ public final class NeteaseListenTogetherService {
                 // 音源被切走就立刻结束会话：一起听的曲目只能是网易云 songId，
                 // 留着一个上报别家 id 的会话没有意义，也会让房间里的人听到错的东西。
                 if (MusicServices.getCurrentPlatform() != MusicPlatform.NETEASE) {
-                    DownloadDynamicIsland.showNetworkConnectionFailure("一起听", "已切换音源，房间已退出");
+                    DesktopFeedback.showNetworkConnectionFailure("一起听", "已切换音源，房间已退出");
                     leave();
                     return;
                 }
@@ -561,7 +561,7 @@ public final class NeteaseListenTogetherService {
         JsonObject root = CloudMusicApi.listenTogetherStatus().toJsonObject();
         JsonElement inRoom = deepFind(root, "inRoom");
         if (inRoom != null && inRoom.isJsonPrimitive() && !truthy(inRoom)) {
-            DownloadDynamicIsland.showNetworkConnectionFailure("一起听",
+            DesktopFeedback.showNetworkConnectionFailure("一起听",
                     role == Role.HOST ? "房间已结束" : "已离开房间");
             leave();
             return;
@@ -623,7 +623,7 @@ public final class NeteaseListenTogetherService {
             statusText = text;
             statusIsError = true;
         }
-        DownloadDynamicIsland.showNetworkConnectionFailure("一起听", text);
+        DesktopFeedback.showNetworkConnectionFailure("一起听", text);
     }
 
     /** 外部闸门的入口：跨引擎互斥检查要把拒绝原因直接写进状态行（见 ListenTogetherService）。 */

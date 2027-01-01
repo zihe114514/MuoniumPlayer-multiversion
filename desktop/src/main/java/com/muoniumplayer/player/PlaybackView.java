@@ -7,4 +7,8 @@ public interface PlaybackView {
     void lyricsChanged();
     void seekApplied();
     void loginPreview(Thread owner, String nickname, String avatarUrl);
+
+    void sharedProfile(boolean sourceChanged);
+    void sharedSettings(com.google.gson.JsonObject settings);
+    void sharedTheme(com.google.gson.JsonObject theme);
 }

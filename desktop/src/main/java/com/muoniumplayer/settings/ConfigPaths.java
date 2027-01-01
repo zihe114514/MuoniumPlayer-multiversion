@@ -23,7 +23,7 @@ public final class ConfigPaths {
         if (UserStorage.LAYOUT.vault == null) return "系统目录不可用";
         if (UserStorage.LAYOUT.androidAccounts) return "当前实例 MuoniumPlayer/auth/android-v1（明文）";
         return switch (UserStorage.LAYOUT.mode) {
-            case SHARED -> "系统共享目录";
+            case SHARED -> "当前系统用户 · 与 MC 共享";
             case ISOLATED -> "实例独立保险库";
             case PORTABLE -> "便携保险库";
         };
@@ -232,11 +232,7 @@ public final class ConfigPaths {
     /** 首次运行设置门控。单独保存，使引导状态不会损坏播放器偏好。 */
     public static final File AUTOMIX = UserStorage.file("config", "automix.json");
 
-    /** 「播放时压掉原版音乐」的开关（VanillaMusicDucker）。单布尔，默认开。 */
-    public static final File VANILLA_MUSIC_DUCKER = UserStorage.file("config", "vanilla_music_ducker.json");
 
-    /** 「游戏窗口失焦时压低音乐」的开关与压低档位（FocusVolumeDucker）。 */
-    public static final File FOCUS_VOLUME_DUCKER = UserStorage.file("config", "focus_volume_ducker.json");
 
     /**
      * 「语音广播」的开关（{@link com.muoniumplayer.player.VoicechatBroadcast}）。
@@ -555,40 +551,10 @@ public final class ConfigPaths {
     public static final File VIPER_SETTINGS = new File(VIPER_DIR, "settings.json");
     public static final File VIPER_PRESETS = new File(VIPER_DIR, "presets");
 
-    /** User-created/imported template presets; builtins are read directly from the mod resources. */
+    /** Preserve the existing data path when opening a shared profile. */
     public static final File PRESETS_DIR = UserStorage.directory("config", "presets");
     /** Atomic pre-apply backups, newest ten retained. */
     public static final File PRESETS_BACKUP_DIR = new File(PRESETS_DIR, "backups");
-
-    /**
-     * 凭据文件的旧→新映射表。声明顺序无关；用 LinkedHashMap 保持可读性。
-     * key 是 config/muonium 下的旧文件，value 是 MuoniumPlayer/auth 下的新文件。
-     */
-    private static final java.util.LinkedHashMap<File, File> AUTH_MIGRATION_TARGET = buildAuthMigration();
-
-    /** 旧凭据文件清单（迁移用）；新位置常量已在上面逐个改指 {@link #AUTH_ROOT}。 */
-    private static final File[] AUTH_MIGRATION_LEGACY;
-
-    private static java.util.LinkedHashMap<File, File> buildAuthMigration() {
-        java.util.LinkedHashMap<File, File> m = new java.util.LinkedHashMap<>();
-        m.put(new File(CONFIG_DIRECTORY, "music_auth.json"), MUSIC_AUTH.toFile());
-        m.put(new File(CONFIG_DIRECTORY, "netease_accounts.json"), NETEASE_ACCOUNTS);
-        m.put(new File(CONFIG_DIRECTORY, "netease_cookie.txt"), NETEASE_COOKIE);
-        m.put(new File(CONFIG_DIRECTORY, "youtube_auth.json"), YOUTUBE_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "kugou_auth.json"), KUGOU_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "qishui_auth.json"), QISHUI_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "qishui_accounts.json"), QISHUI_ACCOUNTS);
-        m.put(new File(CONFIG_DIRECTORY, "spotify_auth.json"), SPOTIFY_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "apple_music_auth.json"), APPLE_MUSIC_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "bodian_auth.json"), BODIAN_AUTH);
-        m.put(new File(CONFIG_DIRECTORY, "bilibili_auth.json"), BILIBILI_AUTH);
-        return m;
-    }
-
-    static {
-        java.util.LinkedHashMap<File, File> m = AUTH_MIGRATION_TARGET;
-        AUTH_MIGRATION_LEGACY = m.keySet().toArray(new File[0]);
-    }
 
     static {
         migrateLegacyFiles();
@@ -616,29 +582,17 @@ public final class ConfigPaths {
             migrate(new File("muoniumplayer_theme.json"), THEME);
         }
         if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File("MusicCache"), MUSIC_CACHE);
-        migrateDataOut(CONFIG_DIRECTORY, DEFAULT_CACHE, AUTH_ROOT, AUTH_MIGRATION_TARGET);
+        if (CACHE_DIR.equals(DEFAULT_CACHE)) migrateDirectory(new File(CONFIG_DIRECTORY, "cache"), DEFAULT_CACHE);
+        for (Path file : java.util.List.of(MUSIC_AUTH, NETEASE_ACCOUNTS.toPath(), NETEASE_COOKIE.toPath(),
+                YOUTUBE_AUTH.toPath(), KUGOU_AUTH.toPath(), QISHUI_AUTH.toPath(), QISHUI_ACCOUNTS.toPath(),
+                SPOTIFY_AUTH.toPath(), APPLE_MUSIC_AUTH.toPath(), BODIAN_AUTH.toPath(), BILIBILI_AUTH.toPath(),
+                APPLE_MUSIC_DIR.toPath().resolve("cookies.txt"), APPLE_MUSIC_DIR.toPath().resolve("web_token.txt"))) {
+            AccountStorage.importOnce(file);
+        }
         AccountStorage.clearSidecars(CONFIG_DIRECTORY.toPath());
     }
 
     /** Credentials have a stricter failure policy than reusable media. */
-    static void migrateDataOut(File configDir, File cacheDir, File authRoot,
-                               java.util.LinkedHashMap<File, File> authMap) {
-        if (configDir != CONFIG_DIRECTORY || CACHE_DIR.equals(cacheDir))
-            migrateDirectory(new File(configDir, "cache"), cacheDir);
-        Path instance = cacheDir.toPath().resolveSibling("auth");
-        for (var entry : authMap.entrySet()) {
-            Path target = entry.getValue().toPath();
-            Path old = instance.resolve(target.getFileName());
-            if (entry.getValue().equals(NETEASE_COOKIE))
-                AccountStorage.importOnce(target, old, entry.getKey().toPath(), Path.of("NCMCookie.txt"));
-            else AccountStorage.importOnce(target, old, entry.getKey().toPath());
-        }
-        if (!authMap.isEmpty()) for (String name : new String[]{"cookies.txt", "web_token.txt"}) {
-            String relative = "apple-music/" + name;
-            AccountStorage.importOnce(authRoot.toPath().resolve(relative), instance.resolve(relative), configDir.toPath().resolve(relative));
-        }
-    }
-
     static void migrate(File legacy, File target) {
         if (legacy != null && target != null && (target == HUD || target == PLAYER || target == THEME)) {
             StorageMigration.preferences(legacy.toPath(), target.toPath());

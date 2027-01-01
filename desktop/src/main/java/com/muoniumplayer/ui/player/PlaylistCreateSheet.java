@@ -8,7 +8,7 @@ import com.muoniumplayer.player.model.PlayList;
 import com.muoniumplayer.ui.player.panels.LibraryPanel;
 import com.muoniumplayer.library.LocalPlaylistStore;
 import com.muoniumplayer.source.netease.NeteaseLibrary;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.font.CFontRenderer;
 import com.muoniumplayer.ui.components.container.Panel;
 import com.muoniumplayer.ui.components.container.ScrollPanel;
@@ -369,7 +369,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                 failed = true;
                 return;
             }
-            DownloadDynamicIsland.showModelOperationResult("本地歌单",
+            DesktopFeedback.showModelOperationResult("本地歌单",
                     action + "「" + result.getName() + "」", true);
             dispose();
             open.accept(result);
@@ -401,7 +401,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                     return;
                 }
                 PlayerScreen.getInstance().markDirty();
-                DownloadDynamicIsland.showModelOperationResult("网易云歌单", "简介已更新", true);
+                DesktopFeedback.showModelOperationResult("网易云歌单", "简介已更新", true);
                 dispose();
                 PlayerScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renaming));
             });
@@ -446,7 +446,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                     statusText = "未确认保存结果，请先刷新歌单";
                     return;
                 }
-                DownloadDynamicIsland.showModelOperationResult(platform.getDisplayName() + "歌单",
+                DesktopFeedback.showModelOperationResult(platform.getDisplayName() + "歌单",
                         (rename ? "已改名为「" : "已新建「") + name + "」", true);
                 dispose();
                 if (rename) screen.replaceCurrentPanel(new PlaylistPanel(result));
@@ -497,7 +497,7 @@ public final class PlaylistCreateSheet extends NcmSheet {
                     return;
                 }
                 PlayerScreen.getInstance().markDirty();
-                DownloadDynamicIsland.showModelOperationResult("网易云歌单", "已改名为「" + name + "」", true);
+                DesktopFeedback.showModelOperationResult("网易云歌单", "已改名为「" + name + "」", true);
                 dispose();
                 // 用替换而不是压栈：回去不该在历史里多出一页旧名字的。
                 PlayerScreen.getInstance().replaceCurrentPanel(new PlaylistPanel(renaming));

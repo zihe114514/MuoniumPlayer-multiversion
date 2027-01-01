@@ -112,7 +112,7 @@ public final class MediaStorage {
         }
     }
 
-    public static boolean upgradeEnabled() { return !prompt && !fallbackActive && UserStorage.MEDIA_HOME != null; }
+    public static boolean upgradeEnabled() { return !"MC".equals(loadedChoice) && !prompt && !fallbackActive && UserStorage.MEDIA_HOME != null; }
 
     private static Path resolveChoice(String value, Path local) throws IOException {
         if (value.equals("MC")) return local;
@@ -167,12 +167,14 @@ public final class MediaStorage {
                 loadedChoice = "MC";
             } else {
                 loadedChoice = loadChoice();
+                // An unconfigured PC keeps the existing app cache. Don't change the game's choice.
+                if (loadedChoice.isEmpty()) loadedChoice = "MC";
             }
             prompt = loadedChoice.isEmpty();
             if (!prompt && !loadedChoice.equals("MC")) return reserve(resolveChoice(loadedChoice, local));
         } catch (IOException | RuntimeException invalid) {
             fallbackActive = true;
-            notice = "原缓存不可用，本次使用 播放器目录，原设置已保留";
+            notice = "原缓存不可用，本次使用播放器目录，原设置已保留";
             System.err.println("[Music] Selected cache unavailable, trying instance: " + invalid.getClass().getSimpleName());
         }
         try {

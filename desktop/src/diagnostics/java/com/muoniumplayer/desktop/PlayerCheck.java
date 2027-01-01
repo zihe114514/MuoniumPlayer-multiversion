@@ -32,7 +32,7 @@ final class PlayerCheck {
     private final long started = System.nanoTime();
     private long changed = started;
     private enum Step {
-        OPEN, HOME, NARROW, WIDE, BACK_TO_HOME, SEARCH_FOCUS,
+        OPEN, HOME, NARROW, TINY, WIDE, FOLD, UNFOLD, BACK_TO_HOME, SEARCH_FOCUS,
         SEARCH_TEXT, GO_TO_LIBRARY, LIBRARY, CANCEL_DROP, RETRY_DROP, IMPORT,
         INDEX, PLAY, PAUSE, PAUSE_CLOCK, RESUME, LYRICS,
         OPEN_QUEUE, QUEUE, OPEN_THEME, THEME, OPEN_EFFECTS, EFFECTS,
@@ -45,6 +45,7 @@ final class PlayerCheck {
     private long pausedAt;
     private long hoverTime;
     private final Path sample;
+    private java.util.concurrent.CompletableFuture<Void> streaming;
 
     PlayerCheck(Path output) throws IOException {
         this.output = Files.createDirectories(output);
@@ -66,7 +67,7 @@ final class PlayerCheck {
     void frame(DesktopWindow window, DesktopApplication app, DesktopEvents events) throws IOException {
         long now = System.nanoTime();
         if (buttons != null) {
-            buttons.frame(window, app, events, output);
+            buttons.frame(window, app, events, output, sample);
             return;
         }
         if (now - started > 150_000_000_000L || now - changed > 30_000_000_000L) {
@@ -78,25 +79,52 @@ final class PlayerCheck {
         switch (step) {
             case OPEN -> {
                 expect(app.screen() == player && player.isHostOpen(), "The shared player is not the root view");
-                expect(!UserStorage.usingSharedSettings() && !ConfigPaths.sharedAccounts()
-                        && ConfigPaths.MUSIC_AUTH.startsWith(Path.of("").toRealPath()), "Wrong profile");
+                var testUser = Path.of("").toRealPath().resolve("test-user/MuoniumPlayer");
+                expect(UserStorage.usingSharedSettings() && ConfigPaths.sharedAccounts()
+                        && ConfigPaths.MUSIC_AUTH.equals(testUser.resolve("auth/vault-v1/music_auth.json"))
+                        && ConfigPaths.THEME.toPath().equals(testUser.resolve("config/theme.json"))
+                        && ConfigPaths.LOCAL_PLAYLISTS.toPath().startsWith(testUser.resolve("userdata")),
+                        "The player must use the temporary shared profile");
+                if (streaming == null) streaming = com.muoniumplayer.player.StreamingCheck.start(sample);
                 if (!player.isContentLayoutReady()) return;
                 expect(!player.isModalOverlayActive(), "Desktop startup must open the home page directly");
             }
             case HOME -> {
-                if (elapsed < 5000) return;
+                if (elapsed < 5000 || !streaming.isDone()) return;
+                streaming.join();
                 expect(!player.isModalOverlayActive(), "An overlay covered the home page");
                 save("home");
                 window.resize(1152, 648);
             }
             case NARROW -> {
                 if (elapsed < 900 || !player.isContentLayoutReady()) return;
+                expect(player.getPlaylistsPanel().isCompact(), "Narrow window did not fold the navigation");
                 save("home-1152");
+                player.queueSurface().setOpen(true);
+                window.resize(720, 460);
+            }
+            case TINY -> {
+                if (elapsed < 750) return;
+                expect(player.getPlaylistsPanel().isCompact() && !player.queueSurface().isOpen(),
+                        "Narrow layout must fold both the rail and an open queue");
+                save("home-720");
                 window.resize(1920, 1009);
             }
             case WIDE -> {
                 if (elapsed < 900 || !player.isContentLayoutReady()) return;
+                expect(!player.getPlaylistsPanel().isCompact(), "Widening did not restore navigation");
                 save("home-1920");
+                click(window, 36, 38);
+            }
+            case FOLD -> {
+                if (elapsed < 650) return;
+                expect(player.getPlaylistsPanel().isCompact(), "Manual collapse failed");
+                save("home-folded");
+                click(window, 36, 38);
+            }
+            case UNFOLD -> {
+                if (elapsed < 650) return;
+                expect(!player.getPlaylistsPanel().isCompact(), "Manual expand failed");
                 window.resize(1440, 900);
             }
             case BACK_TO_HOME -> {
@@ -248,7 +276,12 @@ final class PlayerCheck {
                 save("return");
                 key(SDL_SCANCODE_ESCAPE);
             }
-            case CLOSED -> { return; }
+            case CLOSED -> {
+                if (elapsed < 180) return;
+                expect(app.running() && app.screen() == player, "Escape must not quit a desktop app");
+                app.requestClose();
+                return;
+            }
         }
         changed = now;
         step = ORDER[step.ordinal() + 1];

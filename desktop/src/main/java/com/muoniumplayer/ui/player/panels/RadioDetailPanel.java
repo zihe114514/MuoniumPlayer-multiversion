@@ -11,7 +11,7 @@ import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.model.DjRadio;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.FontelloIcons;
 import com.muoniumplayer.render.GlassLook;
 import com.muoniumplayer.render.SPlayerIcons;
@@ -372,7 +372,7 @@ public final class RadioDetailPanel extends NCMPanel {
 
     private void toggleSubscribe() {
         if (!MusicServices.isLoggedIn(MusicPlatform.NETEASE)) {
-            DownloadDynamicIsland.showModelOperationResult("订阅电台", "请先登录网易云账号", false);
+            DesktopFeedback.showModelOperationResult("订阅电台", "请先登录网易云账号", false);
             return;
         }
         togglingSubscribe = true;
@@ -387,7 +387,7 @@ public final class RadioDetailPanel extends NCMPanel {
             MultiThreadingUtil.runOnMainThread(() -> {
                 togglingSubscribe = false;
                 if (success) radio.setSubscribed(subscribe);
-                DownloadDynamicIsland.showModelOperationResult("订阅电台",
+                DesktopFeedback.showModelOperationResult("订阅电台",
                         success
                                 ? (subscribe ? "已订阅「" : "已取消订阅「") + radio.displayName() + "」"
                                 : (subscribe ? "订阅请求失败" : "取消订阅请求失败"),

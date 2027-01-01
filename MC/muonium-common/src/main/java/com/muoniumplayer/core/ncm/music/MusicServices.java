@@ -70,10 +70,7 @@ public final class MusicServices {
                 ? legacyNeteaseCookie
                 : CREDENTIALS.getNeteaseCookie();
         SERVICE.getNetease().setCookie(nonNull(cookie));
-        if (!isBlank(cookie)) {
-            OptionsUtil.setCookie(cookie);
-            CREDENTIALS.setNetease(cookie);
-        }
+        if (!isBlank(cookie)) OptionsUtil.setCookie(cookie);
     }
 
     public static MusicPlatform getCurrentPlatform() {
@@ -557,9 +554,80 @@ public final class MusicServices {
             QQ.persistLogin();
         } else {
             String cookie = SERVICE.getNetease().getCookie();
+            // A confirmed scan is provisional until the account service returns a valid profile.
             OptionsUtil.setCookie(nonNull(cookie));
-            CREDENTIALS.setNetease(nonNull(cookie));
         }
+    }
+
+
+    /** The saved-account switcher also enters through loadNCM, not through the QR poller. */
+    public static synchronized void confirmNetease(long request) {
+        if (request != NeteaseAccountSession.currentGeneration()) return;
+        String cookie = OptionsUtil.getCookie();
+        if (isBlank(cookie)) return;
+        CloudMusic.onStop();
+        SERVICE.getNetease().setCookie(cookie);
+        CREDENTIALS.setNetease(cookie);
+        if (CREDENTIALS.savePending()) throw new IllegalStateException("账号保存冲突，请稍后重试");
+    }
+
+    public static synchronized void rejectNetease(long request, String attempted) {
+        if (request != NeteaseAccountSession.currentGeneration()) return;
+        String previous = nonNull(CREDENTIALS.getNeteaseCookie());
+        if (previous.equals(attempted)) return;
+        SERVICE.getNetease().setCookie(previous);
+        NeteaseAccountSession.adoptSharedCookie(previous);
+    }
+
+    static synchronized boolean reloadSharedMusic(boolean combined, boolean legacy) throws java.io.IOException {
+        String oldId = CREDENTIALS.getQqMusicId();
+        String oldKey = CREDENTIALS.getQqMusicKey();
+        String before = OptionsUtil.getCookie();
+        if (combined && !CREDENTIALS.reload()) throw new java.io.IOException("Cannot open shared accounts");
+        if (combined && (!oldId.equals(CREDENTIALS.getQqMusicId()) || !oldKey.equals(CREDENTIALS.getQqMusicKey()))) {
+            QQ.restore();
+            HomeRecommendations.invalidate(MusicPlatform.QQ);
+            QQ.warmAccount();
+        }
+        String next = nonNull(CREDENTIALS.getNeteaseCookie());
+        var path = ConfigPaths.NETEASE_COOKIE.toPath();
+        if (legacy && java.nio.file.Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            String saved = com.muoniumplayer.core.settings.AccountStorage.text(path).lines().findFirst().orElse("");
+            if (!combined) next = saved;
+        }
+        if (legacy && !combined && java.nio.file.Files.notExists(path)) next = "";
+        if (!java.util.Objects.equals(before, next)) {
+            SERVICE.getNetease().setCookie(next);
+            NeteaseAccountSession.adoptSharedCookie(next);
+        }
+        return true;
+    }
+
+    static void reloadSharedAccount(MusicPlatform platform) {
+        switch (platform) {
+            case BILIBILI -> BilibiliMusicService.reloadSharedAccount();
+            case BODIAN -> BodianMusicService.reloadSharedAccount();
+            case QISHUI -> QishuiMusicService.reloadSharedAccount();
+            case KUGOU -> KuGouMusicService.reloadSharedAccount();
+            case SPOTIFY -> com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.reloadSharedAccount();
+            case YOUTUBE -> YouTubeSessionStore.reloadSharedAccount();
+            case APPLE -> com.muoniumplayer.core.ncm.apple.AppleMusicService.reloadSharedAccount();
+            default -> throw new IllegalArgumentException("Not a provider-specific account");
+        }
+        HomeRecommendations.invalidate(platform);
+        UnifiedMusicSearchService.clearCache();
+    }
+
+    static synchronized boolean reloadSharedPreferences() {
+        NCMPlayerConfig.reloadShared();
+        CloudMusic.quality = NCMPlayerConfig.getAudioQuality();
+        MusicPlatform next = NCMPlayerConfig.getMusicSourcePlatform();
+        if (GdStudioSourceSettings.isEnabled()) next = MusicPlatform.GD;
+        if (next == currentPlatform) return false;
+        currentPlatform = next;
+        currentPlatformLoaded = true;
+        PersonalFmManager.onPlatformChanged(next);
+        return true;
     }
 
     private static boolean hasAccount(MusicPlatform platform) {

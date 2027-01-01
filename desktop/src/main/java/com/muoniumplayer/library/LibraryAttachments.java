@@ -24,7 +24,7 @@ public final class LibraryAttachments {
         writer.execute(this::read);
     }
 
-    private void read() {
+    void read() {
         try {
             File target = UserStorage.file("userdata", "library_attachments.json");
             Map<String, Choice> data = new HashMap<>();

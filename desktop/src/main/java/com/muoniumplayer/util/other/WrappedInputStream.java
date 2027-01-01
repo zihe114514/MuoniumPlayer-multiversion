@@ -10,7 +10,7 @@ import java.io.InputStream;
  *
  * <p>原实现只覆写了 {@link #read()}，而 {@link InputStream#read(byte[], int, int)} 的默认实现是
  * 「逐字节循环调用 {@code read()}」。于是下载一首几 MB 的歌，每一个字节都要：一次 {@code in.read()}、
- * 一次 {@code in.available()}、一次 {@code onProgress}（写静态字段 + 更新灵动岛进度）、一次
+ * 一次 {@code in.available()}、一次 {@code onProgress}（写静态字段 + 更新状态提示进度）、一次
  * {@code bytesRead}。批量读被转发之后这些回调按块触发，下载吞吐不再被回调开销压住。</p>
  *
  * <p>进度语义不变：分母仍然是 {@code in.available()}（{@code HttpUtils} 的流把它实现为响应声明的

@@ -355,6 +355,22 @@ public class CloudMusic implements SharedConstants {
         postView(PlaybackView::libraryChanged);
     }
 
+    static void refreshSharedOffset() {
+        Music current = currentlyPlaying;
+        if (current == null) return;
+        long offset = LyricOffsetMemory.read(current.getStableKey());
+        postView(view -> {
+            if (currentlyPlaying == current) previewLyricOffsetMillis(offset);
+        });
+    }
+
+    public static void applySharedSettings(com.google.gson.JsonObject settings) {
+        float previous = getVolume();
+        HudConfig.applyShared(settings);
+        float volume = getVolume();
+        if (Math.abs(previous - volume) >= .0001f) PlaybackControls.applyPlayerVolume(volume);
+    }
+
     public static void notifyLibraryChanged() {
         postView(PlaybackView::libraryChanged);
     }
@@ -1684,6 +1700,7 @@ public class CloudMusic implements SharedConstants {
     /** Hosts with closeable module loaders must finish before their classes become inaccessible. */
     public static void shutdownPlayback() {
         if (!playbackShutdown.compareAndSet(false, true)) return;
+        AccountEvents.stop();
         try {
             finishPlaybackForExit();
         } finally {

@@ -151,8 +151,10 @@ final class PlaybackDeckFactory {
             duration = Math.max(0, duration);
         } else {
             if (preload || NeteaseListenTogetherService.isActive()
+                    || com.muoniumplayer.source.kugou.KuGouListenTogetherService.isActive()
                     || !(song.isNetease() || song.isQQ() || song.isGd() || song.isKuwo() || song.isMigu()
-                    || song.isBodian() && ("mp3".equals(type) || "flac".equals(type)))
+                    || song.isBodian() || song.isBilibili() || song.isYouTube()
+                    || song.isKuGou() && song.allowsCachedStart())
                     || song.isCloudSong() || preview
                     || !Boolean.parseBoolean(System.getProperty("muonium.progressivePlayback", "true"))
                     || !ProgressiveMusic.supports(url, type, duration)

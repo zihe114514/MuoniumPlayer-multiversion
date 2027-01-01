@@ -5,7 +5,7 @@ import com.muoniumplayer.source.bodian.BodianMusicService;
 import com.muoniumplayer.source.qishui.QishuiMusicService;
 import com.muoniumplayer.player.Quality;
 import com.muoniumplayer.source.youtube.YouTubeMusicService;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -58,7 +58,7 @@ final class StreamResolver {
         } catch (TimeoutException timeout) {
             future.cancel(true);
             if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台", "获取播放链接超时");
+                DesktopFeedback.showGdSourceFailure("GD音乐台", "获取播放链接超时");
             }
             System.err.println("[Music] " + resolverName + " URL resolver timed out for " + key);
         } catch (InterruptedException interrupted) {
@@ -68,7 +68,7 @@ final class StreamResolver {
             future.cancel(true);
             Throwable cause = failure.getCause() == null ? failure : failure.getCause();
             if ("GD Studio".equals(resolverName)) {
-                DownloadDynamicIsland.showGdSourceFailure("GD音乐台",
+                DesktopFeedback.showGdSourceFailure("GD音乐台",
                         cause.getMessage() == null || cause.getMessage().trim().isEmpty()
                                 ? "获取播放链接失败" : cause.getMessage());
             }

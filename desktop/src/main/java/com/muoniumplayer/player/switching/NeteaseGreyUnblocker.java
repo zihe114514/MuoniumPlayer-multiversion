@@ -7,7 +7,7 @@ import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.Quality;
 import com.muoniumplayer.player.model.Music;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.Tuple;
 
 import java.util.ArrayList;
@@ -176,7 +176,7 @@ public final class NeteaseGreyUnblocker {
         if (title.isEmpty()) return null;
         String artist = TrackMatching.keywordArtists(music);
 
-        DownloadDynamicIsland.showNeteaseUnblockSearching(music.getName());
+        DesktopFeedback.showNeteaseUnblockSearching(music.getName());
 
         Result result = null;
         try {
@@ -193,9 +193,9 @@ public final class NeteaseGreyUnblocker {
         CACHE.put(id, new CacheEntry(result, expiry, quality, revision));
 
         if (result == null) {
-            DownloadDynamicIsland.showNeteaseUnblockFailure(music.getName());
+            DesktopFeedback.showNeteaseUnblockFailure(music.getName());
         } else {
-            DownloadDynamicIsland.showNeteaseUnblocked(music.getName(), result.sourceLabel, result.format);
+            DesktopFeedback.showNeteaseUnblocked(music.getName(), result.sourceLabel, result.format);
         }
         return result;
     }

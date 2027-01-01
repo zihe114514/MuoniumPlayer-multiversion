@@ -3385,4 +3385,8 @@ public final class QishuiMusicService {
         }
     }
 
+    public static void reloadSharedAccount() {
+        QishuiSessionStore.reloadSharedAccount();
+        clearUserPlaylistsCache();
+    }
 }

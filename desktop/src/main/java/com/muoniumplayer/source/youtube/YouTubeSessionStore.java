@@ -400,4 +400,12 @@ public final class YouTubeSessionStore {
         boolean reauthRequired;
         long updatedAt;
     }
+
+    public static void reloadSharedAccount() {
+        synchronized (LOCK) {
+            data = readFromDisk();
+            loaded = true;
+            HomeRecommendations.invalidate(MusicPlatform.YOUTUBE);
+        }
+    }
 }

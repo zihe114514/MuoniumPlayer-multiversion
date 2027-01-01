@@ -16,8 +16,6 @@ import com.muoniumplayer.app.DesktopTasks;
 import com.muoniumplayer.platform.input.TextInputFocus;
 import com.muoniumplayer.player.CloudMusic;
 import com.muoniumplayer.player.ExternalPlayback;
-import com.muoniumplayer.player.FocusVolumeDucker;
-import com.muoniumplayer.render.DownloadDynamicIsland;
 import com.muoniumplayer.render.animation.Interpolations;
 import com.muoniumplayer.render.rendersystem.RenderSystem;
 import com.muoniumplayer.ui.player.PlayerScreen;
@@ -42,6 +40,9 @@ public final class DesktopApplication extends OpenAPI implements
     private final ShaderUtil shaders = new ShaderUtilImpl();
     private long sampleTime = System.nanoTime();
     private int samples, fps = -1;
+    private WindowsTray tray;
+    private TrayPopup popup;
+    private long nextTooltip;
     private boolean closing;
     private boolean started;
 
@@ -49,11 +50,18 @@ public final class DesktopApplication extends OpenAPI implements
         this.window = Objects.requireNonNull(window);
     }
 
-    void start() {
+    void start(boolean useTray) {
         if (OpenAPI.getInstance() != null) throw new IllegalStateException("Host already installed");
         Display.attach(window, window.hwnd());
         OpenAPI.setInstance(this);
         started = true;
+        if (useTray) {
+            try {
+                tray = new WindowsTray(window.hwnd(), java.nio.file.Path.of("").toAbsolutePath());
+            } catch (RuntimeException | LinkageError unavailable) {
+                System.err.println("[Desktop] Tray unavailable, using the taskbar: " + unavailable);
+            }
+        }
         PlayerServices.start();
         openPlayerEntry();
     }
@@ -100,11 +108,51 @@ public final class DesktopApplication extends OpenAPI implements
         else push(screen);
     }
 
+    WindowsTray tray() { return tray; }
+    TrayPopup popup() { return popup; }
+
+    void minimizeToTray() {
+        if (popup != null) popup.hide();
+        if (tray != null && tray.install() && window.hideToTray()) return;
+        window.minimize();
+    }
+
+    void pumpDesktop() {
+        if (tray == null || !running()) return;
+        var request = tray.take();
+        long now = System.nanoTime();
+        try {
+            if (request != null) switch (request.signal()) {
+                case SHOW -> {
+                    if (popup != null) popup.hide();
+                    window.activate();
+                }
+                case MENU -> {
+                    if (popup == null) popup = new TrayPopup(this, window);
+                    popup.show(request.x(), request.y());
+                }
+                case PLAY_PAUSE -> CloudMusic.togglePlayPause();
+                case EXIT -> requestClose();
+                case TASKBAR_RESTART -> tray.reattach();
+            }
+            if (now >= nextTooltip) {
+                nextTooltip = now + 2_000_000_000L;
+                if (!tray.installed() && !tray.install() && window.inTray()) window.activate();
+                var song = CloudMusic.currentlyPlaying;
+                tray.update(song == null ? "MuoniumPlayer" : song.getName() + " · " + song.getArtistsName());
+            }
+            if (popup != null && popup.visible()) popup.paint(now);
+        } catch (java.io.IOException | RuntimeException | LinkageError failure) {
+            System.err.println("[Desktop] Tray control failed: " + failure);
+            if (popup != null) { popup.close(); popup = null; }
+            window.activate();
+        }
+    }
+
     void tick() {
         DesktopTasks.tick();
         ExternalPlayback.onClientTick();
-        FocusVolumeDucker.onClientTick(window.focused());
-        if (running()) screen().updateScreen();
+        if (running() && !window.suspended()) screen().updateScreen();
     }
 
     TextInputFocus.Caret draw(float fraction) {
@@ -117,10 +165,6 @@ public final class DesktopApplication extends OpenAPI implements
             screen().drawScreen(window.mouseX(), window.pixelHeight() - 1 - window.mouseY(), fraction);
             if (!(screen() instanceof PlayerScreen player) || player.musicLyricsPanel != null
                     || player.isModalOverlayActive()) window.controls().overlay();
-            if (running() && (DownloadDynamicIsland.isDownloadActive()
-                    || screen() instanceof PlayerScreen && DownloadDynamicIsland.needsScreenOverlay())) {
-                DownloadDynamicIsland.render();
-            }
             if (screen() instanceof PlayerScreen && AutomixTransitionAnimation.hasStandaloneOverlay())
                 AutomixTransitionAnimation.render();
         } finally {
@@ -141,6 +185,11 @@ public final class DesktopApplication extends OpenAPI implements
         if (!started) return;
         started = false;
         try {
+            try {
+                if (popup != null) popup.close();
+            } finally {
+                if (tray != null) tray.close();
+            }
             if (screen() != null) screen().leave();
             screens.clear();
         } finally {

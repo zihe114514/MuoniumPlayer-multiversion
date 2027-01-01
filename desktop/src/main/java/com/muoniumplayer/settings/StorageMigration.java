@@ -57,6 +57,37 @@ final class StorageMigration {
         }
     }
 
+    /** Import only desktop-owned, non-secret music data. Shared files always have priority. */
+    static void importDesktop(Path local, Path target) {
+        String name = local.getFileName().toString();
+        boolean supported = switch (name) {
+            case "player.json", "theme.json", "hud.json", "folia_lyrics_background.json",
+                 "automix.json", "netease_unblock.json", "switch_source.json",
+                 "personal_fm_mode.json", "library_local_playlists.json", "library_imported_playlists.json",
+                 "library_favorites.json", "library_metadata.json", "library_attachments.json",
+                 "library_rules.json", "library_listens.json", "lyric_offsets.json", "lyric_manual.json", "search_history.json",
+                 "listening_stats.json", "qishui_playlists.json" -> true;
+            default -> false;
+        };
+        if (!supported || !regular(local)) return;
+        Path done = local.resolveSibling("." + name + ".shared");
+        try {
+            if (Files.exists(done, LinkOption.NOFOLLOW_LINKS)
+                    || !local.toRealPath().equals(local.toAbsolutePath().normalize())) return;
+            UserStorage.locked(target, () -> {
+                if (Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) {
+                    var data = JsonParser.parseString(Files.readString(local)).getAsJsonObject();
+                    if (name.equals("hud.json")) data.keySet().removeIf(key -> !PlayerConfig.sharedPreference(key));
+                    var clean = com.muoniumplayer.util.logging.PrivateData.backup(data);
+                    UserStorage.publish(target, clean.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+                if (regular(target) && Files.notExists(done, LinkOption.NOFOLLOW_LINKS)) Files.createFile(done);
+            });
+        } catch (IOException | RuntimeException failure) {
+            System.err.println("[Music] Desktop settings retained locally: " + name);
+        }
+    }
+
     private static boolean regular(Path path) {
         return Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS);
     }

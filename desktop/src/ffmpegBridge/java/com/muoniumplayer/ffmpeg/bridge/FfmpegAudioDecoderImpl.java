@@ -216,7 +216,7 @@ public final class FfmpegAudioDecoderImpl implements FfmpegAudioHandle {
                 set(options, "protocol_whitelist", "muonium_custom_io");
                 set(options, "format_whitelist", input.buffered()
                         ? "mp3,flac,ogg,wav,aac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,ape,aiff,asf,wv,ac3,eac3,dts,amr,caf,au,mpegts"
-                        : "mp3,flac,ogg,wav,aac");
+                        : "mp3,flac,ogg,wav,aac,mov,mp4,m4a,3gp,3g2,mj2,matroska,webm");
             }
             check("avformat_open_input", avformat_open_input(format, location, null, options));
             AVDictionaryEntry entry = null;

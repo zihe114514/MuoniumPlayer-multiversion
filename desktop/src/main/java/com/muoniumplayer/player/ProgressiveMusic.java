@@ -8,13 +8,12 @@ import repackage.processing.sound.SoundFile;
 import java.io.*;
 import java.nio.file.*;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.*;
 
 /** One HTTP transfer, with optional disk spooling for cached playback. */
 final class ProgressiveMusic implements AutoCloseable {
-    private static final int START_FRAMES = 28_800; // 600 ms
+    private static final int START_FRAMES = 24_000; // 500 ms
     private static final int MAX_COMPRESSED = 128 * 1024 * 1024;
     private final boolean memory;
     private final boolean preview;
@@ -70,12 +69,9 @@ final class ProgressiveMusic implements AutoCloseable {
     }
 
     static boolean supports(String url, String container, long durationMillis) {
-        if (!ProgressivePcmSample.supported() || url == null || !(url.startsWith("https://") || url.startsWith("http://"))
+        if (url == null || !(url.startsWith("https://") || url.startsWith("http://"))
                 || durationMillis < 5_000 || durationMillis > 14 * 60_000) return false;
-        return switch (container == null ? "" : container.toLowerCase(Locale.ROOT)) {
-            case "mp3", "flac", "ogg", "wav", "aac" -> true;
-            default -> false;
-        };
+        return OnlineAudio.streamable(container);
     }
 
     static ProgressiveMusic open(String url, Map<String,String> headers, long durationMillis,
@@ -127,7 +123,7 @@ final class ProgressiveMusic implements AutoCloseable {
         estimatedFrames = (int) (durationMillis * ProgressivePcmSample.RATE / 1000L);
         worker = new Thread(() -> transfer(source, durationMillis, directory, publish), "muonium-track-stream");
         worker.setDaemon(true);
-        worker.setPriority(Thread.MIN_PRIORITY);
+        worker.setPriority(Thread.NORM_PRIORITY);
         try {
             worker.start();
         } catch (RuntimeException | Error error) {
@@ -137,6 +133,8 @@ final class ProgressiveMusic implements AutoCloseable {
     }
 
     SoundFile soundFile() {
+        // A streamed track may be the first deck. SoundFile selects its output during construction.
+        AudioPlayer.ensureAudioBackend();
         SoundFile sound = new SoundFile(pcm, estimatedFrames);
         if (fastStart) sound.useFastInitialBuffer();
         return sound;
@@ -180,14 +178,14 @@ final class ProgressiveMusic implements AutoCloseable {
     /** Keep the normal reserve for slow sources, accelerated playback and unverified durations. */
     static boolean readyForStart(long frames, long elapsedNanos, float speed, boolean trustedDuration) {
         if (frames >= START_FRAMES) return true;
-        return trustedDuration && speed > 0f && speed <= 1f && frames >= START_FRAMES * 2 / 3
+        return trustedDuration && speed > 0f && speed <= 1f && frames >= SoundFile.FAST_START_FRAMES
                 && elapsedNanos >= 0L && elapsedNanos <= 100_000_000L;
     }
 
     private String decode(AudioInput input, long expectedMillis, long start, long headersAt) throws IOException {
         var options = DecodeOptions.builder()
                 .openTimeout(Duration.ofSeconds(5)).readTimeout(Duration.ofSeconds(10))
-                .option("probesize", "65536").option("analyzeduration", "500000")
+                .option("probesize", "32768").option("analyzeduration", "180000")
                 .option("max_probe_packets", "32").build();
         headersReceived = headersAt;
         long sampleAt = headersAt;
@@ -232,7 +230,7 @@ final class ProgressiveMusic implements AutoCloseable {
     }
 
     static int startupReserve(long elapsed, float speed, int frames) {
-        if (elapsed <= 100_000_000L && speed <= 1f) return 19_200;
+        if (elapsed <= 100_000_000L && speed <= 1f) return SoundFile.FAST_START_FRAMES;
         if (elapsed < 400_000_000L || frames * 1e9 >= elapsed * 72_000.0 * speed) return START_FRAMES;
         return (int) Math.min(96_000, Math.max(48_000, 48_000 * speed));
     }
@@ -316,7 +314,7 @@ final class ProgressiveMusic implements AutoCloseable {
     private CacheGuard streamWriter(OnlineAudio source, Path directory) throws IOException {
         if (memory || source.song() == null) return null;
         try {
-            return CacheGuard.audioWriter(directory.getParent(), source.song().getStableKey(), 2000);
+            return CacheGuard.audioWriter(directory.getParent(), source.song().getStableKey(), 120);
         } catch (CacheGuard.Busy busy) {
             // Another transfer owns publication. Only our private PCM spool is needed for playback.
             return null;
@@ -336,7 +334,8 @@ final class ProgressiveMusic implements AutoCloseable {
                 cancel.throwIfCancelled();
                 detected = decode(AudioInput.buffered(data), expectedMillis, start, System.nanoTime());
             } else {
-                if (publish != null) raw = Files.createTempFile(directory, "mp-audio-", ".stream");
+                boolean inspectMp4 = !memory && OnlineAudio.mp4(source.type());
+                if (publish != null || inspectMp4) raw = Files.createTempFile(directory, "mp-audio-", ".stream");
                 InputStream original = source.open();
                 try (InputStream stream = PlaybackTransfer.watch(original);
                      OutputStream spool = raw == null ? OutputStream.nullOutputStream()
@@ -347,7 +346,20 @@ final class ProgressiveMusic implements AutoCloseable {
                         range = http.range();
                     }
                     var tee = new SpoolingInput(stream, spool, expected, cancel);
-                    detected = decode(AudioInput.sequential(tee, expected), expectedMillis, start, System.nanoTime());
+                    long headersAt = System.nanoTime();
+                    if (inspectMp4) {
+                        var bytes = new BufferedInputStream(tee);
+                        if (metadataFirst(bytes)) {
+                            detected = decode(AudioInput.sequential(bytes, expected), expectedMillis, start, headersAt);
+                        } else {
+                            // A trailing moov atom needs seeking. Finish this response once and reuse the spool.
+                            bytes.transferTo(OutputStream.nullOutputStream());
+                            spool.flush();
+                            detected = decode(AudioInput.file(raw), expectedMillis, start, headersAt);
+                        }
+                    } else {
+                        detected = decode(AudioInput.sequential(tee, expected), expectedMillis, start, headersAt);
+                    }
                     if (raw != null) {
                         byte[] footer = new byte[8192];
                         while (tee.read(footer) != -1) { /* retain footer for cache */ }
@@ -370,6 +382,11 @@ final class ProgressiveMusic implements AutoCloseable {
             }
         } catch (IOException | InterruptedException | RuntimeException | LinkageError error) {
             if (error instanceof InterruptedException) Thread.currentThread().interrupt();
+            if (!closed && !cancel.isCancelled()) {
+                var frames = error.getStackTrace();
+                String site = frames.length == 0 ? "" : " at " + frames[0].getClassName() + "." + frames[0].getMethodName();
+                System.err.println("[Desktop] Stream interrupted: " + error.getClass().getSimpleName() + site);
+            }
             failure = new IOException("Progressive audio interrupted: " + error.getClass().getSimpleName());
             ready.completeExceptionally(failure);
         } finally {
@@ -393,6 +410,35 @@ final class ProgressiveMusic implements AutoCloseable {
         if (playing != null) playing.close();
         if (spool != null) spool.close();
         try { pcm.close(); } catch (IOException | RuntimeException ignored) {}
+    }
+
+    /** Inspect only the leading top-level boxes. The decoder always sees byte zero. */
+    static boolean metadataFirst(BufferedInputStream bytes) throws IOException {
+        final int limit = 64 * 1024;
+        bytes.mark(limit);
+        var in = new DataInputStream(bytes);
+        try {
+            int remaining = limit;
+            while (remaining >= 8) {
+                long length = Integer.toUnsignedLong(in.readInt());
+                int type = in.readInt();
+                if (type == 0x6d6f6f76) return true;  // moov
+                if (type == 0x6d646174) return false; // mdat
+                int header = 8;
+                if (length == 1 && remaining >= 16) {
+                    length = in.readLong();
+                    header = 16;
+                }
+                if (length < header || length > remaining) return false;
+                in.skipNBytes(length - header);
+                remaining -= (int) length;
+            }
+            return false;
+        } catch (EOFException incomplete) {
+            return false;
+        } finally {
+            bytes.reset();
+        }
     }
 
     private static final class SpoolingInput extends InputStream {

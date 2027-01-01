@@ -68,17 +68,7 @@ final class PlaybackControls {
             // 即使模块尚未就绪，下面的活动播放器仍会收到新值。
         }
 
-        AudioPlayer activePlayer = player;
-        if (activePlayer != null) {
-            activePlayer.setVolume(safeVolume);
-        }
-        // 让仍在淡出的播放牌保持同步，否则混音的电平会跳变。
-        AudioPlayer fadingPlayer = CloudMusic.fadingOutPlayer;
-        if (fadingPlayer != null && fadingPlayer != activePlayer) {
-            fadingPlayer.setVolume(safeVolume);
-        }
-        // 直播流跟随同一根滑块：LiveStreamPlayer 内部为 no-op（无直播时）。
-        LiveStreamSession.applyVolume(safeVolume);
+        applyPlayerVolume(safeVolume);
 
         if (showNotice) {
             DownloadDynamicIsland.showVolume(Math.round(safeVolume * 100.0f));
@@ -196,5 +186,20 @@ final class PlaybackControls {
                 && session.trackKey.equals(expected.music.getStableKey())
                 && session.trackKey.equals(music.getStableKey())
                 && (expected.player == null || expected.player == player && expected.player == session.player);
+    }
+
+    /** Remote updates affect only this music engine. Never drive Windows system volume or save again. */
+    static void applyPlayerVolume(float safeVolume) {
+        AudioPlayer activePlayer = player;
+        if (activePlayer != null) {
+            activePlayer.setVolume(safeVolume);
+        }
+        // 让仍在淡出的播放牌保持同步，否则混音的电平会跳变。
+        AudioPlayer fadingPlayer = CloudMusic.fadingOutPlayer;
+        if (fadingPlayer != null && fadingPlayer != activePlayer) {
+            fadingPlayer.setVolume(safeVolume);
+        }
+        // 直播流跟随同一根滑块：LiveStreamPlayer 内部为 no-op（无直播时）。
+        LiveStreamSession.applyVolume(safeVolume);
     }
 }

@@ -169,7 +169,7 @@ public final class QishuiBackendLifecycle {
         } catch (Throwable error) {
             String detail = "启动异常：" + error.getMessage();
             QishuiCompanionDownload.markBackendFailed(detail);
-            com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendFailure(detail);
+            com.muoniumplayer.render.DesktopFeedback.showQishuiBackendFailure(detail);
             System.err.println("[MuoniumPlayer/QishuiBackend] 按需启动后端失败: " + error);
         }
     }
@@ -217,7 +217,7 @@ public final class QishuiBackendLifecycle {
             }
         }
         QishuiCompanionDownload.markBackendFailed("进程已启动但健康检查未通过");
-        com.muoniumplayer.render.DownloadDynamicIsland.showQishuiBackendFailure("进程已启动但健康检查未通过");
+        com.muoniumplayer.render.DesktopFeedback.showQishuiBackendFailure("进程已启动但健康检查未通过");
         System.err.println("[MuoniumPlayer/QishuiBackend] 后端进程已启动但健康检查未通过,"
                 + "详见 " + com.muoniumplayer.download.ComponentStorage.state("qishui-backend/backend.log"));
     }

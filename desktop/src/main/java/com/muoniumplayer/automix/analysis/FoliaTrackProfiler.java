@@ -10,7 +10,7 @@ import com.muoniumplayer.player.AnalysisAudio;
 import com.muoniumplayer.player.AnalysisAudioSource;
 
 import com.google.gson.Gson;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.settings.ConfigPaths;
 
 import java.io.File;
@@ -327,7 +327,7 @@ public final class FoliaTrackProfiler {
             if (!enabled || started) return;
             started = true;
             startedAt = System.currentTimeMillis();
-            DownloadDynamicIsland.beginModelInference(trackName, modelNames);
+            DesktopFeedback.beginModelInference(trackName, modelNames);
         }
 
         private void success() {
@@ -345,9 +345,9 @@ public final class FoliaTrackProfiler {
             if (!enabled || !started) return;
             long elapsed = System.currentTimeMillis() - startedAt;
             if (attempts > 0 && successes == attempts) {
-                DownloadDynamicIsland.finishModelInference(trackName, modelNames, elapsed);
+                DesktopFeedback.finishModelInference(trackName, modelNames, elapsed);
             } else {
-                DownloadDynamicIsland.failModelInference(trackName, modelNames);
+                DesktopFeedback.failModelInference(trackName, modelNames);
             }
         }
     }

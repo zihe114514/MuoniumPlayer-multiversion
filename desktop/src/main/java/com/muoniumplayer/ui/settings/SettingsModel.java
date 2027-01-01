@@ -8,7 +8,7 @@ import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.player.ExternalPlayback;
 import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.player.MediaCache;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SettingsIcons;
 import com.muoniumplayer.settings.PlayerPreferences;
 import com.muoniumplayer.ui.player.PlayerTheme;
@@ -57,13 +57,13 @@ public final class SettingsModel {
     }
 
     /** 需要用示意图解释选项的控件。选择和值仍走 CHOICE 原有契约。 */
-    public enum Preview { ISLAND, ANCHOR, SPECTRUM, LYRICS, SONG_CARD }
+    public enum Preview { ANCHOR, SPECTRUM, LYRICS, SONG_CARD }
 
     /** 示意图只消费条目当前值。播放小样不触发设置写入、播放或游戏动作。 */
     public enum MotionSample {
-        PLAYER, PAGE, WINDOW, FEED, MIX, TRANSITION, CUE, DUCK,
+        PLAYER, PAGE, WINDOW, FEED, MIX, TRANSITION, CUE,
         LYRICS, WORDS, FULLSCREEN, BACKGROUND, WORLD, AURORA,
-        ISLAND, EXPAND, SPINNER, COVER, TAGS, SPECTRUM, COLOR, GLASS,
+        COVER, TAGS, SPECTRUM, COLOR, GLASS,
         SQUASH, SPIN, HEAD, CINEMA, BARS, ROOM, WATER, ECHO, RAIN;
 
         static MotionSample forSlider(PlayerSetting setting) {
@@ -76,16 +76,9 @@ public final class SettingsModel {
                 case WORLD_LYRICS_DISTANCE, WORLD_LYRICS_DISTANCE_MIN, WORLD_LYRICS_DISTANCE_MAX,
                         WORLD_LYRICS_SCALE, WORLD_LYRICS_SPREAD, WORLD_LYRICS_GLOW_STRENGTH,
                         WORLD_LYRICS_GLOW_SPREAD -> WORLD;
-                case DYNAMIC_ISLAND_SCALE, DYNAMIC_ISLAND_Y, DYNAMIC_ISLAND_TEXT_SCALE,
-                        DYNAMIC_ISLAND_MAX_WIDTH, DYNAMIC_ISLAND_PROGRESS_HEIGHT,
-                        ISLAND_MUSIC_CAPSULE_MAX_WIDTH -> ISLAND;
-                case DYNAMIC_ISLAND_ENTRANCE_DURATION, DYNAMIC_ISLAND_OVERSHOOT,
-                        DYNAMIC_ISLAND_EXPAND_SPEED, DYNAMIC_ISLAND_COLLAPSE_SPEED,
-                        DYNAMIC_ISLAND_CONTENT_SPEED, ISLAND_MINI_CARD_SCALE -> EXPAND;
-                case DYNAMIC_ISLAND_SPINNER_SPEED -> SPINNER;
                 case SPECTRUM_BAR_COUNT_CUSTOM, SPECTRUM_HEIGHT, SPECTRUM_OPACITY -> SPECTRUM;
                 case BLOSSOM_BLUR, BLOSSOM_OPACITY, BLOSSOM_BORDER,
-                        GLASS_BLUR, GLASS_TINT, GLASS_EDGE_GLOW, GLASS_BLUR_ISLAND, GLASS_BLUR_PLAYER,
+                        GLASS_BLUR, GLASS_TINT, GLASS_EDGE_GLOW, GLASS_BLUR_PLAYER,
                         GLASS_BLUR_LYRIC, GLASS_BLUR_EDITORS -> GLASS;
                 case TRANSPARENT_COMPRESSION, TRANSPARENT_WIDTH -> SQUASH;
                 case SPIN_STEP, SPIN_BASE_SPEED -> SPIN;
@@ -815,14 +808,14 @@ public final class SettingsModel {
 
     static void installModel(FoliaModelManager.Kind kind) {
         FoliaModelManager.downloadAsync(kind, (ok, detail) ->
-                DownloadDynamicIsland.showModelOperationResult(ok ? "模型安装完成" : "模型安装失败", detail, ok));
+                DesktopFeedback.showModelOperationResult(ok ? "模型安装完成" : "模型安装失败", detail, ok));
     }
 
     static void scanModels() {
         MultiThreadingUtil.runAsync(() -> {
             String detail = FoliaModelManager.scanKnownFolders();
             boolean found = !detail.startsWith("没有找到");
-            DownloadDynamicIsland.showModelOperationResult(found ? "模型扫描完成" : "模型扫描未找到", detail, found);
+            DesktopFeedback.showModelOperationResult(found ? "模型扫描完成" : "模型扫描未找到", detail, found);
         });
     }
 
@@ -836,18 +829,18 @@ public final class SettingsModel {
         long now = System.nanoTime();
         if (modelRemovalDeadline == 0 || now - modelRemovalDeadline >= 0) {
             modelRemovalDeadline = now + 5_000_000_000L;
-            DownloadDynamicIsland.showModelOperationResult("确认卸载受管模型", "影响共享实例，5 秒内再次点击确认", false);
+            DesktopFeedback.showModelOperationResult("确认卸载受管模型", "影响共享实例，5 秒内再次点击确认", false);
             return;
         }
         modelRemovalDeadline = 0;
         MultiThreadingUtil.runAsync(() -> {
             try {
                 int count = FoliaModelManager.deleteAll();
-                DownloadDynamicIsland.showModelOperationResult("模型卸载",
+                DesktopFeedback.showModelOperationResult("模型卸载",
                         count == 0 ? "没有可卸载的受管组件，自定义目录和无收据环境已保留"
                                 : count + " 项已登记，全部实例退出后下次启动卸载，可在下载管理撤销", count > 0);
             } catch (java.io.IOException failure) {
-                DownloadDynamicIsland.showModelOperationResult("卸载登记未完成", "请检查下载管理及目录权限", false);
+                DesktopFeedback.showModelOperationResult("卸载登记未完成", "请检查下载管理及目录权限", false);
             }
         });
     }
@@ -922,7 +915,7 @@ public final class SettingsModel {
         saveNow();
         ExternalPlayback.syncFromSettings();
         try {
-            DownloadDynamicIsland.showExternalMedia(mirror
+            DesktopFeedback.showExternalMedia(mirror
                     ? "已交给系统里正在播的外部播放器" : "已切回内置播放器", true);
         } catch (Throwable ignored) {
         }
@@ -932,7 +925,7 @@ public final class SettingsModel {
     static void probeExternalMedia() {
         ExternalPlayback.retryProbe();
         try {
-            DownloadDynamicIsland.showExternalMedia("正在重新探测系统媒体助手", true);
+            DesktopFeedback.showExternalMedia("正在重新探测系统媒体助手", true);
         } catch (Throwable ignored) {
         }
     }
@@ -959,7 +952,7 @@ public final class SettingsModel {
     }
 
     static void applyTheme(PlayerTheme.ThemePreset preset) {
-        DownloadDynamicIsland.showTheme(preset == null ? PlayerTheme.getCurrentName() : preset.getDisplayName());
+        DesktopFeedback.showTheme(preset == null ? PlayerTheme.getCurrentName() : preset.getDisplayName());
     }
 
 
@@ -975,8 +968,6 @@ public final class SettingsModel {
         switch (setting) {
             case CURRENT_LINE_SCALE:
             case NORMAL_SCALE:
-            case DYNAMIC_ISLAND_SCALE:
-            case DYNAMIC_ISLAND_TEXT_SCALE:
             case CURRENT_WORD_SCALE:
             case CURRENT_GLOW:
             case FULLSCREEN_GLOW:
@@ -991,25 +982,8 @@ public final class SettingsModel {
             case BLOSSOM_OPACITY:
             case BLOSSOM_BORDER:
                 return Math.round(value * 100.0f) + "%";
-            case DYNAMIC_ISLAND_MAX_WIDTH:
-            case ISLAND_MUSIC_CAPSULE_MAX_WIDTH:
-            case DYNAMIC_ISLAND_PROGRESS_HEIGHT:
-            case DYNAMIC_ISLAND_Y:
-                return String.format("%.1f px", value);
-            case DYNAMIC_ISLAND_COMPLETION_HOLD:
-            case DYNAMIC_ISLAND_QUEUE_INTERVAL:
-            case DYNAMIC_ISLAND_AMBIENT_STATUS:
-            case DYNAMIC_ISLAND_AMBIENT_NOW_PLAYING:
-                return String.format("%.1f s", value);
-            case DYNAMIC_ISLAND_ENTRANCE_DURATION:
-                return Math.round(value) + " ms";
             case PLAYER_FADE_SPEED:
             case PLAYER_UI_SWITCH_SPEED:
-            case DYNAMIC_ISLAND_EXPAND_SPEED:
-            case DYNAMIC_ISLAND_COLLAPSE_SPEED:
-            case DYNAMIC_ISLAND_CONTENT_SPEED:
-            case DYNAMIC_ISLAND_SPINNER_SPEED:
-            case DYNAMIC_ISLAND_OVERSHOOT:
             case LYRIC_SEARCH_UI_SCALE:
                 case LYRIC_GLOW_SPREAD:
                 return String.format("%.2f×", value);

@@ -13,7 +13,7 @@ import com.muoniumplayer.source.qishui.QishuiMusicService;
 import com.muoniumplayer.player.Quality;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.util.Tuple;
 import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
 
@@ -416,7 +416,7 @@ public final class CrossSourceSwitcher {
     private static Match findOrReuse(Music song, Quality quality, BooleanSupplier current) {
         if (!allowsAutomaticReplacement(song)) return null;
         if (canSearchAgain(song.getStableKey())) {
-            DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+            DesktopFeedback.showCrossSourceSearching(song.getName());
             try {
                 if (current != null) return findReplacementForAuto(song, quality, current);
                 return findReplacementForAuto(song, quality);
@@ -426,7 +426,7 @@ public final class CrossSourceSwitcher {
             }
         }
         Match known = knownReplacementFor(song);
-        if (known != null) DownloadDynamicIsland.showCrossSourceSearching(song.getName());
+        if (known != null) DesktopFeedback.showCrossSourceSearching(song.getName());
         return known;
     }
 
@@ -523,14 +523,14 @@ public final class CrossSourceSwitcher {
         // 电台 / 播客节目与自动路径同理不换源：右键的语义是"在本平台的放法不好，去别处找
         // 同一首"，而节目不是"同一首歌在别家也有"的东西，匹配只会换来串台内容。
         if (current.isDjProgram()) {
-            DownloadDynamicIsland.showCrossSourceFailure(current.getName(),
+            DesktopFeedback.showCrossSourceFailure(current.getName(),
                     "电台节目不支持换源：节目是电台专属内容，其他平台没有对应条目");
             return;
         }
         final String key = current.getStableKey();
         if (key == null || key.isEmpty()) return;
         if (candidatePlatforms(current.getSource()).isEmpty()) {
-            DownloadDynamicIsland.showCrossSourceFailure(current.getName(),
+            DesktopFeedback.showCrossSourceFailure(current.getName(),
                     "要会员的平台都没有会员（LX 自定义源也未覆盖），免费候选（GD / B 站）也已用尽");
             return;
         }
@@ -538,7 +538,7 @@ public final class CrossSourceSwitcher {
         if (!IN_FLIGHT.add(key)) return;
 
         final long revision = accessRevision;
-        DownloadDynamicIsland.showCrossSourceSearching(current.getName());
+        DesktopFeedback.showCrossSourceSearching(current.getName());
         MultiThreadingUtil.runAsync(new Runnable() {
             @Override
             public void run() {
@@ -555,7 +555,7 @@ public final class CrossSourceSwitcher {
                         IN_FLIGHT.remove(key);
                         if (revision != accessRevision) return;
                         if (result == null) {
-                            DownloadDynamicIsland.showCrossSourceFailure(current.getName(),
+                            DesktopFeedback.showCrossSourceFailure(current.getName(),
                                     "候选源没有匹配到可播放版本");
                             return;
                         }
@@ -563,10 +563,10 @@ public final class CrossSourceSwitcher {
                             if (!CloudMusic.applyManualSourceSwitch(playList.getMusics(), index, current,
                                     result.music)) return;
                         } catch (UnsupportedOperationException readOnly) {
-                            DownloadDynamicIsland.showCrossSourceFailure(current.getName(), "列表只读，无法替换曲目");
+                            DesktopFeedback.showCrossSourceFailure(current.getName(), "列表只读，无法替换曲目");
                             return;
                         }
-                        DownloadDynamicIsland.showCrossSourceSwitched(result.music.getName(),
+                        DesktopFeedback.showCrossSourceSwitched(result.music.getName(),
                                 result.platformLabel);
                     }
                 });

@@ -219,13 +219,13 @@ public final class ZstdNativeDownload {
             announceProgress(0);
             fetch();
             state = new State(Phase.DONE, 100, null);
-            com.muoniumplayer.render.DownloadDynamicIsland.showZstdNativeReady();
+            com.muoniumplayer.render.DesktopFeedback.showZstdNativeReady();
             System.out.println("[MuoniumPlayer/ZstdNative] 组件已就位 → " + cachedFile().getAbsolutePath()
                     + "，下一轮播放打卡自动恢复");
         } catch (Throwable failure) {
             String detail = safeMessage(failure);
             state = new State(Phase.FAILED, 0, detail);
-            com.muoniumplayer.render.DownloadDynamicIsland.showZstdNativeFailure(detail);
+            com.muoniumplayer.render.DesktopFeedback.showZstdNativeFailure(detail);
             System.out.println("[MuoniumPlayer/ZstdNative] 自动下载失败："
                     + failure.getClass().getName() + ": " + failure.getMessage()
                     + "（冷却后自动重试；期间听歌打卡轮次安静跳过）");
@@ -422,7 +422,7 @@ public final class ZstdNativeDownload {
             return;
         }
         lastNoticeAtMillis = now;
-        com.muoniumplayer.render.DownloadDynamicIsland.showZstdNativeProgress(percent);
+        com.muoniumplayer.render.DesktopFeedback.showZstdNativeProgress(percent);
     }
 
     private static String hex(byte[] bytes) {

@@ -155,8 +155,8 @@ final class SPlayerMotionPreview extends AbstractWidget<SPlayerMotionPreview> {
 
     /** 播放器转场借用真实动画方程，每个样例持有自己的时间轴。 */
     private static final class PlayerSample {
-        private final PlayerIslandMotion island = new PlayerIslandMotion();
-        private final PlayerIslandMotion.Sample sample = new PlayerIslandMotion.Sample();
+        private final SurfaceMotion motion = new SurfaceMotion();
+        private final SurfaceMotion.Sample sample = new SurfaceMotion.Sample();
         private final SPlayerRouteTransition route = new SPlayerRouteTransition();
         private boolean reopen;
         private final boolean page;
@@ -164,8 +164,8 @@ final class SPlayerMotionPreview extends AbstractWidget<SPlayerMotionPreview> {
 
         PlayerSample(MotionSample type) {
             page = type == MotionSample.PAGE;
-            island.setPanel(-30, -14, 60, 28);
-            island.snap(-30, -14, 60, 28, 5, 1);
+            motion.setPanel(-30, -14, 60, 28);
+            motion.snap(-30, -14, 60, 28, 5, 1);
         }
 
         void play(float speed) {
@@ -175,25 +175,25 @@ final class SPlayerMotionPreview extends AbstractWidget<SPlayerMotionPreview> {
                 route.begin(true, route.isLeaving() ? route.oldAlpha() : route.newAlpha(), false, false);
             } else {
                 reopen = true;
-                island.retarget(-14, -12, 28, 8, 4, 0, PlayerIslandMotion.CLOSE_MILLIS / speed, true, true);
+                motion.retarget(-30, -12, 60, 28, 5, 0, 170 / speed, true, true);
             }
         }
 
         boolean step(long now, double ms, float speed) {
-            island.tick(now);
+            motion.tick(now);
             route.step(ms, speed);
-            if (island.isRunning() || route.isRunning()) return true;
+            if (motion.isRunning() || route.isRunning()) return true;
             hold += ms;
             if (reopen && hold > 100) {
                 reopen = false;
                 hold = 0;
-                island.retarget(-30, -14, 60, 28, 5, 1, PlayerIslandMotion.OPEN_MILLIS / speed, false, true);
+                motion.retarget(-30, -14, 60, 28, 5, 1, 220 / speed, false, true);
             }
             return hold < 295;
         }
 
         void draw(SPlayerSampleScene scene) {
-            island.sample(0, sample);
+            motion.sample(0, sample);
             double slide = page ? (route.isLeaving() ? route.leaveOffset() : route.enterOffset(false)) / UNIT : 0;
             double content = page && route.isRunning() ? route.oldAlpha() + route.newAlpha() : sample.contentAlpha;
             scene.player(sample.x, sample.y, sample.width, sample.height, sample.radius, content, slide, page);

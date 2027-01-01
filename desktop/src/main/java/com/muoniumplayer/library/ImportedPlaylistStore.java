@@ -204,4 +204,12 @@ public final class ImportedPlaylistStore {
     private static String string(JsonObject object, String key) {
         return object.has(key) && !object.get(key).isJsonNull() ? object.get(key).getAsString() : "";
     }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            PLAYLISTS.clear();
+            loaded = false;
+            load();
+        }
+    }
 }

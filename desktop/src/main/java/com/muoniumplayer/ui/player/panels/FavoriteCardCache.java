@@ -4,7 +4,7 @@ import com.muoniumplayer.render.TextureManager;
 import com.muoniumplayer.render.texture.AnimatedCoverTexture;
 import com.muoniumplayer.ui.components.AbstractWidget;
 import com.muoniumplayer.ui.player.SPlayerStyle;
-import com.muoniumplayer.ui.player.PlayerIslandTransition;
+import com.muoniumplayer.ui.player.WindowEntrance;
 import com.muoniumplayer.util.Location;
 import com.muoniumplayer.render.skija.SkijaClip;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -69,7 +69,7 @@ public final class FavoriteCardCache {
 
     static void begin() {
         ready = false;
-        if (failed || PlayerIslandTransition.isRunning() || SkijaClip.recording() || !SkijaGfx.active()) return;
+        if (failed || WindowEntrance.isRunning() || SkijaClip.recording() || !SkijaGfx.active()) return;
         DirectContext context = SkijaGfx.context();
         if (context == null && !SkijaImages.usesRasterTextures()) return;
         float[] m = SkijaGfx.canvas().getLocalToDeviceAsMatrix33().getMat();

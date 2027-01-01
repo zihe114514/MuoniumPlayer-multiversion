@@ -643,4 +643,17 @@ public final class PlayerTheme {
             return VELVET_ROSE;
         }
     }
+
+    static synchronized void applyShared(JsonObject state) {
+        if (state == null || !state.has("theme") || !state.get("theme").isJsonPrimitive()) return;
+        ThemePreset next = usableTheme(ThemePreset.fromId(state.get("theme").getAsString()));
+        var colors = new HashMap<String, EnumMap<PlayerScreen.ColorType, Integer>>();
+        if (state.get("custom") instanceof JsonObject custom) ThemeColors.readThemes(custom, colors);
+        if (current == next && CUSTOM_BY_THEME.equals(colors)) return;
+        beginTransitionLocked();
+        CUSTOM_BY_THEME.clear();
+        CUSTOM_BY_THEME.putAll(colors);
+        switchPresetLocked(next);
+        loaded = true;
+    }
 }

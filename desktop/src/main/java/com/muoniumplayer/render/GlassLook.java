@@ -1,11 +1,10 @@
 package com.muoniumplayer.render;
 
 import com.muoniumplayer.ui.player.PlayerTheme;
-import com.muoniumplayer.ui.player.PlayerIslandTransition;
+import com.muoniumplayer.ui.player.WindowEntrance;
 import com.muoniumplayer.settings.PlayerConfig;
 import com.muoniumplayer.render.skija.GlassBackdrop;
 import com.muoniumplayer.render.skija.GlassEdgeBatch;
-import com.muoniumplayer.render.skija.GlassRefraction;
 import com.muoniumplayer.render.skija.GlassLiquidSurface;
 import com.muoniumplayer.render.skija.SkijaEffects;
 
@@ -48,11 +47,6 @@ public final class GlassLook {
     public enum Surface {
         /** 播放器主面板（含它自己的二级弹窗，因为它们共用同一块底）。 */
         PLAYER,
-        /**
-         * 顶部灵动岛。经典胶囊、紧凑状态共用 {@code drawIsland} 铺底，液态玻璃与音乐胶囊
-         * 在各自的绘制路径铺同一档；回弹胶囊保留自己的纯色平面。
-         */
-        ISLAND,
         /** 桌面歌词卡片（Blossom 那套毛玻璃面板）。 */
         DESKTOP_LYRIC,
         /** 三套 HUD 编辑器自己的面板。 */
@@ -108,9 +102,9 @@ public final class GlassLook {
      * <p>交接时不使用液态折射 shader，而是直接贴已经预糊好的背景纹理。这样保留
      * 玻璃的明暗和背景透入效果，但不把整面播放器交给高成本的逐像素折射。</p>
      *
-     * <p>唯一调用方是 {@code PlayerIslandTransition#renderSurface()}：转场全程与落定后的
+     * <p>唯一调用方是 {@code WindowEntrance#renderSurface()}：转场全程与落定后的
      * 材质交接窗内它都以<b>全浓度</b>画在播放器透镜的下面（覆盖式交接 —— 透镜按
-     * {@code PlayerIslandTransition#surfaceHandoff()} 淡入、铺满后自然盖住这一层），
+     * {@code WindowEntrance#surfaceHandoff()} 淡入、铺满后自然盖住这一层），
      * handoff 走完后整个 renderSurface 停画，这里随之停用。</p>
      */
     public static boolean paintPlayerTransitionSurface(double x, double y,
@@ -127,7 +121,7 @@ public final class GlassLook {
     /** 聊天音乐卡使用高斯模糊，不受播放器主题限制，也不调用液态折射着色器。 */
     public static boolean paintMusicCardFrost(double x, double y, double width, double height,
                                               double radius, float opacity) {
-        if (GlassMobileTier.active() || PlayerIslandTransition.isRunning() || opacity <= .001f) return false;
+        if (GlassMobileTier.active() || WindowEntrance.isRunning() || opacity <= .001f) return false;
         boolean previousTopmost = GlassBackdrop.pushTopmost();
         try {
             // 与全局“背景模糊”零值保持一致；默认0.75对应手机卡片柔化尺度12。
@@ -175,25 +169,14 @@ public final class GlassLook {
                                      float opacityScale) {
         // 灵动岛交接期间只画轻量的实色表面。液态玻璃会触发整面背景采样/折射，
         // 其成本远高于普通圆角矩形，而且在移动中的裁剪窗口里观感收益很小。
-        if (PlayerIslandTransition.isRunning()) {
+        if (WindowEntrance.isRunning()) {
             return false;
         }
         float amount = amount(surface) * Math.max(0f, Math.min(1f, opacityScale));
         if (amount <= 0.001f) {
             return false;
         }
-        boolean topmost = surface == Surface.ISLAND;
-        boolean previousTopmost = topmost ? GlassBackdrop.pushTopmost() : false;
-        try {
-            // The topmost Screen capture is already a downscaled, linear-filtered snapshot.
-            // Do not rebuild the full-screen blur cache while alternating base and island passes.
-            float sigma = topmost ? 0f : blurSigma(surface);
-            return SkijaEffects.liquidBackdrop(x, y, width, height, radius, sigma, amount);
-        } finally {
-            if (topmost) {
-                GlassBackdrop.popTopmost(previousTopmost);
-            }
-        }
+        return SkijaEffects.liquidBackdrop(x, y, width, height, radius, blurSigma(surface), amount);
     }
 
     /**
@@ -209,23 +192,14 @@ public final class GlassLook {
                                           float opacityScale) {
         // 灵动岛交接期间只画轻量的实色表面。液态玻璃会触发整面背景采样/折射，
         // 其成本远高于普通圆角矩形，而且在移动中的裁剪窗口里观感收益很小。
-        if (PlayerIslandTransition.isRunning()) {
+        if (WindowEntrance.isRunning()) {
             return false;
         }
         float amount = amount(surface) * Math.max(0f, Math.min(1f, opacityScale));
         if (amount <= 0.001f) {
             return false;
         }
-        boolean topmost = surface == Surface.ISLAND;
-        boolean previousTopmost = topmost ? GlassBackdrop.pushTopmost() : false;
-        try {
-            float sigma = topmost ? 0f : blurSigma(surface);
-            return SkijaEffects.dimmedLiquidBackdrop(x, y, width, height, radius, sigma, amount);
-        } finally {
-            if (topmost) {
-                GlassBackdrop.popTopmost(previousTopmost);
-            }
-        }
+        return SkijaEffects.dimmedLiquidBackdrop(x, y, width, height, radius, blurSigma(surface), amount);
     }
 
     /** Compatibility call: directional edges are already inside the full-surface lens. */
@@ -283,9 +257,6 @@ public final class GlassLook {
         }
         float factor;
         switch (surface) {
-            case ISLAND:
-                factor = PlayerConfig.glassBlurIsland;
-                break;
             case DESKTOP_LYRIC:
                 factor = PlayerConfig.glassBlurDesktopLyric;
                 break;
@@ -321,7 +292,7 @@ public final class GlassLook {
      * @param smoothing 融合半径，画布局部单位：两块间隙小于它才连得起来。0 等于不开融合。
      */
     public static void beginFusion(Surface surface, float smoothing) {
-        if (PlayerIslandTransition.isRunning()) {
+        if (WindowEntrance.isRunning()) {
             GlassEdgeBatch.clear();
             return;
         }
@@ -361,7 +332,7 @@ public final class GlassLook {
      * 强度也在那一刻由各面自己判。再给每一面配一个半径，就成了「四个滑块里两个永远用不上」。</p>
      */
     public static float fusionRadius() {
-        if (PlayerIslandTransition.isRunning()) {
+        if (WindowEntrance.isRunning()) {
             return 0f;
         }
         float radius = PlayerConfig.glassFusion;
@@ -489,8 +460,6 @@ public final class GlassLook {
         switch (surface) {
             case PLAYER:
                 return PlayerConfig.glassSurfacePlayer;
-            case ISLAND:
-                return PlayerConfig.glassSurfaceIsland;
             case DESKTOP_LYRIC:
                 return PlayerConfig.glassSurfaceDesktopLyric;
             case INFO_CARD:

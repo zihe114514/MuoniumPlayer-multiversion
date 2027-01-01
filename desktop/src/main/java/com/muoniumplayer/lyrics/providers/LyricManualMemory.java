@@ -2,12 +2,12 @@ package com.muoniumplayer.lyrics.providers;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.Gson;
 import com.google.gson.JsonParser;
+import com.muoniumplayer.settings.JsonConfigStorage;
 import com.muoniumplayer.settings.ConfigPaths;
 
 import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -47,6 +47,7 @@ public final class LyricManualMemory {
     /** payload 的字节上限：上游偶尔会回一大坨带注释的 JSON，不该让它把配置文件撑爆。 */
     private static final int MAX_PAYLOAD_CHARS = 8 * 1024;
 
+    private static final Gson GSON = new Gson();
     private static final Object LOCK = new Object();
     private static Map<String, Pin> cache;
 
@@ -158,8 +159,7 @@ public final class LyricManualMemory {
         try {
             File source = ConfigPaths.LYRIC_MANUAL;
             if (!source.isFile()) return cache;
-            String text = new String(Files.readAllBytes(source.toPath()), StandardCharsets.UTF_8);
-            JsonElement parsed = new JsonParser().parse(text);
+            JsonElement parsed = JsonConfigStorage.readObject(source, GSON);
             if (parsed == null || !parsed.isJsonObject()) return cache;
             for (Map.Entry<String, JsonElement> entry : parsed.getAsJsonObject().entrySet()) {
                 JsonElement value = entry.getValue();
@@ -220,7 +220,7 @@ public final class LyricManualMemory {
             File target = ConfigPaths.LYRIC_MANUAL;
             File parent = target.getParentFile();
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) return;
-            Files.write(target.toPath(), root.toString().getBytes(StandardCharsets.UTF_8));
+            JsonConfigStorage.writeObject(target, GSON, root);
         } catch (Throwable failure) {
             // 写不进去就只留内存值。
             System.err.println("[Music/LyricManual] 保存失败: " + failure.getMessage());
@@ -242,6 +242,13 @@ public final class LyricManualMemory {
             return node.get(property).getAsLong();
         } catch (Throwable ignored) {
             return 0L;
+        }
+    }
+
+    public static void reloadShared() {
+        synchronized (LOCK) {
+            cache = null;
+            hydrate();
         }
     }
 }

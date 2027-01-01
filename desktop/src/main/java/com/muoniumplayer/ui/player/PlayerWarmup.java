@@ -36,7 +36,7 @@ public final class PlayerWarmup {
 
     public static void prepareHud() {
         if (hudPrepared || FontManager.pf16 == null) return;
-        if (PlayerIslandTransition.isBusy()) return;
+        if (WindowEntrance.isRunning()) return;
         hudPrepared = true;
         try {
             PlayerMotionPaint.prepareHud();
@@ -55,7 +55,7 @@ public final class PlayerWarmup {
                 startLibrary();
                 return;
             }
-            if (PlayerIslandTransition.isBusy() || PlayerScreen.getInstance().isHostOpen()) return;
+            if (WindowEntrance.isRunning() || PlayerScreen.getInstance().isHostOpen()) return;
             if (Textures.pendingUploads() != 0 && System.nanoTime() + 750_000L >= deadlineNanos) return;
             if (PlayerScreen.getInstance().getCurrentPanel() != null) {
                 stopped = true;

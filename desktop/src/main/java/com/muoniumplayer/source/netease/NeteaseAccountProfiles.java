@@ -69,10 +69,15 @@ public final class NeteaseAccountProfiles {
 
     public static synchronized boolean switchTo(Account account) {
         if (account == null || account.cookie.trim().isEmpty()) return false;
-        CloudMusic.loadNCM(account.cookie);
-        if (CloudMusic.profile == null) return false;
-        saveCurrent();
-        return true;
+        try {
+            CloudMusic.loadNCM(account.cookie);
+            if (CloudMusic.profile == null || !account.cookie.equals(OptionsUtil.getCookie())) return false;
+            saveCurrent();
+            return true;
+        } catch (Exception | LinkageError failure) {
+            System.err.println("[Music] Saved account switch failed: " + failure.getClass().getSimpleName());
+            return false;
+        }
     }
 
     /**

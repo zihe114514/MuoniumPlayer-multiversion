@@ -22,7 +22,7 @@ import com.muoniumplayer.source.qishui.QishuiAccountProfiles;
 import com.muoniumplayer.player.QRCodeGenerator;
 import com.muoniumplayer.player.model.User;
 import com.muoniumplayer.render.BrandVectorIcons;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.TextureManager;
 import com.muoniumplayer.render.font.CFontRenderer;
 import com.muoniumplayer.ui.components.motion.SettingsMotion;
@@ -1126,7 +1126,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 }
                 NeteaseAccountProfiles.saveCurrent();
                 publishQrStatus(MusicPlatform.NETEASE, token, "Cookie 登录成功", 1);
-                DownloadDynamicIsland.showNetworkConnectionSuccess("网易云账号");
+                DesktopFeedback.showNetworkConnectionSuccess("网易云账号");
                 Thread.sleep(SUCCESS_HOLD_MILLIS);
                 MultiThreadingUtil.runOnMainThread(() -> {
                     if (!isCurrent(MusicPlatform.NETEASE, token)) return;
@@ -1143,7 +1143,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                     requestRunning = false;
                     statusText = "Cookie 登录失败：" + safeMessage(throwable);
                     statusTone = 2;
-                    DownloadDynamicIsland.showNetworkConnectionFailure("网易云账号", safeMessage(throwable));
+                    DesktopFeedback.showNetworkConnectionFailure("网易云账号", safeMessage(throwable));
                 });
             }
         });
@@ -1367,7 +1367,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                     requestRunning = false;
                     statusText = "Cookie 登录失败：" + result.message;
                     statusTone = 2;
-                    DownloadDynamicIsland.showNetworkConnectionFailure("汽水音乐账号", result.message);
+                    DesktopFeedback.showNetworkConnectionFailure("汽水音乐账号", result.message);
                 });
                 return;
             }
@@ -1375,7 +1375,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 if (!isCurrent(MusicPlatform.QISHUI, token)) return;
                 statusText = result.message + (result.nickname.isEmpty() ? "" : "：" + result.nickname);
                 statusTone = 1;
-                DownloadDynamicIsland.showNetworkConnectionSuccess("汽水音乐账号");
+                DesktopFeedback.showNetworkConnectionSuccess("汽水音乐账号");
             });
             try {
                 Thread.sleep(SUCCESS_HOLD_MILLIS);
@@ -1564,11 +1564,11 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 if (ok) {
                     statusText = "登录成功：" + KuGouMusicService.getProfileLabel();
                     statusTone = 1;
-                    DownloadDynamicIsland.showNetworkConnectionSuccess("酷狗账号");
+                    DesktopFeedback.showNetworkConnectionSuccess("酷狗账号");
                 } else {
                     statusText = "校验失败：不是 App 侧 token、已失效，或签发客户端选错";
                     statusTone = 2;
-                    DownloadDynamicIsland.showNetworkConnectionFailure("酷狗账号", "token 校验未通过");
+                    DesktopFeedback.showNetworkConnectionFailure("酷狗账号", "token 校验未通过");
                     return;
                 }
                 PlayerScreen.getInstance().markDirty();
@@ -2201,7 +2201,7 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         // 酷狗的资料与歌单已经在 checkQrCodeSession 确认那一刻异步拉起，这里不再重复。
                         if (!isCurrent(platform, token)) return;
                         publishQrStatus(platform, token, addAccountByQr ? "扫码成功，账号已添加" : "登录成功", 1);
-                        DownloadDynamicIsland.showNetworkConnectionSuccess(platform.getDisplayName() + "账号");
+                        DesktopFeedback.showNetworkConnectionSuccess(platform.getDisplayName() + "账号");
                         // 让成功动画整轮走完再换页。亮一下就跳走的话用户只看到界面闪了一下，
                         // 分不清是登上了还是被关掉了。
                         Thread.sleep(startLoginSuccessAnimation(platform, token));
@@ -2218,13 +2218,13 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                         return;
                     } else if (state == QrLoginState.EXPIRED) {
                         publishQrStatus(platform, token, "二维码已过期，点下方按钮重新获取", 2);
-                        DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "二维码已过期");
+                        DesktopFeedback.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "二维码已过期");
                         return;
                     } else if (state == QrLoginState.ERROR) {
                         transientErrors++;
                         if (transientErrors >= 3) {
                             publishQrStatus(platform, token, "登录状态检查失败，点下方按钮重新获取", 2);
-                            DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "状态检查失败");
+                            DesktopFeedback.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "状态检查失败");
                             return;
                         }
                         publishQrStatus(platform, token, "检查连接波动，正在继续检查（" + transientErrors + "/3）…", 3);
@@ -2235,8 +2235,9 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
                 Thread.currentThread().interrupt();
             } catch (Throwable throwable) {
                 if (isCurrent(platform, token)) {
-                    publishQrStatus(platform, token, "二维码登录失败：" + safeMessage(throwable), 2);
-                    DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", safeMessage(throwable));
+                    String detail = loginError(throwable);
+                    publishQrStatus(platform, token, detail, 2);
+                    DesktopFeedback.showNetworkConnectionFailure(platform.getDisplayName() + "登录", detail);
                 }
             } finally {
                 // 汽水的码是外部进程在替我们取的：不管是登上了、过期了还是人翻页走了，
@@ -2460,8 +2461,27 @@ public final class AccountManagerOverlay extends MusicSourceOverlay {
         return PartyIcons.INFO;
     }
 
-    private String safeMessage(Throwable throwable) {
+    private static String loginError(Throwable error) {
+        System.err.println("[Music] QR login failed: " + error.getClass().getSimpleName());
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof java.net.SocketTimeoutException || cause instanceof java.net.ConnectException)
+                return "连接超时，请检查网络后重试";
+            if (cause instanceof java.nio.file.FileSystemException)
+                return "账号目录不可写，请检查权限";
+            if (cause instanceof com.google.gson.JsonParseException || cause instanceof LinkageError
+                    || cause instanceof ReflectiveOperationException || cause.getClass().getSimpleName().contains("MissingReflection"))
+                return "账号资料解析失败，请更新播放器";
+            if (cause instanceof java.io.IOException) return "账号读写或连接失败，请重试";
+        }
+        if (error instanceof IllegalStateException && error.getMessage() != null
+                && (error.getMessage().startsWith("网易云") || error.getMessage().startsWith("账号保存")))
+            return safeMessage(error);
+        return "登录失败，请重新获取二维码";
+    }
+
+    private static String safeMessage(Throwable throwable) {
         String message = throwable == null ? null : throwable.getMessage();
-        return message == null || message.trim().isEmpty() ? "未知错误" : message;
+        if (message == null || message.isBlank()) return "暂时无法完成，请重试";
+        return com.muoniumplayer.util.logging.PrivateData.redact(message);
     }
 }

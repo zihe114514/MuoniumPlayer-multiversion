@@ -6,7 +6,6 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import com.muoniumplayer.render.DownloadDynamicIsland.DynamicIslandStyle;
 
 import java.io.File;
 
@@ -31,8 +30,6 @@ public final class PlayerConfig {
     public static final float SCALE_MIN = 0.5f;
     public static final float SCALE_MAX = 2.0f;
 
-    /** 灵动岛样式的最大稳定 ID；1/3/4/5 已移除，不能按枚举数量缩小上限。 */
-    public static final int DYNAMIC_ISLAND_STYLE_MAX = 8;
 
     /** 全屏歌词样式索引上限,与 {@code FullscreenLyricStyle} 的数量保持一致。 */
     public static final int FULLSCREEN_LYRIC_STYLE_MAX = 10;
@@ -85,9 +82,7 @@ public final class PlayerConfig {
     // OSD KTV 动画。这些值与全屏歌词渲染器相互独立。
     // 普通（非当前）歌词行。
     public static boolean currentLyricEffectsEnabled = true;
-    /** 全局下载 Dynamic Island。 */
     public static boolean osdKaraokeEmphasisEnabled = true;
-    /** Dynamic Island 字体缩放。长内容在被截断前自动缩小。 */
     public static boolean normalLyricEffectsEnabled = true;
     /** 首选静止宽度。较长的通知可能动画变宽，以保持完整文本可见。 */
     public static boolean lyricEdgeFadeEnabled = true;
@@ -514,8 +509,6 @@ public final class PlayerConfig {
     public static float scrollSmoothness = 0.65f;
     public static float secondaryOpacity = 0.78f;
 
-    /** 全局下载灵动岛。 */
-    /** Passive FFT visualizer: no analysis jobs while neither HUD nor player consumes it. */
     /** 歌曲信息 HUD 组件显隐（编辑器/快捷键切换，随存档走）。 */
     public static boolean musicInfoEnabled = true;
     /** 桌面歌词 HUD 组件显隐（编辑器/快捷键切换，随存档走）。 */
@@ -537,8 +530,6 @@ public final class PlayerConfig {
     public static float spectrumOpacity = .58f;
     public static float spectrumHeight = 1.0f;
 
-    public static boolean dynamicIslandEnabled = true;
-    public static float dynamicIslandScale = 0.88f;
     /**
      * 歌曲信息卡的背景画法。0 = 默认（封面糊底 + 压暗），1 = 液态玻璃（真背景折射，
      * 走 GlassLook.Surface.INFO_CARD，受主题真玻璃强度与手机档闸约束），2 = 完全透明
@@ -548,73 +539,6 @@ public final class PlayerConfig {
     public static final int INFO_CARD_BACKDROP_MAX = 2;
     /** 桌面歌词（仅经典样式）文本颜色是否跟随当前封面取色。 */
     public static boolean osdLyricColorFollowCover = false;
-    /**
-     * 岛顶部相对默认位置的偏移（布局像素）。0 = 距屏顶 6（回弹样式 7）的历史默认；
-     * 正值下移。负值允许略微上移，但clamp 后的下限保证入场滑动起点不穿出屏幕。
-     */
-    public static float dynamicIslandY = 0.0f;
-    /** 灵动岛排版缩放。长内容在被截断前自动缩小。 */
-    public static float dynamicIslandTextScale = 1.0f;
-    /** 首选静止宽度。长通知可能动画变宽以保持完整文字可见。 */
-    public static float dynamicIslandMaxWidth = 280.68964f;
-    /** 进度条厚度（逻辑像素）。 */
-    public static float dynamicIslandProgressHeight = 1.35f;
-    /** 隐藏前保持完成状态可见的秒数。 */
-    public static float dynamicIslandCompletionHoldSeconds = 2.1120691f;
-    /** 多个通知排队时，每个排队通知的显示秒数。 */
-    public static float dynamicIslandQueueIntervalSeconds = 1.9698277f;
-    /**
-     * 全局灵动岛的视觉预设：0 胶囊、1 玻璃、2 紧凑、3 卡片、4 系统卡片、
-     * 5 music focus, 6 liquid glass.
-     */
-    public static int dynamicIslandStyle = 2;
-
-    // 灵动岛动画节奏。1.0 表示历史默认速度,数值越大越快;时长以毫秒计。
-    /** 弹出/展开阶段的逼近速度倍率。 */
-    public static float dynamicIslandExpandSpeed = 1.0f;
-    /** 收起/隐藏阶段的逼近速度倍率。 */
-    public static float dynamicIslandCollapseSpeed = 1.0f;
-    /** 文案切换、成功态变形等内容过渡的速度倍率。 */
-    public static float dynamicIslandContentSpeed = 1.0f;
-    /** 首次入场动画时长(毫秒)。 */
-    public static float dynamicIslandEntranceDuration = 420.0f;
-    /** 入场回弹幅度倍率,0 为完全不回弹。 */
-    public static float dynamicIslandOvershoot = 1.0f;
-    /** 加载指示器的旋转速度倍率。 */
-    public static float dynamicIslandSpinnerSpeed = 1.0f;
-
-    /**
-     * 常驻灵动岛。打开后即使没有下载和通知,灵动岛也留在屏幕顶部显示实时状态;
-     * 通知到来时它只做内容交叉淡入,不会重播入场动画,排队机制与关闭常驻时完全一致。
-     */
-    public static boolean dynamicIslandAlwaysOn = true;
-    /** 常驻时显示游戏帧率。 */
-    public static boolean dynamicIslandAmbientFps = true;
-    /** 常驻时显示服务器延迟。单机或未进服时显示 "--"。 */
-    public static boolean dynamicIslandAmbientPing = true;
-    /** 常驻时显示系统时间(时:分)。 */
-    public static boolean dynamicIslandAmbientClock = true;
-    /**
-     * 常驻时把"正在播放"作为一页参与显示:左侧换成歌曲封面(有动态封面时优先),右侧显示歌名与歌手。
-     * 没有正在播放的歌曲时这一页自动跳过,不会留一张空卡片。
-     */
-    public static boolean dynamicIslandAmbientNowPlaying = true;
-    /**
-     * 常驻内容轮换。打开后"状态页(帧率/延迟/时间)"与"正在播放页"交替显示;关掉则固定停在状态页
-     * (状态三项全关时才固定显示正在播放页)。两页各自的停留时长分别由
-     * {@link #dynamicIslandAmbientStatusSeconds} 与 {@link #dynamicIslandAmbientNowPlayingSeconds} 决定。
-     */
-    public static boolean dynamicIslandAmbientRotate = true;
-    /**
-     * 状态页(帧率/延迟/时间)的停留时长(秒)。
-     *
-     * <p>与歌曲页分开配置的原因很实际:状态页是三个数字,扫一眼就够了;歌曲页要读歌名和歌手,
-     * 常常还是长标题,需要更久才看得完。两者用同一个间隔时,要么状态页停得过久,要么歌名还没读完
-     * 就翻页了。</p>
-     */
-    public static float dynamicIslandAmbientStatusSeconds = 5.0f;
-    /** 正在播放页的停留时长(秒)。默认比状态页长一些,留出读完歌名与歌手的时间。 */
-    public static float dynamicIslandAmbientNowPlayingSeconds = 8.0f;
 
     /**
      * 网易云动态封面。关掉后桌面歌曲信息、全屏歌词页与播放条一律用静态封面。
@@ -626,7 +550,7 @@ public final class PlayerConfig {
      * 播放态由谁供给：内部播放器，还是系统里正在播的外部播放器（Windows SMTC）。
      *
      * <p>镜像模式下本模组不出声：它把外部播放器的曲名、进度与状态写成自己的播放态，
-     * 于是桌面歌词、全屏歌词页、灵动岛与封面链路全部原样可用，而歌词与封面走的是
+     * 于是桌面歌词、全屏歌词页与封面链路全部原样可用，而歌词与封面走的是
      * 本模组自己的跨平台匹配（外部那两样 SMTC 本来也不给）。两个取值互斥而不是叠加，
      * 理由很直接：一个系统里同时有两个「正在播放」会让人分不清进度条是谁的。</p>
      */
@@ -679,26 +603,6 @@ public final class PlayerConfig {
 
     /** 真玻璃生效在播放器主面板上。关掉后那块面板退回原来的渐变高光。 */
     public static boolean glassSurfacePlayer = true;
-    /** 真玻璃生效在顶部灵动岛上。岛面积小，折射读不出来，主要吃的是背景透色与边缘光。 */
-    public static boolean glassSurfaceIsland = true;
-    /** 游戏内 Ctrl+F 从灵动岛长出的快捷搜索栏。关掉后快捷键不再响应。 */
-    public static boolean islandSearchEnabled = true;
-    /**
-     * 五款灵动岛展开音乐卡共用的缩放档位。卡片按 296×130 设计空间整体缩放；
-     * 窄窗口上会再按可用宽高自动收口，不会裁边。
-     */
-    public static float islandMiniCardScale = 1.0f;
-    /** 音乐胶囊收起状态的最大宽度，单位 GUI 逻辑像素；短歌词按内容自然伸展。 */
-    public static float islandMusicCapsuleMaxWidth = 320.0f;
-    /** 灵动岛歌曲行与展开音乐卡主文本是否显示当前歌词行（关掉则恒显歌名 - 歌手）。 */
-    public static boolean islandMusicShowsLyric = true;
-    /** 五款灵动岛共用的可交互展开开关；保留旧字段名与存档/分享键。 */
-    public static boolean islandHoverExpand = true;
-    /** 灵动岛听歌上报、自动状态等辅助通知的显示偏好。 */
-    public static boolean islandAuxiliaryNotices = false;
-    /** 聊天栏中的展开方式：0 打开聊天栏自动展开，1 点击灵动岛展开。 */
-    public static int islandExpandTrigger = 0;
-    public static final int ISLAND_EXPAND_TRIGGER_MAX = 1;
     /** 真玻璃生效在桌面歌词卡片上。 */
     public static boolean glassSurfaceDesktopLyric = true;
     /** 真玻璃生效在三套 HUD 设置界面的面板上。这几块面板平时是不透明的，所以它同时决定底色压不压薄。 */
@@ -727,7 +631,6 @@ public final class PlayerConfig {
      * 桌面歌词卡片背后通常是亮天空，糊得比面板重一点字才立得住。
      */
     public static float glassBlurPlayer = 1.0f;
-    public static float glassBlurIsland = 0.75f;
     public static float glassBlurDesktopLyric = 1.15f;
     public static float glassBlurEditors = 1.0f;
 
@@ -907,39 +810,6 @@ public final class PlayerConfig {
         secondaryOpacity = 0.78f;
     }
 
-    /** 恢复全局下载灵动岛外观。 */
-    public static void resetDynamicIslandAppearance() {
-        dynamicIslandEnabled = true;
-        dynamicIslandScale = 0.88f;
-        dynamicIslandY = 0.0f;
-        dynamicIslandTextScale = 1.0f;
-        dynamicIslandMaxWidth = 280.68964f;
-        dynamicIslandProgressHeight = 1.35f;
-        dynamicIslandCompletionHoldSeconds = 2.1120691f;
-        dynamicIslandQueueIntervalSeconds = 1.9698277f;
-        dynamicIslandStyle = 2;
-        dynamicIslandExpandSpeed = 1.0f;
-        dynamicIslandCollapseSpeed = 1.0f;
-        dynamicIslandContentSpeed = 1.0f;
-        dynamicIslandEntranceDuration = 420.0f;
-        dynamicIslandOvershoot = 1.0f;
-        dynamicIslandSpinnerSpeed = 1.0f;
-        dynamicIslandAlwaysOn = true;
-        dynamicIslandAmbientFps = true;
-        dynamicIslandAmbientPing = true;
-        dynamicIslandAmbientClock = true;
-        dynamicIslandAmbientNowPlaying = true;
-        dynamicIslandAmbientRotate = true;
-        dynamicIslandAmbientStatusSeconds = 5.0f;
-        dynamicIslandAmbientNowPlayingSeconds = 8.0f;
-        islandMiniCardScale = 1.0f;
-        islandMusicCapsuleMaxWidth = 320.0f;
-        islandMusicShowsLyric = true;
-        islandHoverExpand = true;
-        islandAuxiliaryNotices = false;
-        islandExpandTrigger = 0;
-    }
-
     /** 恢复封面相关外观。 */
     public static void resetCoverAppearance() {
         animatedCoverEnabled = true;
@@ -954,16 +824,7 @@ public final class PlayerConfig {
         }
         try {
             JsonObject o = JsonConfigStorage.readObject(FILE, GSON);
-            lyricPriority = new LyricPriority(getString(o, "lyricFormats", ""), getString(o, "lyricProviders", ""),
-                    getBoolean(o, "lyricSearchOthers", true), getBoolean(o, "lyricOnlineFirst", false),
-                    getBoolean(o, "lyricSourceFirst", false));
-            preferredSwitchPlatform = getString(o, "preferredSwitchPlatform", "");
-            defaultLyricSource = com.muoniumplayer.lyrics.providers.LyricSourceMemory.clamp(
-                    getInt(o, "defaultLyricSource", 0));
-            showSecondaryLyrics = getBoolean(o, "showSecondaryLyrics", true);
-            preferRomanization = getBoolean(o, "preferRomanization", false);
-            preferAmllLyrics = getBoolean(o, "preferAmllLyrics", true);
-            preferQqQrcLyrics = getBoolean(o, "preferQqQrcLyrics", true);
+            readLyricPreferences(o);
             // 默认值迁移只作用于本机读档，不进 applyJson：applyJson 同时是预设/分享码的应用缝，
             // 外来预设里的值必须原样生效，不能被本机的「旧出厂值」判断改写。
             boolean migrated = migrateHudDefaults(o);
@@ -1025,42 +886,12 @@ public final class PlayerConfig {
             // normalBloomStrength 直接忽略：那四项描述的是已经不存在的偏移环画法，
             // 未知键本来就不会报错，读进来反而会把新口径带偏。
             lyricGlowSpread = clamp(getFloat(o, "lyricGlowSpread", lyricGlowSpread), 0.5f, 1.8f);
-            fullscreenGlowStrength = clamp01(getFloat(o, "fullscreenGlowStrength", fullscreenGlowStrength));
-            fullscreenLyricStyle = clampInt(getInt(o, "fullscreenLyricStyle", fullscreenLyricStyle), 0,
-                    FULLSCREEN_LYRIC_STYLE_MAX);
-            int legacyBackground = getInt(o, "fullscreenLyricBackground", -1);
-            int backgroundFallback = legacyBackground == 0 ? 1 : fullscreenLyricBackgroundMode;
-            fullscreenLyricBackgroundMode = clampInt(getInt(o, "fullscreenLyricBackgroundMode",
-                    backgroundFallback), 0, FULLSCREEN_LYRIC_BACKGROUND_MODE_MAX);
-            fullscreenLyricFluidStyle = clampInt(getInt(o, "fullscreenLyricFluidStyle",
-                    fullscreenLyricFluidStyle), 0, FULLSCREEN_LYRIC_FLUID_STYLE_MAX);
-            // 8/9 是渲染层的叠加层内部代号，不是合法底层档位：手改配置写进来
-            // 会画出近乎全黑的透明底并让面板标签错位，归一化回默认档。
-            if (fullscreenLyricFluidStyle == 8 || fullscreenLyricFluidStyle == 9) {
-                fullscreenLyricFluidStyle = 0;
-            }
-            fullscreenLyricFluidSaturation = clamp(getFloat(o, "fullscreenLyricFluidSaturation",
-                    fullscreenLyricFluidSaturation), 0.0f, 200.0f);
-            fullscreenLyricFluidStatic = getBoolean(o, "fullscreenLyricFluidStatic",
-                    fullscreenLyricFluidStatic);
-            fullscreenLyricFluidAudio = clamp(getFloat(o, "fullscreenLyricFluidAudio",
-                    fullscreenLyricFluidAudio), 0.0f, 200.0f);
-            fullscreenLyricBackgroundLayers = clampInt(getInt(o, "fullscreenLyricBackgroundLayers",
-                    fullscreenLyricBackgroundLayers), 0, 3);
-            fullscreenLyricLayerLatentDither = clamp(getFloat(o, "fullscreenLyricLayerLatentDither",
-                    fullscreenLyricLayerLatentDither), 0.0f, 100.0f);
-            fullscreenLyricLayerSora = clamp(getFloat(o, "fullscreenLyricLayerSora",
-                    fullscreenLyricLayerSora), 0.0f, 100.0f);
-            fullscreenLyricEdgeBlur = getBoolean(o, "fullscreenLyricEdgeBlur",
-                    fullscreenLyricEdgeBlur);
-            themeColorSource = clampInt(getInt(o, "themeColorSource", themeColorSource), 0,
-                    THEME_COLOR_SOURCE_MAX);
+            readFullscreen(o);
             osdLyricStyle = clampInt(getInt(o, "osdLyricStyle", osdLyricStyle), 0,
                     OSD_LYRIC_STYLE_MAX);
             blossomBackdropBlur = clamp01(getFloat(o, "blossomBackdropBlur", blossomBackdropBlur));
             com.muoniumplayer.render.GlassMaterialProfile.migrate(o);
             glassSurfacePlayer = getBoolean(o, "glassSurfacePlayer", glassSurfacePlayer);
-            glassSurfaceIsland = getBoolean(o, "glassSurfaceIsland", glassSurfaceIsland);
             glassSurfaceDesktopLyric = getBoolean(o, "glassSurfaceDesktopLyric", glassSurfaceDesktopLyric);
             glassSurfaceEditors = getBoolean(o, "glassSurfaceEditors", glassSurfaceEditors);
             // 采集倍数钳在 1~4：0 或负数会让「除以倍数」直接炸，5 以上糊到没法看。
@@ -1068,7 +899,6 @@ public final class PlayerConfig {
             glassBlurSigma = clamp(getFloat(o, "glassBlurSigma", glassBlurSigma), 0f, 32f);
             // 四个倍率钳在 0.25~2：再往下就糊到等于没有背景，再往上这一块玻璃什么都读不出来了。
             glassBlurPlayer = clamp(getFloat(o, "glassBlurPlayer", glassBlurPlayer), 0.25f, 2f);
-            glassBlurIsland = clamp(getFloat(o, "glassBlurIsland", glassBlurIsland), 0.25f, 2f);
             glassBlurDesktopLyric = clamp(getFloat(o, "glassBlurDesktopLyric", glassBlurDesktopLyric),
                     0.25f, 2f);
             glassBlurEditors = clamp(getFloat(o, "glassBlurEditors", glassBlurEditors), 0.25f, 2f);
@@ -1188,38 +1018,8 @@ public final class PlayerConfig {
             spectrumOpacity = clamp(getFloat(o, "spectrumOpacity", spectrumOpacity), .15f, .85f);
             spectrumHeight = clamp(getFloat(o, "spectrumHeight", spectrumHeight), .5f, 1.5f);
 
-            dynamicIslandEnabled = getBoolean(o, "dynamicIslandEnabled", dynamicIslandEnabled);
-            islandSearchEnabled = getBoolean(o, "islandSearchEnabled", islandSearchEnabled);
-            islandMiniCardScale = clamp(getFloat(o, "islandMiniCardScale", islandMiniCardScale), 0.5f, 2.0f);
-            float musicCapsuleMaxWidth = getFloat(o, "islandMusicCapsuleMaxWidth", islandMusicCapsuleMaxWidth);
-            if (Float.isFinite(musicCapsuleMaxWidth)) {
-                islandMusicCapsuleMaxWidth = clamp(musicCapsuleMaxWidth, 160.0f, 720.0f);
-            }
-            islandMusicShowsLyric = getBoolean(o, "islandMusicShowsLyric", islandMusicShowsLyric);
-            islandHoverExpand = getBoolean(o, "islandHoverExpand", islandHoverExpand);
-            islandAuxiliaryNotices = getBoolean(o, "islandAuxiliaryNotices", islandAuxiliaryNotices);
-            islandExpandTrigger = clampInt(getInt(o, "islandExpandTrigger", islandExpandTrigger), 0, ISLAND_EXPAND_TRIGGER_MAX);
-            dynamicIslandScale = clamp(getFloat(o, "dynamicIslandScale", dynamicIslandScale), 0.60f, 1.35f);
-            dynamicIslandY = clamp(getFloat(o, "dynamicIslandY", dynamicIslandY), -20.0f, 400.0f);
             infoCardBackdrop = clampInt(getInt(o, "infoCardBackdrop", infoCardBackdrop), 0, INFO_CARD_BACKDROP_MAX);
             osdLyricColorFollowCover = getBoolean(o, "osdLyricColorFollowCover", osdLyricColorFollowCover);
-            dynamicIslandTextScale = clamp(getFloat(o, "dynamicIslandTextScale", dynamicIslandTextScale), 0.82f, 1.18f);
-            dynamicIslandMaxWidth = clamp(getFloat(o, "dynamicIslandMaxWidth", dynamicIslandMaxWidth), 160.0f, 720.0f);
-            dynamicIslandProgressHeight = clamp(getFloat(o, "dynamicIslandProgressHeight", dynamicIslandProgressHeight), 0.75f, 4.0f);
-            dynamicIslandCompletionHoldSeconds = clamp(getFloat(o, "dynamicIslandCompletionHoldSeconds", dynamicIslandCompletionHoldSeconds), 0.5f, 6.0f);
-            dynamicIslandQueueIntervalSeconds = clamp(getFloat(o, "dynamicIslandQueueIntervalSeconds", dynamicIslandQueueIntervalSeconds), 0.5f, 6.0f);
-            dynamicIslandStyle = DynamicIslandStyle.fromId(getInt(o, "dynamicIslandStyle", dynamicIslandStyle)).getId();
-            dynamicIslandExpandSpeed = clamp(getFloat(o, "dynamicIslandExpandSpeed", dynamicIslandExpandSpeed), 0.40f, 2.50f);
-            dynamicIslandCollapseSpeed = clamp(getFloat(o, "dynamicIslandCollapseSpeed", dynamicIslandCollapseSpeed), 0.40f, 2.50f);
-            dynamicIslandContentSpeed = clamp(getFloat(o, "dynamicIslandContentSpeed", dynamicIslandContentSpeed), 0.40f, 2.50f);
-            dynamicIslandEntranceDuration = clamp(getFloat(o, "dynamicIslandEntranceDuration", dynamicIslandEntranceDuration), 160.0f, 1200.0f);
-            dynamicIslandOvershoot = clamp(getFloat(o, "dynamicIslandOvershoot", dynamicIslandOvershoot), 0.0f, 2.00f);
-            dynamicIslandSpinnerSpeed = clamp(getFloat(o, "dynamicIslandSpinnerSpeed", dynamicIslandSpinnerSpeed), 0.30f, 3.00f);
-            dynamicIslandAlwaysOn = getBoolean(o, "dynamicIslandAlwaysOn", dynamicIslandAlwaysOn);
-            dynamicIslandAmbientFps = getBoolean(o, "dynamicIslandAmbientFps", dynamicIslandAmbientFps);
-            dynamicIslandAmbientPing = getBoolean(o, "dynamicIslandAmbientPing", dynamicIslandAmbientPing);
-            dynamicIslandAmbientClock = getBoolean(o, "dynamicIslandAmbientClock", dynamicIslandAmbientClock);
-        dynamicIslandAmbientNowPlaying = getBoolean(o, "dynamicIslandAmbientNowPlaying", dynamicIslandAmbientNowPlaying);
         playerFadeSpeed = clamp(getFloat(o, "playerFadeSpeed", playerFadeSpeed), 0.30f, 3.00f);
         playerUiSwitchSpeed = clamp(getFloat(o, "playerUiSwitchSpeed", playerUiSwitchSpeed), 0.30f, 3.00f);
         lyricSearchUiScale = clamp(getFloat(o, "lyricSearchUiScale", lyricSearchUiScale), 0.80f, 2.50f);
@@ -1232,17 +1032,6 @@ public final class PlayerConfig {
         if (o.has("smtcTimelineWindowMs") && o.get("smtcTimelineWindowMs").isJsonPrimitive()) {
             smtcTimelineWindowMs = o.get("smtcTimelineWindowMs").getAsInt();
         }
-        dynamicIslandAmbientRotate = getBoolean(o, "dynamicIslandAmbientRotate", dynamicIslandAmbientRotate);
-        // 1.3.0 及更早只有一个「常驻轮换间隔」。拆成两页各自的时长后，用旧键当两个新键的默认值,
-        // 这样此前手动调过间隔的配置会平移到两边,而不是被悄悄重置回新默认值。
-        float legacyRotateSeconds = clamp(getFloat(o, "dynamicIslandAmbientRotateSeconds", 0.0f), 0.0f, 30.0f);
-        float statusFallback = legacyRotateSeconds >= 2.0f ? legacyRotateSeconds : dynamicIslandAmbientStatusSeconds;
-        float playingFallback = legacyRotateSeconds >= 2.0f ? legacyRotateSeconds : dynamicIslandAmbientNowPlayingSeconds;
-        dynamicIslandAmbientStatusSeconds = clamp(getFloat(o, "dynamicIslandAmbientStatusSeconds",
-                statusFallback), 2.0f, 30.0f);
-        dynamicIslandAmbientNowPlayingSeconds = clamp(getFloat(o, "dynamicIslandAmbientNowPlayingSeconds",
-                playingFallback), 2.0f, 30.0f);
-
             animatedCoverEnabled = getBoolean(o, "animatedCoverEnabled", animatedCoverEnabled);
 
             // 手机档实验玻璃的 opt-in 随配置走（桌面 / 翻译层渲染器上该调用无效果）。
@@ -1266,6 +1055,9 @@ public final class PlayerConfig {
         json.addProperty("preferRomanization", preferRomanization);
         json.addProperty("preferAmllLyrics", preferAmllLyrics);
         json.addProperty("preferQqQrcLyrics", preferQqQrcLyrics);
+        if (UserStorage.usingSharedSettings()) {
+            json.keySet().removeIf(key -> !sharedPreference(key));
+        }
         return json;
     }
 
@@ -1333,13 +1125,11 @@ public final class PlayerConfig {
             o.addProperty("blossomBackdropBlur", blossomBackdropBlur);
             o.addProperty("glassMaterialVersion", com.muoniumplayer.render.GlassMaterialProfile.VERSION);
             o.addProperty("glassSurfacePlayer", glassSurfacePlayer);
-            o.addProperty("glassSurfaceIsland", glassSurfaceIsland);
             o.addProperty("glassSurfaceDesktopLyric", glassSurfaceDesktopLyric);
             o.addProperty("glassSurfaceEditors", glassSurfaceEditors);
             o.addProperty("glassBackdropScale", glassBackdropScale);
             o.addProperty("glassBlurSigma", glassBlurSigma);
             o.addProperty("glassBlurPlayer", glassBlurPlayer);
-            o.addProperty("glassBlurIsland", glassBlurIsland);
             o.addProperty("glassBlurDesktopLyric", glassBlurDesktopLyric);
             o.addProperty("glassBlurEditors", glassBlurEditors);
             o.addProperty("glassBloom", glassBloom);
@@ -1456,44 +1246,14 @@ public final class PlayerConfig {
             o.addProperty("spectrumOpacity", spectrumOpacity);
             o.addProperty("spectrumHeight", spectrumHeight);
 
-            o.addProperty("dynamicIslandEnabled", dynamicIslandEnabled);
-            o.addProperty("islandSearchEnabled", islandSearchEnabled);
-            o.addProperty("islandMiniCardScale", islandMiniCardScale);
-            o.addProperty("islandMusicCapsuleMaxWidth", islandMusicCapsuleMaxWidth);
-            o.addProperty("islandMusicShowsLyric", islandMusicShowsLyric);
-            o.addProperty("islandHoverExpand", islandHoverExpand);
-            o.addProperty("islandAuxiliaryNotices", islandAuxiliaryNotices);
-            o.addProperty("islandExpandTrigger", islandExpandTrigger);
-            o.addProperty("dynamicIslandScale", dynamicIslandScale);
-            o.addProperty("dynamicIslandY", dynamicIslandY);
             o.addProperty("infoCardBackdrop", infoCardBackdrop);
             o.addProperty("osdLyricColorFollowCover", osdLyricColorFollowCover);
-            o.addProperty("dynamicIslandTextScale", dynamicIslandTextScale);
-            o.addProperty("dynamicIslandMaxWidth", dynamicIslandMaxWidth);
-            o.addProperty("dynamicIslandProgressHeight", dynamicIslandProgressHeight);
-            o.addProperty("dynamicIslandCompletionHoldSeconds", dynamicIslandCompletionHoldSeconds);
-            o.addProperty("dynamicIslandQueueIntervalSeconds", dynamicIslandQueueIntervalSeconds);
-            o.addProperty("dynamicIslandStyle", DynamicIslandStyle.fromId(dynamicIslandStyle).getId());
-            o.addProperty("dynamicIslandExpandSpeed", dynamicIslandExpandSpeed);
-            o.addProperty("dynamicIslandCollapseSpeed", dynamicIslandCollapseSpeed);
-            o.addProperty("dynamicIslandContentSpeed", dynamicIslandContentSpeed);
-            o.addProperty("dynamicIslandEntranceDuration", dynamicIslandEntranceDuration);
-            o.addProperty("dynamicIslandOvershoot", dynamicIslandOvershoot);
-            o.addProperty("dynamicIslandSpinnerSpeed", dynamicIslandSpinnerSpeed);
-            o.addProperty("dynamicIslandAlwaysOn", dynamicIslandAlwaysOn);
-            o.addProperty("dynamicIslandAmbientFps", dynamicIslandAmbientFps);
-            o.addProperty("dynamicIslandAmbientPing", dynamicIslandAmbientPing);
-            o.addProperty("dynamicIslandAmbientClock", dynamicIslandAmbientClock);
-        o.addProperty("dynamicIslandAmbientNowPlaying", dynamicIslandAmbientNowPlaying);
-        o.addProperty("dynamicIslandAmbientRotate", dynamicIslandAmbientRotate);
         o.addProperty("playerFadeSpeed", playerFadeSpeed);
         o.addProperty("playerUiSwitchSpeed", playerUiSwitchSpeed);
         o.addProperty("lyricSearchUiScale", lyricSearchUiScale);
         o.addProperty("playbackFeed", playbackFeed);
         o.addProperty("smtcTimelineDelayMs", smtcTimelineDelayMs);
         o.addProperty("smtcTimelineWindowMs", smtcTimelineWindowMs);
-        o.addProperty("dynamicIslandAmbientStatusSeconds", dynamicIslandAmbientStatusSeconds);
-        o.addProperty("dynamicIslandAmbientNowPlayingSeconds", dynamicIslandAmbientNowPlayingSeconds);
 
             o.addProperty("animatedCoverEnabled", animatedCoverEnabled);
 
@@ -1653,5 +1413,78 @@ public final class PlayerConfig {
             array.add(new JsonPrimitive(present ? (values[i] & 0xFFFFFF) : cadenzaDefaultSlotColor(i)));
         }
         return array;
+    }
+
+    private static void readLyricPreferences(JsonObject o) {
+        showSecondaryLyrics = getBoolean(o, "showSecondaryLyrics", true);
+        preferRomanization = getBoolean(o, "preferRomanization", false);
+        preferAmllLyrics = getBoolean(o, "preferAmllLyrics", true);
+        preferQqQrcLyrics = getBoolean(o, "preferQqQrcLyrics", true);
+        lyricPriority = new LyricPriority(getString(o, "lyricFormats", ""), getString(o, "lyricProviders", ""),
+                getBoolean(o, "lyricSearchOthers", true), getBoolean(o, "lyricOnlineFirst", false),
+                getBoolean(o, "lyricSourceFirst", false));
+        preferredSwitchPlatform = getString(o, "preferredSwitchPlatform", "");
+        defaultLyricSource = com.muoniumplayer.lyrics.providers.LyricSourceMemory.clamp(
+                getInt(o, "defaultLyricSource", 0));
+    }
+
+    private static void readFullscreen(JsonObject o) {
+        fullscreenGlowStrength = clamp01(getFloat(o, "fullscreenGlowStrength", fullscreenGlowStrength));
+        fullscreenLyricStyle = clampInt(getInt(o, "fullscreenLyricStyle", fullscreenLyricStyle), 0,
+                FULLSCREEN_LYRIC_STYLE_MAX);
+        int legacyBackground = getInt(o, "fullscreenLyricBackground", -1);
+        int backgroundFallback = legacyBackground == 0 ? 1 : fullscreenLyricBackgroundMode;
+        fullscreenLyricBackgroundMode = clampInt(getInt(o, "fullscreenLyricBackgroundMode",
+                backgroundFallback), 0, FULLSCREEN_LYRIC_BACKGROUND_MODE_MAX);
+        fullscreenLyricFluidStyle = clampInt(getInt(o, "fullscreenLyricFluidStyle",
+                fullscreenLyricFluidStyle), 0, FULLSCREEN_LYRIC_FLUID_STYLE_MAX);
+        // 8/9 是渲染层的叠加层内部代号，不是合法底层档位：手改配置写进来
+        // 会画出近乎全黑的透明底并让面板标签错位，归一化回默认档。
+        if (fullscreenLyricFluidStyle == 8 || fullscreenLyricFluidStyle == 9) {
+            fullscreenLyricFluidStyle = 0;
+        }
+        fullscreenLyricFluidSaturation = clamp(getFloat(o, "fullscreenLyricFluidSaturation",
+                fullscreenLyricFluidSaturation), 0.0f, 200.0f);
+        fullscreenLyricFluidStatic = getBoolean(o, "fullscreenLyricFluidStatic",
+                fullscreenLyricFluidStatic);
+        fullscreenLyricFluidAudio = clamp(getFloat(o, "fullscreenLyricFluidAudio",
+                fullscreenLyricFluidAudio), 0.0f, 200.0f);
+        fullscreenLyricBackgroundLayers = clampInt(getInt(o, "fullscreenLyricBackgroundLayers",
+                fullscreenLyricBackgroundLayers), 0, 3);
+        fullscreenLyricLayerLatentDither = clamp(getFloat(o, "fullscreenLyricLayerLatentDither",
+                fullscreenLyricLayerLatentDither), 0.0f, 100.0f);
+        fullscreenLyricLayerSora = clamp(getFloat(o, "fullscreenLyricLayerSora",
+                fullscreenLyricLayerSora), 0.0f, 100.0f);
+        fullscreenLyricEdgeBlur = getBoolean(o, "fullscreenLyricEdgeBlur",
+                fullscreenLyricEdgeBlur);
+        themeColorSource = clampInt(getInt(o, "themeColorSource", themeColorSource), 0,
+                THEME_COLOR_SOURCE_MAX);
+    }
+
+    /** Apply music options on the client thread, leaving host panels and render devices alone. */
+    public static void applyShared(JsonObject o) {
+        if (o == null) return;
+        readLyricPreferences(o);
+        readFullscreen(o);
+        lyricFontScale = clamp(getFloat(o, "lyricFontScale", lyricFontScale), 0.60f, 1.80f);
+        lyricSearchUiScale = clamp(getFloat(o, "lyricSearchUiScale", lyricSearchUiScale), 0.80f, 2.50f);
+        if (o.has("playbackFeed") && o.get("playbackFeed").isJsonPrimitive()) {
+            playbackFeed = normalizePlaybackFeed(o.get("playbackFeed").getAsString());
+        }
+        playerVolume = clamp(getFloat(o, "playerVolume", playerVolume), 0.0f, 1.0f);
+        animatedCoverEnabled = getBoolean(o, "animatedCoverEnabled", animatedCoverEnabled);
+        playerFadeSpeed = clamp(getFloat(o, "playerFadeSpeed", playerFadeSpeed), 0.30f, 3.00f);
+        playerUiSwitchSpeed = clamp(getFloat(o, "playerUiSwitchSpeed", playerUiSwitchSpeed), 0.30f, 3.00f);
+    }
+
+    static boolean sharedPreference(String key) {
+        return key.startsWith("fullscreen") || switch (key) {
+            case "playerVolume", "playerFadeSpeed", "playerUiSwitchSpeed", "animatedCoverEnabled",
+                 "themeColorSource", "lyricFormats", "lyricProviders", "lyricSearchOthers", "lyricOnlineFirst",
+                 "lyricSourceFirst", "defaultLyricSource", "preferredSwitchPlatform", "lyricSearchUiScale",
+                 "showSecondaryLyrics", "preferRomanization", "preferAmllLyrics", "preferQqQrcLyrics",
+                 "playbackFeed", "lyricFontScale" -> true;
+            default -> false;
+        };
     }
 }

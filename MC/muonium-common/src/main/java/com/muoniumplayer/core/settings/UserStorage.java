@@ -266,6 +266,7 @@ public final class UserStorage {
                 Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally { Files.deleteIfExists(temp); }
+        ProfileChanges.published(target);
     }
 
     static boolean shared(Path path) {
@@ -312,7 +313,9 @@ public final class UserStorage {
         boolean resume = path.endsWith("playback_resume.json");
         if (resume && disk.has("savedAt") && local.has("savedAt")
                 && disk.get("savedAt").getAsLong() > local.get("savedAt").getAsLong()) return;
-        JsonObject result = resume ? local : mergeFile(path, base, local, disk);
+        // Only a new file needs the entire initial snapshot. Subsequent writers merge their edits.
+        JsonObject result = resume || Files.notExists(path, LinkOption.NOFOLLOW_LINKS)
+                ? local : mergeFile(path, base, local, disk);
         if (Files.isRegularFile(path) && managed(path)) {
             Path backups = shared(path) ? ROOT.resolve("backups") : LOCAL.resolve("storage/backups").toAbsolutePath();
             Files.createDirectories(backups);
@@ -323,15 +326,25 @@ public final class UserStorage {
         }
         if (!disk.equals(result) || Files.notExists(path)) publish(path, gson.toJson(result).getBytes(java.nio.charset.StandardCharsets.UTF_8));
         remember(path, local);
+        if (!base.equals(disk) && !result.equals(local)) ProfileChanges.refreshLater(path);
     }
 
     // These files contain complete maps of user-owned records. Unlike a settings
     // patch, an omitted known key is a deletion unless another writer changed it.
     static JsonObject mergeFile(Path path, JsonObject base, JsonObject local, JsonObject disk) {
         JsonObject result = merge(base, local, disk, path.endsWith("listening_stats.json"), "");
+        if (path.endsWith("player.json")) {
+            // The default values of these two preferences are represented by an absent key.
+            for (String key : List.of("kuGouPrivUrlFallback", "kuGouAuthStreamDisabled")) {
+                if (base.has(key) && !local.has(key) && base.get(key).equals(disk.get(key))) result.remove(key);
+            }
+            return result;
+        }
+
         boolean attachments = path.endsWith("library_attachments.json");
         if (!attachments && !path.endsWith("library_favorites.json") && !path.endsWith("library_rules.json")
-                && !path.endsWith("library_metadata.json")) return result;
+                && !path.endsWith("library_metadata.json") && !path.endsWith("lyric_offsets.json")
+                && !path.endsWith("lyric_manual.json")) return result;
         for (var entry : base.entrySet()) {
             String key = entry.getKey();
             if (!local.has(key)) {

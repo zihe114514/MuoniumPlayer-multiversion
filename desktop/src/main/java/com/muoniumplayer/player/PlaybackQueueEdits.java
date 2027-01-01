@@ -6,7 +6,7 @@ import com.muoniumplayer.player.switching.CrossSourceSwitcher;
 import com.muoniumplayer.player.CloudMusic.QueuedRemoval;
 import com.muoniumplayer.player.CloudMusic.PlayNextResult;
 import com.muoniumplayer.player.model.Music;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 
 import java.util.Collections;
 import java.util.List;
@@ -96,10 +96,10 @@ final class PlaybackQueueEdits {
         int rank = enqueue(List.of(song.queueIdentityCopy()));
         if (rank < 0) return PlayNextResult.REJECTED;
         if (rank == 0) {
-            DownloadDynamicIsland.showQueuedNextStarted(song.getName());
+            DesktopFeedback.showQueuedNextStarted(song.getName());
             return PlayNextResult.STARTED;
         }
-        DownloadDynamicIsland.showQueuedNext(song.getName(), rank);
+        DesktopFeedback.showQueuedNext(song.getName(), rank);
         return PlayNextResult.QUEUED;
     }
 
@@ -116,7 +116,7 @@ final class PlaybackQueueEdits {
             if (rank < 0) return 0;
             PlaybackPerformance.Count.QUEUE_BATCHES.mark();
             PlaybackPerformance.Count.QUEUE_INSERTED.add(entries.size());
-            DownloadDynamicIsland.showModelOperationResult("待播队列", rank == 0
+            DesktopFeedback.showModelOperationResult("待播队列", rank == 0
                     ? "已从第一首开始播放，共 " + entries.size() + " 首"
                     : "已将 " + entries.size() + " 首加入待播队列", true);
             return entries.size();

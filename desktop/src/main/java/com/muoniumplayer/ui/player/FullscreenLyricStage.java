@@ -524,7 +524,7 @@ final class FullscreenLyricStage {
      * 光晕的形状与混合方式见 {@link TextGlow}。
      */
     static boolean transitionFastPath() {
-        return CoverHeroTransition.isRunning() || PlayerIslandTransition.isRunning();
+        return CoverHeroTransition.isRunning() || WindowEntrance.isRunning();
     }
 
     static void drawGlow(CFontRenderer font, String text, double x, double y,

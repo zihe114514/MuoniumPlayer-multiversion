@@ -75,7 +75,6 @@ public final class AccountStorage {
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").startsWith("Windows");
     private static Path protectedRoot;
-    private static Path originalRoot;
     private static boolean providerUnavailable;
     private static final Map<Path, byte[]> versions = new java.util.HashMap<>();
     private static final byte[] ABSENT = new byte[0];
@@ -84,7 +83,6 @@ public final class AccountStorage {
     private static volatile boolean reauthenticate;
 
     static File vault(File old) {
-        originalRoot = old.toPath().toAbsolutePath().normalize();
         File vault = UserStorage.LAYOUT.vault == null
                 ? new File(old, "unavailable") : UserStorage.LAYOUT.vault.toFile();
         protectedRoot = vault.toPath().toAbsolutePath().normalize();
@@ -104,7 +102,7 @@ public final class AccountStorage {
     public static String cleanupStatus() {
         if (cleanupFailed) return "存在被占用或不安全的旧路径，关闭其他实例后重启重试";
         if (reauthenticate) return "旧凭据已失效，请重新登录";
-        return "启动时自动清除旧凭据，不保留副本";
+        return "首次升级只导入未注销的旧版加密账号";
     }
 
     private static final ThreadLocal<Boolean> writeRejected = ThreadLocal.withInitial(() -> false);
@@ -130,7 +128,7 @@ public final class AccountStorage {
         String id = java.util.UUID.nameUUIDFromBytes(old.toPath().toAbsolutePath().normalize().getParent().toString()
                 .getBytes(java.nio.charset.StandardCharsets.UTF_8)).toString();
         Path path = protectedRoot.resolve("instances").resolve(id).resolve(old.getName());
-        if (!UserStorage.LAYOUT.androidAccounts) importProtected(path, new Path[]{old.toPath()});
+        if (!UserStorage.LAYOUT.androidAccounts) importProtected(path);
         return path.toFile();
     }
 
@@ -211,6 +209,7 @@ public final class AccountStorage {
             if (plain == null) {
                 Files.deleteIfExists(path);
                 versions.put(path, ABSENT);
+                ProfileChanges.published(path);
             } else {
                 byte[] cipher = UserStorage.LAYOUT.androidAccounts ? plain : crypt(plain, true);
                 if (!UserStorage.LAYOUT.androidAccounts && !java.util.Arrays.equals(plain, crypt(cipher, false))) throw new IOException("Credential verification failed");
@@ -218,6 +217,13 @@ public final class AccountStorage {
                 versions.put(path, cipher);
             }
         });
+    }
+
+    /** A peer removed this entry. Drop the old revision so a later explicit login can be saved. */
+    public static synchronized void acknowledgeRemoval(Path path) {
+        if (protectedFile(path) && Files.notExists(path, LinkOption.NOFOLLOW_LINKS)) {
+            versions.put(path, ABSENT);
+        }
     }
 
     public static void remove(Path path) throws IOException {
@@ -268,99 +274,75 @@ public final class AccountStorage {
         } catch (IOException | SecurityException denied) { cleanupFailed = true; }
     }
 
-    /** Exact registered names only. Never traverse a browser profile, external folder or unowned link. */
-    private static void purgeCopies(Path source, boolean includeOriginal) {
-        Path dir = source.toAbsolutePath().normalize().getParent();
-        if (Files.notExists(dir, LinkOption.NOFOLLOW_LINKS)) return;
-        String name = source.getFileName().toString();
-        try {
-            if (!dir.toRealPath().equals(dir)) { cleanupFailed = true; return; }
-            if (includeOriginal) erase(source);
-            for (String suffix : new String[]{".bak", ".backup", ".old", ".tmp", ".previous", ".pending"}) {
-                erase(dir.resolve(name + suffix));
-                erase(dir.resolve("." + name + suffix));
-            }
-            try (var files = Files.newDirectoryStream(dir, name + ".recovery-*")) {
-                for (Path copy : files) {
-                    String id = copy.getFileName().toString().substring(name.length() + 10);
-                    if (id.matches("[a-fA-F0-9]{8}(-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}")) erase(copy);
-                }
-            }
-        } catch (IOException | SecurityException denied) { cleanupFailed = true; }
-    }
-
-    private static synchronized void importProtected(Path target, Path[] candidates) {
+    /**
+     * The Windows app used a private encrypted vault through 3.3.0. Never overwrite the
+     * shared account or undo an explicit logout when an old profile still exists.
+     * Opening a vault from a different runtime must never delete its encrypted bytes.
+     */
+    private static synchronized void importProtected(Path target) {
         if (UserStorage.LAYOUT.vault == null) return;
-        // A new isolated scope must never consume or purge another scope’s credentials.
-        if (!UserStorage.LAYOUT.sharedAccounts) {
-            try {
-                checkDirectory(target);
-                UserStorage.locked(target, () -> {
-                    if (regular(target)) versions.put(target, Files.readAllBytes(target));
-                });
-            } catch (IOException error) { failed = true; }
-            return;
-        }
-        Path relative = protectedRoot.relativize(target.toAbsolutePath().normalize());
-        Path old = originalRoot.resolve(relative);
-        Path oldMarker = old.resolveSibling("." + old.getFileName() + ".imported");
-        Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
-        var plainSources = new java.util.LinkedHashSet<Path>();
-        plainSources.add(old);
-        for (Path source : candidates) plainSources.add(source.toAbsolutePath().normalize());
-        plainSources.remove(target.toAbsolutePath().normalize());
-        Path oldVault = originalRoot.resolve("vault-v1").resolve(relative);
-        if (candidates.length > 0 && (candidates[0].startsWith(Path.of("MuoniumPlayer", "auth")) || relative.startsWith("instances")))
-            oldVault = Path.of("MuoniumPlayer", "auth", "vault-v1").toAbsolutePath().normalize().resolve(relative);
-        final Path legacyVault = oldVault;
-        Path isolated = protectedRoot.getParent().resolve("isolated").resolve(UserStorage.instanceScope())
-                .resolve("vault-v1").resolve(relative);
-        boolean previousVault = !oldVault.equals(target.toAbsolutePath().normalize());
         try {
             checkDirectory(target);
             UserStorage.locked(target, () -> {
                 if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                     if (!regular(target)) throw new IOException("Unsafe credential target");
-                    byte[] cipher = Files.readAllBytes(target);
-                    try { crypt(cipher, false); }
-                    catch (IOException unreadable) {
-                        reauthenticate = true;
-                        if (!Files.exists(marker)) Files.createFile(marker);
-                        Files.delete(target);
-                        versions.put(target, ABSENT);
-                        return;
+                    byte[] existing = Files.readAllBytes(target);
+                    if (!UserStorage.LAYOUT.androidAccounts) {
+                        byte[] verified = crypt(existing, false);
+                        java.util.Arrays.fill(verified, (byte) 0);
                     }
-                    versions.put(target, cipher);
-                    if (!Files.exists(marker)) Files.createFile(marker);
+                    versions.put(target, existing);
                     return;
                 }
+                if (!UserStorage.LAYOUT.sharedAccounts || !WINDOWS) return;
+                Path marker = target.resolveSibling("." + target.getFileName() + ".imported");
                 if (Files.exists(marker, LinkOption.NOFOLLOW_LINKS)) return;
-                byte[] value = null;
-                if (WINDOWS && regular(isolated)) value = crypt(Files.readAllBytes(isolated), false);
-                if (value == null && previousVault && WINDOWS && regular(legacyVault)) value = crypt(Files.readAllBytes(legacyVault), false);
-                if (value == null) for (Path source : plainSources) {
-                    if (!source.equals(old) && Files.exists(oldMarker)) continue;
-                    if (regular(source)) { value = Files.readAllBytes(source); break; }
-                }
-                if (value == null && !Files.exists(oldMarker)) return;
+                Path relative = protectedRoot.relativize(target.toAbsolutePath().normalize());
+                Path legacy = UserStorage.LAYOUT.instance.resolve("MuoniumPlayer/auth/portable/vault-v1")
+                        .resolve(relative);
+                if (!regular(legacy) || legacy.equals(target)) return;
+                // Old versions kept a compatibility cookie alongside the combined QQ/NetEase file.
+            // Do not splice an old fallback into an already selected identity.
+            String sibling = switch (relative.toString()) {
+                case "netease_cookie.txt" -> "music_auth.json";
+                case "music_auth.json" -> "netease_cookie.txt";
+                default -> null;
+            };
+            if (sibling != null && (Files.exists(protectedRoot.resolve(sibling), LinkOption.NOFOLLOW_LINKS)
+                    || Files.exists(protectedRoot.resolve("." + sibling + ".imported"), LinkOption.NOFOLLOW_LINKS))) {
                 Files.createFile(marker);
-                if (value == null) return;
+                return;
+            }
+
+            for (String provider : owners(relative)) {
+                    if (Files.exists(protectedRoot.resolve(".logout-" + provider), LinkOption.NOFOLLOW_LINKS)) {
+                        Files.createFile(marker);
+                        return;
+                    }
+                }
+                byte[] encrypted = Files.readAllBytes(legacy);
+                byte[] verified = crypt(encrypted, false);
                 try {
-                    byte[] cipher = crypt(value, true);
-                    if (!java.util.Arrays.equals(value, crypt(cipher, false))) throw new IOException("Verification failed");
-                    UserStorage.publish(target, cipher);
-                    versions.put(target, cipher);
-                } finally { java.util.Arrays.fill(value, (byte) 0); }
+                    if (verified.length == 0) return;
+                    UserStorage.publish(target, encrypted);
+                    versions.put(target, encrypted);
+                    Files.createFile(marker);
+                } finally {
+                    java.util.Arrays.fill(verified, (byte) 0);
+                }
             });
         } catch (IOException | RuntimeException problem) {
             failed = reauthenticate = true;
             versions.remove(target);
-            System.err.println("[Music] Credential protection failed. Sign in again.");
-        } finally {
-            for (Path source : plainSources) purgeCopies(source, true);
-            if (previousVault) purgeCopies(legacyVault, true);
-            purgeCopies(target, false);
+            System.err.println("[Music] Existing account could not be opened. Stored credentials were retained.");
         }
+    }
+
+    private static String[] owners(Path relative) {
+        String name = relative.getName(0).toString();
+        if (name.equals("music_auth.json")) return new String[]{"NETEASE", "QQ"};
+        String platform = name.split("[_.-]", 2)[0].toUpperCase(Locale.ROOT);
+        return new String[]{platform};
     }
 
     /** Only registered Android accounts use plaintext. Desktop provider failures remain fatal. */
@@ -375,9 +357,9 @@ public final class AccountStorage {
         }
     }
 
-    static synchronized void importOnce(Path target, Path... candidates) {
+    static synchronized void importOnce(Path target) {
         if (!protectedFile(target)) throw new IllegalArgumentException("Credential import outside the vault");
         if (UserStorage.LAYOUT.androidAccounts) androidFiles.add(target.toAbsolutePath().normalize());
-        importProtected(target, candidates);
+        importProtected(target);
     }
 }

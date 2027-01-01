@@ -39,15 +39,8 @@ final class SPlayerSampleScene {
 
     double duration(MotionSample type, PlayerSetting control, int choice) {
         return switch (type) {
-            case EXPAND -> {
-                if (control == DYNAMIC_ISLAND_ENTRANCE_DURATION) yield 900 + control.getValue();
-                if (control == DYNAMIC_ISLAND_EXPAND_SPEED || control == DYNAMIC_ISLAND_COLLAPSE_SPEED)
-                    yield 1000 + 520 / control.getValue();
-                yield control != null ? 1650 : choice == 0 ? 2200 : choice == 2 ? 980 : 1550;
-            }
-            case SPINNER -> 1750;
             case CINEMA, FULLSCREEN, WORDS, WORLD, WATER, RAIN, AURORA -> 2200;
-            case DUCK, MIX, CUE, SPECTRUM, TRANSITION -> 1900;
+            case MIX, CUE, SPECTRUM, TRANSITION -> 1900;
             default -> 1640;
         };
     }
@@ -57,10 +50,9 @@ final class SPlayerSampleScene {
         switch (type) {
             case WINDOW -> window();
             case FEED -> feed();
-            case MIX, CUE, DUCK, TRANSITION -> audio(type);
+            case MIX, CUE, TRANSITION -> audio(type);
             case LYRICS, WORDS, WORLD, FULLSCREEN -> lyrics(type);
             case BACKGROUND, AURORA, CINEMA, BARS -> backdrop(type);
-            case ISLAND, EXPAND, SPINNER -> island(type);
             case COVER, COLOR, TAGS -> cover(type);
             case SPECTRUM -> spectrum();
             case GLASS -> glass();
@@ -186,14 +178,8 @@ final class SPlayerSampleScene {
             double x = i * 3 - 47.5;
             double left = ease((.5 + overlap - t) / (.03 + 2 * overlap));
             double h = 11 + Math.sin(i * .86) * 4 + Math.cos(i * 1.64) * 3;
-            if (type == MotionSample.DUCK) {
-                double gain = switch (option) { case 1 -> .1; case 2 -> .25; case 3 -> .5; default -> 0; };
-                double volume = 1 - (1 - gain) * ease((t - .19) * 6) * ease((.87 - t) * 6);
-                pill(x, 0, 2, 2 + h * 1.45 * volume, tint(volume < .7 ? second : accent, t < playhead ? 1 : .55));
-            } else {
-                pill(x, -7, 2, h * left, tint(accent, t < playhead ? 1 : .60));
-                pill(x, 7, 2, h * (1 - left), tint(second, t < playhead ? 1 : .60));
-            }
+            pill(x, -7, 2, h * left, tint(accent, t < playhead ? 1 : .60));
+            pill(x, 7, 2, h * (1 - left), tint(second, t < playhead ? 1 : .60));
         }
         pill(-47 + playhead * 94, 0, 1.5, 31, tint(ink, .91));
     }
@@ -366,39 +352,6 @@ final class SPlayerSampleScene {
         }
         pill(0 - (mode == 5 ? 9 : 17), -1, 34, 3, tint(0xFFFFFF, .92));
         pill(0 - (mode == 5 ? 9 : 11), 5, 22, 1.7, tint(0xFFFFFF, .60));
-    }
-
-    private void island(MotionSample type) {
-        boolean detailed = type == MotionSample.EXPAND;
-        double in = ease(phase / .32), out = ease((phase - .68) / .32);
-        if (setting == DYNAMIC_ISLAND_EXPAND_SPEED || setting == DYNAMIC_ISLAND_ENTRANCE_DURATION)
-            in = ease(elapsed / (duration(type, setting, option) - 900));
-        if (setting == DYNAMIC_ISLAND_COLLAPSE_SPEED) out = ease((elapsed - 930) / (duration(type, setting, option) - 930));
-        double bounce = level(DYNAMIC_ISLAND_OVERSHOOT, .25) * pulse(.34, .17);
-        double expanded = detailed ? (1 - energy) * .6 + (in - out) * energy + .18 * bounce : 0;
-        double scale = .66 + .48 * level(DYNAMIC_ISLAND_SCALE, level(ISLAND_MINI_CARD_SCALE, .74));
-        double w = (48 + 25 * level(DYNAMIC_ISLAND_MAX_WIDTH,
-                level(ISLAND_MUSIC_CAPSULE_MAX_WIDTH, .53)) + 25 * expanded) * scale;
-        double h = (17 + 11 * expanded) * scale;
-        double y = 13 * (level(DYNAMIC_ISLAND_Y, .5) - .5);
-        double left = -w * .5;
-        double content = setting == DYNAMIC_ISLAND_CONTENT_SPEED ? (1 + ratio * 5) : 2;
-        double swap = .5 - .5 * Math.cos(phase * TAU * content);
-        fill(left, y - h / 2, w, h, h / 2, tint(base, 1));
-        stroke(left, y - h / 2, w, h, h / 2, 1.2, tint(accent, .52 + .34 * expanded));
-        double music = left + h / 2;
-        if (type == MotionSample.SPINNER) {
-            for (int i = 0; i < 9; i++) {
-                double angle = i * TAU / 9 + TAU * elapsed * (.0003 + ratio * .0027);
-                circle(music + Math.cos(angle) * 4.5, y + Math.sin(angle) * 4.5, 1.25, tint(accent, .12 + .11 * i));
-            }
-        } else {
-            double size = h * .62;
-            tile(music - size * .5, y - size * .5, size, accent, wave(1), 1);
-        }
-        double m = left + h + 1;
-        pill(m, y - 2.1 - expanded, (w - h - 13) * (.74 - .16 * swap), 2 + 2 * level(DYNAMIC_ISLAND_TEXT_SCALE, .46), tint(ink, .95));
-        pill(m, y + 3, (w - h - 13) * (.4 + .38 * phase), 1 + 2.5 * level(DYNAMIC_ISLAND_PROGRESS_HEIGHT, .3), tint(accent, .85));
     }
 
     private void cover(MotionSample type) {

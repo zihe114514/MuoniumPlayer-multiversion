@@ -8,7 +8,7 @@ import com.muoniumplayer.player.MusicPlatform;
 import com.muoniumplayer.player.MusicServices;
 import com.muoniumplayer.player.model.Music;
 import com.muoniumplayer.player.model.PlayList;
-import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.DesktopFeedback;
 import com.muoniumplayer.render.SPlayerIcons;
 import com.muoniumplayer.render.TextureManager;
 import com.muoniumplayer.render.font.CFontRenderer;
@@ -546,7 +546,7 @@ final class HomeSections {
             DailyRecommendService.Mix mix = DailyRecommendService.peek(platform);
             if (mix != null) pool.addAll(mix.getTracks());
             if (pool.isEmpty()) {
-                DownloadDynamicIsland.showModelOperationResult("试试手气", "还没有可以随机的歌曲，先去听几首吧", false);
+                DesktopFeedback.showModelOperationResult("试试手气", "还没有可以随机的歌曲，先去听几首吧", false);
                 return;
             }
             Music pick = pool.get(ThreadLocalRandom.current().nextInt(pool.size()));
@@ -569,7 +569,7 @@ final class HomeSections {
                 return;
             }
             if (!MusicServices.isLoggedIn(platform)) {
-                DownloadDynamicIsland.showModelOperationResult("每日推荐", "登录后才有每日推荐", false);
+                DesktopFeedback.showModelOperationResult("每日推荐", "登录后才有每日推荐", false);
                 PlayerScreen.getInstance().openAccountManager();
                 return;
             }

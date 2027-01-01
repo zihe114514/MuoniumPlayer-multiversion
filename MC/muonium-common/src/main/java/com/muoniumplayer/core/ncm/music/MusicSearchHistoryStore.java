@@ -99,4 +99,11 @@ public final class MusicSearchHistoryStore {
             System.err.println("[Music/Search] search history could not be saved: " + failure.getMessage());
         }
     }
+
+    static synchronized void reloadShared() {
+        if (!loaded) return;
+        ENTRIES.clear();
+        loaded = false;
+        load();
+    }
 }

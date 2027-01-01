@@ -2,8 +2,8 @@ package com.muoniumplayer.desktop;
 
 import com.muoniumplayer.platform.input.TextInputFocus;
 import com.muoniumplayer.ui.player.PlayerTheme;
-import com.muoniumplayer.render.skija.GlassBackdrop;
-import com.muoniumplayer.render.skija.SkijaFluidBackground;
+import com.muoniumplayer.ui.player.PlayerScreen;
+import com.muoniumplayer.ui.player.WindowEntrance;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import io.github.humbleui.skija.*;
@@ -11,7 +11,6 @@ import io.github.humbleui.types.RRect;
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.system.MemoryStack;
 
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 
@@ -28,9 +27,6 @@ public final class DesktopPlayer {
             String profile = System.getenv("MUONIUM_DESKTOP_PROFILE");
             if (profile == null || !Path.of("").toRealPath().equals(Path.of(profile)))
                 throw new IllegalStateException("Use DesktopLauncher to open an isolated player profile");
-            System.setProperty("muonium.storage.privateProfile", "true");
-            System.setProperty("muonium.storage.mode", "portable");
-            System.setProperty("muonium.storage.instanceOnly", "true");
             String frames = System.getenv("MUONIUM_DESKTOP_FRAMES");
             if (frames != null) System.setProperty("muonium.lx.transpilerDownload", "false");
             run(frames == null ? null : new PlayerCheck(Path.of(frames)));
@@ -43,6 +39,7 @@ public final class DesktopPlayer {
     }
 
     private static void run(PlayerCheck check) throws Exception {
+        org.lwjgl.sdl.SDLHints.SDL_SetHint(org.lwjgl.sdl.SDLHints.SDL_HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0");
         DesktopWindow.require(SDL_Init(SDL_INIT_VIDEO));
         boolean hidden = check != null && !check.visibleWindow();
         try (var window = new DesktopWindow(hidden, true)) {
@@ -54,7 +51,10 @@ public final class DesktopPlayer {
                 SkijaHost.attach(window, context);
                 try (var app = new DesktopApplication(window);
                      var events = new DesktopEvents(window, app)) {
-                    app.start();
+                    app.start(!hidden);
+                    if (check != null && !check.visibleWindow()) {
+                        com.muoniumplayer.source.netease.LoginCheck.verify();
+                    }
                     renderLoop(window, context, app, events, SDL_Event.malloc(stack), check);
                 } finally {
                     SkijaHost.detach();
@@ -72,17 +72,16 @@ public final class DesktopPlayer {
             events.poll(event);
             if (!app.running()) break;
             window.refresh();
-            if (window.minimized() || window.pixelWidth() <= 0 || window.pixelHeight() <= 0) {
+            if (window.suspended() || window.pixelWidth() <= 0 || window.pixelHeight() <= 0) {
                 app.tick();
-                Thread.sleep(50);
+                if (check != null && check.visibleWindow()) check.frame(window, app, events);
+                Thread.sleep(app.popup() != null && app.popup().visible() ? 16 : 50);
                 nextTick = System.nanoTime();
                 continue;
             }
             try (var frame = new DesktopSurface(context, window)) {
                 SkijaHost.target(frame.surface);
                 try {
-                    Image background = backdrop(context, frame);
-                    GlassBackdrop.publishExternalCapture(background, frame.width, frame.height, true);
                     while (app.running() && frame.matches(window)) {
                         long now = System.nanoTime();
                         if (now >= nextTick) {
@@ -98,8 +97,13 @@ public final class DesktopPlayer {
                                 canvas.clear(0);
                                 canvas.clipRRect(RRect.makeXYWH(0, 0, frame.width, frame.height, radius), true);
                             }
-                            canvas.drawImage(background, 0, 0);
+                            int surface = PlayerTheme.getColor(PlayerScreen.ColorType.GENERIC_BACKGROUND) | 0xff000000;
+                            canvas.drawColor(surface);
                             caret = app.draw(Math.max(0, 1 - (nextTick - now) / (float) TICK));
+                            if (WindowEntrance.isRunning()) {
+                                int tint = (int) (255 * (1 - WindowEntrance.opacity()));
+                                canvas.drawColor((surface & 0xffffff) | (tint << 24));
+                            }
                         } finally {
                             SkijaHost.endFrame();
                         }
@@ -116,28 +120,10 @@ public final class DesktopPlayer {
                         window.refresh();
                     }
                 } finally {
-                    GlassBackdrop.releaseExternalCapture();
                     SkijaHost.target(null);
                 }
             }
         }
         if (check != null) check.complete();
-    }
-
-    /** The desktop has no world behind its glass. Keep a stable, shared artwork backdrop per drawable size. */
-    private static Image backdrop(DirectContext context, DesktopSurface frame) throws IOException {
-        var fluid = new SkijaFluidBackground(1L);
-        try (var art = DesktopArtwork.cover();
-             var layer = Surface.makeRenderTarget(context, false, ImageInfo.makeN32Premul(frame.width, frame.height))) {
-            var canvas = layer.getCanvas();
-            canvas.clear(0xff151824);
-            if (!fluid.renderWithTime(canvas, context, 1, frame.width, frame.height, art, "first-light",
-                    2f, System.nanoTime(), false, SkijaFluidBackground.STYLE_MESH_GRADIENT, 100, 1, 0))
-                throw new IllegalStateException("Cannot render the shared background");
-            canvas.drawColor(0x89070b16);
-            return Objects.requireNonNull(layer.makeImageSnapshot());
-        } finally {
-            fluid.dispose();
-        }
     }
 }
