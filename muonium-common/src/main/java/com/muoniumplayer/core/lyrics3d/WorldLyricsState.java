@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.ArrayList;
 import java.util.Arrays;

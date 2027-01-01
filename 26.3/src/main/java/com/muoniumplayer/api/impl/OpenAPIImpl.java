@@ -2,7 +2,7 @@ package com.muoniumplayer.api.impl;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
-import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.compat.mc.GameOpenAPI;
 import com.muoniumplayer.render.skija.HudRenderDemand;
 import com.muoniumplayer.api.features.ExtensionModule;
 import com.muoniumplayer.api.features.ExtensionScreen;
@@ -18,7 +18,7 @@ import java.util.Collections;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.List;
 
-public class OpenAPIImpl extends OpenAPI implements HudRenderDemand.Hooks {
+public class OpenAPIImpl extends GameOpenAPI implements HudRenderDemand.Hooks {
 
     // 用 CopyOnWriteArrayList 而不是 ArrayList：
     // 实测 1.20.1 上首次 tick 会在遍历 eventHandlers 的过程中触发 RenderSystem 等类的静态初始化，

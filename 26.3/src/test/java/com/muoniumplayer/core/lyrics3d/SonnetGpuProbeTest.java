@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Picture;
 import org.junit.jupiter.api.Test;

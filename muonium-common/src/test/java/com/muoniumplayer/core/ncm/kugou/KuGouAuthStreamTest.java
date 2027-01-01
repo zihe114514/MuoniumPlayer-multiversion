@@ -160,7 +160,7 @@ class KuGouAuthStreamTest {
     @DisplayName("配置开关默认开：只在关掉时写盘")
     void configSwitchDefaultsOn() throws Exception {
         Path config = ProjectPaths.sharedJava()
-                .resolve("com/muoniumplayer/core/screens/ncm/NCMPlayerConfig.java");
+                .resolve("com/muoniumplayer/core/settings/NCMPlayerConfig.java");
         String text = new String(Files.readAllBytes(config), StandardCharsets.UTF_8);
         assertTrue(text.contains("return !kuGouAuthStreamDisabled"),
                 "默认没有这个键就是开着");

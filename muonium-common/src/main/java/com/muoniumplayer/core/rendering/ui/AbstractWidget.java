@@ -10,8 +10,6 @@ import com.muoniumplayer.core.rendering.RGBA;
 import com.muoniumplayer.core.rendering.Rect;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.screens.ncm.SPlayerStyle;
 import com.muoniumplayer.core.settings.ClientSettings;
 import com.muoniumplayer.core.utils.cursor.CursorUtils;
 
@@ -277,7 +275,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
             child.drawTooltip(this, mouseX, mouseY);
         }
         if (tooltipLayer != null) {
-            float reveal = tooltipLayer.finishFrame(SPlayerStyle.frameNanos(), TOOLTIP_DELAY_MS, TOOLTIP_FADE_MS);
+            float reveal = tooltipLayer.finishFrame(api.widgetStyle().frameNanos(), TOOLTIP_DELAY_MS, TOOLTIP_FADE_MS);
             if (reveal > 0) tooltipLayer.anchor().paintTooltip(this, reveal, true);
         }
 
@@ -363,6 +361,7 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         CFontRenderer font = layered ? FontManager.pf14 : FontManager.pf11;
         if (text == null || text.trim().isEmpty() || font == null) return;
 
+        WidgetStyle style = api.widgetStyle();
         double anchorTop = clampTo.tooltipAnchorTop(this);
         boolean raised = anchorTop < getY();
         double left, top, right, bottom;
@@ -373,21 +372,17 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
             right = clampTo.getX() + clampTo.getWidth() - 6;
             bottom = clampTo.getY() + clampTo.getHeight() - 6;
         } else {
-            NCMScreen player = NCMScreen.getInstance();
-            boolean inPlayer = player.isHostOpen();
-            double inset = inPlayer ? Math.max(4, player.getPlayerCornerRadius() * .5) : 3;
-            left = inPlayer ? player.getPanelX() : 0;
-            top = inPlayer ? player.getPanelY() : 0;
-            right = left + (inPlayer ? player.getPanelWidth() : RenderSystem.getWidth()) - inset;
-            bottom = top + (inPlayer ? player.getPanelHeight() : RenderSystem.getHeight()) - inset;
-            left += inset;
-            top += inset;
+            WidgetStyle.Bounds clip = style.tooltipBounds();
+            left = clip.left();
+            top = clip.top();
+            right = clip.right();
+            bottom = clip.bottom();
         }
         double padX = 7, padY = layered ? 5 : 3.5;
         if (right - left <= padX * 2) return;
         double width = font.getStringWidthD(text) + padX * 2;
         if (width > right - left) {
-            text = SPlayerStyle.fitTitle(font, text, right - left - padX * 2);
+            text = style.fitTitle(font, text, right - left - padX * 2);
             if (text.isEmpty()) return;
             width = font.getStringWidthD(text) + padX * 2;
         }
@@ -410,11 +405,11 @@ public abstract class AbstractWidget<SELF extends AbstractWidget<SELF>> implemen
         double x = position.x(), y = position.y();
         // 底板不透明：底下就是歌单行、进度条这些内容，半透明会把两层墨迹叠在一起读不清。
         roundedRect(x - 1, y - 1, width + 2, height + 2, 6,
-                reAlpha(NCMScreen.getColor(NCMScreen.ColorType.BORDER), alpha));
+                reAlpha(style.border(), alpha));
         roundedRect(x, y, width, height, 5,
-                reAlpha(NCMScreen.getColor(NCMScreen.ColorType.INPUT_BACKGROUND), alpha));
-        int ink = reAlpha(NCMScreen.getColor(NCMScreen.ColorType.PRIMARY_TEXT), alpha);
-        if (layered) SPlayerStyle.textCentered(font, text, x, y + height * .5, width, ink);
+                reAlpha(style.background(), alpha));
+        int ink = reAlpha(style.primaryText(), alpha);
+        if (layered) style.textCentered(font, text, x, y + height * .5, width, ink);
         else font.drawCenteredString(text, x + width * .5, y + padY, ink);
     }
 

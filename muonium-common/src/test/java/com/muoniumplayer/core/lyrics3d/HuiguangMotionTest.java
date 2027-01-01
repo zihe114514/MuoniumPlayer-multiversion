@@ -425,9 +425,9 @@ class HuiguangMotionTest {
     @Test
     void charTimesSpreadWithinWord() {
         // M3：多字词的逐字时刻在词时长内均摊（卡拉OK逐字扫掠 + 光斑跟手）
-        com.muoniumplayer.core.screens.ncm.LyricLine line =
-                new com.muoniumplayer.core.screens.ncm.LyricLine(1000L, "岁月变迁");
-        line.words.add(new com.muoniumplayer.core.screens.ncm.LyricLine.Word("岁月变迁", 1200L, 800L));
+        com.muoniumplayer.core.lyrics.LyricLine line =
+                new com.muoniumplayer.core.lyrics.LyricLine(1000L, "岁月变迁");
+        line.words.add(new com.muoniumplayer.core.lyrics.LyricLine.Word("岁月变迁", 1200L, 800L));
         long[] times = WorldLyricsState.charTimesOf(line, 5000L);
         assertEquals(4, times.length);
         assertEquals(200L, times[0], "首字 = 词起点");

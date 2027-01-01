@@ -36,14 +36,18 @@
 
 ## 2. 项目与构建模型
 
-MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，支持多音源、播放器/HUD、音效、AUTOMIX、世界歌词与一起听等功能。
+MuoniumPlayer 的游戏产品是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，支持多音源、播放器/HUD、音效、AUTOMIX、世界歌词与一起听等功能。
 
-- **10 个独立 Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
+- **10 个独立 Minecraft Gradle 工程**，每棵版本树有自己的 wrapper、settings、依赖与 JDK 配置。
 - **19 个加载器子工程/构建目标**：Fabric 9、NeoForge 8、现代 Forge 1、Forge lwjgl3ify 1。
 - 九棵现代树各有两个加载器子工程，1.7.10 仅有 client 子工程。下文「九树」专指现代树。各树保持独立构建。
 - `muonium-common`、`mpparty-common` 和 `mpserver-core` 是挂载的源码目录，**不是可独立构建的 Gradle 模块**。
 - 纯客户端不等于禁止访问集成服务器：局域网一起听会使用内嵌房间引擎；这不意味着主 mod 支持安装到独立服务端。
 - 主开发/新功能验证树是 **26.3**；共享业务直接改共享根，不先复制到 26.3。已有旧版本专属缺陷可在对应树修复，同时检查其他树是否受影响。
+
+### 桌面开发工程
+
+[desktop/](desktop/README.md) 是独立的第十一个 Gradle 根。Windows x64 桌面版直接挂载共享播放器、控件、歌词、音频及资源，和 MC 共用 NCMScreen。SDL3 提供窗口与输入，Skija 负责绘制。常规 Java 源码目标为 17。Windows 安装版用 GraalVM JDK 25 Native Image 和 WiX 独立生成，不进入 MC 版本矩阵、内嵌 IRC 或 Agent 发布链路。
 
 ## 3. 十条版本车道
 
@@ -68,7 +72,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 - 26.x Fabric 使用 `net.fabricmc.fabric-loom` 的非重映射路线；没有 `client_mappings`，不要补 Yarn/intermediary 或照搬旧树 remap 配置。
 - NeoForge 使用 ModDevGradle；26.3、26.4 和 26.4.1 当前是 beta 依赖车道，不把它写成稳定版。
 - GUI、输入、实体渲染、窗口/GL 后端不共享一个版本分界。逐树核对 API/注入描述符，禁止按“1.21.x 一套、26.x 一套”直接覆盖文件。
-- JDK 启动器、daemon 和 toolchain 是三个概念。1.20.1 的 Java 19 目标不能因 daemon 是 21 而被抬高；本机路径以配置和脚本为准，不当成可移植公共路径。
+- JDK 启动器、daemon 和 toolchain 是三个概念。1.20.1 的 Java 17 目标不能因 daemon 是 21 而被抬高；本机路径以配置和脚本为准，不当成可移植公共路径。
 
 各树 `AGENTS.md` 给出该车道当前依赖快照、特有风险和本地命令。
 
@@ -76,6 +80,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 | 路径 | 职责与约束 |
 | --- | --- |
+| [`desktop/`](desktop/README.md) | Windows x64 独立播放器宿主，负责窗口、输入、Skija 画布与原生安装包。单独构建验收。 |
 | `muonium-common/` | 九树主体 Java、资源及共用测试；版本/加载器中立，见目录规范 |
 | `<树>/src/main/java/` | 两加载器共用的本树版本差异层；不是第二份业务主体 |
 | `<树>/<加载器>/src/main/` | 加载器入口、事件、网络、元数据、AW/AT 等宿主配置 |
@@ -84,8 +89,9 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 | `mpparty-common/` | 一起听客户端、直连与局域网集成；协议/宿主边界见目录规范 |
 | `mpserver-core/` | 服务端 core **只读镜像**，只能走 `tools/sync-mpserver-core.ps1` 单向同步 |
 | `gradle/` | 受版本控制的共用构建支持；不是另一套 Gradle 根工程 |
-| `tools/` | 本机维护工具；当前被 gitignore，改动不能默认算作已纳入版本控制 |
-| `docs/` | 内部实现约定、维护总纲、方案与审查报告；当前被 gitignore，不公开 |
+| [`maintenance/`](maintenance/README.md) | 私有仓维护导航、静态目标盘点。新检查不得依赖本机发布凭据。 |
+| `tools/` | 根目录的本机脚本被忽略，两个批处理入口需要它们。各版本树内的 tools 单独检查。 |
+| `docs/` | 内部实现约定、维护总纲、方案与审查报告。根目录忽略新增文件，部分历史文件仍受 Git 跟踪。用 `git ls-files -- docs` 核实，不公开 |
 | `.zcode/` 等会话目录 | 临时计划/会话产物，不是权威规范 |
 | `dist/`、`交付/`、`build/`、`run/` | 产物及开发运行数据；不提交、不凭旧包推断本次构建成功 |
 | `api-enhanced/`、`gamdl/`、`go-music-dl/` | 伴生/外部工程；先读其自身规范，不连带重构 |
@@ -133,7 +139,7 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 
 ### 6.2 全局设置与 HUD 工作室：内置 SPlayer 界面
 
-设置直接内置于播放器，没有独立按键，也不是独立 Screen。入口是播放器顶栏设置菜单的「全局设置」，调用 `NCMScreen.openSettings()` 打开应用内弹层 `SPlayerSettingsSheet`（`muonium-common/.../core/screens/ncm/SPlayerSettings*`）；弹层标题栏的「编辑 HUD」经各树 `compat/mc/SettingsHostAccess.openHudStudio()` 进入全屏 `HudStudioScreen`（`core/screens/hudstudio/`）。两套界面九树共用共享根的一份源码。
+设置直接内置于播放器，没有独立按键，也不是独立 Screen。入口是播放器顶栏设置菜单的「全局设置」，调用 `NCMScreen.openSettings()` 打开应用内弹层 `SPlayerSettingsSheet`（`muonium-common/.../core/screens/ncm/SPlayerSettings*`）；弹层标题栏的「编辑 HUD」经各树 `compat/mc/SettingsHostAccess.openHudStudio()` 进入全屏 `HudStudioScreen`（`core/screens/hudstudio/`）。两套界面九树共用共享根的一份源码。桌面播放器复用设置弹层，按 PlayerControls.Game 的实际可用性决定游戏选项，排除 HUD 工作室与游戏引导。
 
 - 设置内容只来自共享的 `HudSettingsModel`（`core/screens/hud/`），条目读写落在 `HudConfig` / `HudSetting`。弹层、设置搜索（`core/screens/ncm/search/`）与预设域都读这一个模型，不在界面里另抄条目。
 - 不再保留独立设置 MOD、外部设置界面或反射桥：旧 Skija 设置中心（`configskija/`）、旧 HUD 编辑器、OneConfig/MuoniumConfig/ModernUI 桥接与 ModernUI 面板（`<树>/external/modernui/`）已于 2026-11-29 移除。不得以“可选适配”名义加回第二条设置入口或新的宿主触点；H 键不再绑定。
@@ -141,6 +147,8 @@ MuoniumPlayer 是 Minecraft **纯客户端**音乐 mod，mod id 为 `muonium`，
 - 版本触点只有 `SettingsHostAccess`（窗口像素高 / 打开模板预设 / 打开公告 / 打开 HUD 工作室）。验收区分布局/接线静态核对、指定目标测试、构建和游戏实测；用户限定的阶段性检查不构成九树或双加载器通过，探针登记也不代表探针已运行。
 
 ## 7. 标准开发流程
+
+从[维护导航](maintenance/README.md)定位功能与测试。跨工程入口使用 `MC/加载器子工程` 标识，例 `py -B maintenance/minecraft.py 26.3/fabric test --plan`。运行 `py -B maintenance/targets.py` 对照本表与各树工程声明。检查只读，不执行 Gradle。
 
 1. **定范围**：记录受影响的共享根、版本树、加载器、外仓和线程/资源边界；先看工作区已有改动。
 2. **查依据**：读对应目录规范、实现约定及测试；按第 1.1 节先锁定目标组合，用现有代码定位，再核实实际依赖声明。参考反编译与官方资料须确认版本/加载器/映射匹配，不能按名字猜调用。
@@ -227,6 +235,8 @@ UI/音频/网络改动按影响补测：首次启动与重进、切歌/暂停/�
 ### 8.3 构建故障不能靠猜
 
 先读本树 `gradle.properties`、`settings.gradle`、目标 `build.gradle` 的现场注释。镜像/代理/TLS/JDK 配置是本机事实，不是跨机器通用规则。先分清依赖下载失败、插件配置失败、编译失败、测试失败和运行失败；不随手升级依赖、删除缓存或恢复错误旧模板来碰运气。
+
+桌面工程运行 check、verifyWindow 和 verifyPlayer。验证原生安装版时使用 package-native.ps1 及独立 MSI 安装测试，详见[桌面工程](desktop/README.md)。共享改动要分别验证两端，背景预览不能代替整机验证。
 
 ## 9. 依赖、版本号、产物与提交
 

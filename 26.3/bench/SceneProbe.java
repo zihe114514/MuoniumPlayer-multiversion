@@ -7,7 +7,7 @@ import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.screens.GuiAnnouncements;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.render.d3d12.RenderMode;
 import com.muoniumplayer.render.skija.SkijaHudCache;

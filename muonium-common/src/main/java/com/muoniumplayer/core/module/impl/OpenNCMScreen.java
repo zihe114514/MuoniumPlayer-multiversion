@@ -9,7 +9,6 @@ import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.Quality;
 import com.muoniumplayer.core.settings.ClientSettings;
-import com.muoniumplayer.core.screens.onboarding.OnboardingManager;
 
 /**
  */
@@ -47,6 +46,6 @@ public class OpenNCMScreen extends ExtensionModule implements SharedConstants, E
 
     @Override
     public void onEnabled() {
-        OnboardingManager.openPlayerEntry();
+        api.playerControls().openPlayerEntry();
     }
 }

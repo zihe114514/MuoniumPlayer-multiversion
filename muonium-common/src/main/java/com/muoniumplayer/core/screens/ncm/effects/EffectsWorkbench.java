@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.effects;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.automix.inference.PortablePlatform;
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 
@@ -20,7 +22,7 @@ import com.muoniumplayer.core.ncm.music.ambient.AmbientMusicController;
 import com.muoniumplayer.core.ncm.music.ambient.AmbientSettings;
 import com.muoniumplayer.core.rendering.entities.impl.TextField;
 import com.muoniumplayer.core.screens.ncm.NcmSheet;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.SheetClock;
 import com.muoniumplayer.core.screens.ncm.WindowAdaptiveScale;
@@ -139,6 +141,8 @@ public class EffectsWorkbench extends NcmSheet {
                 NCMScreen.getColor(NCMScreen.ColorType.NAVIGATION_BACKGROUND)));
     }
     private EffectsLayout.Viewport viewport = new EffectsLayout.Viewport(0, 0, WindowAdaptiveScale.DESIGN_PER_LAYOUT);
+    private final Page[] pages = hasGameUi() ? Page.values()
+            : new Page[]{Page.PRESETS, Page.EQ, Page.EFFECTS, Page.LOUDNESS};
     private Page current = Page.PRESETS;
     private ViperPresetEditor editor;
     private int selectedGroup = -1;
@@ -479,13 +483,13 @@ public class EffectsWorkbench extends NcmSheet {
     }
 
     private double railStep() {
-        return Math.min(41, (layout.navigation.height() - 30) / Page.values().length);
+        return Math.min(41, (layout.navigation.height() - 30) / pages.length);
     }
 
     private Box navBox(double index) {
         Box nav = layout.navigation;
         if (!layout.rail) {
-            double width = nav.width() / Page.values().length;
+            double width = nav.width() / pages.length;
             return new Box(nav.x() + index * width, nav.y() + 3, width, 36);
         }
         double breakSpace = Math.max(0, Math.min(1, index - 2)) * 30;
@@ -494,7 +498,7 @@ public class EffectsWorkbench extends NcmSheet {
 
     private void drawNavigation(Canvas canvas) {
         navigationIndicator.retarget(current.ordinal(), now, spatialTime());
-        double indicator = Math.max(0, Math.min(Page.values().length - 1, navigationIndicator.value(now)));
+        double indicator = Math.max(0, Math.min(pages.length - 1, navigationIndicator.value(now)));
         double travel = reducedMotion ? 0 : Math.min(1, Math.abs(navigationIndicator.velocity(now)) * .035);
         Box mark = navBox(indicator);
         painter.round(canvas, mark.inset(1), 10 + 3 * travel, PRIMARY_CONTAINER);
@@ -502,7 +506,7 @@ public class EffectsWorkbench extends NcmSheet {
             double length = 19 + travel * 9;
             painter.round(canvas, new Box(mark.x() + 1, mark.centerY() - length / 2, 3, length), 2, TEXT);
         }
-        for (Page page : Page.values()) {
+        for (Page page : pages) {
             String id = "nav." + page;
             Box target = navBox(page.ordinal());
             double h = hover(id, target, true), p = press(id, true);
@@ -4087,8 +4091,8 @@ public class EffectsWorkbench extends NcmSheet {
         if (ctrl && keyCode == Keyboard.KEY_Z) { if (shift) redo(); else undo(); return true; }
         if (ctrl && keyCode == Keyboard.KEY_Y) { redo(); return true; }
         if (keyCode == Keyboard.KEY_TAB) {
-            int pageCount = Page.values().length;
-            navigate(Page.values()[(current.ordinal() + (shift ? pageCount - 1 : 1)) % pageCount], -1);
+            int pageCount = pages.length;
+            navigate(pages[(current.ordinal() + (shift ? pageCount - 1 : 1)) % pageCount], -1);
             return true;
         }
         boolean bandEditor = current == Page.EQ || (current == Page.EFFECTS && layout != null && layout.splitEffects()

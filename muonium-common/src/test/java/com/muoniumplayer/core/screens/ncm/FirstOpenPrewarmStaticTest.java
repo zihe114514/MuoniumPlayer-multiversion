@@ -27,6 +27,8 @@ class FirstOpenPrewarmStaticTest {
             "com", "muoniumplayer", "core", "screens", "ncm", "panels", "HomePanel.java"));
     private static final Path ICONS = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "PlayerIconAssets.java"));
+    private static final Path LOADER = ProjectPaths.sourceFile(Paths.get(
+            "com", "muoniumplayer", "core", "rendering", "texture", "IconTextureLoader.java"));
     private static final Path SCREEN = ProjectPaths.sourceFile(Paths.get(
             "com", "muoniumplayer", "core", "screens", "ncm", "NCMScreen.java"));
 
@@ -70,7 +72,8 @@ class FirstOpenPrewarmStaticTest {
             assertTrue(prewarm.contains("prewarmIcon(" + icon + ")"),
                     "prewarmIcon(" + icon + ") 没被调用：这枚图标仍会走首帧同步解码");
         }
-        String worker = between(body, "private static void prewarmIcon", "private static final", false);
+        assertTrue(body.contains("IconTextureLoader.requestLoad(icon)"));
+        String worker = read(LOADER);
         assertTrue(worker.contains("MultiThreadingUtil.runAsync"),
                 "图标预热没有走后台线程：jar 读取 + ImageIO 解码又回到了渲染线程");
         assertTrue(worker.contains("Textures.loadTextureAsyncly"),
@@ -121,9 +124,9 @@ class FirstOpenPrewarmStaticTest {
         String render = widget.substring(widget.indexOf("public void onRender("));
         assertTrue(render.contains("manager.getTexture(iconLocation)"));
         assertTrue(render.indexOf("manager.getTexture(iconLocation)") < render.indexOf("manager.bindTexture(iconLocation)"));
-        assertTrue(render.contains("if (texture == null)") && render.contains("PlayerIconAssets.requestLoad(iconLocation)"));
+        assertTrue(render.contains("if (texture == null)") && render.contains("IconTextureLoader.requestLoad(iconLocation)"));
         assertTrue(render.contains("drawFallback(fallbackFont, fallbackIconSupplier)"));
-        assertTrue(read(ICONS).contains("RETRY_AFTER"), "缺失资源必须节流，不能每帧重排后台任务");
+        assertTrue(read(LOADER).contains("RETRY_AFTER"), "缺失资源必须节流，不能每帧重排后台任务");
     }
 
     @Test

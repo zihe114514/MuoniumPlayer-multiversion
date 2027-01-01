@@ -5,8 +5,8 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricParser;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 

@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricLine;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -163,7 +164,7 @@ final class CappellaLyricRenderer extends AbstractStageLyricRenderer {
                 || Math.abs(height - laidOutHeight) >= 2.0;
         boolean relayout = currentLine != laidOutCenter || viewportChanged;
         // 字形没上传完就重排下一帧：这一帧照常绘制会把字形逐步上传（drawString 会触发生成），
-        // 下一帧量出来的宽度才是真的。项目里 LyricLine.computeHeight 与 ConfirmationOverlay
+        // 下一帧量出来的宽度才是真的。项目里 LyricLineMetrics.computeHeight 与 ConfirmationOverlay
         // 的换行也是同一个套路。
         if (!relayout && metricsPending && metricsRetries < METRICS_MAX_RETRIES) {
             relayout = true;

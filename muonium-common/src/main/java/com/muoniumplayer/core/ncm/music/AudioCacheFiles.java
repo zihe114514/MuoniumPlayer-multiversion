@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.settings.ConfigPaths;
+import com.muoniumplayer.core.ncm.music.cache.CacheFileNames;
 
 import java.io.File;
 import java.io.IOException;
@@ -19,7 +20,6 @@ final class AudioCacheFiles {
     private AudioCacheFiles() {}
 
     private static final Pattern TRACK = Pattern.compile("[a-z0-9_]+_[0-9]+");
-    private static final Pattern SPACES = Pattern.compile("\\s+");
     private record Slot(File directory, String key, String reported) {}
     private record Hint(String type, long modified) {}
     // Hints never prove a hit: validate the actual file every time, and never cache a miss.
@@ -73,18 +73,7 @@ final class AudioCacheFiles {
     static String namedKey(File directory, String key, String stableKey, String name) {
         if (!TRACK.matcher(stableKey).matches()) return key;
         String stored = MediaCache.title(directory.toPath().toAbsolutePath().getParent(), stableKey);
-        return readableKey(key, stored.equals(stableKey) ? name : stored);
-    }
-
-    static String readableKey(String key, String name) {
-        if (name == null || name.isBlank()) return key;
-        StringBuilder title = new StringBuilder();
-        name.codePoints().limit(38).forEach(cp -> {
-            if (Character.isISOControl(cp) || "<>:\"/\\|?*.【】".indexOf(cp) >= 0) title.append(' ');
-            else title.appendCodePoint(cp);
-        });
-        String clean = SPACES.matcher(title.toString().strip()).replaceAll(" ");
-        return clean.isBlank() ? key : key + ".【" + clean + "】";
+        return CacheFileNames.readableKey(key, stored.equals(stableKey) ? name : stored);
     }
 
     static File findCachedAudioFile(File directory, String key, String reportedType, String namedKey) {

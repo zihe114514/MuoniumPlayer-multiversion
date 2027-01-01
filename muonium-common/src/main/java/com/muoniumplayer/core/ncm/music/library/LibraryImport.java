@@ -35,7 +35,7 @@ record LibraryImport(List<Source> additions, List<PlaylistFiles.Parsed> lists, i
                     lists.add(parsed);
                     files.addAll(parsed.files());
                 } else skipped++;
-            } else if (LocalMusicLibrary.hasAudioExtension(path.getFileName().toString())) {
+            } else if (LocalAudioFiles.hasAudioExtension(path.getFileName().toString())) {
                 files.add(path);
             } else skipped++;
             if (files.size() > PlaylistFiles.MAX_ENTRIES) throw new IOException("一次最多导入 100000 个文件");

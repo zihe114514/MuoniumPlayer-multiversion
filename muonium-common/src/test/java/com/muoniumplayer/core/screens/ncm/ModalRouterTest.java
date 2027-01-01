@@ -47,12 +47,12 @@ class ModalRouterTest {
         for (String call : List.of("PlayerLayers.create(this)", "touchInputRoot = layers.beginFrame()",
                 "ScrollPanel.restrictTouchInputTo(touchInputRoot)", "layers.draw(input.forTarget(Target.MODAL),", "layers.endFrame()",
                 "if (layers.click(mouseX, mouseY, mouseButton)) return;",
-                "if (layers.key(typedChar, keyCode, keyCode == Keyboard.KEY_ESCAPE)) return;",
+                "if (layers.key(typedChar, keyCode, keyCode == controls().escapeKey())) return;",
                 "return layers.owner() != null;", "layers.closeHost()", "panel.renderWidget(mouseX, mouseY, dWheel)")) {
             assertTrue(screen.contains(call), call);
         }
-        assertEquals(screen.indexOf("Mouse.getDWheel()"), screen.lastIndexOf("Mouse.getDWheel()"));
-        assertTrue(screen.indexOf("Mouse.getDWheel()") > 0);
+        assertEquals(screen.indexOf("controls().consumeWheel()"), screen.lastIndexOf("controls().consumeWheel()"));
+        assertTrue(screen.indexOf("controls().consumeWheel()") > 0);
         assertTrue(screen.indexOf("layers.click(") < screen.indexOf("this.basePanel.onMouseClickReceived("));
     }
 

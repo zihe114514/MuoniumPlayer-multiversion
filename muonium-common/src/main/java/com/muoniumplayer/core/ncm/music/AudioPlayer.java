@@ -169,7 +169,7 @@ public class AudioPlayer {
     /**
      * 「这一路 deck 已经被要求播放」这一意图，在 {@link #play()} 排队的那一刻同步置位。
      *
-     * <p><b>为什么需要它。</b>{@code AudioSample.isPlaying()} 读的是引擎线程的状态，而
+     * <p><b>为什么需要它。</b>{@code AudioSample.hasStartedReading()} 读的是引擎线程的状态，而
      * {@code play()} 只是在命令队列里排一条命令 —— 要到音频线程下一次 {@code generateNextBuffer()}
      * 才真正生效。中间这段时间里 `isPlaying()` 仍是 false。播放器界面恰恰是用
      * {@code !isPlaying()} 画暂停图标的，于是「解码已完成、命令已排队、声音马上就出来」
@@ -1258,7 +1258,7 @@ public class AudioPlayer {
      * 界面判断「要不要画暂停图标」请用 {@link #isPausing()}。
      */
     public boolean isPlaying() {
-        return isUsable() && this.player.isPlaying();
+        return isUsable() && this.player.hasStartedReading();
     }
 
     public void setVolume(float volume) {

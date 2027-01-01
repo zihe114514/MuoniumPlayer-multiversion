@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.widget.impl;
 
 import com.muoniumplayer.compat.d3d12.CompositionLyrics.Span;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.settings.DesktopLyricSetting;
 
 import java.util.Arrays;

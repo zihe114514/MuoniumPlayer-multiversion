@@ -1,8 +1,8 @@
 package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.List;
 

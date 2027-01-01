@@ -237,7 +237,7 @@ public final class LibraryIndex {
                 return FileVisitResult.CONTINUE;
             }
             String name = file.getFileName().toString();
-            if (!LocalMusicLibrary.hasAudioExtension(name)
+            if (!LocalAudioFiles.hasAudioExtension(name)
                     || (!file.equals(root) && hidden(file)) || !visited.add(file)) return FileVisitResult.CONTINUE;
             boolean flac = name.regionMatches(true, name.length() - 5, ".flac", 0, 5);
             Track old = previous.get(file);

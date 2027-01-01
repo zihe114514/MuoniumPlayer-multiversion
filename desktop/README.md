@@ -1,0 +1,53 @@
+# MuoniumPlayer 桌面版
+
+Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/main/java/com/muoniumplayer/core/screens/ncm/NCMScreen.java) 绘制首页、导航、曲库、搜索、播放栏、歌词、队列和设置。安装版采用 GraalVM Native Image，用户无需另装 Java、Minecraft 或模组加载器。
+
+## 使用
+
+1. 双击 MSI 安装，选择位置。可从开始菜单或桌面启动。打开后直接进入播放器首页。
+2. 在“资料库”拖入本地音乐或文件夹，确认导入。点击歌曲播放。空格暂停或恢复，点击底栏封面打开歌词，Ctrl+F 搜索。
+3. 从右上角齿轮打开全局设置。桌面版提供常规、播放、歌词、外观、缓存管理、账号与音源、关于。音乐平台的登录及网络功能依赖相应服务。
+4. Esc 逐层返回。关闭主窗口停止播放并退出。可从 Windows 已安装应用列表卸载。
+
+配置、缓存和账号保存在当前用户的 %LOCALAPPDATA%\MuoniumPlayerDesktop，独立于安装位置和游戏实例。卸载保留用户资料。程序目录中的 DLL 和 lib\fontconfig.bfc 需与 EXE 一起保留。
+
+## 新功能改哪里
+
+| 要做的事 | 维护位置 |
+| --- | --- |
+| 修改界面和交互 | [共享页面](../muonium-common/src/main/java/com/muoniumplayer/core/screens/ncm) 和 [基础控件](../muonium-common/src/main/java/com/muoniumplayer/core/rendering/ui) |
+| 扩展播放、音源或曲库 | [共享播放与曲库](../muonium-common/src/main/java/com/muoniumplayer/core/ncm/music) |
+| 调整桌面窗口、输入或画布 | [桌面宿主](src/main/java/com/muoniumplayer/desktop) 和 [画布](src/main/java/com/muoniumplayer/render/skija/SkijaHost.java) |
+| 验证、编译原生代码、制作 MSI | [验证](src/diagnostics/java/com/muoniumplayer/desktop)、[原生入口](src/native)、[安装程序](packaging/windows) |
+
+音乐功能默认共用。游戏专属操作由 [PlayerControls.Game](../muonium-common/src/main/java/com/muoniumplayer/host/PlayerControls.java) 提供。游戏专属设置在共享设置模型标记，设置搜索也读取同一模型。桌面工程排除游戏引导界面和 HUD 工作室，保留播放器自己的歌词页与音效工作台。两个产品独立构建，已有安装需更新版本才能获得新代码。
+
+## 本地构建
+
+日常开发使用 PowerShell 7.2 及以上、JDK 25。常规源码目标为 Java 17。在 desktop 目录执行，第一条启动开发版，第二条运行测试。
+
+~~~powershell
+.\gradlew.bat run
+.\gradlew.bat check verifyWindow verifyPlayer
+~~~
+
+check 校验共享界面的源码归属和无游戏类的独立类路径。verifyWindow 验证六种背景的 GPU 路径。verifyPlayer 启动真实窗口、音频和界面，使用临时资料目录、本地生成的静音 WAV 和同步文本，帧保存在 build/verified-player。背景预览仅用于绘图回归。
+
+制作安装包需要 GraalVM Community for JDK 25、Visual Studio 2022 x64 C++ 工具链、Windows SDK 和 WiX Toolset 3.14.1。日常打包只需一条命令。Gradle 缓存齐全后可加 -Offline。
+
+~~~powershell
+.\package-native.ps1
+~~~
+
+换机器时，用 -GraalHome、-WixHome 和 -VcVars 指定本机目录及 x64 编译环境脚本。也可在 %LOCALAPPDATA%\MuoniumPlayerBuild\windows.json 中保存同名路径，或使用 GRAALVM_HOME、WIX 和已经启用的 x64 开发者环境。这些机器路径不进入仓库。
+
+在 build/windows 的新目录中生成 MSI、SHA-256 文件、原生程序目录及读回结果。-Quick 选择更快的原生编译优化档，仍强制 --no-fallback。保留 Native Image 生成的 java.dll 和 jvm.dll 接口桥以及字体、图像和声音所用的本地库。
+
+原生编译使用 LWJGL 3.4.3 的 Java 17 JNI 实现。Java 25 的多版本覆盖会在启动时生成隐藏类。输入选择只作用于 nativeInputs。FFmpeg 使用同一份校验过的解码桥，改由 Native Image 直接编译提供者。内置 Rhino 支持解释执行。原生版不自动下载需要动态加载外部 JAR 的 Closure 编译器，依赖这类转译的第三方脚本不在本版验证范围内。反射或 JNI 的调用路径变化后，复核原生元数据并重跑相应页面，不能只运行普通 Java 测试。
+
+验证 MSI 时，在没有既有安装的测试账号下执行以下命令。它会真实安装到新的临时位置，比对每个文件，运行无外部 Java 环境的界面测试，随后卸载并检查无关文件仍在。安装测试不创建真实用户快捷方式，另从 MSI 表验证两个入口。
+
+~~~powershell
+$build = Get-ChildItem .\build\windows -Directory | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+.\packaging\windows\smoke-install.ps1 -Build $build.FullName
+~~~

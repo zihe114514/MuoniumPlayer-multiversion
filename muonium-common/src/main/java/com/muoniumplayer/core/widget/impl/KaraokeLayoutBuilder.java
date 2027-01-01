@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.widget.impl;
 
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.ArrayList;
 import java.util.List;

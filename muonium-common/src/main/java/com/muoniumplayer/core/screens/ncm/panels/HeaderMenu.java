@@ -1,8 +1,10 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.SPlayerIcons;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerButton;
@@ -30,8 +32,10 @@ final class HeaderMenu {
                 () -> NCMScreen.getInstance().openSettings(), false));
         var share = NCMScreen.shareMenu();
         if (share != null) this.menuEntries.add(new MenuEntry(SPlayerIcons.EXTERNAL, share.label(), share.open(), false));
-        this.menuEntries.add(new MenuEntry(SPlayerIcons.REFRESH, () -> "重新配置引导",
-                com.muoniumplayer.core.screens.onboarding.OnboardingManager::replay, false));
+        var game = com.muoniumplayer.api.OpenAPI.gameControls();
+        if (game != null) {
+            this.menuEntries.add(new MenuEntry(SPlayerIcons.REFRESH, () -> "重新配置引导", game::replayGuide, false));
+        }
         this.menuEntries.add(new MenuEntry(SPlayerIcons.PALETTE, () -> "切换主题 · " + NCMTheme.getCurrentName(),
                 () -> {
                     NCMScreen.getInstance().cycleThemeFrom(
@@ -50,7 +54,7 @@ final class HeaderMenu {
                     DownloadDynamicIsland.showPlayerScale(NCMPlayerConfig.getPlayerScalePercent());
                 }, false);
         this.menuEntries.add(this.scaleEntry);
-        this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
+        if (hasGameUi()) this.menuEntries.add(new MenuEntry(SPlayerIcons.MEGAPHONE, () -> "公告",
                 () -> NCMScreen.getInstance().openAnnouncements(), true));
         this.menuEntries.add(new MenuEntry(SPlayerIcons.HISTORY, () -> "最近提醒",
                 () -> NCMScreen.getInstance().openRecentNotices(DownloadDynamicIsland.recentNotices()), false));

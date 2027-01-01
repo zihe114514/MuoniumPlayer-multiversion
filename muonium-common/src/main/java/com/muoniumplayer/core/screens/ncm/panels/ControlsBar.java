@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.screens.ncm.ActionFeedback;
 
@@ -19,7 +21,7 @@ import com.muoniumplayer.core.ncm.music.ListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.automix.ui.AutomixCuePainter;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.FoliaLucideIcons;
@@ -457,10 +459,11 @@ public class ControlsBar extends NCMPanel {
      * （依赖服务端 mod），面板里再分流。都用不上时按钮置灰、不响应。
      */
     private static boolean listenTogetherUsable() {
-        if (ListenTogetherService.isEngaged() || MpPartyClient.inRoom()
+        if (ListenTogetherService.isEngaged()) return true;
+        if (hasGameUi() && (MpPartyClient.inRoom()
                 || com.muoniumplayer.party.direct.MpDirect.isActive()
                 || com.muoniumplayer.party.direct.MpDirect.isPendingJoin()
-                || com.muoniumplayer.party.direct.MpDirect.isHosting()) return true;
+                || com.muoniumplayer.party.direct.MpDirect.isHosting())) return true;
         MusicPlatform currentPlatform = MusicServices.getCurrentPlatform();
         boolean netease = currentPlatform == MusicPlatform.NETEASE;
         // 酷狗也有官方房间实现，入口条件与网易云同形。注意这里<b>只看音源、不看登录态</b>：
@@ -468,6 +471,7 @@ public class ControlsBar extends NCMPanel {
         boolean kugou = currentPlatform == MusicPlatform.KUGOU;
         // 服务器装了一起听服务端时，即使当前音源没有官方房间也要让入口可点：房间面板本身要能进去看状态。
         // IRC 模组注册了中继地址时同样放行：好友房间入口由模组随包提供，不依赖服务端或音源。
+        if (!hasGameUi()) return netease || kugou;
         return netease || kugou || MpPartyClient.serverPresent() || RelayAccess.available();
     }
 
@@ -846,7 +850,8 @@ public class ControlsBar extends NCMPanel {
                 : "播放顺序：" + CloudMusic.playMode.getDisplayName() + "（右键无缝交接）");
         listenTogether.onPrimaryClick(() -> {
             NCMScreen screen = NCMScreen.getInstance();
-            if (MpPartyClient.inRoom()) screen.openMpParty();
+            if (!hasGameUi()) screen.openListenTogether();
+            else if (MpPartyClient.inRoom()) screen.openMpParty();
             else if (com.muoniumplayer.party.relay.MpRelay.engaged()) screen.openMpRelay();
             else if (com.muoniumplayer.party.direct.MpDirect.isActive()
                     || com.muoniumplayer.party.direct.MpDirect.isPendingJoin()
@@ -856,7 +861,7 @@ public class ControlsBar extends NCMPanel {
         // 房间开着时与点亮状态同步加个「进行中」，静态时只报功能名。
         listenTogether.setTooltip(() -> ListenTogetherService.isActive() || MpPartyClient.inRoom()
                 ? "一起听（进行中）"
-                : RelayAccess.available() ? "一起听" : "一起听（安装 Muonium IRC 模组后可使用好友房间）");
+                : !hasGameUi() || RelayAccess.available() ? "一起听" : "一起听（安装 Muonium IRC 模组后可使用好友房间）");
     }
 
     private record TrackActions(SPlayerButton like) {}
@@ -932,12 +937,12 @@ public class ControlsBar extends NCMPanel {
 
         SPlayerButton viperToggle = SPlayerButton.icon(SPlayerIcons.SLIDERS, SPlayerButton.Variant.GHOST)
                 .active(() -> ViperRuntime.isEnabled()
-                        || com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled())
+                        || hasGameUi() && com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled())
                 .primaryTint(false)
                 .iconSize(SPlayerStyle.px(20));
         viperToggle.onPrimaryClick(() -> NCMScreen.getInstance().openViperEffects());
         // ViPER 或场景声学任一开启时点亮；环境选曲不是输出音效，不参与这个指示。
-        viperToggle.setTooltip(() -> ViperRuntime.isEnabled()
+        viperToggle.setTooltip(() -> !hasGameUi() ? "音效工作台（ViPER · 图形 EQ）" : ViperRuntime.isEnabled()
                 || com.muoniumplayer.core.ncm.music.acoustics.AcousticsSettings.isEnabled()
                 ? "音效工作台（ViPER · 图形 EQ · 场景声学 · 音效开启中）"
                 : "音效工作台（ViPER · 图形 EQ · 场景声学）");

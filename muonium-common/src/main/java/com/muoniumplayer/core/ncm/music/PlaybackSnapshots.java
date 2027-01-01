@@ -2,6 +2,7 @@ package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot;
 import com.muoniumplayer.core.ncm.music.dto.Music;
+import com.muoniumplayer.playback.PlaybackClock;
 import com.muoniumplayer.core.ncm.spotify.SpotifyConnectMirror;
 
 /** 只读采样。各播放来源独立校时，恢复态只展示已保存的位置，不启动音频引擎。 */

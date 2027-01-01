@@ -1,6 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.HudConfig;
 
 /**

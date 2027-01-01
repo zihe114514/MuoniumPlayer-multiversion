@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.widget.impl;
 
+import com.muoniumplayer.core.lyrics.LyricViewState;
 import com.muoniumplayer.compat.d3d12.CompositionLyrics;
 import com.muoniumplayer.render.skija.HudFrameClock;
 import com.muoniumplayer.render.skija.HudTextRuns;
@@ -28,8 +29,8 @@ import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.font.TextGlow;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
-import com.muoniumplayer.core.screens.ncm.LyricDuetGroups;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricDuetGroups;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.screens.ncm.LyricsPanelGeometry;
 import com.muoniumplayer.core.settings.ClientSettings;
 import com.muoniumplayer.core.settings.DesktopLyricSetting;
@@ -454,18 +455,21 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         renderLyricText(line, animatedY, edgeAlpha, isCurrent, layout, songProgress);
     }
 
+    private final LyricViewState<LyricViewState.Row> lyricRows = new LyricViewState<>(LyricViewState.Row::new);
+
     private double updateLineY(LyricLine line, double targetY) {
+        var row = lyricRows.row(line);
         double resetDistance = Math.max(wpsInterface.getHeight() * 1.5, 160.0);
-        if (line.offsetY == Double.MIN_VALUE || Math.abs(line.offsetY - targetY) > resetDistance) {
-            line.offsetY = targetY;
+        if (row.offsetY == Double.MIN_VALUE || Math.abs(row.offsetY - targetY) > resetDistance) {
+            row.offsetY = targetY;
         } else if (this.graceScroll.getValue()) {
             float follow = 0.35f - HudConfig.scrollSmoothness * 0.26f;
-            line.offsetY = Interpolations.interpolate(line.offsetY, targetY, follow);
+            row.offsetY = Interpolations.interpolate(row.offsetY, targetY, follow);
         } else {
-            line.offsetY = targetY;
+            row.offsetY = targetY;
         }
-        if (Math.abs(line.offsetY - targetY) > .01) scrollingLines = true;
-        return line.offsetY;
+        if (Math.abs(row.offsetY - targetY) > .01) scrollingLines = true;
+        return row.offsetY;
     }
 
     private double calculateEdgeAlpha(double y, double visualHeight) {
@@ -590,8 +594,9 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
     }
     private void updateLyricAnimation(LyricLine line, boolean isCurrent, double edgeAlpha) {
         float idleAlpha = (float) (HudConfig.normalOpacity * (.72 + .28 * edgeAlpha));
-        line.lineAlpha = Interpolations.interpolate(
-                line.lineAlpha,
+        var row = lyricRows.row(line);
+        row.lineAlpha = Interpolations.interpolate(
+                row.lineAlpha,
                 isCurrent ? 1f : idleAlpha,
                 isCurrent ? .14f : .10f
         );
@@ -631,7 +636,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
         // 当前 OSD 行必须使用唯一的 KTV 渲染器；可选的旧效果
         // 绝不能替代其从左到右的填充。
         boolean useKaraoke = isCurrent && layout.karaokeLayout != null;
-        int effectAlpha = (int) (255 * line.lineAlpha * visibilityAlpha);
+        int effectAlpha = (int) (255 * lyricRows.row(line).lineAlpha * visibilityAlpha);
 
         // 对唱段落：两位歌手同时在唱，两行分别偏左、偏右，一眼能分出这一句是谁的。
         // 偏移幅度由 HudConfig.osdDuetSpread 决定（见 applyDuetSpread），默认往中间收一些。
@@ -648,7 +653,7 @@ public class MusicLyricsWidget extends ExtensionModule implements SharedConstant
             }
 
             if (layout.secondaryLines.length > 0) {
-                int secondaryAlpha = (int) (255 * line.lineAlpha * visibilityAlpha
+                int secondaryAlpha = (int) (255 * lyricRows.row(line).lineAlpha * visibilityAlpha
                         * HudConfig.secondaryOpacity);
                 double secondaryY = y + layout.primaryVisualHeight
                         + PRIMARY_TO_SECONDARY_SPACING;

@@ -11,33 +11,18 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
+import static com.muoniumplayer.core.music.TrackIds.stableLong;
 import java.nio.file.Files;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 /** Local playback identity, file lookup and artwork. LibraryIndex owns scanning. */
 public final class LocalMusicLibrary {
     private LocalMusicLibrary() {}
 
-    /** 本地扫描的音频扩展名；最终是否含可解码音轨由 native 探测确认。 */
-    private static final Set<String> AUDIO_EXTENSIONS = new LinkedHashSet<>(Arrays.asList(
-            "mp3", "mp2", "flac", "wav", "m4a", "aac", "mp4", "ogg", "opus",
-            "ape", "wv", "wma", "aif", "aiff", "mka", "mkv", "ac3", "eac3", "caf"));
-
     public static boolean isAudioFile(File file) {
         if (file == null || !file.isFile()) return false;
-        return hasAudioExtension(file.getName());
-    }
-
-    static boolean hasAudioExtension(String name) {
-        int dot = name.lastIndexOf('.');
-        if (dot < 0 || dot == name.length() - 1) return false;
-        return AUDIO_EXTENSIONS.contains(name.substring(dot + 1).toLowerCase(Locale.ROOT));
+        return LocalAudioFiles.hasAudioExtension(file.getName());
     }
 
     public static Music fromLocalFile(File file) {
@@ -48,7 +33,7 @@ public final class LocalMusicLibrary {
     static Music fromIndex(String identity, String fileName, LocalAudioMetadata.Result meta) {
         long stableId = stableLong(identity);
         String title = meta != null && !meta.title.isEmpty()
-                ? meta.title : stripExtension(fileName);
+                ? meta.title : LocalAudioFiles.stripExtension(fileName);
         String artist = meta == null ? "" : meta.artist;
         String album = meta == null ? "" : meta.album;
         long duration = meta == null ? 0L : meta.durationMillis;
@@ -177,22 +162,6 @@ public final class LocalMusicLibrary {
         } catch (IOException broken) {
             return LibraryLocations.key(file.getAbsoluteFile().toPath());
         }
-    }
-
-    private static String stripExtension(String name) {
-        int dot = name.lastIndexOf('.');
-        return dot > 0 ? name.substring(0, dot) : name;
-    }
-
-    /** 与 {@code Music} 私有 stableLong 同一套 FNV-1a：身份语义必须完全一致。 */
-    private static long stableLong(String value) {
-        byte[] bytes = (value == null ? "" : value).getBytes(StandardCharsets.UTF_8);
-        long hash = 0xcbf29ce484222325L;
-        for (byte b : bytes) {
-            hash ^= b & 0xffL;
-            hash *= 0x100000001b3L;
-        }
-        return hash & Long.MAX_VALUE;
     }
 
 }

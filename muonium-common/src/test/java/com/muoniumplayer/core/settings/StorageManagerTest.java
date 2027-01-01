@@ -21,6 +21,28 @@ class StorageManagerTest {
         assertTrue(AccountStorage.android("Linux", java.util.Map.of(), true));
     }
 
+    @Test void privateProfileScopesBothLegacyAndActiveAccountPaths() throws Exception {
+        String property = "muonium.storage.privateProfile";
+        String previous = System.getProperty(property);
+        try {
+            System.setProperty(property, "true");
+            Path instance = Path.of("").toAbsolutePath().normalize();
+            Path legacy = instance.resolve("MuoniumPlayer/auth");
+            assertEquals(legacy, AccountStorage.processDirectory());
+            assertEquals(legacy, AccountStorage.directory(tmp.toFile()).toPath());
+            var portable = new StorageManager(legacy.getParent(), instance,
+                    StorageManager.Mode.PORTABLE, true, "", "");
+            assertFalse(portable.sharedAccounts);
+            assertEquals(legacy.resolve("portable/vault-v1"), portable.vault);
+            assertNull(portable.settings);
+            assertNull(portable.models);
+            assertNull(portable.runtime);
+        } finally {
+            if (previous == null) System.clearProperty(property);
+            else System.setProperty(property, previous);
+        }
+    }
+
     @Test void modeBoundaries() {
         var standard = layout(StorageManager.Mode.SHARED, "a");
         var isolated = layout(StorageManager.Mode.ISOLATED, "a");

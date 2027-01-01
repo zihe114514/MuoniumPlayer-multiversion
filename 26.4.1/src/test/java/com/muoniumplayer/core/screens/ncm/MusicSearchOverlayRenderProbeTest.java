@@ -928,7 +928,7 @@ class MusicSearchOverlayRenderProbeTest {
 
     /** 最小宿主：矩阵栈转给 Skija，其余能力这个探针用不到。 */
     private static void seedApi() {
-        OpenAPI stub = new OpenAPI() {
+        OpenAPI stub = new com.muoniumplayer.compat.mc.GameOpenAPI() {
             // 账号按钮可能首先初始化歌词设置，值对象需要真实的内存注册表。
             private final ValueManager values = new com.muoniumplayer.api.impl.ValueManagerImpl();
             public void registerEvent(EventHandler handler) {}

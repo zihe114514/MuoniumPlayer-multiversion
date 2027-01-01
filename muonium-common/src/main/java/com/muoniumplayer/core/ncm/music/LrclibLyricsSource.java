@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.utils.network.HttpUtils;
 
 import java.io.BufferedReader;
@@ -106,7 +106,7 @@ final class LrclibLyricsSource {
     /** LRC 文本 → LyricLine。复用全屏歌词页那个解析器（吃 LRC/增强 LRC）。 */
     private static List<LyricLine> parse(String lrcText) {
         try {
-            return com.muoniumplayer.core.screens.ncm.LyricParser.parseLyricText(lrcText, "", "");
+            return com.muoniumplayer.core.lyrics.LyricParser.parseLyricText(lrcText, "", "");
         } catch (Throwable failure) {
             return Collections.emptyList();
         }

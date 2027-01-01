@@ -2,7 +2,7 @@ package com.muoniumplayer.core.ncm.music.lyrics;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

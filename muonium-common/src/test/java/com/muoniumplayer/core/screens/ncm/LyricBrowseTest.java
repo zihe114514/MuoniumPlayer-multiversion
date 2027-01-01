@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.ncm.music.CloudMusic.PlaybackSnapshot;
 import org.junit.jupiter.api.Test;
 
@@ -29,8 +30,8 @@ class LyricBrowseTest {
         motion.apply(lines, top, -80, 1, 10000, false, false);
         motion.snapToPlayhead();
         motion.apply(lines, top, 45, 0, 0, false, true);
-        assertEquals(45, lines.get(0).posY);
-        assertEquals(145, lines.get(1).posY);
+        assertEquals(45, motion.layout.row(lines.get(0)).posY);
+        assertEquals(145, motion.layout.row(lines.get(1)).posY);
     }
 
     @Test void pausedClockAndDragPreviewUseSeparateInputs() {

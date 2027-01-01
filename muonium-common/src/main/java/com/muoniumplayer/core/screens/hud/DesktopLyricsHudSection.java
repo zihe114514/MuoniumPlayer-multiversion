@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.ncm.music.lyrics.LyricRequests;
@@ -31,14 +33,14 @@ final class DesktopLyricsHudSection {
                         "毛玻璃卡片，字会逐个点亮。"})
                     .illustrate(Preview.LYRICS);
 
-        return new Category("歌词设置", "游戏内歌词、获取顺序与全屏样式", 0xFF8C7CFF, HudSettingsIcons.MIC,
-                style(osdStyleChoice),
-                currentLine(),
-                otherLines(),
-                glow(),
-                karaoke(),
-                layout(),
-                blossom(),
+        return new Category("歌词设置", hasGameUi() ? "游戏内歌词、获取顺序与全屏样式" : "歌词来源、全屏歌词与背景", 0xFF8C7CFF, HudSettingsIcons.MIC,
+                style(osdStyleChoice).gameOnly(),
+                currentLine().gameOnly(),
+                otherLines().gameOnly(),
+                glow().gameOnly(),
+                karaoke().gameOnly(),
+                layout().gameOnly(),
+                blossom().gameOnly(),
                 sources(),
                 fullscreen(),
                 background());

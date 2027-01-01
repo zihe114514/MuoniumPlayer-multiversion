@@ -31,10 +31,6 @@ public class AudioSample extends SoundObject {
 	// 样品内的位置
 	protected long startFrameCountOffset = 0;
 
-	// 使isPlaying()返回true的辅助变量
-	// 调用play()之后的第二个，但音频数据尚未排队
-	private long isPlayingAtLeastUntil = 0;
-
 	public AudioSample(int frames) {
 		this(frames, false);
 	}
@@ -132,25 +128,19 @@ public class AudioSample extends SoundObject {
 	}
 
 	/**
-	 * 用于克隆的私有构造函数（见下方 getUnusedPlayer() 方法）
-	 * 检查此 audiosample 当前是否正在播放。
-	 **/
+	 * The callback belongs to this command from enqueue until stop or natural end. Polling
+	 * the engine's queue from another thread can observe it empty before the first buffer.
+	 * Losing ownership there makes pause a no-op and a later play stacks another voice.
+	 */
+	@Override
 	public boolean isPlaying() {
-		// 仅依赖dataQueue.hasMore()是有问题的，因为它可以
-		// 会同时导致误报（在一瞬间返回 true
-		// dataQueue.clear()已被调用）以及假阴性
-		// 会同时产生误报（在
-		// 但尚未传输到队列中）。AudioSample类
-		// 因此，在播放时手动将isPlaying布尔值设置为true
-		// 音频数据入队后短暂返回 false，
-		// 查询播放状态，我们根据其他
-		// 检查
-		if (this.isPlaying) {
-			// 如果队列为空，则将isPlaying设置为false ，除非队列太少
-			// 开始播放时为 true、停止时为 false；而且每次
-			this.isPlaying = this.player.dataQueue.hasMore() || System.currentTimeMillis() < this.isPlayingAtLeastUntil;
-		}
-		return this.isPlaying;
+		return activeCallback != null;
+	}
+
+	/** Only true after the audio reader has actually begun this command, including after a seek. */
+	public boolean hasStartedReading() {
+		PlaybackFinishedCallback callback = activeCallback;
+		return callback != null && callback.reading;
 	}
 
 	/**
@@ -334,19 +324,9 @@ public class AudioSample extends SoundObject {
 		this.setStartFrameCountOffset();
 		this.startFrame = startFrame;
 		QueueDataCommand cmd = this.player.dataQueue.createQueueDataCommand(this.sample, startFrame, numFrames);
-		// TODO setAutoStop(true) ?
-		// 始终使用当前采样播放器
-		PlaybackFinishedCallback callback = new PlaybackFinishedCallback();
-		activeCallback = callback;
-		cmd.setCallback(callback);
-		// TODO how to loop indefinitely??
-		// TODO 如何无限循环？？
-		// 首次播放之后*重复*的次数
+		// Negative loop counts mean repeat indefinitely.
 		cmd.setNumLoops(numLoops - 1);
-		// 任何负数都表示无限循环
-		this.player.getSynthesizer().queueCommand(cmd);
-		this.isPlayingAtLeastUntil = System.currentTimeMillis() + 50;
-		this.isPlaying = true;
+		queuePlayback(cmd);
 	}
 
 	private void loopInternal(int startFrame, int numFrames) {
@@ -451,7 +431,9 @@ public class AudioSample extends SoundObject {
 	// stop a replacement command, or turn a paused seek into end-of-track.
 	private volatile PlaybackFinishedCallback activeCallback;
 
-	private class PlaybackFinishedCallback implements UnitDataQueueCallback {
+	private final class PlaybackFinishedCallback implements UnitDataQueueCallback {
+		private volatile boolean reading;
+
 		public void finished(QueueDataEvent event) {
 			if (activeCallback != this) return;
 			lastEndNanos = System.nanoTime();
@@ -464,7 +446,9 @@ public class AudioSample extends SoundObject {
 		public void looped(QueueDataEvent event) {
 		}
 		public void started(QueueDataEvent event) {
-			if (activeCallback == this && firstReadNanos == 0L) firstReadNanos = System.nanoTime();
+			if (activeCallback != this) return;
+			reading = true;
+			if (firstReadNanos == 0L) firstReadNanos = System.nanoTime();
 		}
 	}
 
@@ -478,15 +462,24 @@ public class AudioSample extends SoundObject {
 	private void playInternal(int startFrame, int numFrames) {
 		super.play(); // 添加玩家
 		this.setStartFrameCountOffset();
-		// 只有queueImmediate()保证对.hasMore()的直接后续调用返回true
 		QueueDataCommand cmd = this.player.dataQueue.createQueueDataCommand(this.sample, startFrame, numFrames);
 		configurePlaybackCommand(cmd);
+		queuePlayback(cmd);
+	}
+
+	private void queuePlayback(QueueDataCommand command) {
 		PlaybackFinishedCallback callback = new PlaybackFinishedCallback();
+		command.setCallback(callback);
 		activeCallback = callback;
-		cmd.setCallback(callback);
-		this.player.getSynthesizer().queueCommand(cmd);
-		this.isPlayingAtLeastUntil = System.currentTimeMillis() + 50;
-		this.isPlaying = true;
+		try {
+			this.player.getSynthesizer().queueCommand(command);
+		} catch (RuntimeException | Error failure) {
+			if (activeCallback == callback) {
+				activeCallback = null;
+				super.stop();
+			}
+			throw failure;
+		}
 	}
 
 	public void play() {

@@ -3,9 +3,9 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Glyph;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Kind;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Segment;
-import com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricParser;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

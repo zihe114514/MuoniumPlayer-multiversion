@@ -31,7 +31,7 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
 
-import java.nio.charset.StandardCharsets;
+import static com.muoniumplayer.core.music.TrackIds.stableLong;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -2199,16 +2199,6 @@ public class Music {
         } catch (NumberFormatException ignored) {
             return stableLong(MusicPlatform.NETEASE.name() + ':' + nonNull(id) + ':' + nonNull(mid));
         }
-    }
-
-    private static long stableLong(String value) {
-        byte[] bytes = nonNull(value).getBytes(StandardCharsets.UTF_8);
-        long hash = 0xcbf29ce484222325L;
-        for (byte b : bytes) {
-            hash ^= b & 0xffL;
-            hash *= 0x100000001b3L;
-        }
-        return hash & Long.MAX_VALUE;
     }
 
     private static String nonNull(String value) {

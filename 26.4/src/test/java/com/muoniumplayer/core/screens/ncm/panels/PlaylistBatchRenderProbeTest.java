@@ -352,7 +352,7 @@ class PlaylistBatchRenderProbeTest {
     }
 
     private static void seedApi() {
-        OpenAPI stub = new OpenAPI() {
+        OpenAPI stub = new com.muoniumplayer.compat.mc.GameOpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}

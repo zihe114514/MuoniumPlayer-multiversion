@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.SPlayerIcons;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.update.Announcement;
@@ -55,7 +57,7 @@ public final class LoaderPromotionCard extends Panel {
     }
 
     public double place(double x, double y, double width, double heightBudget) {
-        Announcement next = width >= 265 && heightBudget >= (home ? 205 : 360)
+        Announcement next = hasGameUi() && width >= 265 && heightBudget >= (home ? 205 : 360)
                 ? AnnouncementChecker.loaderPromotion(home) : null;
         boolean changed = next != card;
         if (changed) {

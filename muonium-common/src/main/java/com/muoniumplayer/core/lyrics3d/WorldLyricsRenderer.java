@@ -2,7 +2,7 @@ package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.rendering.font.GpuTextGlow;
 import com.muoniumplayer.core.rendering.font.TextGlow;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.utils.logging.LogManager;
 import com.muoniumplayer.render.skija.GlGlyphWorker;
 import com.muoniumplayer.render.skija.GlLyricBatch;

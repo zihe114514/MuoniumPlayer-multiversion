@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.ncm.music.lyrics.LyricPriority;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 
@@ -10,7 +12,7 @@ import com.muoniumplayer.automix.model.FoliaModelManager;
 import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.settings.DesktopLyricSetting;
 import com.muoniumplayer.core.settings.HudConfig;
@@ -243,7 +245,11 @@ public final class HudSettingsModel {
             this.choiceHints = choiceHints;
         }
 
+        private boolean gameOnly;
+        Entry gameOnly() { gameOnly = true; return this; }
+
         public boolean isVisible() {
+            if (gameOnly && !hasGameUi()) return false;
             if (visibleWhen == null) return true;
             try { return visibleWhen.getAsBoolean(); } catch (RuntimeException ignored) { return false; }
         }
@@ -525,6 +531,9 @@ public final class HudSettingsModel {
         public final String icon;
         public final Entry[] entries;
 
+        private boolean gameOnly;
+        Group gameOnly() { gameOnly = true; return this; }
+
         Group(String title, String icon, Entry... entries) {
             this.title = title;
             this.icon = icon;
@@ -555,7 +564,8 @@ public final class HudSettingsModel {
             this.subtitle = subtitle;
             this.accent = accent;
             this.icon = icon;
-            this.groups = groups;
+            this.groups = hasGameUi() ? groups : java.util.Arrays.stream(groups)
+                    .filter(group -> !group.gameOnly).toArray(Group[]::new);
         }
 
         public int entryCount() {
@@ -957,12 +967,14 @@ public final class HudSettingsModel {
     }
 
     private static Category[] cache;
+    private static boolean gameModel;
 
     /**
      * 全部分类。结果被缓存：条目本身无状态（取值都走 Supplier），重复构造只是浪费。
      */
     public static Category[] categories() {
-        if (cache == null) {
+        if (cache == null || gameModel != hasGameUi()) {
+            gameModel = hasGameUi();
             cache = build();
             lockGlassGroup(cache);
         }
@@ -1009,22 +1021,27 @@ public final class HudSettingsModel {
     }
 
     private static Category[] build() {
-        return inPreferredOrder(new Category[] {
-                GeneralHudSection.create(),
-                PlaybackHudSection.create(),
-                DesktopLyricsHudSection.create(),
-                WorldLyricsHudSection.create(),
-                IslandHudSection.create(),
-                SongCardHudSection.create(),
-                SpectrumHudSection.create(),
-                AppearanceHudSection.create(),
-                RenderingHudSection.create(),
-                EntertainmentHudSection.create(),
-                EnvironmentHudSection.create(),
-                PresetsHudSection.create(),
-                PresetsHudSection.security(),
-                AboutHudSection.create()
-        });
+        List<Category> categories = new ArrayList<>();
+        categories.add(GeneralHudSection.create());
+        categories.add(PlaybackHudSection.create());
+        categories.add(DesktopLyricsHudSection.create());
+        if (hasGameUi()) {
+            categories.add(WorldLyricsHudSection.create());
+            categories.add(IslandHudSection.create());
+            categories.add(SongCardHudSection.create());
+            categories.add(SpectrumHudSection.create());
+        }
+        categories.add(AppearanceHudSection.create());
+        if (hasGameUi()) {
+            categories.add(RenderingHudSection.create());
+            categories.add(EntertainmentHudSection.create());
+            categories.add(EnvironmentHudSection.create());
+        }
+        categories.add(PresetsHudSection.create());
+        categories.add(PresetsHudSection.security());
+        categories.add(AboutHudSection.create());
+        Category[] catalog = categories.toArray(Category[]::new);
+        return gameModel ? inPreferredOrder(catalog) : catalog;
     }
 
     /** 「版本」那一行的标签：{@code MuoniumPlayer 2.6.1 · Minecraft 26.3-fabric}。 */

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.ThemeColorSource;
@@ -18,10 +20,10 @@ final class AppearanceHudSection {
         Entry themeChoice = choice("播放器主题", "选择基础主题和玻璃效果",
                 () -> NCMTheme.getCurrentName(), () -> applyTheme(NCMTheme.next()), themeChoices(), HudSettingsModel::setThemeChoice);
 
-        return new Category("外观设置", "播放器主题、真玻璃材质与布局", 0xFFE59AC8, HudSettingsIcons.PALETTE,
+        return new Category("外观设置", hasGameUi() ? "播放器主题、真玻璃材质与布局" : "播放器主题与布局", 0xFFE59AC8, HudSettingsIcons.PALETTE,
                 theme(themeChoice),
                 layout(),
-                glass());
+                glass().gameOnly());
     }
 
     private static Group theme(Entry themeChoice) {

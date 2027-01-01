@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.panels;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
 import com.muoniumplayer.core.download.DownloadCatalog;
 import com.muoniumplayer.core.interfaces.SharedConstants;
@@ -15,11 +17,10 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 import com.muoniumplayer.core.rendering.ui.container.Panel;
 import com.muoniumplayer.core.rendering.ui.motion.WidgetFeedback;
 import com.muoniumplayer.core.rendering.ui.control.NotificationBadge;
-import com.muoniumplayer.core.rendering.ui.widgets.BrandIconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.LabelWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
 import com.muoniumplayer.core.screens.ncm.HeaderMenuMotion;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.PlatformAppIcons;
 import com.muoniumplayer.core.screens.ncm.PlayerBarCache;
@@ -188,7 +189,7 @@ class SidebarHeader extends Panel {
         // 有未读公告时才出现，位置同 SPlayer 顶栏里那颗「有更新」按钮：紧跟在搜索区后面。
         SPlayerButton announcement = SPlayerButton.icon(SPlayerIcons.MEGAPHONE, SPlayerButton.Variant.TERTIARY)
                 .iconMotion(0, -1, -9)
-                .badge(AnnouncementChecker::hasUnread);
+                .badge(() -> hasGameUi() && AnnouncementChecker.hasUnread());
         announcement.setTooltip("公告");
         announcement.onPrimaryClick(() -> NCMScreen.getInstance().openAnnouncements());
         announcement.setBeforeRenderCallback(() -> announcement.setBounds(
@@ -199,7 +200,7 @@ class SidebarHeader extends Panel {
         this.settingsButton = SPlayerButton.icon(SPlayerIcons.SETTINGS, SPlayerButton.Variant.TERTIARY)
                 .iconMotion(0, 0, 7)
                 .active(() -> this.menuOpen)
-                .badge(AnnouncementChecker::hasUnread);
+                .badge(() -> hasGameUi() && AnnouncementChecker.hasUnread());
         this.settingsButton.setTooltip(() -> isMenuOpen() ? "" : "设置");
         this.settingsButton.onPrimaryClick(() -> {
             if (menuReveal <= .01f) {
@@ -242,7 +243,7 @@ class SidebarHeader extends Panel {
     @Override
     public void renderWidget(double mouseX, double mouseY, int wheel) {
         entrance.advance();
-        boolean nextUnread = AnnouncementChecker.hasUnread();
+        boolean nextUnread = hasGameUi() && AnnouncementChecker.hasUnread();
         boolean nextDownload = DownloadCatalog.shouldShowEntry();
         int nextMode = bar.search.selectedMode();
         boolean unchanged = account.refresh() && unread == nextUnread && download == nextDownload && searchMode == nextMode;
@@ -628,7 +629,7 @@ class SidebarHeader extends Panel {
             ThemedTextureIconWidget appIcon = PlatformAppIcons.widget(platform,
                     sourceGlyph(platform), sourceFont(platform), 0, 0, SOURCE_ICON_BOX);
             this.brand = appIcon != null ? appIcon : BrandVectorIcons.has(platform)
-                    ? new BrandIconWidget(platform, SOURCE_ICON_BOX)
+                    ? PlatformAppIcons.vector(platform, SOURCE_ICON_BOX)
                     : new LabelWidget(sourceGlyph(platform), sourceFont(platform));
             this.brand.setClickable(false);
             final boolean texture = appIcon != null;

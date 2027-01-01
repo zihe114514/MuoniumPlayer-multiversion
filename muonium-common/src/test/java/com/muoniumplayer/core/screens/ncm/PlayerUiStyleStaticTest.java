@@ -21,7 +21,7 @@ class PlayerUiStyleStaticTest {
     @Test
     @DisplayName("旧布局键不影响播放器尺寸、音源及音质的读写")
     void obsoleteLayoutKeysAreIgnored() throws IOException {
-        String config = read("com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java");
+        String config = read("com", "muoniumplayer", "core", "settings", "NCMPlayerConfig.java");
         assertFalse(config.contains("uiStyle"));
         assertFalse(config.contains("UiStyle"));
         for (String key : new String[]{"playerScale", "audioQuality", "musicSourcePlatform", "windowAdaptiveScale"}) {

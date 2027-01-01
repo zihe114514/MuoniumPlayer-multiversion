@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.playback.PlaybackWatchdog;
+
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import org.junit.jupiter.api.Test;
@@ -62,10 +64,10 @@ class PlaybackPresentationTest {
 
     @Test void abandonedAndExpiredPreparationsDoNotWaitForAnotherCompletion() {
         var job = new java.util.concurrent.FutureTask<Void>(() -> null);
-        assertNull(CloudMusic.preparationFailure(job, 89_999_999_999L));
-        assertNotNull(CloudMusic.preparationFailure(job, 90_000_000_000L));
+        assertNull(PlaybackWatchdog.preparationFailure(job, 89_999_999_999L));
+        assertNotNull(PlaybackWatchdog.preparationFailure(job, 90_000_000_000L));
         job.run();
-        assertNotNull(CloudMusic.preparationFailure(job, 1L));
-        assertNotNull(CloudMusic.preparationFailure(null, 1L));
+        assertNotNull(PlaybackWatchdog.preparationFailure(job, 1L));
+        assertNotNull(PlaybackWatchdog.preparationFailure(null, 1L));
     }
 }

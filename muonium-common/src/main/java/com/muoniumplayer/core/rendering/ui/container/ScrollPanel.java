@@ -10,7 +10,6 @@ import com.muoniumplayer.core.rendering.ScissorClipManager;
 import com.muoniumplayer.core.rendering.StencilClipManager;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.settings.TouchSettings;
 
 import java.util.ArrayList;
@@ -1067,7 +1066,7 @@ public class ScrollPanel extends AbstractWidget<ScrollPanel> {
     protected void paintScrollIndicator(double center, double top, double width, double length, double maximum,
                                          float opacity, boolean highlighted, boolean dragging) {
         if (opacity <= .015f) return;
-        int color = NCMScreen.getColor(NCMScreen.ColorType.SECONDARY_TEXT);
+        int color = api.widgetStyle().secondaryText();
         roundedRect(center - width * .5, top, width, length, width * .5,
                 RenderSystem.reAlpha(color, opacity * bar.opacity()));
     }

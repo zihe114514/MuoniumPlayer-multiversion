@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricLine;
 /**
  * 全屏歌词页一套展示样式的绘制入口。
  *

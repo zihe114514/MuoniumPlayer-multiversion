@@ -237,6 +237,7 @@ class PlaylistBatchRenderProbeTest {
                 .map(PlaylistWidget.class::cast).toList();
         assertEquals(2, cards.size());
         PlaylistWidget card = cards.get(0);
+        PlayerEntrance page = (PlayerEntrance) get(home, "pageEntrance");
         try (Surface surface = Surface.makeRasterN32Premul(WIDTH, HEIGHT)) {
             assertTrue(SkijaGfx.renderTo(surface.getCanvas(), () -> {
                 // The greeting first takes the grid width, then the cards wrap onto their own row.
@@ -248,6 +249,14 @@ class PlaylistBatchRenderProbeTest {
                 assertTrue(card.emphasizeAnim > 0 && card.emphasizeAnim < 1, "entry begins on this frame");
                 assertFalse(home.keepsCoverHover(x, y, x + 1, y));
                 for (int frame = 0; frame < SETTLE_FRAMES; frame++) grid.renderWidget(x, y, 0);
+                assertTrue(card.keepsCoverHover(x + 1, y - 1), "card hover must settle first");
+                // Rendering the grid alone omits HomePanel.onRender, which advances the page entrance.
+                // Supply the omitted ticks without a real-time sleep or a production fast path.
+                long start = System.nanoTime();
+                for (int frame = 0; frame <= SETTLE_FRAMES; frame++) {
+                    page.advance(start + frame * 60_000_000L, 1.0);
+                }
+                assertTrue(home.isIdleGrid(), "both the page and viewport must now be settled");
                 assertTrue(home.keepsCoverHover(x, y, x + 1, y - 1));
                 assertFalse(home.keepsCoverHover(x, grid.getY() - 1, x, y));
                 assertFalse(home.keepsCoverHover(x, y, card.getX() + 1, y));
@@ -462,7 +471,7 @@ class PlaylistBatchRenderProbeTest {
     }
 
     private static void seedApi() {
-        OpenAPI stub = new OpenAPI() {
+        OpenAPI stub = new com.muoniumplayer.compat.mc.GameOpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}

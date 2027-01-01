@@ -99,20 +99,7 @@ class SteadyPlaybackTest {
     }
 
     @Test void queuedDisconnectReleasesRegistrationAndAllowsImmediateReplay() throws Exception {
-        Engine engine = uninitializedEngine();
-        var synth = new SynthesisEngine(OpenALAudioDevice.createIfAvailable());
-        synth.setRealTime(false);
-        synth.start(48000, -1, 0, -1, 2);
-        try {
-            engine.synth = synth;
-            var units = Engine.class.getDeclaredField("addedUnits");
-            units.setAccessible(true);
-            units.set(engine, ConcurrentHashMap.newKeySet());
-            var volumes = new Multiply[]{new Multiply(), new Multiply()};
-            var field = Engine.class.getDeclaredField("volume");
-            field.setAccessible(true);
-            field.set(engine, volumes);
-            for (var volume : volumes) synth.add(volume);
+        withEngine((engine, synth) -> {
             for (int i = 0; i < 100; i++) {
                 var circuit = new JSynCircuit(new VariableRateStereoReader().output);
                 engine.play(circuit);
@@ -127,6 +114,94 @@ class SteadyPlaybackTest {
                 assertFalse(circuit.getOutput().isConnected());
                 assertTrue(engine.addedUnits.isEmpty());
             }
-        } finally { synth.stop(); }
+        });
+    }
+
+    @Test void queuedAndReadingCommandsCanBothBePausedWithoutLosingTheReadHead() throws Exception {
+        withEngine((engine, synth) -> {
+            var sample = new AudioSample(48000, 48000);
+            assertFalse(sample.isPlaying());
+            sample.play();
+            assertTrue(sample.isPlaying());
+            assertFalse(sample.hasStartedReading());
+            sample.pause();
+            synth.generateNextBuffer();
+            assertFalse(sample.isPlaying());
+            assertFalse(sample.player.dataQueue.hasMore());
+            assertEquals(0, sample.positionFrame());
+
+            sample.play();
+            synth.generateNextBuffer();
+            var queue = sample.player.dataQueue;
+            for (int i = 0; i < 128; ++i) queue.readNextMonoDouble(synth.getFramePeriod());
+            assertTrue(sample.hasStartedReading());
+            assertEquals(128, sample.positionFrame());
+            sample.pause();
+            synth.generateNextBuffer();
+            assertFalse(sample.isPlaying());
+            assertFalse(sample.hasStartedReading());
+            assertEquals(128, sample.positionFrame());
+
+            sample.play();
+            assertFalse(sample.hasStartedReading());
+            synth.generateNextBuffer();
+            queue.readNextMonoDouble(synth.getFramePeriod());
+            assertTrue(sample.hasStartedReading());
+            assertEquals(129, sample.positionFrame());
+            sample.stop();
+            synth.generateNextBuffer();
+            assertTrue(engine.addedUnits.isEmpty());
+        });
+    }
+
+    @Test void oldEndCannotStopAReplacementAndOnlyTheNewCommandFinishes() throws Exception {
+        withEngine((engine, synth) -> {
+            var sample = new AudioSample(3, 48000);
+            var ends = new java.util.concurrent.atomic.AtomicInteger();
+            sample.setOnFinished(ends::incrementAndGet);
+            var queue = sample.player.dataQueue;
+            sample.play();
+            synth.generateNextBuffer();
+            for (int i = 0; i < 3; ++i) queue.readNextMonoDouble(synth.getFramePeriod());
+            sample.jumpFrame(0);
+            queue.firePendingCallbacks();
+            assertTrue(sample.isPlaying());
+            assertFalse(sample.hasStartedReading());
+            assertEquals(0, ends.get());
+            synth.generateNextBuffer();
+            for (int i = 0; i < 3; ++i) queue.readNextMonoDouble(synth.getFramePeriod());
+            queue.firePendingCallbacks();
+            assertFalse(sample.isPlaying());
+            assertFalse(sample.hasStartedReading());
+            assertEquals(1, ends.get());
+            synth.generateNextBuffer();
+            assertTrue(engine.addedUnits.isEmpty());
+        });
+    }
+
+    private static void withEngine(java.util.function.BiConsumer<Engine, SynthesisEngine> exercise) throws Exception {
+        var singleton = Engine.class.getDeclaredField("singleton");
+        singleton.setAccessible(true);
+        Object previous = singleton.get(null);
+        Engine engine = uninitializedEngine();
+        var synth = new SynthesisEngine(OpenALAudioDevice.createIfAvailable());
+        synth.setRealTime(false);
+        synth.start(48000, -1, 0, -1, 2);
+        try {
+            engine.synth = synth;
+            var units = Engine.class.getDeclaredField("addedUnits");
+            units.setAccessible(true);
+            units.set(engine, ConcurrentHashMap.newKeySet());
+            var volumes = new Multiply[]{new Multiply(), new Multiply()};
+            var field = Engine.class.getDeclaredField("volume");
+            field.setAccessible(true);
+            field.set(engine, volumes);
+            for (var volume : volumes) synth.add(volume);
+            singleton.set(null, engine);
+            exercise.accept(engine, synth);
+        } finally {
+            singleton.set(null, previous);
+            synth.stop();
+        }
     }
 }

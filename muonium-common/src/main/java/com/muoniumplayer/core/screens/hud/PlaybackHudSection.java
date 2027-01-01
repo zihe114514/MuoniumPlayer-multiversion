@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.automix.config.AutomixSettings;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -27,7 +29,7 @@ final class PlaybackHudSection {
                 transitions(),
                 vocalModel(),
                 focus(),
-                broadcast(),
+                broadcast().gameOnly(),
                 output());
     }
 
@@ -102,7 +104,7 @@ final class PlaybackHudSection {
                                 "EQ 曲线".equals(selected) ? AutomixSettings.TransitionAnimationStyle.CURVE
                                         : AutomixSettings.TransitionAnimationStyle.RING);
                         if (AutomixSettings.isTransitionAnimationEnabled()) AutomixTransitionAnimation.preview();
-                    }).sample(MotionSample.TRANSITION).lockedWhen(() -> !AutomixSettings.isEnabled()
+                    }).sample(MotionSample.TRANSITION).gameOnly().lockedWhen(() -> !AutomixSettings.isEnabled()
                             || !AutomixSettings.isTransitionAnimationEnabled(), "开启无缝切换和过渡动画"),
             toggle("切点标记", "在进度条上标出交接点与重叠区间",
                     new BooleanSupplier() {
@@ -144,7 +146,7 @@ final class PlaybackHudSection {
                         public boolean getAsBoolean() { return AutomixSettings.isModelInferenceStatusEnabled(); }
                     }, new Runnable() {
                         public void run() { AutomixSettings.setModelInferenceStatusEnabled(!AutomixSettings.isModelInferenceStatusEnabled()); }
-                    }).lockedWhen(() -> !AutomixSettings.isEnabled() || !AutomixSettings.isFoliaEngine(), "开启无缝切换并选择智能混音"),
+                    }).gameOnly().lockedWhen(() -> !AutomixSettings.isEnabled() || !AutomixSettings.isFoliaEngine(), "开启无缝切换并选择智能混音"),
             action(() -> FoliaModelManager.statusLabel(FoliaModelManager.Kind.BEAT_THIS),
                     "供 Folia 识别节拍",
                     () -> installModel(FoliaModelManager.Kind.BEAT_THIS)).caption("安装"),
@@ -164,11 +166,11 @@ final class PlaybackHudSection {
     }
 
     private static Group focus() {
-        return new Group("切出游戏时", HudSettingsIcons.TUNE,
-            toggle("失焦压低音乐", "切出游戏时临时降低音量，返回后恢复",
+        return new Group(hasGameUi() ? "切出游戏时" : "窗口失焦时", HudSettingsIcons.TUNE,
+            toggle("失焦压低音乐", hasGameUi() ? "切出游戏时临时降低音量，返回后恢复" : "切换到其他窗口时降低音量，返回后恢复",
                     FocusVolumeDucker::isEnabled,
                     () -> FocusVolumeDucker.setEnabled(!FocusVolumeDucker.isEnabled())),
-            choice("压低到", "切出游戏后的音量，可设为静音",
+            choice("压低到", hasGameUi() ? "切出游戏后的音量，可设为静音" : "窗口失焦时的音量，可设为静音",
                     FocusVolumeDucker::getLevelLabel,
                     FocusVolumeDucker::cycleLevel,
                     FocusVolumeDucker.levelLabels(),

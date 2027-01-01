@@ -22,6 +22,21 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public class OpenAPIImpl extends OpenAPI implements HudRenderDemand.Hooks {
 
+    @Override public com.muoniumplayer.host.PlayerWindow playerWindow() {
+        return com.muoniumplayer.compat.mc.GameWindow.INSTANCE;
+    }
+    @Override public com.muoniumplayer.host.PlayerControls<ExtensionScreen> playerControls() {
+        return com.muoniumplayer.compat.mc.GamePlayerControls.INSTANCE;
+    }
+    @Override public String clientVersion() {
+        return com.muoniumplayer.MuoniumPlayerClient.MOD_VERSION + " / MC "
+                + com.muoniumplayer.MuoniumPlayerClient.MC_VERSION;
+    }
+
+    @Override public boolean isClientThread() {
+        return com.muoniumplayer.core.MuoniumPlayerExtension.isCallingFromMainThread();
+    }
+
     private final List<EventHandler> eventHandlers = new CopyOnWriteArrayList<>();
     private final List<ExtensionModule> modules = new CopyOnWriteArrayList<>();
     private final List<ExtensionWidget> widgets = new CopyOnWriteArrayList<>();

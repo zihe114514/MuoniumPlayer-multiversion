@@ -70,7 +70,7 @@ class ControlsBarRenderProbeTest {
         unsafe.putObject(unsafe.staticFieldBase(minecraftSingleton),
                 unsafe.staticFieldOffset(minecraftSingleton), fake);
 
-        OpenAPI stub = new OpenAPI() {
+        OpenAPI stub = new com.muoniumplayer.compat.mc.GameOpenAPI() {
             public void registerEvent(EventHandler handler) {}
             public void unregisterEvent(EventHandler handler) {}
             public void registerFeature(Object feature) {}

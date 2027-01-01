@@ -78,7 +78,7 @@ public final class OutputInfo {
         List<Field> dsp = new ArrayList<>();
         dsp.add(new Field("AUTOMIX", onOff(AutomixSettings.isEnabled())));
         dsp.add(new Field("蝰蛇音效", onOff(ViperRuntime.isEnabled())));
-        dsp.add(new Field("场景声学", onOff(AcousticsSettings.isEnabled())));
+        if (com.muoniumplayer.api.OpenAPI.hasGameUi()) dsp.add(new Field("场景声学", onOff(AcousticsSettings.isEnabled())));
         dsp.add(new Field("音量均衡", onOff(TrackLoudnessNormalization.isEnabled())));
         dsp.add(new Field("变速变调", tempoText()));
         sections.add(new Section("音频处理", dsp));

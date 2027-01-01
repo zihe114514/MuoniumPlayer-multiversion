@@ -1,11 +1,9 @@
 package com.muoniumplayer.core.rendering.ui.widgets;
 
-import com.muoniumplayer.core.ncm.music.MusicPlatform;
-import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.ui.AbstractWidget;
 
 /**
- * 一枚矢量品牌标识（{@link BrandVectorIcons}）。
+ * 业务调用方提供图标绘制方法，控件负责位置和透明度。
  *
  * <p>做成组件而不是在父组件的回调里直接画：它要跟着父组件的 {@code alpha} 一起淡入淡出
  * （账号头像位的品牌层整层是靠 {@code veil} 的 alpha 切换的），而组件树的 alpha 是自动相乘的。</p>
@@ -15,17 +13,22 @@ import com.muoniumplayer.core.rendering.ui.AbstractWidget;
  */
 public class BrandIconWidget extends AbstractWidget<BrandIconWidget> {
 
-    private final MusicPlatform platform;
+    @FunctionalInterface
+    public interface Painter {
+        void draw(double x, double y, double width, double height, int color);
+    }
 
-    public BrandIconWidget(MusicPlatform platform, double size) {
-        this.platform = platform;
+    private final Painter painter;
+
+    public BrandIconWidget(Painter painter, double size) {
+        this.painter = painter;
         this.setClickable(false);
         this.setBounds(size, size);
     }
 
     @Override
     public void onRender(double mouseX, double mouseY) {
-        BrandVectorIcons.drawIn(this.platform, this.getX(), this.getY(),
+        painter.draw(this.getX(), this.getY(),
                 this.getWidth(), this.getHeight(), this.getHexColor());
     }
 }

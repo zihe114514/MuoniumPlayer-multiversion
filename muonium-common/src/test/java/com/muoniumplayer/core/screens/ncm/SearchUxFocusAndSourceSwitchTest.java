@@ -64,7 +64,7 @@ class SearchUxFocusAndSourceSwitchTest {
 
         String screen = read(NCM_SCREEN);
         assertTrue(screen.contains("if (this.musicLyricsPanel == null")
-                        && screen.contains("isKeyComboCtrl(keyCode, Keyboard.KEY_F)")
+                        && screen.contains("controls().isFindShortcut(keyCode)")
                         && screen.contains("this.openMusicSearch();"),
                 "SPlayer 模式下 Ctrl+F 应直接唤起并聚焦搜索浮窗");
     }

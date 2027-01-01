@@ -5,7 +5,7 @@ import com.muoniumplayer.core.rendering.TextureManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
-import com.muoniumplayer.core.screens.ncm.PlayerIconAssets;
+import com.muoniumplayer.core.rendering.texture.IconTextureLoader;
 import com.muoniumplayer.core.utils.Location;
 import java.awt.Color;
 import java.util.function.Supplier;
@@ -70,7 +70,7 @@ public class ThemedTextureIconWidget extends InteractiveIconWidget<ThemedTexture
                 TextureManager manager = TextureManager.getInstance();
                 texture = manager.getTexture(iconLocation);
                 if (texture == null) {
-                    PlayerIconAssets.requestLoad(iconLocation);
+                    IconTextureLoader.requestLoad(iconLocation);
                 } else {
                     manager.bindTexture(iconLocation);
                     // 控件保持原来的线性采样；未到达的图片用已有字体字形兜底。

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm.together;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.ListenTogetherService;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
@@ -89,6 +91,8 @@ public final class ListenTogetherOverlay extends NcmSheet {
         if (page == Page.OVERVIEW && room.cancelLeave()) return;
         if (page == Page.JOIN) {
             back(this::showOfficialPage).run();
+        } else if (!hasGameUi()) {
+            dispose();
         } else if (page != Page.OVERVIEW) {
             // NcmSheet#back(Runnable) 把这次翻页标成反向，让 pageDelta 朝负向滑回总览页。
             back(this::showOverview).run();
@@ -115,9 +119,13 @@ public final class ListenTogetherOverlay extends NcmSheet {
     @Override
     public void onRender(double mouseX, double mouseY) {
         if (!closing && page == Page.OVERVIEW && home != null) {
-            if (builtWithRoom != (MpRelay.engaged() || otherRoom())
+            if (hasGameUi() && (builtWithRoom != (MpRelay.engaged() || otherRoom())
                     || builtWithRelay != (RelayAccess.available() || RelayAccess.hasUi())
-                    || builtForKugou != ListenTogetherService.ownedByKuGou()) showOverview();
+                    || builtForKugou != ListenTogetherService.ownedByKuGou())) showOverview();
+            if (!hasGameUi() && !ListenTogetherService.isEngaged()) {
+                showOfficialPage();
+                return;
+            }
             boolean busy = ListenTogetherService.getPhase() == ListenTogetherService.Phase.CONNECTING;
             boolean active = ListenTogetherService.isActive();
             connecting.setHidden(!busy);
@@ -129,13 +137,17 @@ public final class ListenTogetherOverlay extends NcmSheet {
     }
 
     private void showOverview() {
+        if (!hasGameUi() && !ListenTogetherService.isEngaged()) {
+            showOfficialPage();
+            return;
+        }
         beginPage();
         page = Page.OVERVIEW;
         submit = null;
         roomError = "";
         inviteField = null;
-        builtWithRoom = MpRelay.engaged() || otherRoom();
-        builtWithRelay = (RelayAccess.available() || RelayAccess.hasUi());
+        builtWithRoom = hasGameUi() && (MpRelay.engaged() || otherRoom());
+        builtWithRelay = hasGameUi() && (RelayAccess.available() || RelayAccess.hasUi());
         builtForKugou = ListenTogetherService.ownedByKuGou();
         boolean feature = builtWithRoom || builtWithRelay;
         Panel dialog = sheet(394, () -> {
@@ -158,7 +170,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
         var content = feed(body(officialRoom, () -> 48, () -> 68));
         room.build(strip(content, 312), officialRoom);
         home = section(dialog);
-        buildHome(home);
+        if (hasGameUi()) buildHome(home);
         addStatusLine(dialog);
     }
 
@@ -583,6 +595,7 @@ public final class ListenTogetherOverlay extends NcmSheet {
     }
 
     private void addTitle(Panel dialog, String titleText, String subtitleText) {
-        subHeader(dialog, back(this::showOverview), () -> titleText, () -> subtitleText, ListenTogetherOverlay::accent);
+        subHeader(dialog, hasGameUi() ? back(this::showOverview) : this::dispose,
+                () -> titleText, () -> subtitleText, ListenTogetherOverlay::accent);
     }
 }

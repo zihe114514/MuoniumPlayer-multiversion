@@ -2,7 +2,7 @@ package com.muoniumplayer.core.lyrics3d;
 
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import com.muoniumplayer.render.skija.SkijaText;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;

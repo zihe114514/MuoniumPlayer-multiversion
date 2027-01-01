@@ -41,7 +41,7 @@
 4. **Angelica `GLSMRedirector` 隔离（`RawGl` + `AngelicaBridge`）**：
    - Angelica 2.2.x 的 `GLSMRedirector` 会把字节码里所有 `org/lwjgl/opengl/GL*` 静态调用（即使带 `@Lwjgl3Aware`）改写进 `GLStateManager` 缓存，导致 `SkijaHost.GlSnapshot.restore()` 被静默吞成空操作，进而触发 3D 世界漆黑/闪烁或 `NoSuchMethodError`；
    - 因此 `SkijaHost`、`ScreenCapture` 以及经 ASM 重路由的 `GlassBackdrop` / `SkijaTrailRenderer` / `SkijaGlBlit` 必须经 `RawGl`（运行期 `MethodHandles` 直通原生 LWJGL 3）操作真实 GPU；帧外封面上传经 `AngelicaBridge` 对接 `GLSMTextures`（未安装 Angelica 时自动回退原生 LWJGL 3）；帧末调用 `AngelicaBridge.invalidateFfpProgram()` 刷新 Angelica FFP 缓存。
-5. **树内覆写的 6 个共享文件**：`client/build.gradle` 在挂载共享源时排除了 `KeyboardUtils.java`、`MuoniumPlayerExtension.java`、`OnboardingOverlay.java`、`AcousticGeometry.java`、`DxProbe.java`、`LanMpPlatform.java`，并在 `client/src/main/java` 提供 1.7.10 最小适配副本；修改共享层对应文件时需同步检查本树副本。
+5. **树内覆写的 6 个共享文件**：`client/build.gradle` 在挂载共享源时排除了 `KeyboardUtils.java`、`MuoniumPlayerExtension.java`、`OnboardingOverlay.java`、`AcousticGeometry.java`、`DxProbe.java`、`LanMpPlatform.java`，并在 `client/src/main/java` 提供 1.7.10 最小适配副本；修改共享层对应文件时需同步检查本树副本。 另排除现代 GameOpenAPI，本树的 OpenAPIImpl 直接提供原有游戏窗口、线程、输入和客户端版本，不增加另一份 GameOpenAPI。
 6. **视角与节拍**：CineProbe 在客户端 tick 末尾采样并恢复视角与 HUD，PlayerEffects 消费共享姿态和 MusicSpin、TransparentMode。帧末合成黑边。改目标须重跑 PlayerTransformerTest，并实测 Angelica、切屏、退出、受伤和输入归还。离线 ASM 验证不能代替运行时注入验证。
 
 ## 独立 UI 输出（2026-12-28）

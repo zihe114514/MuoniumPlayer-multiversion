@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.widget.impl;
 
 import com.muoniumplayer.api.enums.EnumChatColor;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;

@@ -5,7 +5,7 @@ import com.muoniumplayer.core.ncm.music.PlaybackSession;
 import com.muoniumplayer.core.ncm.music.PlaybackPerformance;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.User;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import com.muoniumplayer.core.utils.other.multithreading.MultiThreadingUtil;
 

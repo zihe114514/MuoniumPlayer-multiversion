@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*" UpgradeCode="01A2CF2D-CB72-7572-A38F-E5363C081043"
+           Name="MuoniumPlayer" Manufacturer="MuoniumPlayer Team" Version="$(var.Version)"
+           Language="2052" Codepage="936">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" SummaryCodepage="936"
+             Description="MuoniumPlayer 独立桌面播放器" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="已安装较新版本的 MuoniumPlayer。" />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+    <Icon Id="Muonium.ico" SourceFile="$(var.Build)\muonium.ico" />
+    <Property Id="ARPPRODUCTICON" Value="Muonium.ico" />
+    <Property Id="INSTALLSHORTCUTS" Value="1" Secure="yes" />
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="PlayerInstallLocation" Root="HKCU" Key="Software\MuoniumPlayer\Desktop"
+                      Name="InstallLocation" Type="raw" Win64="yes" />
+    </Property>
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <UIRef Id="WixUI_InstallDir" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.Build)\license.rtf" />
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="INSTALLFOLDER" Name="MuoniumPlayer App">
+          <Component Id="PlayerFiles" Guid="70B3B676-C593-49FF-98BA-8DF0C6C1AB99">
+            <RegistryValue Root="HKCU" Key="Software\MuoniumPlayer\Desktop" Name="InstallLocation"
+                           Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+            <?include files.wxi ?>
+            <RemoveFolder Id="RemoveApp" On="uninstall" />
+          </Component>
+          <Directory Id="FontLibrary" Name="lib">
+            <Component Id="FontResources" Guid="33DEAC5A-90D4-424B-A886-84A49C5AC9D7">
+              <RegistryValue Root="HKCU" Key="Software\MuoniumPlayer\Desktop" Name="FontConfig"
+                             Type="string" Value="[FontLibrary]" KeyPath="yes" />
+              <File Id="FontConfig" Source="$(var.Payload)\lib\fontconfig.bfc" />
+              <RemoveFolder Id="RemoveLib" On="uninstall" />
+            </Component>
+          </Directory>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Component Id="PlayerMenu" Guid="F883D365-80D6-4532-B555-1AB0463B31B5">
+          <Condition>INSTALLSHORTCUTS = "1"</Condition>
+          <Shortcut Id="MusicMenu" Name="MuoniumPlayer" Description="打开 MuoniumPlayer 桌面播放器"
+                    Target="[INSTALLFOLDER]MuoniumPlayer.exe" Icon="Muonium.ico" WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKCU" Key="Software\MuoniumPlayer\Desktop" Name="StartMenu"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+      <Directory Id="DesktopFolder">
+        <Component Id="PlayerDesktop" Guid="5E7DB1C9-6946-420E-84FE-BE06AB98263C">
+          <Condition>INSTALLSHORTCUTS = "1"</Condition>
+          <Shortcut Id="MusicDesktop" Name="MuoniumPlayer" Description="打开 MuoniumPlayer 桌面播放器"
+                    Target="[INSTALLFOLDER]MuoniumPlayer.exe" Icon="Muonium.ico" WorkingDirectory="INSTALLFOLDER" />
+          <RegistryValue Root="HKCU" Key="Software\MuoniumPlayer\Desktop" Name="DesktopShortcut"
+                         Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </Directory>
+    <Feature Id="DesktopPlayer" Level="1" Title="MuoniumPlayer" Absent="disallow">
+      <ComponentRef Id="PlayerFiles" />
+      <ComponentRef Id="FontResources" />
+      <ComponentRef Id="PlayerMenu" />
+      <ComponentRef Id="PlayerDesktop" />
+    </Feature>
+  </Product>
+</Wix>

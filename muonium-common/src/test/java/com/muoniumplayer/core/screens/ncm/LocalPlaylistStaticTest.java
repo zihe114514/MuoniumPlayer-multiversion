@@ -85,7 +85,7 @@ class LocalPlaylistStaticTest {
                 ".release(QishuiCloudPlaylistSheet::dispose)");
         assertTrue(body.contains("return layers.owner() != null;"));
         assertTrue(body.contains("layers.draw(input.forTarget(Target.MODAL),"));
-        assertTrue(body.contains("if (layers.key(typedChar, keyCode, keyCode == Keyboard.KEY_ESCAPE)) return;"));
+        assertTrue(body.contains("if (layers.key(typedChar, keyCode, keyCode == controls().escapeKey())) return;"));
         int click = indexOf(body, "if (layers.click(mouseX, mouseY, mouseButton)) return;", "模态点击");
         assertTrue(click < indexOf(body, "this.basePanel.onMouseClickReceived(", "底层点击"));
     }

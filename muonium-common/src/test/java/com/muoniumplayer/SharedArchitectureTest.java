@@ -16,10 +16,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SharedArchitectureTest {
-    private static final String MUSIC = "edge com.muoniumplayer.core.ncm.music.";
     private static final String SCREEN = "com.muoniumplayer.core.screens.ncm.";
-    private static final Set<String> LEGACY_TYPES = Set.of(SCREEN + "LyricLine", SCREEN + "LyricParser",
-            SCREEN + "LyricDuetGroups", SCREEN + "NCMPlayerConfig");
 
     @Test
     void sharedLayersDoNotAcquireMorePageDependencies() throws IOException {
@@ -39,13 +36,9 @@ class SharedArchitectureTest {
         current.forEach(SharedArchitectureTest::checkRetiredDependencies);
     }
 
-    // 即使误将测量报告整份覆盖基线，也不能重新允许播放代码操作屏幕或 HUD。
+    // No historic exception remains. Replacing the baseline must not allow a new reverse dependency.
     private static void checkRetiredDependencies(String row) {
-        assertFalse(row.startsWith("edge com.muoniumplayer.core.rendering.ui.ScrollInput -> "), row);
-        if (!row.startsWith("edge ") || !ArchitectureScan.isPlayback(row.substring(5, row.indexOf(" -> ")))) return;
-        String target = row.substring(row.indexOf(" -> ") + 4, row.indexOf('\t'));
-        assertTrue(LEGACY_TYPES.contains(target), row);
-        assertFalse(row.startsWith(MUSIC + "CloudMusic -> " + SCREEN + "LyricParser\t"), row);
+        assertFalse(row.startsWith("edge "), row);
     }
 
     @Test
@@ -74,6 +67,20 @@ class SharedArchitectureTest {
                 """);
         assertEquals(List.of("edge com.muoniumplayer.core.ncm.qq.Login -> "
                 + SCREEN + "AccountManagerOverlay\t1"), ArchitectureScan.scan(root).baseline());
+    }
+
+    @Test
+    void playerPreferencesCannotDelegateBackToTheScreen(@TempDir Path root) throws IOException {
+        Path source = Files.createDirectories(root.resolve("muonium-common/src/main/java"));
+        Path party = Files.createDirectories(root.resolve("mpparty-common/src/main/java"));
+        Files.writeString(party.resolve("Room.java"), "class Room {}");
+        Files.writeString(source.resolve("NCMPlayerConfig.java"), """
+                package com.muoniumplayer.core.settings;
+                import com.muoniumplayer.core.screens.ncm.NCMScreen;
+                class NCMPlayerConfig {}
+                """);
+        assertEquals(List.of("edge com.muoniumplayer.core.settings.NCMPlayerConfig -> "
+                + SCREEN + "NCMScreen\t1"), ArchitectureScan.scan(root).baseline());
     }
 
     @Test

@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.ui.motion.SettingsMotion;
 import com.muoniumplayer.core.rendering.ui.motion.Tween;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -73,7 +75,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         nextRefresh = now + 500_000_000L;
         readings = List.of(new Section("近期中位数 / P95 · 毫秒 · 每项最多 128 次", List.of(
                 timing("起播到首帧", Metric.START), timing("手动切歌", Metric.SWITCH),
-                timing("自然换曲间隔", Metric.GAP), timing("HUD 帧间隔", Metric.FRAME),
+                timing("自然换曲间隔", Metric.GAP), timing(hasGameUi() ? "HUD 帧间隔" : "界面帧间隔", Metric.FRAME),
                 timing("普通预备", Metric.PREPARE), timing("自动混音", Metric.ARM),
                 timing("缓存准备", Metric.CACHE), timing("取址", Metric.URL),
                 timing("整曲下载", Metric.DOWNLOAD), timing("文件解码", Metric.DECODE),
@@ -153,6 +155,15 @@ public final class OutputInfoOverlay extends SPlayerDialog {
         var dsp = meter.snapshot();
         var device = OpenALAudioDevice.diagnostics();
         String peak = dsp.peak() > 0 ? String.format(Locale.ROOT, "%.2f dBFS", 20 * Math.log10(dsp.peak())) : "—";
+        var processing = new java.util.ArrayList<Field>();
+        processing.add(new Field("峰值", peak));
+        processing.add(new Field("超满幅样本", Long.toString(dsp.over())));
+        processing.add(new Field("异常样本", Long.toString(dsp.invalid())));
+        processing.add(new Field("超时块", Long.toString(dsp.slow())));
+        processing.add(new Field("ViPER", ms(dsp.viperMs())));
+        if (hasGameUi()) processing.add(new Field("场景声学", ms(dsp.roomMs())));
+        processing.add(new Field("总线处理", ms(dsp.totalMs())));
+        processing.add(new Field("已测块", Long.toString(dsp.blocks())));
         readings = List.of(new Section("音乐输出 · 当前设备", List.of(
                 new Field("源采样率", hz(source.rate)),
                 new Field("DSP", hz(dsp.rate())),
@@ -163,11 +174,7 @@ public final class OutputInfoOverlay extends SPlayerDialog {
                 new Field("耗尽重启", device == null ? "—" : device.drainedRestarts() + " 次"),
                 new Field("设备重开", device == null ? "—" : device.reopens() + " 次"),
                 new Field("卷积最慢", meter.convolutionPeakMs() == 0 ? "—" : ms(meter.convolutionPeakMs())))),
-                new Section("诊断期间 · 总线峰值与近期 P99", List.of(
-                new Field("峰值", peak), new Field("超满幅样本", Long.toString(dsp.over())),
-                new Field("异常样本", Long.toString(dsp.invalid())), new Field("超时块", Long.toString(dsp.slow())),
-                new Field("ViPER", ms(dsp.viperMs())), new Field("场景声学", ms(dsp.roomMs())),
-                new Field("总线处理", ms(dsp.totalMs())), new Field("已测块", Long.toString(dsp.blocks())))));
+                new Section("诊断期间 · 总线峰值与近期 P99", List.copyOf(processing)));
         return readings;
     }
 

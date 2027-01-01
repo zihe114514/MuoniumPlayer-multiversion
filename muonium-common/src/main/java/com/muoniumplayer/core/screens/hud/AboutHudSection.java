@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
 import com.muoniumplayer.core.update.AnnouncementChecker;
 import com.muoniumplayer.core.update.UpdateChecker;
@@ -13,6 +15,9 @@ final class AboutHudSection {
     // 关于：版本、更新、公告。数据都来自 UpdateChecker —— 它由各版本树的入口用那棵树自己的
     // MOD_VERSION / MC_VERSION 启动，所以这里不用再各树写一遍常量。
     static Category create() {
+        if (!hasGameUi()) return new Category("about", "关于", "MuoniumPlayer 桌面版", 0xFF9AA6B8, HudSettingsIcons.INFO,
+                new Group("版本", HudSettingsIcons.INFO, info("MuoniumPlayer", "桌面版",
+                        () -> "桌面版 " + com.muoniumplayer.core.MuoniumPlayerExtension.VERSION)));
         return new Category("about", "关于", "版本、更新与公告", 0xFF9AA6B8, HudSettingsIcons.INFO,
                 versions(),
                 notices());

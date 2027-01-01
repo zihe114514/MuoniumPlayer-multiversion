@@ -935,7 +935,7 @@ public abstract class NcmSheet extends NCMPanel {
             glyph(host, fallbackGlyph, fallbackFont, cx, cy, color);
             return;
         }
-        final BrandIconWidget mark = new BrandIconWidget(platform, size);
+        final BrandIconWidget mark = PlatformAppIcons.vector(platform, size);
         host.addChild(mark);
         mark.setBeforeRenderCallback(() -> {
             mark.setColor(color.getAsInt());

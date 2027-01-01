@@ -1,22 +1,25 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import java.util.Arrays;
 import java.util.List;
 
-/** Immutable qplayer geometry, independent of playhead, opacity and spring state. */
+/** Panel-local geometry and references to the same panel’s per-glyph lift buffers. */
 final class LyricWordPlacement {
     final double[] x, widths;
     final int[] row, first, last;
     final String[][] glyphs;
     final double[][] charAdvances;
+    final double[][] lifts;
     final long[][] charStarts;
     final double columnLeft, columnWidth;
     final boolean rightAligned;
     final CFontRenderer font;
     final long fontRevision, lineRevision;
 
-    private LyricWordPlacement(LyricLine line, CFontRenderer font, double columnLeft,
+    private LyricWordPlacement(LyricLine line, LyricLineMetrics metrics, CFontRenderer font, double columnLeft,
                                double columnWidth, boolean rightAligned, double[] x,
                                double[] widths, int[] row, int rowCount) {
         this.font = font;
@@ -34,11 +37,13 @@ final class LyricWordPlacement {
         Arrays.fill(last, -1);
         glyphs = new String[x.length][];
         charAdvances = new double[x.length][];
+        lifts = new double[x.length][];
         charStarts = new long[x.length][];
         for (int i = 0; i < x.length; i++) {
             if (first[row[i]] < 0) first[row[i]] = i;
             last[row[i]] = i;
             String text = line.words.get(i).word;
+            lifts[i] = metrics.word(line.words.get(i)).emphasizes;
             glyphs[i] = new String[text.length()];
             charAdvances[i] = new double[text.length()];
             charStarts[i] = new long[text.length()];
@@ -73,7 +78,7 @@ final class LyricWordPlacement {
                 && Math.abs(columnWidth - width) <= .5;
     }
 
-    static LyricWordPlacement build(LyricLine line, CFontRenderer font, double left,
+    static LyricWordPlacement build(LyricLine line, LyricLineMetrics metrics, CFontRenderer font, double left,
                                     double width, boolean rightAligned) {
         List<LyricLine.Word> words = line.words;
         int count = words.size();
@@ -101,6 +106,6 @@ final class LyricWordPlacement {
             xs[i] = rowCursor[rows[i]];
             rowCursor[rows[i]] += widths[i];
         }
-        return new LyricWordPlacement(line, font, left, width, rightAligned, xs, widths, rows, row + 1);
+        return new LyricWordPlacement(line, metrics, font, left, width, rightAligned, xs, widths, rows, row + 1);
     }
 }

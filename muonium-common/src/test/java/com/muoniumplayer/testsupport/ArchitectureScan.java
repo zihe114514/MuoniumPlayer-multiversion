@@ -115,7 +115,7 @@ public final class ArchitectureScan {
 
     /** 音源和账号迁到各自平台后仍受播放层约束。 */
     public static boolean isPlayback(String type) {
-        return type.startsWith(ROOT + "core.ncm.") || type.startsWith(ROOT + "playback.");
+        return type.startsWith(ROOT + "core.lyrics.") || type.startsWith(ROOT + "core.ncm.") || type.startsWith(ROOT + "playback.");
     }
 
     private static boolean forbidden(String owner, String target) {
@@ -123,8 +123,9 @@ public final class ArchitectureScan {
         boolean playback = isPlayback(owner);
         boolean page = target.startsWith(ROOT + "core.screens.") || target.startsWith(ROOT + "features.")
                 || target.startsWith(ROOT + "party.ui.");
-        return playback && target.startsWith(ROOT + "core.widget.")
-                || (base || playback) && page || base && isPlayback(target);
+        boolean playerConfig = owner.equals(ROOT + "core.settings.NCMPlayerConfig");
+        return (playback || playerConfig) && target.startsWith(ROOT + "core.widget.")
+                || (base || playback || playerConfig) && page || base && isPlayback(target);
     }
 
     private static String group(String type) {

@@ -1,5 +1,8 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricDuetGroups;
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.automix.ui.AutomixCuePainter;
 
 import com.muoniumplayer.compat.lwjgl2.Keyboard;
@@ -99,6 +102,10 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
      * 只有经典样式走它，别的样式各自有自己的一套运动。
      */
     private final LyricScrollMotion scrollMotion = new LyricScrollMotion();
+
+    private LyricLineMetrics metrics(LyricLine line) {
+        return scrollMotion.layout.row(line);
+    }
     /** 每帧算出的文档坐标，按行数复用；这是渲染热路径，不值得每帧新建一个数组。 */
     private double[] lyricDocTop = new double[0];
     /** qplayer 组模型：首行、末行（排他结束约定在此为包含）。 */
@@ -353,7 +360,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 LyricLine line = lines.get(index);
                 if (line.isBreakLine) return;
                 double columnWidth = LyricDuetGroups.columnWidth(viewport.width, line.duetSlot);
-                line.computeHeight(LyricLineLayout.wrapWidth(columnWidth));
+                metrics(line).computeHeight(line, LyricLineLayout.wrapWidth(columnWidth));
                 // Only warm native text geometry for the reading window, not thousands of offscreen glyphs.
                 if (Math.abs(index - preparedAnchor) <= LyricPreparationQueue.RADIUS) {
                     if (!line.words.isEmpty()) {
@@ -363,10 +370,10 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                         for (LyricLine.Word word : line.words) font.prepareText(word.word);
                         LyricGraphemeTimeline.of(line);
                     } else {
-                        for (String row : line.wrappedRows(font, line.lyric, LyricLineLayout.wrapWidth(columnWidth))) font.prepareText(row);
+                        for (String row : metrics(line).wrappedRows(font, line.lyric, LyricLineLayout.wrapWidth(columnWidth))) font.prepareText(row);
                     }
                     if (line.translationText != null) {
-                        for (String row : line.wrappedRows(translationFont, line.translationText, columnWidth)) {
+                        for (String row : metrics(line).wrappedRows(translationFont, line.translationText, columnWidth)) {
                             translationFont.prepareText(row);
                         }
                     }
@@ -418,11 +425,13 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     }
 
     public static void updateLyricPositionsImmediate(double width) {
-        LyricLineLayout.place(width, getCurrentViewportAnchorY(), CloudMusic.currentLyric, getLyricLineSpacing());
+        MusicLyricsPanel panel = NCMScreen.getInstance().musicLyricsPanel;
+        if (panel != null) panel.scrollMotion.layout.place(width, getCurrentViewportAnchorY(), CloudMusic.currentLyric, getLyricLineSpacing());
     }
 
     public static void updateLyricPositionsImmediate(double width, double playbackProgress) {
-        LyricLineLayout.place(width, getCurrentViewportAnchorY(), CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
+        MusicLyricsPanel panel = NCMScreen.getInstance().musicLyricsPanel;
+        if (panel != null) panel.scrollMotion.layout.place(width, getCurrentViewportAnchorY(), CloudMusic.findCurrentLyric(playbackProgress), getLyricLineSpacing());
     }
 
     private static double getCurrentViewportAnchorY() {
@@ -484,19 +493,17 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     /** Reset only the reading window; keep the height/word geometry prepared before the click. */
     private void resetVisibleLyricStatus() {
         List<LyricLine> lines = CloudMusic.lyrics;
-        int anchor = Math.max(0, lines.indexOf(CloudMusic.currentLyric));
-        int from = 0;
-        int to = lines.size();
-        for (int i = from; i < to; i++) {
-            LyricLine line = lines.get(i);
-            line.shouldUpdatePosition = false;
-            line.delayTimer.reset();
-            for (LyricLine.Word word : line.words) java.util.Arrays.fill(word.emphasizes, 0);
+        for (LyricLine line : lines) {
+            LyricLineMetrics row = metrics(line);
+            row.shouldUpdatePosition = false;
+            row.clearEmphasis();
         }
     }
 
     /** Release the native fluid compositor when the panel is removed from the screen. */
     public void dispose() {
+        scrollMotion.layout.clear();
+        qplayerPlacementCache.clear();
         fluidLyricBackground.dispose();
         foliaBackground.dispose();
         coverBackdrop.reset();
@@ -726,13 +733,14 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             for (int k = renderStart; k < renderEnd; k++) {
                 LyricLine lyric = lines.get(k);
                 if (lyric == null || lyric.isBreakLine) continue;
-                if (lyric.posY + lyric.height + browse.offset() < lyricsViewportTop - 32.0) continue;
-                if (lyric.posY + browse.offset() > lyricsViewportBottom + 32.0) continue;
+                LyricLineMetrics row = metrics(lyric);
+                if (row.posY + row.height + browse.offset() < lyricsViewportTop - 32.0) continue;
+                if (row.posY + browse.offset() > lyricsViewportBottom + 32.0) continue;
 
                 int groupIndex = qplayerLineToGroup[k];
                 float activeK = groupIndex >= 0 ? qplayerActiveK(groupIndex, songProgress) : 0f;
-                lyric.alpha = activeK;
-                lyric.hoveringAlpha = Interpolations.interpolate(lyric.hoveringAlpha,
+                row.alpha = activeK;
+                row.hoveringAlpha = Interpolations.interpolate(row.hoveringAlpha,
                         k == hoveredLine ? 1f : 0f, 0.2f);
 
             }
@@ -744,7 +752,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 int order = qplayerLineToGroup[k] - playbackGroup;
                 float blur = blurCanvas == null || qplayerLineToGroup[k] < 0 ? 0f :
                         (float) LyricPlaybackFocus.blur(
-                                order, lyric.timestamp - songProgress, Math.max(lyric.alpha, lyric.hoveringAlpha));
+                                order, lyric.timestamp - songProgress, Math.max(metrics(lyric).alpha, metrics(lyric).hoveringAlpha));
                 drawFocusedLyric(blurCanvas, lyric, k, blur, songProgress, alpha, lyricViewport, anchorY, fontHeight);
             }
 
@@ -774,12 +782,12 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         for (int k = start; k < end; k++) {
             LyricLine lyric = lines.get(k);
             if (lyric == null || lyric.isBreakLine) continue;
-            double rowTop = lyric.posY + browse.offset();
-            if (rowTop + lyric.height < viewport.top - 32 || rowTop > viewport.bottom() + 32) continue;
+            double rowTop = metrics(lyric).posY + browse.offset();
+            if (rowTop + metrics(lyric).height < viewport.top - 32 || rowTop > viewport.bottom() + 32) continue;
             double columnWidth = LyricDuetGroups.columnWidth(viewport.width, lyric.duetSlot);
             double columnLeft = LyricDuetGroups.columnLeft(viewport.left, viewport.width, lyric.duetSlot);
             int rows = lyric.words.isEmpty()
-                    ? lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth)).length
+                    ? metrics(lyric).wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth)).length
                     : qplayerPlacement(lyric, lyric.words, columnLeft, LyricLineLayout.wrapWidth(columnWidth),
                             LyricDuetGroups.rightAligned(lyric.duetSlot)).first.length;
             if (rows == 0) continue;
@@ -787,7 +795,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             double paintedHeight = mainTextHeight;
             if (lyric.translationText != null && !lyric.translationText.isBlank()) {
                 CFontRenderer translationFont = FontManager.pf34bold;
-                int translationRows = lyric.wrappedRows(translationFont, lyric.translationText,
+                int translationRows = metrics(lyric).wrappedRows(translationFont, lyric.translationText,
                         LyricLineLayout.wrapWidth(columnWidth)).length;
                 if (translationRows > 0) {
                     double translationBottom = (rows - 1) * fontHeight + fontHeight * .85 + 8
@@ -879,8 +887,8 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
 
     private boolean visibleLyric(LyricLine lyric, double top, double bottom) {
         if (lyric == null || lyric.isBreakLine) return false;
-        double y = lyric.posY + browse.offset();
-        return y + lyric.height >= top - 32 && y <= bottom + 32;
+        double y = metrics(lyric).posY + browse.offset();
+        return y + metrics(lyric).height >= top - 32 && y <= bottom + 32;
     }
 
     private void drawFocusedLyric(io.github.humbleui.skija.Canvas canvas, LyricLine lyric, int index,
@@ -893,9 +901,9 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             return;
         }
         float pad = sigma * 3 + 8;
-        double y = lyric.posY + browse.offset();
+        double y = metrics(lyric).posY + browse.offset();
         var area = LyricBlurClip.layer(viewport.left, viewport.top, viewport.left + viewport.width,
-                viewport.bottom(), y, y + lyric.height, pad);
+                viewport.bottom(), y, y + metrics(lyric).height, pad);
         if (area == null) return;
         try (var paint = new io.github.humbleui.skija.Paint()) {
             paint.setImageFilter(edgeBlurFilter(sigma));
@@ -938,7 +946,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             double columnWidth = LyricDuetGroups.columnWidth(viewportWidth, lyric.duetSlot);
             double columnLeft = LyricDuetGroups.columnLeft(viewportLeft, viewportWidth, lyric.duetSlot);
             boolean columnRightAligned = LyricDuetGroups.rightAligned(lyric.duetSlot);
-            double renderBaseY = lyric.posY + browse.offset();
+            double renderBaseY = metrics(lyric).posY + browse.offset();
 
             List<LyricLine.Word> words = lyric.words;
             LyricWordPlacement placement = null;
@@ -949,7 +957,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                         LyricLineLayout.wrapWidth(columnWidth), columnRightAligned);
                 rowCount = placement.first.length;
             } else {
-                plainRows = lyric.wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth));
+                plainRows = metrics(lyric).wrappedRows(FontManager.pf65bold, lyric.lyric, LyricLineLayout.wrapWidth(columnWidth));
                 if (plainRows.length == 0) return;
                 rowCount = Math.max(1, plainRows.length);
             }
@@ -1001,10 +1009,10 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                     }
 
                     for (int wordIndex = first; wordIndex <= last; wordIndex++) {
-                        LyricLine.Word word = words.get(wordIndex);
+                        double[] lifts = placement.lifts[wordIndex];
                         long[] starts = placement.charStarts[wordIndex];
-                        for (int c = 0; c < word.emphasizes.length; c++) {
-                            word.emphasizes[c] = qplayerSyllableLift(starts[c], songProgress);
+                        for (int c = 0; c < lifts.length; c++) {
+                            lifts[c] = qplayerSyllableLift(starts[c], songProgress);
                         }
                     }
 
@@ -1089,7 +1097,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             if (lyric.translationText != null && !lyric.translationText.trim().isEmpty()) {
                 double translationY = renderBaseY + (rowCount - 1) * lineStep
                         + fontHeight * .85 + 8.0;
-                String[] strings = lyric.wrappedRows(FontManager.pf34bold, lyric.translationText, LyricLineLayout.wrapWidth(columnWidth));
+                String[] strings = metrics(lyric).wrappedRows(FontManager.pf34bold, lyric.translationText, LyricLineLayout.wrapWidth(columnWidth));
                 for (String string : strings) {
                     double translationX = columnRightAligned
                             ? columnLeft + columnWidth - FontManager.pf34bold.getStringWidthD(string)
@@ -1229,7 +1237,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         LyricWordPlacement placement = qplayerPlacementCache.get(lyric);
         if (placement == null || !placement.matches(lyric, FontManager.pf65bold,
                 columnLeft, columnWidth, rightAligned)) {
-            placement = LyricWordPlacement.build(lyric, FontManager.pf65bold,
+            placement = LyricWordPlacement.build(lyric, metrics(lyric), FontManager.pf65bold,
                     columnLeft, columnWidth, rightAligned);
             qplayerPlacementCache.put(lyric, placement);
         }
@@ -1244,7 +1252,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             double[] advances = placement.charAdvances[wordIndex];
             double x = placement.x[wordIndex];
             for (int charIndex = 0; charIndex < glyphs.length; charIndex++) {
-                double y = rowRenderY - word.emphasizes[Math.min(charIndex, word.emphasizes.length - 1)]
+                double y = rowRenderY - placement.lifts[wordIndex][charIndex]
                         - qplayerWordRibbonLift(word, songProgress, activeK);
                 String glyph = glyphs[charIndex];
                 FontManager.pf65bold.drawString(glyph, x, y + 2.0, hexColor(0, 0, 0, opacity * .48f));
@@ -1341,7 +1349,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
     /** 项目原生副车绘制助手：原始顶部坐标语义和 +4 行距。 */
     private double drawQplayerSubline(LyricLine lyric, String text, double columnLeft, double columnWidth,
                                       boolean rightAligned, double subY, float alpha) {
-        String[] rows = lyric.wrappedRows(FontManager.pf34bold, text, columnWidth);
+        String[] rows = metrics(lyric).wrappedRows(FontManager.pf34bold, text, columnWidth);
         for (String row : rows) {
             double x = rightAligned
                     ? columnLeft + columnWidth - FontManager.pf34bold.getStringWidthD(row)
@@ -1405,7 +1413,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             // cancels out in docTop + restOffset, so the visible window keeps the identical geometry.
             for (int i = visibleStart; i < visibleEnd; i++) {
                 LyricLine lyric = lines.get(i);
-                if (!lyric.isBreakLine) lyric.computeHeight(LyricLineLayout.wrapWidth(LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
+                if (!lyric.isBreakLine) metrics(lyric).computeHeight(lyric, LyricLineLayout.wrapWidth(LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
             }
 
             for (int group = 0; group < qplayerGroupCount; group++) {
@@ -1423,7 +1431,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
                 double groupTop = cursor + qplayerInterludeBefore[group];
                 for (int i = qplayerGroupStart[group]; i <= qplayerGroupEnd[group]; i++) {
                     docTop[i] = groupTop;
-                    groupTop += lines.get(i).height + getLyricLineSpacing();
+                    groupTop += metrics(lines.get(i)).height + getLyricLineSpacing();
                 }
                 cursor = groupTop;
             }
@@ -1441,7 +1449,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             if (anchorGroup >= 0) {
                 double blockTop = docTop[qplayerGroupStart[anchorGroup]];
                 double groupBottom = docTop[qplayerGroupEnd[anchorGroup]]
-                        + lines.get(qplayerGroupEnd[anchorGroup]).height;
+                        + metrics(lines.get(qplayerGroupEnd[anchorGroup])).height;
                 targetScroll = (blockTop + groupBottom) * .5;
                 double topLimit = blockTop + height * lyricFraction() - 12.0;
                 targetScroll = Math.min(targetScroll, topLimit);
@@ -1485,7 +1493,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
             }
 
             int lastLine = qplayerGroupEnd[qplayerGroupCount - 1];
-            double contentEnd = docTop[lastLine] + lines.get(lastLine).height;
+            double contentEnd = docTop[lastLine] + metrics(lines.get(lastLine)).height;
             if (contentEnd > height) {
                 double edgePad = height * .7;
                 double minimum = height * lyricFraction() - edgePad;
@@ -1523,7 +1531,7 @@ public class MusicLyricsPanel implements SharedRenderingConstants, SharedConstan
         if (slotHeight <= 4.0) return;
 
         LyricLine nextLine = lines.get(nextLineIndex);
-        double nextTop = nextLine.posY + browse.offset();
+        double nextTop = metrics(nextLine).posY + browse.offset();
         // MuoniumPlayer 的行顶已是原生文本顶坐标。qplayer 的基线
         //偏移不得在此添加；那样做会把点推向下一首歌词。
         double totalGap = slotHeight + getLyricLineSpacing();

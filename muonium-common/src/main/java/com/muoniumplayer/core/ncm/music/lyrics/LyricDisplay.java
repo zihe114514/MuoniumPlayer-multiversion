@@ -1,28 +1,23 @@
 package com.muoniumplayer.core.ncm.music.lyrics;
 
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricViewState;
 import com.muoniumplayer.core.utils.other.StringUtils;
 
-import java.util.Arrays;
 import java.util.List;
 
 /** 歌词显示状态的批量操作。普通换行由播放时钟定位，无需重置整首歌的布局。 */
 public final class LyricDisplay {
     private LyricDisplay() {}
 
-    private static void resetPosition(LyricLine line) {
-        line.shouldUpdatePosition = false;
-        line.delayTimer.reset();
-    }
-
     public static void resetPositions(List<LyricLine> lines) {
-        lines.forEach(LyricDisplay::resetPosition);
+        lines.forEach(LyricViewState::resetPosition);
     }
 
     public static void resetStatus(List<LyricLine> lines) {
         for (LyricLine line : lines) {
-            resetPosition(line);
-            for (LyricLine.Word word : line.words) Arrays.fill(word.emphasizes, 0);
+            LyricViewState.resetPosition(line);
+            LyricViewState.resetEmphasis(line);
             line.markDirty();
         }
     }
@@ -31,20 +26,14 @@ public final class LyricDisplay {
         resetForSeek(lines, false);
     }
 
-    /** Seek changes animation state only. Keep text metrics and wrapping caches warm. */
+    /** Keep text metrics warm. Each renderer consumes its own invalidations. */
     public static void resetForSeek(List<LyricLine> lines, boolean resetMotion) {
         for (LyricLine line : lines) {
-            if (resetMotion) resetPosition(line);
-            line.scrollWidth = 0;
-            line.offsetX = 0;
-            line.offsetY = Double.MIN_VALUE;
-            line.lineAlpha = .4f;
-            line.targetOffsetX = 0;
-            for (LyricLine.Word word : line.words) {
-                word.alpha = 0.0f;
-                word.progress = 0.0;
-                if (resetMotion) Arrays.fill(word.emphasizes, 0);
+            if (resetMotion) {
+                LyricViewState.resetPosition(line);
+                LyricViewState.resetEmphasis(line);
             }
+            LyricViewState.resetSeek(line);
         }
     }
 

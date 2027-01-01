@@ -11,6 +11,7 @@ import com.muoniumplayer.core.music.source.SongUrl;
 import com.muoniumplayer.core.music.source.Track;
 import com.muoniumplayer.core.ncm.OptionsUtil;
 import com.muoniumplayer.core.ncm.bilibili.BilibiliLogin;
+import com.muoniumplayer.core.ncm.music.search.ProviderTracks;
 import com.muoniumplayer.core.ncm.bilibili.BilibiliMusicService;
 import com.muoniumplayer.core.ncm.bilibili.BilibiliSubtitleService;
 import com.muoniumplayer.core.ncm.bodian.BodianMusicService;
@@ -27,7 +28,7 @@ import com.muoniumplayer.core.ncm.qq.QQMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeMusicService;
 import com.muoniumplayer.core.ncm.youtube.YouTubeSessionStore;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.core.utils.Tuple;
@@ -118,13 +119,13 @@ public final class MusicServices {
             return KuGouMusicService.search(keyword, limit);
         }
         if (selected == MusicPlatform.YOUTUBE) {
-            return searchYouTube(keyword, limit);
+            return ProviderTracks.youtube(keyword, limit);
         }
         if (selected == MusicPlatform.BILIBILI) {
-            return searchBilibili(keyword, limit);
+            return ProviderTracks.bilibili(keyword, limit);
         }
         if (selected == MusicPlatform.QISHUI) {
-            return searchQishui(keyword, limit);
+            return ProviderTracks.qishui(keyword, limit);
         }
         if (selected == MusicPlatform.KUWO) {
             return KuwoMusicService.search(keyword, limit);
@@ -133,10 +134,10 @@ public final class MusicServices {
             return MiguMusicService.search(keyword, limit);
         }
         if (selected == MusicPlatform.SPOTIFY) {
-            return searchSpotify(keyword, limit);
+            return ProviderTracks.spotify(keyword, limit);
         }
         if (selected == MusicPlatform.APPLE) {
-            return searchApple(keyword, limit);
+            return ProviderTracks.apple(keyword, limit);
         }
         try {
             List<Track> tracks = SERVICE.search(selected.toMuSource(), keyword.trim(), Math.max(1, limit));
@@ -147,27 +148,6 @@ public final class MusicServices {
         }
     }
 
-    /** Spotify 搜索：元数据行（无本家音频），播放由换源流水线接管。 */
-    private static List<Music> searchSpotify(String keyword, int limit) {
-        List<Music> result = new ArrayList<>();
-        for (com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.Track track
-                : com.muoniumplayer.core.ncm.spotify.SpotifyMusicService.search(keyword, limit)) {
-            Music adapted = Music.fromSpotifyTrack(track);
-            if (adapted != null) result.add(adapted);
-        }
-        return result;
-    }
-
-    /** Apple Music 搜索：目录元数据行（完整版走本机引擎，preview 只是兜底）。 */
-    private static List<Music> searchApple(String keyword, int limit) {
-        List<Music> result = new ArrayList<>();
-        for (com.muoniumplayer.core.ncm.apple.AppleMusicService.Track track
-                : com.muoniumplayer.core.ncm.apple.AppleMusicService.search(keyword, limit)) {
-            Music adapted = Music.fromAppleTrack(track);
-            if (adapted != null) result.add(adapted);
-        }
-        return result;
-    }
     /**
      * 问一次自定义源要搜索结果。
      *
@@ -234,33 +214,6 @@ public final class MusicServices {
     }
 
 
-    private static List<Music> searchYouTube(String keyword, int limit) {
-        List<Music> result = new ArrayList<>();
-        for (YouTubeMusicService.Track track : YouTubeMusicService.search(keyword, limit)) {
-            Music adapted = Music.fromYouTubeMusicTrack(track);
-            if (adapted != null) result.add(adapted);
-        }
-        return result;
-    }
-
-    private static List<Music> searchBilibili(String keyword, int limit) {
-        List<Music> result = new ArrayList<>();
-        for (BilibiliMusicService.Track track : BilibiliMusicService.search(keyword, limit)) {
-            Music adapted = Music.fromBilibiliTrack(track);
-            if (adapted != null) result.add(adapted);
-        }
-        return result;
-    }
-
-    private static List<Music> searchQishui(String keyword, int limit) {
-        List<Music> result = new ArrayList<>();
-        for (QishuiMusicService.Track track : QishuiMusicService.search(keyword, limit)) {
-            Music adapted = Music.fromQishuiTrack(track);
-            if (adapted != null) result.add(adapted);
-        }
-        return result;
-    }
-
     /**
      * 在不改变可见提供方的前提下，执行一次调用方选定的官方提供方搜索。
      * 仅用于调用方显式选择的平台。
@@ -268,9 +221,9 @@ public final class MusicServices {
     public static List<Music> search(MusicPlatform platform, String keyword, int limit) {
         if (isBlank(keyword) || platform == null) return Collections.emptyList();
         if (platform == MusicPlatform.KUGOU) return KuGouMusicService.search(keyword, limit);
-        if (platform == MusicPlatform.YOUTUBE) return searchYouTube(keyword, limit);
-        if (platform == MusicPlatform.BILIBILI) return searchBilibili(keyword, limit);
-        if (platform == MusicPlatform.QISHUI) return searchQishui(keyword, limit);
+        if (platform == MusicPlatform.YOUTUBE) return ProviderTracks.youtube(keyword, limit);
+        if (platform == MusicPlatform.BILIBILI) return ProviderTracks.bilibili(keyword, limit);
+        if (platform == MusicPlatform.QISHUI) return ProviderTracks.qishui(keyword, limit);
         if (platform == MusicPlatform.BODIAN) return BodianMusicService.search(keyword, limit);
         // 酷我 / 咪咕没有内置音源层通道，宿主照上游 musicSdk 内置了它们的搜索（供
         // 换源流水线拿它们当候选）；取流则只认自定义源，见 Music#getPlayUrl 的早退。
@@ -278,9 +231,9 @@ public final class MusicServices {
         if (platform == MusicPlatform.MIGU) return MiguMusicService.search(keyword, limit);
         // Spotify 没有候选用途：它在这里只可能是用户显式选中的平台。行是元数据行，
         // 播放由换源流水线在其余平台找替身（Music#getPlayUrl 对它恒返回空）。
-        if (platform == MusicPlatform.SPOTIFY) return searchSpotify(keyword, limit);
+        if (platform == MusicPlatform.SPOTIFY) return ProviderTracks.spotify(keyword, limit);
         // Apple 同理没有候选用途（没有完整流可以给别人换），只服务用户显式选中的搜索。
-        if (platform == MusicPlatform.APPLE) return searchApple(keyword, limit);
+        if (platform == MusicPlatform.APPLE) return ProviderTracks.apple(keyword, limit);
         if (!platform.isMuSourceBacked()) return Collections.emptyList();
         initialize(OptionsUtil.getCookie());
         try {

@@ -8,8 +8,8 @@ import com.muoniumplayer.core.ncm.kugou.KrcLyrics;
 import com.muoniumplayer.core.ncm.kugou.KuGouMusicApi;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricParser;
 import com.muoniumplayer.core.utils.json.JsonUtils;
 
 import java.util.ArrayList;

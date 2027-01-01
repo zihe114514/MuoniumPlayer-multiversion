@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.rendering.ui.motion.ExponentialFollow;
 import com.muoniumplayer.core.music.source.QrLoginState;
 import com.google.gson.JsonObject;

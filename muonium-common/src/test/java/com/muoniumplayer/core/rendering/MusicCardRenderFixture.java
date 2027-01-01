@@ -23,7 +23,7 @@ abstract class MusicCardRenderFixture {
     @BeforeAll
     static void fonts() {
         assertTrue(SkijaNatives.ensureLoaded());
-        previous = ApiHost.install(new OpenAPI() {
+        previous = ApiHost.install(new com.muoniumplayer.compat.mc.GameOpenAPI() {
             public void registerEvent(EventHandler handler) { }
             public void unregisterEvent(EventHandler handler) { }
             public void registerFeature(Object feature) { }

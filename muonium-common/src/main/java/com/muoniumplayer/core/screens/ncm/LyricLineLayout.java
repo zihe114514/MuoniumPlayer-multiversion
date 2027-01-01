@@ -1,9 +1,15 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricViewState;
+import com.muoniumplayer.core.lyrics.LyricDuetGroups;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 
 final class LyricLineLayout {
-    private LyricLineLayout() {}
+    private final LyricViewState<LyricLineMetrics> rows = new LyricViewState<>(LyricLineMetrics::new);
+
+    LyricLineMetrics row(LyricLine line) { return rows.row(line); }
+    void clear() { rows.clear(); }
 
     /**
      * 为活动行的 1.14x 强调预留空间。没有这个除数，一个在 1.0x 下合适的
@@ -18,7 +24,7 @@ final class LyricLineLayout {
      * 多个条目，因此每行必须使用同一锚点，而非
      * 留下新旧播放位置坐标的混合。
      */
-    static void place(double width, double anchorY, LyricLine anchorLyric, double spacing) {
+    void place(double width, double anchorY, LyricLine anchorLyric, double spacing) {
         if (anchorLyric == null) return;
 
         synchronized (CloudMusic.lyrics) {
@@ -27,7 +33,7 @@ final class LyricLineLayout {
 
             // Full layout is opt-in. Interactive jumps use the visible reading window.
             for (LyricLine lyric : CloudMusic.lyrics) {
-                lyric.computeHeight(wrapWidth(
+                row(lyric).computeHeight(lyric, wrapWidth(
                         LyricDuetGroups.columnWidth(width, lyric.duetSlot)));
             }
 
@@ -43,15 +49,15 @@ final class LyricLineLayout {
             double offsetY = anchorY;
             for (int i = anchorIndex - 1; i >= 0; i--) {
                 LyricLine lyric = CloudMusic.lyrics.get(i);
-                offsetY -= lyric.height + spacing;
+                offsetY -= row(lyric).height + spacing;
                 setLyricPosition(lyric, offsetY);
             }
 
-            offsetY = anchorY + CloudMusic.lyrics.get(anchorIndex).height + spacing;
+            offsetY = anchorY + row(CloudMusic.lyrics.get(anchorIndex)).height + spacing;
             for (int i = anchorIndex + 1; i < CloudMusic.lyrics.size(); i++) {
                 LyricLine lyric = CloudMusic.lyrics.get(i);
                 setLyricPosition(lyric, offsetY);
-                offsetY += lyric.height + spacing;
+                offsetY += row(lyric).height + spacing;
             }
         }
     }
@@ -60,18 +66,15 @@ final class LyricLineLayout {
      * 把一个对唱组整体抬起的偏移量：组内除第一行以外的行占掉多少高度，就抬起其一半，让整组
      * 以锚点为中心，而不是把第二位歌手挤到阅读位置之外。独唱行返回 0。
      */
-    private static double groupAnchorLift(int startIndex, int endIndex, double spacing) {
+    private double groupAnchorLift(int startIndex, int endIndex, double spacing) {
         double extra = 0.0;
         for (int i = startIndex + 1; i <= endIndex && i < CloudMusic.lyrics.size(); i++) {
-            extra += CloudMusic.lyrics.get(i).height + spacing;
+            extra += row(CloudMusic.lyrics.get(i)).height + spacing;
         }
         return -extra * .5;
     }
 
-    private static void setLyricPosition(LyricLine lyric, double positionY) {
-        lyric.posY = positionY;
-        // setPosition 也清除弹簧速度/排队目标。seek 需要这样，
-        //否则一行可能继续从旧时间线插值。
-        lyric.spring.setPosition(positionY);
+    private void setLyricPosition(LyricLine lyric, double positionY) {
+        row(lyric).posY = positionY;
     }
 }

@@ -96,7 +96,7 @@ public final class PlayerIslandTransition implements SharedRenderingConstants, S
         musicCardStartBounds = openingFromMusicCard ? DownloadDynamicIsland.musicCardBounds() : null;
         // 先切宿主，由 NCMScreen.initGui 捕获当前卡片轮廓并启动唯一的转场时钟。
         // 只调用 open() 会藏起岛，却没有真正打开播放器。
-        com.muoniumplayer.core.screens.onboarding.OnboardingManager.openPlayerEntry();
+        com.muoniumplayer.api.OpenAPI.getInstance().playerControls().openPlayerEntry();
     }
 
     /** 从当前轮廓展开；收起中再次打开保留几何和速度。 */

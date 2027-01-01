@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.rendering.ui.control.ChoiceMenuLayout;
 import com.muoniumplayer.core.rendering.ui.control.ColorPickerLayout;
 import com.muoniumplayer.core.rendering.ui.control.SettingInput;
@@ -36,6 +38,7 @@ import com.muoniumplayer.core.rendering.ui.widgets.TextFieldWidget;
 import com.muoniumplayer.core.screens.hud.HudSettingsModel;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.MusicServices;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -116,7 +119,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         }
     }
 
-    void showStorage() { activeCategory = "模板与缓存"; }
+    void showStorage() { activeCategory = hasGameUi() ? "模板与缓存" : "缓存管理"; }
 
     private String activeCategory = "";
     private String signature = "";
@@ -276,13 +279,15 @@ public final class SPlayerSettingsSheet extends NcmSheet {
         private final SPlayerSettingsGlyph edit = new SPlayerSettingsGlyph();
 
         Heading() {
+            var game = com.muoniumplayer.api.OpenAPI.gameControls();
+            if (game == null) return;
             useClickBounds();
             setOnClickCallback((x, y, button) -> {
                 if (button != 0 || !inside(x, y, buttonLocal[0], buttonLocal[1], buttonLocal[2], buttonLocal[3])) {
                     return false;
                 }
                 finishEdits();
-                com.muoniumplayer.compat.mc.SettingsHostAccess.openHudStudio();
+                game.openHudStudio();
                 return true;
             });
         }
@@ -293,7 +298,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double cy = dialog.getY() + u(SPlayerSettingsGeometry.TITLE_CENTER_Y);
             double x = dialog.getX() + u(19);
             var label = font(u(12.5), true);
-            double w = label.getStringWidthD("编辑 HUD") + u(38);
+            double w = hasGameUi() ? label.getStringWidthD("编辑 HUD") + u(38) : 0;
             double localX = u(SPlayerSettingsGeometry.SIDEBAR - 15) - w;
             double bx = dialog.getX() + localX;
             buttonLocal[0] = localX;
@@ -306,6 +311,7 @@ public final class SPlayerSettingsSheet extends NcmSheet {
             double inset = u(1.5) * down.update(over && Mouse.isButtonDown(0) ? 1 : 0, now);
             SPlayerStyle.text(font(u(21), true), "全局设置", x, cy, bx - x - u(5),
                     SPlayerStyle.a(palette.onSurface(), 1, alpha));
+            if (!hasGameUi()) return;
             SPlayerStyle.fill(bx + inset, cy - u(15) + inset, w - 2 * inset, u(30) - 2 * inset, u(9 + 4 * h),
                     SPlayerStyle.a(palette.primary(), .12 + .09 * h, alpha));
             edit.update(over, false, now);

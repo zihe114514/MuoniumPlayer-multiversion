@@ -1,8 +1,10 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.ncm.music.ExternalPlayback;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.HudSetting;
 
 import static com.muoniumplayer.core.screens.hud.HudSettingsModel.*;
@@ -16,13 +18,13 @@ final class GeneralHudSection {
                 window(),
                 motion(),
                 externalPlayer(),
-                backup());
+                backup().gameOnly());
     }
 
     private static Group window() {
         return new Group("窗口与缩放", HudSettingsIcons.RULER,
             toggle("窗口自适应缩放",
-                    "跟随窗口大小缩放，独立于游戏的界面大小",
+                    hasGameUi() ? "跟随窗口大小缩放，独立于游戏的界面大小" : "随窗口大小自动调整界面布局",
                     NCMPlayerConfig::isWindowAdaptiveScaleEnabled,
                     NCMPlayerConfig::toggleWindowAdaptiveScale).sample(MotionSample.WINDOW));
     }
@@ -40,7 +42,7 @@ final class GeneralHudSection {
             choice("播放态来源", "镜像 Windows 的进度和歌词，声音仍由系统播放器输出",
                     () -> playbackFeedLabel(), () -> cyclePlaybackFeed(), new String[] {"内置播放器", "系统播放器镜像"},
                             HudSettingsModel::setPlaybackFeedChoice,
-                            new String[] {"用本模组自己放歌（默认）。",
+                            new String[] {hasGameUi() ? "用本模组自己放歌（默认）。" : "使用内置播放器播放音乐。",
                                     "跟着 Windows 里别的播放器显示歌名、进度和歌词。需要 Windows 10/11，且那个播放器支持系统媒体控制。"}).sample(MotionSample.FEED),
             action(() -> "系统媒体状态",
                     "检查系统播放器的连接和同步状态",

@@ -140,12 +140,12 @@ class LyricSourceMemoryProbeTest {
 
     @Test
     void formatDetectsTtmlEvenWhenItsTimingIsLineLevel() {
-        var lines = new java.util.ArrayList<com.muoniumplayer.core.screens.ncm.LyricLine>();
-        com.muoniumplayer.core.screens.ncm.LyricParser.parseTtml(
+        var lines = new java.util.ArrayList<com.muoniumplayer.core.lyrics.LyricLine>();
+        com.muoniumplayer.core.lyrics.LyricParser.parseTtml(
                 "<tt><body><div><p begin='0s' end='2s'>Hello</p></div></body></tt>", lines);
         assertEquals('t', LyricLoadService.format(lines));
         assertEquals('l', LyricLoadService.format(java.util.List.of(
-                new com.muoniumplayer.core.screens.ncm.LyricLine(100L, "Hello"))));
+                new com.muoniumplayer.core.lyrics.LyricLine(100L, "Hello"))));
     }
 
     @Test

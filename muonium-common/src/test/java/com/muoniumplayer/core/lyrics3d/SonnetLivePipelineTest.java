@@ -3,8 +3,8 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.management.FontManager;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricParser;
 import com.muoniumplayer.testsupport.RequiresSkijaNative;
 import io.github.humbleui.skija.Picture;
 import org.junit.jupiter.api.Test;
@@ -130,7 +130,7 @@ class SonnetLivePipelineTest {
         for (int line = 0; line < phrases.length; line++) {
             long start = 1000 + line * 1500L;
             text.append('[').append(start).append(",1200]");
-            List<String> letters = com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline.graphemes(phrases[line]);
+            List<String> letters = com.muoniumplayer.core.lyrics.LyricGraphemeTimeline.graphemes(phrases[line]);
             for (int i = 0; i < letters.size(); i++) {
                 long at = start + i * 1200 / letters.size();
                 long next = start + (i + 1) * 1200 / letters.size();

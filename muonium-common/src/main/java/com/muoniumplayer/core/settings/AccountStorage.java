@@ -14,10 +14,18 @@ public final class AccountStorage {
     private AccountStorage() {}
 
     static File directory(File local) {
-        Path target = resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
-                System.getenv(), androidMarker());
+        Path target = processDirectory();
         // This legacy source is never a destination. Android has a separate instance directory.
         return target == null ? local : target.toFile();
+    }
+
+    /** A standalone installation can own a separate profile, including legacy import sources. */
+    static Path processDirectory() {
+        if (Boolean.getBoolean("muonium.storage.privateProfile")) {
+            return Path.of("MuoniumPlayer", "auth").toAbsolutePath().normalize();
+        }
+        return resolve(System.getProperty("os.name", ""), System.getProperty("user.home"),
+                System.getenv(), androidMarker());
     }
 
     static Path sharedVault(Path systemHome) {

@@ -3,8 +3,8 @@ package com.muoniumplayer.core.lyrics3d;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Glyph;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Kind;
 import com.muoniumplayer.core.lyrics3d.SonnetTypography.Segment;
-import com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.text.BreakIterator;
 import java.util.ArrayList;

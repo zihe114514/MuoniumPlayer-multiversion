@@ -3,7 +3,7 @@ package com.muoniumplayer.core.ncm.music.lyrics;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.ArrayList;
 import java.util.HashMap;

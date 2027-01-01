@@ -1,8 +1,8 @@
 package com.muoniumplayer.core.ncm.music.lyrics;
 
 import com.google.gson.JsonObject;
-import com.muoniumplayer.core.screens.ncm.LyricDuetGroups;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricDuetGroups;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.ArrayList;
 import java.util.Comparator;

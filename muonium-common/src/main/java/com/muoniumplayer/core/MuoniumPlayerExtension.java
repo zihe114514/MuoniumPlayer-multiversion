@@ -10,7 +10,7 @@ import com.muoniumplayer.core.ncm.music.CloudMusic;
 import com.muoniumplayer.core.reflection.Reflection;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
 import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;
@@ -100,23 +100,10 @@ public class MuoniumPlayerExtension {
 
     }
 
-    /**
-     * 是否正在主（客户端）线程上。
-     *
-     * <p><b>1.20.1 移植关键点</b>：1.8.9 的这个判断是比线程名 {@code "Client thread"}。
-     * 1.20.1 把同一条线程改名成 {@code "Render thread"}，照抄名字会让主线程上的调用被判成
-     * "不在主线程"，于是 {@code MultiThreadingUtil#runOnMainThreadBlocking} 把任务塞进队列
-     * 后在同一条线程上等它执行 —— 自我死锁。实测表现为打开播放器界面（NCMScreen 首帧
-     * 加载 ThemedTextureIconWidget 的纹理）后整个客户端卡死，窗口停在最后一帧。
-     *
-     * <p>改成问 MC 自己：{@code BlockableEventLoop#isSameThread()}（Yarn 里叫
-     * {@code ThreadExecutor#isOnThread()}）比的是线程对象本身，
-     * 等价于 1.8.9 的 {@code IThreadListener#isCallingFromMinecraftThread()}，不依赖线程名。
-     */
+    /** Ask the actual host. A synchronous enqueue onto our own UI thread would deadlock. */
     public static boolean isCallingFromMainThread() {
-        net.minecraft.client.Minecraft client = net.minecraft.client.Minecraft.getInstance();
-        // 极早期（Minecraft 尚未构造完）退化成按名字判断，避免 NPE。
-        return client != null ? client.isSameThread() : "Render thread".equals(Thread.currentThread().getName());
+        OpenAPI host = OpenAPI.getInstance();
+        return host != null ? host.isClientThread() : "Render thread".equals(Thread.currentThread().getName());
     }
 
 }

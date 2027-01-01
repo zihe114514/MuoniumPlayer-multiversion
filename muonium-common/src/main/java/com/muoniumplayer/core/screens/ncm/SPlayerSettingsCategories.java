@@ -36,7 +36,7 @@ final class SPlayerSettingsCategories {
             case "常规设置" -> "播放器";
             case "3D 歌词" -> "游戏内";
             case "外观设置" -> "界面与效果";
-            case "模板与缓存" -> "管理";
+            case "模板与缓存", "缓存管理" -> "管理";
             default -> "";
         };
     }

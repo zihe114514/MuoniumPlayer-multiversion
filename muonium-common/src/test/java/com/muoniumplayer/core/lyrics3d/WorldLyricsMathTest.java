@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.lyrics3d;
 
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -188,8 +188,8 @@ class WorldLyricsMathTest {
 
     @Test
     void charTimesWithoutWordTimingAveragesAcrossWords() {
-        com.muoniumplayer.core.screens.ncm.LyricLine line =
-                new com.muoniumplayer.core.screens.ncm.LyricLine(1000L, "岁月变迁");
+        com.muoniumplayer.core.lyrics.LyricLine line =
+                new com.muoniumplayer.core.lyrics.LyricLine(1000L, "岁月变迁");
         long[] times = WorldLyricsState.charTimesOf(line, 3000L);
         // 4 个字 → 4 个时间点（2 词 × 每词 2 字）
         assertEquals(4, times.length);
@@ -203,10 +203,10 @@ class WorldLyricsMathTest {
 
     @Test
     void charTimesWithWordTimingUsesRealTimes() {
-        com.muoniumplayer.core.screens.ncm.LyricLine line =
-                new com.muoniumplayer.core.screens.ncm.LyricLine(1000L, "你好");
-        line.words.add(new com.muoniumplayer.core.screens.ncm.LyricLine.Word("你", 1200L, 300L));
-        line.words.add(new com.muoniumplayer.core.screens.ncm.LyricLine.Word("好", 1500L, 400L));
+        com.muoniumplayer.core.lyrics.LyricLine line =
+                new com.muoniumplayer.core.lyrics.LyricLine(1000L, "你好");
+        line.words.add(new com.muoniumplayer.core.lyrics.LyricLine.Word("你", 1200L, 300L));
+        line.words.add(new com.muoniumplayer.core.lyrics.LyricLine.Word("好", 1500L, 400L));
         long[] times = WorldLyricsState.charTimesOf(line, 3000L);
         assertEquals(2, times.length);
         // 相对句起始：1200-1000=200、1500-1000=500

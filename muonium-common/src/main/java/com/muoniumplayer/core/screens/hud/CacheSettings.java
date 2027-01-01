@@ -4,7 +4,7 @@ import com.muoniumplayer.core.ncm.music.MediaCache;
 import com.muoniumplayer.core.ncm.music.MediaCache.Kind;
 import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.utils.KeyboardUtils;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.UserStorage;
 
 /** Client-only selection and confirmation state. Render reads immutable summaries. */

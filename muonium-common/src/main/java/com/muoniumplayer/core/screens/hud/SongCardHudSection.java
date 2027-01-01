@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.HudConfig;
 
 import static com.muoniumplayer.core.screens.hud.HudSettingsModel.*;

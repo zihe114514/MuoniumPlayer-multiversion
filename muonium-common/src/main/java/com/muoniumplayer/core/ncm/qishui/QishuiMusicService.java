@@ -14,8 +14,8 @@ import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.library.AccountPlaylists;
 import com.muoniumplayer.core.ncm.music.library.PlaylistRefreshResult;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.LyricParser;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricParser;
 import com.muoniumplayer.core.utils.Location;
 
 import java.io.ByteArrayOutputStream;

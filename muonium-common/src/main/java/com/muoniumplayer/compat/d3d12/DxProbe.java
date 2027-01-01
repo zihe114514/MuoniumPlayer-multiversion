@@ -3,7 +3,8 @@ package com.muoniumplayer.compat.d3d12;
 import com.muoniumplayer.render.skija.SkijaVulkanFrames;
 import io.github.humbleui.skija.PictureRecorder;
 import io.github.humbleui.types.Rect;
-import net.minecraft.client.Minecraft;
+import com.muoniumplayer.api.OpenAPI;
+import com.muoniumplayer.host.WindowDiagnostics;
 import org.lwjgl.opengl.GL11;
 import org.lwjgl.opengl.GL21;
 import org.lwjgl.opengl.GL30;
@@ -64,18 +65,23 @@ final class DxProbe {
         GL11.glReadPixels(8, y, 48, 1, GL11.GL_RGBA, GL11.GL_UNSIGNED_BYTE, pixels);
     }
 
+    private static WindowDiagnostics window() {
+        if (OpenAPI.getInstance() instanceof WindowDiagnostics commands) return commands;
+        throw new IllegalStateException("The current host does not own a probe window");
+    }
+
     void presented(boolean failed) {
         if (finished) return;
         if (awaitingSwap) {
             awaitingSwap = false;
             if (++swaps == 60 && RESIZE)
-                Minecraft.getInstance().getWindow().setWindowed(initialWidth == 960 ? 800 : 960, 540);
+                window().resizeProbeWindow(initialWidth == 960 ? 800 : 960, 540);
         }
         if (!failed && ++attempts < 5000 && checked < 120) return;
         finished = true;
         boolean pass = !failed && checked == 120 && swaps == 120 && mismatches == 0 && (!RESIZE || resized);
         System.out.println("[Muonium/DX12Probe] " + (pass ? "PASS" : "FAIL") + " checked=" + checked
                 + " mismatches=" + mismatches + " swaps=" + swaps + " resized=" + resized);
-        if (Boolean.getBoolean("muonium.dx12.probe.exit")) Minecraft.getInstance().stop();
+        if (Boolean.getBoolean("muonium.dx12.probe.exit")) window().closeProbeWindow();
     }
 }

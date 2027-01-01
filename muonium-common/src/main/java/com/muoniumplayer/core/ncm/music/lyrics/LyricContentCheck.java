@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.ncm.music.lyrics;
 
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 
 import java.util.ArrayList;
 import java.util.Arrays;

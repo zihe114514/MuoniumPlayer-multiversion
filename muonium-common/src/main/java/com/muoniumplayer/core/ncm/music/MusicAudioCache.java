@@ -1,6 +1,6 @@
 package com.muoniumplayer.core.ncm.music;
 
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.other.multithreading.BackgroundWork;
 

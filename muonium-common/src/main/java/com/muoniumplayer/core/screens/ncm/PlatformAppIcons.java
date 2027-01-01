@@ -4,6 +4,7 @@ import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.rendering.AppStoreBrandIcons;
 import com.muoniumplayer.core.rendering.BrandVectorIcons;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
+import com.muoniumplayer.core.rendering.ui.widgets.BrandIconWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.ThemedTextureIconWidget;
 import com.muoniumplayer.core.utils.Location;
 import com.muoniumplayer.render.skija.SkijaGfx;
@@ -37,6 +38,11 @@ public final class PlatformAppIcons {
             case APPLE -> APPLE;
             default -> AppStoreBrandIcons.location(platform);
         };
+    }
+
+    public static BrandIconWidget vector(MusicPlatform platform, double size) {
+        return new BrandIconWidget((x, y, width, height, ink) ->
+                BrandVectorIcons.drawIn(platform, x, y, width, height, ink), size);
     }
 
     public static ThemedTextureIconWidget widget(MusicPlatform platform, String fallback,

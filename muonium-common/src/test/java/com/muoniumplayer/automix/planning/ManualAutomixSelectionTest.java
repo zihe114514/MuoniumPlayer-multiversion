@@ -10,6 +10,7 @@ import com.muoniumplayer.core.ncm.music.PlaybackSession;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.utils.Tuple;
+import com.muoniumplayer.testsupport.NoActiveLxSource;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -702,7 +703,8 @@ class ManualAutomixSelectionTest {
     @Test
     void adoptedAutomixTransferFallsBackOnlyIfStillRequested() throws Exception {
         WaitingSong song = new WaitingSong();
-        try (Active active = new Active(new StubSong(), song)) {
+        // A loading script intentionally prevents adoption. Exercise the built-in transfer path.
+        try (var ignored = new NoActiveLxSource(); Active active = new Active(new StubSong(), song)) {
             ArmPreparation arm = new ArmPreparation();
             FutureTask<Void> job = new FutureTask<>(() -> null);
             arm.attach(job);

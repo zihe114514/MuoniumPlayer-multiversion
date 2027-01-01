@@ -422,13 +422,17 @@ class RoomPrefetchStaticTest {
                 "置了几次就必须清几次：线程池会复用线程，漏清等于把静默带给下一次实播");
 
         int asked = downloader.indexOf("CloudMusic.quietDownload()");
-        int writesState = downloader.indexOf("musicInfo.downloading = true");
-        assertTrue(asked >= 0, "下载服务根本没问过是不是后台预取");
-        assertTrue(writesState > asked,
-                "必须先判静默再写 musicInfo.downloading —— 顺序倒了就等于没判，"
-                        + "MusicInfoWidget 会给正在播的歌长出下载进度面板");
-        assertTrue(count(downloader, "if (!quiet)") >= 4,
-                "开始/进度/速度/收尾四处发布点都要问一遍，漏一处就会在实播卡片上串台");
+        int writesState = downloader.indexOf("if (!quiet) ticket = events.begin()");
+        assertTrue(asked >= 0 && writesState > asked, "先检查后台预取，再发布前台下载状态");
+        for (String callback : List.of("progress", "speed", "finish", "cancel")) {
+            assertTrue(downloader.contains("if (!quiet) events." + callback + "(ticket"),
+                    "静默预取不得更新前台下载卡片 " + callback);
+        }
+        assertFalse(downloader.contains("DownloadDynamicIsland"));
+        assertFalse(downloader.contains("MuoniumPlayerExtension"));
+        String view = read(ProjectPaths.sourceFile(Paths.get("com", "muoniumplayer", "core",
+                "rendering", "AudioDownloadView.java")));
+        assertTrue(view.contains("info.downloading = true") && view.contains("DownloadDynamicIsland.beginDownload()"));
 
         String resolve = region(playbackFiles(), "static File resolvePlayableAudioFile(File sourceFile, Music song) {",
                 "/** 取缓存文件的后缀作为转码卡片上的格式标签");

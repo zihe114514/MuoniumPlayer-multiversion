@@ -227,7 +227,7 @@ class KuGouUiParityStaticTest {
     @Test
     @DisplayName("开关默认关，且只挂在酷狗账号页")
     void privUrlSwitchDefaultsOff() throws Exception {
-        String config = read(SCREENS, "NCMPlayerConfig.java");
+        String config = read(ProjectPaths.sharedJava().resolve("com/muoniumplayer/core/settings"), "NCMPlayerConfig.java");
         assertTrue(config.contains("private static boolean kuGouPrivUrlFallback;"),
                 "默认值就是 false：没写初值等于关着");
         assertTrue(config.contains("if (kuGouPrivUrlFallback) object.addProperty(\"kuGouPrivUrlFallback\", true)"),

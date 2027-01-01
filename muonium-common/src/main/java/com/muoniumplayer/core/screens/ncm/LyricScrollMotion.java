@@ -1,5 +1,6 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import com.muoniumplayer.core.lyrics.LyricLine;
 import java.util.List;
 
 /**
@@ -12,6 +13,7 @@ import java.util.List;
  * 扩展的间奏槽可移动整列而不重置弹簧。
  */
 final class LyricScrollMotion {
+    final LyricLineLayout layout = new LyricLineLayout();
 
     private static final int VISIBLE_RADIUS = 16;
     private static final double MAX_FRAME_SECONDS = 0.05;
@@ -135,7 +137,7 @@ final class LyricScrollMotion {
                 double top = (arrived ? restOffset : seekSpringValue) + docTop[i];
                 lineCurTop[i] = top;
                 lineVelTop[i] = 0.0;
-                lines.get(i).posY = top;
+                layout.row(lines.get(i)).posY = top;
             }
             if (arrived) seekSpringActive = false;
             prevVisStart = start;
@@ -159,7 +161,7 @@ final class LyricScrollMotion {
             } else if (sinceAnchorChange >= cascadeDelayBuf[i] && dt > 0.0) {
                 stepLineSpring(i, restTop, dt, stiffness, damping);
             }
-            line.posY = lineCurTop[i];
+            layout.row(line).posY = lineCurTop[i];
         }
 
         prevVisStart = start;

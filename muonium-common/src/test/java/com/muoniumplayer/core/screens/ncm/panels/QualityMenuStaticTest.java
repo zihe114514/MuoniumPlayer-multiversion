@@ -157,7 +157,7 @@ class QualityMenuStaticTest {
         String workbench = read(ProjectPaths.sourceFile(Paths.get(
                 "com", "muoniumplayer", "core", "screens", "ncm", "effects", "EffectsWorkbench.java")));
         String config = read(ProjectPaths.sourceFile(Paths.get(
-                "com", "muoniumplayer", "core", "screens", "ncm", "NCMPlayerConfig.java")));
+                "com", "muoniumplayer", "core", "settings", "NCMPlayerConfig.java")));
         assertFalse(controls.contains("响度均衡"),
                 "响度均衡入口应从播放条音质菜单完全移出");
         assertFalse(controls.contains("setTrackLoudnessNormalizationEnabled"),

@@ -3,8 +3,7 @@ package com.muoniumplayer.core.rendering.rendersystem;
 import lombok.Getter;
 import lombok.Setter;
 import lombok.SneakyThrows;
-import com.muoniumplayer.compat.lwjgl2.Mouse;
-import com.muoniumplayer.compat.lwjgl2.Display;
+import com.muoniumplayer.host.PlayerWindow;
 import com.muoniumplayer.render.skija.SkijaGfx;
 import com.muoniumplayer.render.skija.SkijaShapes;
 import com.muoniumplayer.api.OpenAPI;
@@ -90,11 +89,10 @@ public class RenderSystem implements SharedConstants {
      * 各 GuiScreen 应在 drawScreen 开头调用一次。
      */
     public static void refreshResolution() {
-        com.muoniumplayer.compat.mc.ScaledResolution sr = new com.muoniumplayer.compat.mc.ScaledResolution(
-                (Object) null);
-        scaleFactor = sr.getScaleFactor();
-        width = sr.getScaledWidth();
-        height = sr.getScaledHeight();
+        PlayerWindow.Resolution sr = api.playerWindow().resolution();
+        scaleFactor = sr.scale();
+        width = sr.width();
+        height = sr.height();
     }
 
     public static double getWidthNotScaled() {
@@ -122,12 +120,11 @@ public class RenderSystem implements SharedConstants {
     }
 
     public static double getFixedWidth() {
-        return Math.min(Display.getWidth(), 1920);
+        return api.playerWindow().fixedWidth();
     }
 
     public static double getFixedHeight() {
-        double scaleFactor = Display.getWidth() / getFixedWidth();
-        return Display.getHeight() / scaleFactor;
+        return api.playerWindow().fixedHeight();
     }
 
     /**
@@ -227,11 +224,11 @@ public class RenderSystem implements SharedConstants {
     }
 
     public static double getMouseX() {
-        return Mouse.getX() * RenderSystem.getScaleFactor();
+        return api.playerWindow().mouseX() * RenderSystem.getScaleFactor();
     }
 
     public static double getMouseY() {
-        return Mouse.getY() * RenderSystem.getScaleFactor();
+        return api.playerWindow().mouseY() * RenderSystem.getScaleFactor();
     }
 
     /**

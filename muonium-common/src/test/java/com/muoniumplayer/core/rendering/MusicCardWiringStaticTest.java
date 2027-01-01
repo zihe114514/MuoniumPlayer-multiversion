@@ -143,7 +143,8 @@ class MusicCardWiringStaticTest {
 
     @Test
     void automaticTrackCardsRequireHudOrChatAndAreDroppedOnOtherScreens() throws Exception {
-        String gate = read("core/rendering/IslandVisibilityGate.java");
+        assertTrue(read("core/rendering/IslandVisibilityGate.java").contains("extends IslandVisibility"));
+        String gate = read("core/rendering/IslandVisibility.java");
         String island = read("core/rendering/DownloadDynamicIsland.java");
         assertTrue(gate.contains("allowTrackNoticeOverlay(Scene scene, boolean chatOpen, boolean transitioning)"));
         assertTrue(gate.contains("!scene.anyScreenOpen"));

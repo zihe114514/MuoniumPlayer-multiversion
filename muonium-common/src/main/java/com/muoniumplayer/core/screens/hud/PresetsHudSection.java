@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.screens.hud;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.ncm.music.MusicAudioCache;
 import com.muoniumplayer.core.ncm.music.MusicPlatform;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
@@ -13,7 +15,7 @@ import com.muoniumplayer.core.settings.MediaStorage;
 import com.muoniumplayer.core.settings.StoragePreferences;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.rendering.HudSettingsIcons;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 
 import static com.muoniumplayer.core.screens.hud.HudSettingsModel.*;
 import com.muoniumplayer.core.settings.UserStorage;
@@ -25,6 +27,9 @@ final class PresetsHudSection {
 
     // id "presets" 是稳定标识（模板宿主按它在各版本树里认同一个分类），标题改了它不变。
     static Category create() {
+        if (!hasGameUi()) return new Category("cache", "缓存管理", "本地音乐、封面与歌词缓存",
+                0xFFD8A657, HudSettingsIcons.STORAGE,
+                new Group("存储概览", HudSettingsIcons.STORAGE, storageSummary(), diskSummary()), cache(), tracks());
         return new Category("presets", "模板与缓存", "模板、缓存和组件管理", 0xFFD8A657, HudSettingsIcons.STORAGE,
                 new Group("存储概览", HudSettingsIcons.STORAGE, storageSummary(), diskSummary()),
                 management(),

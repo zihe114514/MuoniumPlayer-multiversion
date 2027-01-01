@@ -7,6 +7,7 @@ import com.muoniumplayer.core.ncm.music.PlaybackPresentation;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.utils.Tuple;
 import com.muoniumplayer.testsupport.ProjectPaths;
+import com.muoniumplayer.testsupport.NoActiveLxSource;
 import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
@@ -558,18 +559,9 @@ public class CrossSourceSwitcherStaticTest {
     @Test
     public void vipFlaggedCandidatesAreRejectedBeforeScoring() throws Exception {
         // 该测试需要无账号、无脚本覆盖，不能依赖机器上的存档或内置源默认值。
-        Class<?> store = Class.forName("com.muoniumplayer.core.ncm.lxsource.LxSourceStore");
-        java.lang.reflect.Field loaded = store.getDeclaredField("loaded");
-        java.lang.reflect.Field activeId = store.getDeclaredField("activeId");
-        loaded.setAccessible(true);
-        activeId.setAccessible(true);
-        Object previousLoaded = loaded.get(null);
-        Object previousActiveId = activeId.get(null);
         com.muoniumplayer.core.ncm.music.dto.User previousProfile = CloudMusic.profile;
-        loaded.set(null, true);
-        activeId.set(null, "");
-        CloudMusic.profile = null;
-        try {
+        try (var ignored = new NoActiveLxSource()) {
+            CloudMusic.profile = null;
             // 没有账号或脚本覆盖的会员候选在评分前淘汰，普通候选仍然可以录取。
             Music vipCandidate = toTestMusic(200_000L);
             vipCandidate.setVipRestricted(true);
@@ -591,8 +583,6 @@ public class CrossSourceSwitcherStaticTest {
                     "免费聚合池的候选不该被 VIP 标记一票否决");
         } finally {
             CloudMusic.profile = previousProfile;
-            activeId.set(null, previousActiveId);
-            loaded.set(null, previousLoaded);
         }
     }
 

@@ -2,7 +2,8 @@ package com.muoniumplayer.core.ncm.music;
 
 import com.muoniumplayer.core.audio.output.OpenAlPcmSink;
 import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
-import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
+import com.muoniumplayer.playback.PlaybackWatchdog;
+import java.util.function.BiConsumer;
 import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 import repackage.processing.sound.Engine;
 
@@ -14,11 +15,27 @@ final class PlaybackOutput {
 
     private PlaybackOutput() {}
 
-    static void requestReload() {
-        RELOAD.submit(ticket -> reload(true));
+    static String formatDeviceName(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("OpenAL Soft on ")) {
+            trimmed = trimmed.substring("OpenAL Soft on ".length()).trim();
+        }
+        return trimmed;
     }
 
-    static synchronized boolean reload(boolean showNotice) {
+    static void recoverIfStalled(AudioPlayer player, PlaybackWatchdog watchdog) {
+        if (!Engine.isCreated() || Engine.isOutputRunning() || player.isPausing() || player.isFinished()) return;
+        if (watchdog.tryRecoveryProbe(System.currentTimeMillis()) && OpenALAudioDevice.hasDefaultOutputDevice()) {
+            reload(null);
+        }
+    }
+
+    static void requestReload(BiConsumer<String, Boolean> notice) {
+        RELOAD.submit(ticket -> reload(notice));
+    }
+
+    static synchronized boolean reload(BiConsumer<String, Boolean> notice) {
         OpenAlPcmSink.ReloadSummary summary = OpenALAudioDevice.reloadActiveOutputs();
         boolean engineRestarted = false;
         Throwable engineFailure = null;
@@ -45,8 +62,8 @@ final class PlaybackOutput {
 
         boolean success = engineFailure == null && summary.failed() == 0
                 && (summary.reloaded() > 0 || engineRestarted || OpenALAudioDevice.hasDefaultOutputDevice());
-        if (showNotice) {
-            String device = CloudMusic.formatAudioDeviceName(
+        if (notice != null) {
+            String device = formatDeviceName(
                     summary.deviceName().isEmpty() ? OpenALAudioDevice.activeDeviceName() : summary.deviceName());
             String detail;
             if (success) {
@@ -61,7 +78,7 @@ final class PlaybackOutput {
                 detail = message.isEmpty() ? "未检测到可用的音频输出设备" : "重建失败：" + message;
             }
             try {
-                DownloadDynamicIsland.showModelOperationResult("音频输出", detail, success);
+                notice.accept(detail, success);
             } catch (Throwable ignored) {
             }
         }

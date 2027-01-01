@@ -1,8 +1,8 @@
 package com.muoniumplayer.core.rendering;
 
 import com.muoniumplayer.core.management.FontManager;
-import com.muoniumplayer.core.screens.ncm.LyricGraphemeTimeline;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;

@@ -3,7 +3,7 @@ package com.muoniumplayer.party;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.muoniumplayer.MuoniumPlayerClient;
+import com.muoniumplayer.api.OpenAPI;
 import com.muoniumplayer.core.ncm.music.switching.CrossSourceSwitcher;
 import com.muoniumplayer.core.ncm.music.PlatformAccess;
 import com.muoniumplayer.core.ncm.music.CloudMusic;
@@ -912,15 +912,15 @@ public final class MpPartyClient {
      * <p><b>只报平台名，不报任何凭据。</b>cookie 一律留在本机 —— 需要时是本机解析出一条带签名的
      * 临时直链再上传（{@code url_supply}），账号本身永远不出这台机器。
      *
-     * <p>{@code MOD_VERSION} / {@code MC_VERSION} 是 {@code static final String} 常量，javac 会
-     * 直接内联进本类，所以这里不会在运行期加载 {@code MuoniumPlayerClient}（那个类碰 Minecraft，
-     * 而本方法跑在 mp-party 线程上）。
+     * <p>版本描述由当前宿主给出，房间线程不查询窗口或游戏对象。</p>
      */
     private static void fillProfile(JsonObject m) {
         m.addProperty("proto", MpProto.VERSION);
         m.addProperty("client", MpProto.CLIENT_ID);
         m.addProperty("modName", MpProto.CLIENT_NAME);
-        m.addProperty("modVersion", MuoniumPlayerClient.MOD_VERSION + " / MC " + MuoniumPlayerClient.MC_VERSION);
+        OpenAPI client = OpenAPI.getInstance();
+        m.addProperty("modVersion", client == null ? com.muoniumplayer.core.MuoniumPlayerExtension.VERSION
+                : client.clientVersion());
         m.addProperty("contributeVip", contributeVip());
         m.addProperty("contributeLx", contributeLx());
         JsonArray vip = new JsonArray();

@@ -6,7 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.utils.other.multithreading.LatestWork;
 
@@ -138,7 +138,7 @@ final class LyricCacheStore {
         switch (confidence) {
             case PINNED: return 6;
             case EXACT:
-                if (!com.muoniumplayer.core.screens.ncm.LyricParser.hasWordByWordTiming(lines)) return 3;
+                if (!com.muoniumplayer.core.lyrics.LyricParser.hasWordByWordTiming(lines)) return 3;
                 return source == LyricSourceMemory.PLATFORM ? 5 : 4;
             case VERIFIED: return 4;
             case STRONG_METADATA: return 2;

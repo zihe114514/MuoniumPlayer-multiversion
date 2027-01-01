@@ -1,11 +1,13 @@
 package com.muoniumplayer.core.screens.ncm;
 
+import static com.muoniumplayer.api.OpenAPI.hasGameUi;
+
 import com.muoniumplayer.core.screens.ncm.together.ListenTogetherOverlay;
 
 import lombok.Getter;
-import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.compat.lwjgl2.Mouse;
+import com.muoniumplayer.host.PlayerControls;
 import com.muoniumplayer.core.input.TouchGestures;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.TouchSettings;
 import com.muoniumplayer.api.features.ExtensionScreen;
 import com.muoniumplayer.core.interfaces.SharedConstants;
@@ -34,7 +36,6 @@ import com.muoniumplayer.core.rendering.ui.widgets.RectWidget;
 import com.muoniumplayer.core.rendering.ui.widgets.RoundedRectWidget;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.update.SponsorNotice;
-import com.muoniumplayer.core.screens.GuiAnnouncements;
 import com.muoniumplayer.core.screens.ScreenInput;
 import com.muoniumplayer.core.screens.ncm.PlayerPointer.Target;
 import com.muoniumplayer.core.screens.ncm.panels.ControlsBar;
@@ -298,8 +299,10 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private boolean contentHitStateStale;
     private double lastContentMouseX = Double.NaN, lastContentMouseY = Double.NaN;
 
-    public NCMScreen() {
+    public NCMScreen() {}
 
+    private static PlayerControls<ExtensionScreen> controls() {
+        return api.playerControls();
     }
 
     @Override
@@ -339,7 +342,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.musicLyricsPanel != null)
             this.musicLyricsPanel.onInit();
 
-        Keyboard.enableRepeatEvents(true);
+        controls().repeatEvents(true);
         // IMBlocker 会在 setScreen 开头按「未知屏幕=游戏界面」把窗口 IME 摘掉；
         // 它的任务比这里早入队，主线程队列 FIFO，这里再挂回去即等价于屏幕白名单。
         IMBlockerCompat.keepIMEOn();
@@ -538,7 +541,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.musicLyricsPanel.dispose();
             this.musicLyricsPanel = null;
         }
-        Keyboard.enableRepeatEvents(false);
+        controls().repeatEvents(false);
         // closing 是「屏幕正在收尾」的标志：displayScreen(null) 之后屏幕生命周期已经结束，
         // 该标志必须随之清零。留着不清的后果是 PlayerIslandTransition.isBusy()（= 动画中
         // 或收尾中）永久为 true —— 灵动岛快捷搜索的 open 闸被整场拒绝、布局预热被永久顺延。
@@ -783,7 +786,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         // 先把「1 GUI 像素 = 多少布局单位」告诉它，否则 guiScale 3/4（correctionX<1）时
         // 点按容忍度会被压到 5.33/4.0 GUI 像素，手指的轻微漂移就判成拖动、整次点击被吞。
         TouchGestures.get().setLayoutUnitsPerGuiPixel(WindowAdaptiveScale.layoutUnitsPerGuiPixel());
-        boolean held = Mouse.isButtonDown(0);
+        boolean held = controls().buttonDown(0);
         if (!held) suppressHeldTouch = false;
         checkPointerOwner();
         TouchGestures.get().advance(System.nanoTime(), coordinates.mouseX(), coordinates.mouseY(),
@@ -826,12 +829,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             openSettings();
             settingsSheet.showStorage();
         }
-        this.maybeShowModelNotice();
-        this.maybeShowSponsorNotice();
+        if (hasGameUi()) {
+            this.maybeShowModelNotice();
+            this.maybeShowSponsorNotice();
+        }
 
         AbstractWidget<?> touchInputRoot = layers.beginFrame();
         checkPointerOwner();
-        scrollCapture.beginFrame(Mouse.isButtonDown(0) && !closing && (musicLyricsPanel == null || touchInputRoot != null)
+        scrollCapture.beginFrame(controls().buttonDown(0) && !closing && (musicLyricsPanel == null || touchInputRoot != null)
                 && touchInputRoot == captureLayer);
         try (ScrollPanel.TouchInputScope ignored = ScrollPanel.restrictTouchInputTo(touchInputRoot)) {
             SPlayerStyle.beginFrame(System.nanoTime());
@@ -878,7 +883,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 && !this.splayerRouteTransition.isRunning()
                 && !this.themeTransitionRenderer.isActive()
                 && (this.playQueuePanel == null || !this.playQueuePanel.isVisible())
-                && !Mouse.isButtonDown(0) && dWheel == 0;
+                && !controls().buttonDown(0) && dWheel == 0;
         boolean staticGrid = canCapture && canReuseHome(currentAlpha);
         boolean idle = this.transitionContent.settled(this.transitionContentGeneration, staticGrid);
         boolean reused = idle && this.transitionContent.drawIdle(this.currentPanel,
@@ -924,7 +929,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private boolean canReuseHome(float currentAlpha) {
         return currentAlpha == 1f && this.currentPanelBg.getAlpha() == 1f
                 && !this.contentHitStateStale && !this.scrollCapture.active()
-                && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
+                && !controls().buttonDown(1) && !controls().buttonDown(2)
                 && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive()
                 && this.currentPanel.openContentMenu() == null
                 && ((HomePanel) this.currentPanel).isIdleGrid()
@@ -933,7 +938,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     private void drawPlayerContents(PlayerCoordinates coordinates, float pageReveal, float controlsReveal,
                                     AbstractWidget<?> modal) {
-        int delta = Mouse.getDWheel();
+        int delta = controls().consumeWheel();
         int wheel = scrollCapture.active() ? 0 : delta;
 
         // —— GL 状态隔离（关键修复：播放器打开/关闭时半透明元素发白）——
@@ -1001,7 +1006,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             this.transitionContent.arm(this.currentPanel, this.transitionContentGeneration);
         }
         this.transitionWasRunning = motionRunning;
-        if (wheel != 0 || Mouse.isButtonDown(0) || isModalOverlayActive()
+        if (wheel != 0 || controls().buttonDown(0) || isModalOverlayActive()
                 || this.musicLyricsPanel != null || this.prevAnimatingPanel != null
                 || this.panelSoloFadeActive
                 || this.themeTransitionRenderer.isActive()
@@ -1017,7 +1022,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             PlayerBarCache.begin(initialLayoutStage == 0 && shouldDrawPlayerContent()
                     && (motionRunning || openingReveal.isComplete()) && !dirty && modal == null
                     && musicLyricsPanel == null && !scrollCapture.active() && wheel == 0
-                    && !Mouse.isButtonDown(0) && !Mouse.isButtonDown(1) && !Mouse.isButtonDown(2)
+                    && !controls().buttonDown(0) && !controls().buttonDown(1) && !controls().buttonDown(2)
                     && !themeTransitionRenderer.isActive() && !splayerRouteTransition.isRunning()
                     && !CoverHeroTransition.isRunning() && !PlaylistCoverHero.isActive(), motionRunning);
             // 模态层保留真实指针。底层控件仍推进收尾动画，不再用同一次点击点亮两层。
@@ -1622,7 +1627,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     public void navigateBack() {
         if (chatSnapshot) {
-            keyTyped('\0', Keyboard.KEY_ESCAPE);
+            keyTyped('\0', controls().escapeKey());
             return;
         }
         if (this.dismissTransientAction()) return;
@@ -1632,7 +1637,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     private boolean dismissTransientAction() {
         if (this.controlsBar != null && this.controlsBar.dismissMenu()) return true;
         if (this.playlistsPanel != null
-                && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE)) return true;
+                && this.playlistsPanel.getHeaderLayer().onKeyTypedReceived('\0', controls().escapeKey())) return true;
         if (this.playQueuePanel != null && this.playQueuePanel.isOpen()) {
             this.playQueuePanel.setOpen(false);
             return true;
@@ -1643,7 +1648,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             menu.close();
             return true;
         }
-        return this.currentPanel.onKeyTypedReceived('\0', Keyboard.KEY_ESCAPE)
+        return this.currentPanel.onKeyTypedReceived('\0', controls().escapeKey())
                 || this.currentPanel.dismissLocalAction();
     }
 
@@ -1840,7 +1845,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                 || this.isContentPageLoading() || this.themeTransitionRenderer.isActive()) return;
         if (this.playQueuePanel != null && this.playQueuePanel.isVisible()) return;
         // 不把用户按到一半的点击交给刚出现的弹窗。
-        if (this.pendingClickActive || Mouse.isButtonDown(0)) return;
+        if (this.pendingClickActive || controls().buttonDown(0)) return;
         if (!SponsorNotice.shouldShow()) return;
         SponsorNotice.Snapshot snapshot = SponsorNotice.snapshot();
         SponsorNoticeOverlay overlay = new SponsorNoticeOverlay(snapshot.launches(), snapshot.canHideForever());
@@ -1859,11 +1864,11 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      *
      * <p>它是一个独立的 Screen 而不是播放器浮层：主菜单那颗按钮与 HUD 设置里的入口都承载不了浮层，
      * 三处共用同一个宿主，于是「关掉即整批已读」这一条行为只有一处实现，不必各写一遍。
-     * 走 {@code setScreen} 而不是共享的 {@code displayScreen}：后者只收 {@code ExtensionScreen}。</p>
+     * 显式传入当前播放器作为返回目标。游戏中由宿主负责原生 Screen 转换。</p>
      */
     public void openAnnouncements() {
         chatAnnouncement = chatReturn != null;
-        try { GuiAnnouncements.open(this); }
+        try { controls().openAnnouncements(this); }
         finally { chatAnnouncement = false; }
     }
 
@@ -2084,6 +2089,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 打开服务器一起听（房间）面板；同样先回收上一次的实例。 */
     public void openMpParty() {
+        if (!hasGameUi()) return;
         if (this.listenTogetherOverlay != null) this.listenTogetherOverlay.dispose();
         this.listenTogetherOverlay = null;
         if (this.mpPartyOverlay != null) this.mpPartyOverlay.dispose();
@@ -2093,12 +2099,14 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 打开服务器一起听面板并直接落到「直连房间」页（二级菜单的直连卡片跳进来）。 */
     public void openMpDirect() {
+        if (!hasGameUi()) return;
         openMpParty();
         this.mpPartyOverlay.openDirect();
     }
 
     /** 打开服务器一起听面板并直接落到「中继房间」页（二级菜单的中继卡片跳进来）。 */
     public void openMpRelay() {
+        if (!hasGameUi()) return;
         openMpParty();
         this.mpPartyOverlay.openRelay();
     }
@@ -2107,26 +2115,26 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     public void keyTyped(char typedChar, int keyCode) {
         if (this.closing) return;
         if (this.initialLayoutStage != 0) {
-            if (keyCode == Keyboard.KEY_ESCAPE) {
+            if (keyCode == controls().escapeKey()) {
                 this.closing = true;
                 this.transitionMetrics.begin(false);
                 PlayerIslandTransition.close();
-            } else if (keyCode == Keyboard.KEY_SPACE) {
+            } else if (keyCode == controls().spaceKey()) {
                 CloudMusic.togglePlayPause();
             }
             return;
         }
-        if (keyCode != Keyboard.KEY_ESCAPE) this.transitionContent.clear();
+        if (keyCode != controls().escapeKey()) this.transitionContent.clear();
 
-        if (layers.key(typedChar, keyCode, keyCode == Keyboard.KEY_ESCAPE)) return;
+        if (layers.key(typedChar, keyCode, keyCode == controls().escapeKey())) return;
 
         if (this.musicLyricsPanel == null
-                && com.muoniumplayer.core.utils.KeyboardUtils.isKeyComboCtrl(keyCode, Keyboard.KEY_F)) {
+                && controls().isFindShortcut(keyCode)) {
             this.openMusicSearch();
             return;
         }
 
-        if (keyCode == Keyboard.KEY_ESCAPE && this.musicLyricsPanel == null) {
+        if (keyCode == controls().escapeKey() && this.musicLyricsPanel == null) {
             // 浏览历史只由导航按钮和鼠标侧键消费。收起播放器保留当前位置。
             if (this.dismissTransientAction()) return;
         } else if (this.playlistsPanel != null
@@ -2138,12 +2146,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
             return;
         }
 
-        if ((keyCode != Keyboard.KEY_ESCAPE || this.musicLyricsPanel != null)
+        if ((keyCode != controls().escapeKey() || this.musicLyricsPanel != null)
                 && this.currentPanel != null && this.currentPanel.onKeyTypedReceived(typedChar, keyCode)) {
             return;
         }
 
-        if (keyCode == Keyboard.KEY_ESCAPE) {
+        if (keyCode == controls().escapeKey()) {
 
             // 先收起最上层的临时界面，和其它覆盖层的 ESC 行为保持一致。
             if (this.playQueuePanel != null && this.playQueuePanel.isOpen()) {
@@ -2164,7 +2172,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         }
 
         // 与全局快捷键共用 CloudMusic.togglePlayPause()，两处的判空与暂停语义始终一致。
-        if (keyCode == Keyboard.KEY_SPACE) {
+        if (keyCode == controls().spaceKey()) {
             CloudMusic.togglePlayPause();
         }
 
@@ -2176,7 +2184,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      *
      * <p>渲染循环里那些<b>不走</b> {@link #mouseClicked} 分发的原始鼠标轮询（底栏进度条 seek、
      * 音量条拖动、全屏页歌词行 seek 与进度条拖拽）也必须问这一句：浮层打开时它们照常读
-     * {@code Mouse.isButtonDown(0)} 的话，点一下遮罩就会同时拖动下面的进度条 / 音量——
+     * {@code controls().buttonDown(0)} 的话，点一下遮罩就会同时拖动下面的进度条 / 音量——
      * 「打开歌词选择页会穿透控制」正是这个缝。</p>
      */
     public boolean isModalOverlayActive() {
@@ -2239,7 +2247,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
      *
      * <h2>哪些交互不受影响</h2>
      * 滑条/进度条/文本选择这一类不依赖 click 事件的交互（它们每帧轮询
-     * {@code Mouse.isButtonDown(0)}，按下即开始拖动）语义不变——它们与滚动的冲突由
+     * {@code controls().buttonDown(0)}，按下即开始拖动）语义不变——它们与滚动的冲突由
      * 手势层的<b>主轴锁定</b>仲裁（纵向手势滑过进度条不触发 seek，见各站点加的门）。
      * 右键不参与拖动仲裁，但也延迟到松手分发，行为统一。
      *
@@ -2308,7 +2316,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
                                boolean suggestionVisible, int suggestionRow) {
         if (this.musicLyricsPanel == null && (mouseButton == 3 || mouseButton == 4)) {
             if (layers.owner() != null) {
-                if (mouseButton == 3) this.keyTyped('\0', Keyboard.KEY_ESCAPE);
+                if (mouseButton == 3) this.keyTyped('\0', controls().escapeKey());
             } else if (mouseButton == 3) {
                 this.navigateBack();
             } else if (!dismissTransientAction()) {

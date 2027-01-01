@@ -10,7 +10,7 @@ Vulkan 的 `DeviceLyricBatch` 只持有私有辅助纹理及数值，版本差�
 
 ## 1. 模块定位
 
-本目录是九棵版本树、十八个加载器目标的**同一份编译输入**，没有独立 Gradle 构建。
+本目录是九棵现代树、十八个加载器目标的**同一份编译输入**，没有独立 Gradle 构建。1.7.10 按其覆盖清单挂载，独立桌面工程按 [desktop/build.gradle](../desktop/build.gradle) 挂载播放器源码、界面与资源，独立提供窗口、输入和画布。
 
 | 源根 | 用途 | 编译/执行宿主 |
 | --- | --- | --- |
@@ -24,12 +24,31 @@ Java 与资源由各 loader `build.gradle` 挂载；Kotlin 源根与构建接线
 
 ## 共享兼容性的判定（强制）
 
-- 遵守根规范「API 与版本事实」：共享根被十四个目标挂载，**不等于十四个目标的 MC/加载器 API 相同**。同一棵树的 Fabric 与 Forge/NeoForge 也必须分别核实。
+- 遵守根规范「API 与版本事实」：共享根由各目标挂载，**不等于它们的 MC/加载器 API 相同**。同一棵树的 Fabric 与 Forge/NeoForge 也必须分别核实。
 - 只有对实际受影响组合核实了存在性、签名、访问条件和所需行为的调用，才能认定为可共享；不能靠官方名相同、代码相同或一个目标编译通过做结论。
 - **统一的是项目自己定义的业务契约，不是外部 API**。各树 compat、各加载器宿主桥可以且应当采用不同实现；不得为了表面同文强行调用目标不存在的方法。
 - Java 最低语言基线只约束语言和 JDK/标准库使用范围，不证明 Minecraft API 或 loader 行为兼容；第三方库也以各组合实际解析版本为准。
 - 共享调用变化逐组合检查适配端。能力不等价时明确能力边界及经确认的降级路径；未确认就标为未确认，不用空实现、反射猜方法或吞异常伪造支持。
 - 验收记录按「MC 精确版本 × 加载器/依赖版本」区分声明核实、编译、测试和实测；不得用 Fabric 的结果替 Forge/NeoForge 背书。
+
+## 播放器与宿主的边界
+
+跨 MC 版本复用与脱离游戏运行分别验证。播放器偏好只由 `core/settings/NCMPlayerConfig` 持久化。播放器与业务服务均直接使用它，禁止配置层反向调用界面。迁移时保留 ConfigPaths.PLAYER、JsonConfigStorage 的读写语义和原有键名。1.7.10 的 MuoniumPlayerExtension 单独维护，同步检查其引用。
+
+`DesktopBoundaryTest` 用 Java 17 和空类路径编译可移植时钟、音频算法、输入、窗口契约、歌词模型及通用动效，歌词解析另加 Gson。向这些代码添加宿主依赖前，先把宿主操作移到调用方。新增可独立编译的功能时更新覆盖范围，不能用游戏类桩或扩大类路径绕过检查。配置的跨进程读写另由 `PlayerPreferencesTest` 验证。
+
+独立播放器与游戏共同使用 NCMScreen 与设置弹层。游戏引导和 HUD 工作室通过 PlayerControls.Game 接入。音乐设置默认两端可用，纯游戏分类在 HudSettingsModel.build 中登记，游戏专属分组或条目标记 gameOnly()。不要在设置搜索另建名单。OpenAPI 由窗口所有者在扩展初始化前安装。现代游戏宿主的线程、窗口诊断和客户端标识由 GameOpenAPI 提供。独立宿主没有游戏世界，灵动岛的展示模型和可见性规则共用 IslandAmbientModel 与 IslandVisibility，采样留在宿主。
+
+独立进程用私有资料目录和便携布局。旧凭据导入源、当前账号库及媒体目录都要跟随该进程的工作目录。不得将游戏账号或曲库复制到安装包。
+
+### 歌词、播放监督和控件
+
+- `core/lyrics` 持有歌词内容与格式解析。平台原始 DTO 仍归 `core/music/source`。不要混用两个 LyricLine。显示状态按组件实例持有。播放方发出失效信号，渲染方在自身线程消费，不从播放线程操作字体、布局或画布。
+- AudioSample 的当前回调从命令入队持有到停止或正常完成。音频线程首次读取时发布该命令的 reading 状态。AudioPlayer 用 hasStartedReading 区分正在读取和仍在排队的命令，暂停和去重均需覆盖二者。禁止用短超时或跨线程观察空队列放弃暂停权。回归用 SteadyPlaybackTest 和桌面播放器实际暂停、恢复。
+- `playback` 保持 JDK 独立。具体曲目观察由 PlaybackSupervisor 调用，设备恢复由 PlaybackOutput 接管。改变等待、重试、权限、锁和 AUTOMIX 写入权前重新核对线程约定。
+- `core/rendering/ui` 的提示框与滚动条读 WidgetStyle，品牌图标接受绘制方法。Display、Mouse 与 ScaledResolution 的窗口采样由 GameWindow 实现 PlayerWindow。原有窗口和输入契约不因接口名称一致就认定所有版本已实测。
+- 共享层禁止新增受检反向依赖。即使手工修改 shared.tsv 也不能恢复已退休的例外。不要用移动包名避开扫描。
+- 主界面的键盘重复、按键与滚轮读取、公告返回目标走 PlayerControls。保持触摸捕获和弹层分派顺序。消费滚轮每帧只有一次。PlayerScreenBoundaryTest 还检查 class 文件中的游戏方法描述符，源码包名扫描不能替代它。
 
 ## 2. 依赖与语言底线
 

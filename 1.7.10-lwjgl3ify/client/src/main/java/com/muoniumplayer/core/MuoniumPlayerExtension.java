@@ -12,7 +12,7 @@ import com.muoniumplayer.core.ncm.qishui.QishuiBackendLifecycle;
 import com.muoniumplayer.core.reflection.Reflection;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.ncm.gdstudio.GdStudioSourceSettings;
 import com.muoniumplayer.core.ncm.music.switching.NeteaseUnblockSettings;
 import com.muoniumplayer.core.ncm.music.switching.SwitchSourceSettings;

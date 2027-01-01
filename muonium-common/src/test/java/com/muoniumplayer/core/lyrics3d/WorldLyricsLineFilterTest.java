@@ -5,7 +5,7 @@ import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Artist;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.testsupport.ApiHost;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -458,7 +458,7 @@ class WorldLyricsLineFilterTest {
     }
 
     static com.muoniumplayer.api.OpenAPI lyricApi() {
-        return new com.muoniumplayer.api.OpenAPI() {
+        return new com.muoniumplayer.compat.mc.GameOpenAPI() {
             @Override public void registerEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void unregisterEvent(com.muoniumplayer.api.interfaces.EventHandler handler) { }
             @Override public void registerFeature(Object feature) { }

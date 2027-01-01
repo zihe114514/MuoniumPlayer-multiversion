@@ -580,7 +580,7 @@ class YouTubeStaticTest {
         assertTrue(transport.contains("song != null && song.isYouTube()"),
                 "分段只针对 YouTube，别的源保持原来的单次 GET");
         String entry = read("core/ncm/music/CloudMusic.java");
-        assertTrue(entry.contains("YouTubeProxySettings.createHttpProxy() : null, song)"),
+        assertTrue(entry.contains("YouTubeProxySettings.createHttpProxy() : null, song, DOWNLOAD_PROGRESS)"),
                 "分派处要把曲目本身交给下载实现，不然它拿不到 videoId");
         // Range 由分段逻辑独占：补头那处再写一枚就会和它互相覆盖。
         String headers = read("core/ncm/music/AudioStreamHeaders.java");

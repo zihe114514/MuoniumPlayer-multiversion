@@ -1,5 +1,7 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.ncm.music.cache.CacheFileNames;
+
 import com.muoniumplayer.core.audio.ffmpeg.AudioInput;
 import com.muoniumplayer.core.audio.ffmpeg.CancellationToken;
 import com.muoniumplayer.core.audio.ffmpeg.FfmpegAudioDecoder;
@@ -120,10 +122,10 @@ class OnlinePlaybackTest {
 
     @Test void titleDoesNotChangeEvictionOrTrackIdentity() throws Exception {
         String key = "netease_441_Standard";
-        String name = AudioCacheFiles.readableKey(key, "  晚风: / edit..\\version?  ");
+        String name = CacheFileNames.readableKey(key, "  晚风: / edit..\\version?  ");
         assertEquals(key + ".【晚风 edit version】", name);
         assertEquals(key, MusicAudioCache.groupOf(name + ".mp3.native-f32.decoded.wav"));
-        assertEquals(key, AudioCacheFiles.readableKey(key, "../"));
+        assertEquals(key, CacheFileNames.readableKey(key, "../"));
         Path music = Files.createDirectories(temp.resolve("music"));
         Files.write(music.resolve(name + ".mp3"), new byte[19]);
         Files.write(music.resolve(name + ".mp3.native-f32.decoded.wav"), new byte[101]);

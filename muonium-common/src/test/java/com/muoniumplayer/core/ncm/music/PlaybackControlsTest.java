@@ -1,13 +1,16 @@
 package com.muoniumplayer.core.ncm.music;
 
+import com.muoniumplayer.core.lyrics.LyricViewState;
 import org.junit.jupiter.api.Test;
 import com.muoniumplayer.core.ncm.music.dto.Album;
 import com.muoniumplayer.core.ncm.music.dto.Music;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 class PlaybackControlsTest {
+    private final LyricViewState<LyricViewState.Row> view = new LyricViewState<>(LyricViewState.Row::new);
+
     @Test void seekAtRightEdgeAlwaysMapsToAPlayableFrame() {
         for (int rate : new int[]{44100, 48000, 96000, 192000}) {
             for (int frames : new int[]{rate - 1, rate, 1800 * rate, Integer.MAX_VALUE}) {
@@ -35,8 +38,8 @@ class PlaybackControlsTest {
         var current = new PlaybackSession(CloudMusic.generation.get(), "probe", 1);
         var replaced = new PlaybackSession(current.sessionId, "probe", 1);
         LyricLine line = new LyricLine(0, "test");
-        line.scrollWidth = 32;
-        line.shouldUpdatePosition = true;
+        view.row(line).scrollWidth = 32;
+        view.row(line).shouldUpdatePosition = true;
         LyricLine previousLine = CloudMusic.currentLyric;
         CloudMusic.lyrics.add(line);
         try {
@@ -46,20 +49,20 @@ class PlaybackControlsTest {
                 oldSession = PlaybackControls.LyricSeek.capture(replaced, CloudMusic.player, 100);
             }
             oldSession.apply();
-            assertEquals(32, line.scrollWidth);
+            assertEquals(32, view.row(line).scrollWidth);
             synchronized (CloudMusic.PLAYER_STATE_LOCK) {
                 earlier = PlaybackControls.LyricSeek.capture(current, CloudMusic.player, 200);
                 latest = PlaybackControls.LyricSeek.capture(current, CloudMusic.player, 300);
             }
             earlier.apply();
-            assertTrue(line.shouldUpdatePosition);
+            assertTrue(view.row(line).shouldUpdatePosition);
             latest.apply();
-            assertFalse(line.shouldUpdatePosition);
-            assertEquals(0, line.scrollWidth);
+            assertFalse(view.row(line).shouldUpdatePosition);
+            assertEquals(0, view.row(line).scrollWidth);
             current.invalidate();
-            line.scrollWidth = 32;
+            view.row(line).scrollWidth = 32;
             latest.apply();
-            assertEquals(32, line.scrollWidth);
+            assertEquals(32, view.row(line).scrollWidth);
         } finally {
             CloudMusic.currentSession = previous;
             CloudMusic.currentLyric = previousLine;

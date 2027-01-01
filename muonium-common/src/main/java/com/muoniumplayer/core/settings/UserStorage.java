@@ -133,11 +133,10 @@ public final class UserStorage {
 
     private static Path root() {
         try {
-            Path auth = AccountStorage.resolve(System.getProperty("os.name"), System.getProperty("user.home"),
-                    System.getenv(), AccountStorage.androidMarker());
+            Path auth = AccountStorage.processDirectory();
             if (auth == null) return null;
             Path root = auth.getParent();
-            if (!System.getProperty("os.name").startsWith("Windows")) {
+            if (!Boolean.getBoolean("muonium.storage.privateProfile") && !System.getProperty("os.name").startsWith("Windows")) {
                 String xdg = System.getenv("XDG_DATA_HOME");
                 root = System.getProperty("os.name").startsWith("Mac")
                         ? Path.of(System.getProperty("user.home"), "Library/Application Support/MuoniumPlayer")

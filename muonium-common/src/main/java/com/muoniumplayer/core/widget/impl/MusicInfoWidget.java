@@ -27,7 +27,7 @@ import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.entities.impl.ScrollText;
 import com.muoniumplayer.core.rendering.font.CFontRenderer;
 import com.muoniumplayer.core.rendering.texture.ITextureObject;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
+import com.muoniumplayer.core.lyrics.LyricLine;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.rendering.GlassLook;
 import com.muoniumplayer.core.utils.Location;

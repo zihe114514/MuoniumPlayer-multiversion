@@ -1,7 +1,7 @@
 package com.muoniumplayer.core.screens.onboarding;
 
 import com.muoniumplayer.core.rendering.RGBA;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
 import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.core.screens.ncm.SPlayerStyle;

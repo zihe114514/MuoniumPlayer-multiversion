@@ -51,15 +51,17 @@ import com.muoniumplayer.api.enums.EnumChatColor;
 import com.muoniumplayer.core.MuoniumPlayerExtension;
 import com.muoniumplayer.core.interfaces.SharedConstants;
 import com.muoniumplayer.core.ncm.OptionsUtil;
-import com.muoniumplayer.core.ncm.music.audio.OpenALAudioDevice;
+import com.muoniumplayer.playback.PlaybackWatchdog;
 import com.muoniumplayer.core.ncm.music.cover.MusicCoverService;
 import com.muoniumplayer.core.music.source.SongUrl;
 import com.muoniumplayer.core.ncm.music.dto.Music;
 import com.muoniumplayer.core.ncm.music.dto.PlayList;
 import com.muoniumplayer.core.ncm.music.dto.User;
 import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
-import com.muoniumplayer.core.screens.ncm.LyricLine;
-import com.muoniumplayer.core.screens.ncm.NCMPlayerConfig;
+import com.muoniumplayer.core.lyrics.LyricLine;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
+import com.muoniumplayer.core.download.AudioDownloadProgress;
+import com.muoniumplayer.core.rendering.AudioDownloadView;
 import com.muoniumplayer.core.settings.ConfigPaths;
 import com.muoniumplayer.core.settings.HudConfig;
 import com.muoniumplayer.core.settings.MediaStorage;
@@ -1185,7 +1187,7 @@ public class CloudMusic implements SharedConstants {
 
     /** 异步重载音频输出并在灵动岛回报结果（供设置页、播放栏菜单与输出信息弹层调用）。 */
     public static void reloadAudioOutputAsync() {
-        PlaybackOutput.requestReload();
+        PlaybackOutput.requestReload(CloudMusic::deviceNotice);
     }
 
     /**
@@ -1193,16 +1195,15 @@ public class CloudMusic implements SharedConstants {
      * 先对活的 OpenAL sink 做原地重建；若 JSyn 引擎线程先前已因硬件掉线退出，则重启引擎并重挂当前 deck。
      */
     public static boolean reloadAudioOutput(boolean showNotice) {
-        return PlaybackOutput.reload(showNotice);
+        return PlaybackOutput.reload(showNotice ? CloudMusic::deviceNotice : null);
     }
 
     public static String formatAudioDeviceName(String raw) {
-        if (raw == null) return "";
-        String trimmed = raw.trim();
-        if (trimmed.startsWith("OpenAL Soft on ")) {
-            trimmed = trimmed.substring("OpenAL Soft on ".length()).trim();
-        }
-        return trimmed;
+        return PlaybackOutput.formatDeviceName(raw);
+    }
+
+    private static void deviceNotice(String detail, boolean success) {
+        DownloadDynamicIsland.showModelOperationResult("音频输出", detail, success);
     }
 
     /** {@link #togglePlayPause()} 的结果，供界面与快捷键决定要不要给反馈。 */
@@ -1718,11 +1719,6 @@ public class CloudMusic implements SharedConstants {
         AutomixWork.shutdown();
     }
 
-    static String preparationFailure(FutureTask<Void> task, long elapsedNanos) {
-        if (task == null || task.isDone()) return "播放准备意外结束";
-        return elapsedNanos >= 90_000_000_000L ? "播放准备超时" : null;
-    }
-
     private static class PlayThread extends Thread {
         private volatile List<Music> songs;
         private final Music startEntry;
@@ -1832,7 +1828,7 @@ public class CloudMusic implements SharedConstants {
          * {@link #holdSeamForFreshCue(AudioPlayer)}。
          */
         private volatile long seamHoldUntil;
-        private volatile long lastEngineRecoveryProbeAt;
+        private final PlaybackSupervisor supervisor = new PlaybackSupervisor();
 
         /** 包内播放牌方法的宿主适配；不在此计算曲线，也不改变原有直写路径。 */
         private static final AutomixTransitionEngine.DeckAccess<AudioPlayer> AUTOMIX_DECKS =
@@ -2376,7 +2372,7 @@ public class CloudMusic implements SharedConstants {
 
         private boolean initializeAndPlaySong(Music song, Tuple<String, String> playUrl,
                                               PlaybackSession targetSession, File cachedFile) {
-            MusicDownloadService.resetProgress();
+            DOWNLOAD_PROGRESS.reset();
             lastStreamIncomplete = false;
             lastKuGouInitializationFailure = null;
             lastKuGouRecoveryFormat = null;
@@ -2508,7 +2504,8 @@ public class CloudMusic implements SharedConstants {
                 AudioPlayer activePlayer = ownedPlayer;
                 if (activePlayer == null) break;
                 performance.observe(activePlayer);
-                observePlayback(activePlayer);
+                supervisor.observe(activePlayer);
+                CloudMusic.noteHeartbeatForResume();
 
                 // 10 ms 监督 tick 兼任交叉淡化时钟：粒度足以
                 // 平滑渐变，并且已经绑定了上面的会话/取消检查。
@@ -2592,31 +2589,6 @@ public class CloudMusic implements SharedConstants {
             return selectionSignal.awaitTick(pending.quietNanos - (System.nanoTime() - pending.requestNanos));
         }
 
-        private void observePlayback(AudioPlayer activePlayer) {
-            // 归属校验后再推进歌词：切歌后新解码器已经在出声，而歌词还是上一首的时间轴，
-            // 用新时钟去查旧时间轴查出来的行必然是错的（这就是"切歌歌词不同步"的根因）。
-            if (CloudMusic.lyricsMatchCurrentTrack()) {
-                CloudMusic.updateCurrentLyric(activePlayer.getCurrentTimeMillis());
-            }
-            if (repackage.processing.sound.Engine.isCreated()
-                    && !repackage.processing.sound.Engine.isOutputRunning()
-                    && !activePlayer.isPausing() && !activePlayer.isFinished()) {
-                long nowMillis = System.currentTimeMillis();
-                if (nowMillis - lastEngineRecoveryProbeAt >= 500L) {
-                    lastEngineRecoveryProbeAt = nowMillis;
-                    if (OpenALAudioDevice.hasDefaultOutputDevice()) {
-                        CloudMusic.reloadAudioOutput(false);
-                    }
-                }
-            }
-            NeteasePlaybackHistoryReporter.observe(activePlayer);
-            KuGouPlaybackReporter.observe(activePlayer);
-            ListeningStats.observe(activePlayer);
-            observePlaybackSpeedLock();
-            // 播放记忆心跳：store 内部按 15s 去抖，绝大多数 tick 是一次墙钟比较就返回。
-            CloudMusic.noteHeartbeatForResume();
-        }
-
         // The owner tick also covers tasks that never ran or exited without publishing a result.
         private void checkPreparation(ManualSelection selection) {
             if (selection == null || selection.failure != null) return;
@@ -2649,7 +2621,7 @@ public class CloudMusic implements SharedConstants {
                     return;
                 }
                 FutureTask<Void> task = selection.preparation;
-                String reason = preparationFailure(task, elapsed);
+                String reason = PlaybackWatchdog.preparationFailure(task, elapsed);
                 if (reason == null) return;
                 selection.failure = new IllegalStateException(reason + " (" + selection.stage + ")");
                 selection.io.cancel();
@@ -5238,10 +5210,13 @@ public class CloudMusic implements SharedConstants {
         return MusicCoverService.gaussianBlur(imgIn, blur);
     }
 
+    private static final AudioDownloadProgress DOWNLOAD_PROGRESS =
+            new AudioDownloadProgress(AudioDownloadView.INSTANCE, PlaybackTransfer::cancelled);
+
     static void downloadMusic(String playUrl, File music, Music song) {
         // 只有 YouTube 曲目读取 YouTubeProxySettings；按曲目来源分流，避免按 URL 猜域名。
         MusicDownloadService.downloadMusic(playUrl, music,
-                song != null && song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, song);
+                song != null && song.isYouTube() ? YouTubeProxySettings.createHttpProxy() : null, song, DOWNLOAD_PROGRESS);
     }
 
     static boolean quietDownload() {

@@ -33,7 +33,7 @@ class SponsorNoticeUiStaticTest {
         for (String gate : new String[]{"this.sponsorDeferredForHost", "isContentLayoutReady()", "this.dirty", "this.closing",
                 "this.musicLyricsPanel != null", "isModalOverlayActive()", "this.prevAnimatingPanel != null",
                 "this.panelSoloFadeActive", "this.isContentPageLoading()", "this.themeTransitionRenderer.isActive()",
-                "this.playQueuePanel.isVisible()", "this.pendingClickActive", "Mouse.isButtonDown(0)", "SponsorNotice.shouldShow()"}) {
+                "this.playQueuePanel.isVisible()", "this.pendingClickActive", "controls().buttonDown(0)", "SponsorNotice.shouldShow()"}) {
             assertTrue(mount.contains(gate), "missing sponsor presentation gate: " + gate);
         }
         // 2026-11-27 加载不再是盖在旧页上的遮罩，而是当前页（DeferredPanel）自己的加载态。

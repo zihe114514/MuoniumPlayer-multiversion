@@ -63,6 +63,7 @@ tasks.named('compileJava', JavaCompile).configure {
         exclude 'com/muoniumplayer/core/screens/onboarding/OnboardingOverlay.java'
         exclude 'com/muoniumplayer/core/ncm/music/acoustics/AcousticGeometry.java'
         exclude 'com/muoniumplayer/compat/d3d12/DxProbe.java'
+        exclude 'com/muoniumplayer/compat/mc/GameOpenAPI.java'
     })
     source(fileTree(rootProject.file('../mpparty-common/src/main/java')) {
         include '**/*.java'

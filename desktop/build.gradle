@@ -1,0 +1,207 @@
+plugins {
+    id 'application'
+    id 'com.gradleup.shadow' version '8.3.11' apply false
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.aliyun.com/repository/public' }
+    maven {
+        url = 'https://libraries.minecraft.net'
+        content { includeGroup 'org.lwjgl' }
+        metadataSources { artifact() }
+    }
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(25)
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+}
+
+application {
+    mainClass = 'com.muoniumplayer.desktop.DesktopLauncher'
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
+}
+
+// Compile the actual product, with desktop implementations for physical host services.
+def shared = file('../muonium-common/src')
+def gameOnly = [
+    'com/muoniumplayer/api/impl/WindowResolutionImpl.java',
+    'com/muoniumplayer/compat/mc/GameOpenAPI.java',
+    'com/muoniumplayer/compat/mc/GameWindow.java',
+    'com/muoniumplayer/compat/mc/GamePlayerControls.java',
+    'com/muoniumplayer/core/utils/KeyboardUtils.java',
+    'com/muoniumplayer/automix/ui/AutomixModelStep.java',
+    'com/muoniumplayer/core/ncm/music/acoustics/AcousticGeometry.java',
+    'com/muoniumplayer/core/ncm/music/MuoniumVoicechatPlugin.java',
+    'com/muoniumplayer/core/input/MusicKeybindDispatch.java',
+    'com/muoniumplayer/core/input/MusicKeyActions.java',
+    'com/muoniumplayer/party/lan/LanMpPlatform.java'
+] as Set
+sourceSets {
+    main {
+        java {
+            srcDir 'src/diagnostics/java'
+            srcDir new File(shared, 'main/java')
+            srcDir '../mpparty-common/src/main/java'
+            srcDir '../mpserver-core/src/main/java'
+            exclude 'com/muoniumplayer/core/screens/hudstudio/**'
+            exclude { entry ->
+                !entry.file.toPath().startsWith(projectDir.toPath()) && (gameOnly.contains(entry.path) ||
+                        (entry.path.startsWith('com/muoniumplayer/core/screens/onboarding/') &&
+                                entry.name != 'OnboardingState.java'))
+            }
+        }
+        resources {
+            srcDir new File(shared, 'main/resources')
+            exclude '**/*.pyc', '**/__pycache__/**'
+        }
+    }
+    test {
+        java {
+            srcDir new File(shared, 'test/java')
+            include 'com/muoniumplayer/desktop/**', 'com/muoniumplayer/host/PlayerWindowTest.java'
+            ['OpenAlUnderrunNative', 'OpenAlPcmSink', 'PcmOutputEncoding'].each {
+                include "com/muoniumplayer/core/audio/output/${it}Test.java"
+            }
+            include 'repackage/processing/sound/SteadyPlaybackTest.java'
+            include 'com/muoniumplayer/playback/**', 'com/muoniumplayer/core/lyrics/**'
+            include 'com/muoniumplayer/core/rendering/ui/motion/**'
+            include 'com/muoniumplayer/core/download/AudioDownloadProgressTest.java'
+            include 'com/muoniumplayer/core/ncm/music/library/LocalAudioFilesTest.java'
+            include 'com/muoniumplayer/core/ncm/music/lyrics/LyricDisplayTest.java'
+            ['PlaybackSpeedMath', 'IntegratedLoudnessMeter', 'SpectrumCapture',
+             'SpectrumTransform'].each { include "com/muoniumplayer/core/ncm/music/${it}Test.java" }
+            ['ClassicLyricPointer', 'PlayerIslandMotion',
+             'TrackNavigationMotion'].each { include "com/muoniumplayer/core/screens/ncm/${it}Test.java" }
+        }
+    }
+}
+
+// Keep the namespace expected by the shared scripts without requiring a Minecraft project or its libs.
+def scriptEngine = tasks.register('relocateRhino', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
+    destinationDirectory.set(layout.buildDirectory.dir('script-engine'))
+    archiveBaseName.set('rhino-relocated')
+    archiveVersion.set('1.7.15')
+    archiveClassifier.set('')
+    configurations = [project.configurations.detachedConfiguration(
+            project.dependencies.create('org.mozilla:rhino:1.7.15'))]
+    mergeServiceFiles()
+    exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'module-info.class'
+    relocate 'org.mozilla.javascript', 'muonium.rhino'
+    relocate 'org.mozilla.classfile', 'muonium.rhino.classfile'
+}
+
+dependencies {
+    compileOnly 'org.projectlombok:lombok:1.18.46'
+    annotationProcessor 'org.projectlombok:lombok:1.18.46'
+    compileOnly 'org.jetbrains:annotations:26.0.2'
+    implementation 'com.google.code.gson:gson:2.14.0'
+    implementation 'com.google.guava:guava:33.6.0-jre'
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'org.apache.commons:commons-lang3:3.20.0'
+    implementation 'commons-io:commons-io:2.22.0'
+    implementation 'org.apache.logging.log4j:log4j-api:2.26.0'
+    implementation 'org.slf4j:slf4j-api:2.0.17'
+    runtimeOnly 'org.apache.logging.log4j:log4j-core:2.26.0'
+    runtimeOnly 'org.apache.logging.log4j:log4j-slf4j2-impl:2.26.0'
+    implementation 'net.java.dev.jna:jna:5.17.0'
+    implementation 'net.java.dev.jna:jna-platform:5.17.0'
+    implementation files(scriptEngine)
+    implementation 'io.github.humbleui:skija-shared:0.143.17'
+    implementation 'io.github.humbleui:types:0.2.0'
+    runtimeOnly 'io.github.humbleui:skija-windows-x64:0.143.17'
+    ['lwjgl', 'lwjgl-sdl', 'lwjgl-opengl', 'lwjgl-openal'].each { module ->
+        implementation "org.lwjgl:${module}:3.4.3"
+        runtimeOnly "org.lwjgl:${module}:3.4.3:natives-windows"
+    }
+    testImplementation platform('org.junit:junit-bom:5.10.2')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
+
+test {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+}
+
+distributions.main.contents {
+    from('../LICENSE')
+    from('../NOTICE')
+    from('README.md')
+}
+
+tasks.register('verifyWindow', JavaExec) {
+    group = 'verification'
+    description = 'Render and resize an isolated hidden SDL3 window on Windows x64.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'com.muoniumplayer.desktop.DesktopPreview'
+    jvmArgs = application.applicationDefaultJvmArgs
+    systemProperty 'muonium.preview.frames', layout.buildDirectory.dir('verified-frames').get().asFile.absolutePath
+    args '--verify'
+}
+
+tasks.register('verifyPlayer', JavaExec) {
+    group = 'verification'
+    description = 'Open the production player with a fresh, isolated desktop profile and read back GPU frames.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = application.mainClass
+    jvmArgs = application.applicationDefaultJvmArgs
+    systemProperty 'muonium.desktop.frames', layout.buildDirectory.dir('verified-player').get().asFile.absolutePath
+    args '--verify'
+}
+
+// Check actual source-set membership as well as class identity. A copied page with the
+// same package and class name would otherwise pass a classpath-only check.
+tasks.register('verifySharedPlayer') {
+    group = 'verification'
+    description = 'Require the original screen, widgets and rendering code, with no forked desktop pages.'
+    def sharedJava = new File(shared, 'main/java')
+    def views = fileTree(sharedJava) {
+        include 'com/muoniumplayer/core/screens/ncm/**', 'com/muoniumplayer/core/screens/hud/**'
+        include 'com/muoniumplayer/core/rendering/ui/**'
+    }
+    inputs.files(views, sourceSets.main.java, fileTree('src/native/java'))
+    doLast {
+        def production = sourceSets.main.java.files
+        def missing = views.files - production
+        if (views.isEmpty() || !missing.isEmpty()) throw new GradleException("Missing shared UI inputs: $missing")
+        def copies = (fileTree('src') {
+            include '**/com/muoniumplayer/core/screens/**', '**/com/muoniumplayer/core/rendering/ui/**'
+        }).files
+        if (copies) throw new GradleException("Desktop UI fork: $copies")
+        def screen = new File(sharedJava, 'com/muoniumplayer/core/screens/ncm/NCMScreen.java')
+        if (!production.contains(screen)) throw new GradleException('NCMScreen must be compiled from muonium-common')
+        logger.lifecycle("Desktop compiles ${views.files.size()} original shared UI files.")
+    }
+}
+tasks.named('check') { dependsOn 'verifySharedPlayer' }
+
+// Use the Java 17 view of LWJGL for closed-world compilation. Its Java 25 overlay
+// creates hidden FFM classes at startup. The base API exports the same calls via JNI.
+// Normal Gradle execution and Minecraft keep their own unmodified Maven dependencies.
+def lwjglCore = 'lwjgl-3.4.3.jar'
+def lwjglNativeInput = tasks.register('lwjglNativeInput', Zip) {
+    archiveFileName = lwjglCore
+    destinationDirectory = layout.buildDirectory.dir('native-dependencies')
+    from({ zipTree(configurations.runtimeClasspath.files.find { it.name == lwjglCore }) }) {
+        exclude 'META-INF/versions/25/**', 'META-INF/versions/27/**'
+    }
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+tasks.register('nativeInputs', Sync) {
+    group = 'distribution'
+    description = 'Prepare classpath and native-only metadata for GraalVM on Windows x64.'
+    dependsOn 'verifySharedPlayer', 'jar', 'bundleFfmpegAudio', lwjglNativeInput
+    into layout.buildDirectory.dir('native-input')
+    from(configurations.runtimeClasspath) { exclude lwjglCore }
+    from(lwjglNativeInput)
+    from(tasks.named('jar'))
+    from(tasks.named('bundleFfmpegAudio'))
+    from('src/native/resources') { into 'classes' }
+}

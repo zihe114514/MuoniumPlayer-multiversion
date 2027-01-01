@@ -74,7 +74,7 @@ public final class PlaylistFiles {
         for (String entry : entries) {
             check.run();
             Path path = localPath(parent, entry);
-            if (path == null || !LocalMusicLibrary.hasAudioExtension(path.getFileName().toString())
+            if (path == null || !LocalAudioFiles.hasAudioExtension(path.getFileName().toString())
                     || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) || !files.add(path)) skipped++;
         }
         String name = source.getFileName().toString();
