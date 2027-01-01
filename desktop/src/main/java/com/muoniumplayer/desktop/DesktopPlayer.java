@@ -1,11 +1,13 @@
 package com.muoniumplayer.desktop;
 
 import com.muoniumplayer.core.input.TextInputFocus;
+import com.muoniumplayer.core.screens.ncm.NCMTheme;
 import com.muoniumplayer.render.skija.GlassBackdrop;
 import com.muoniumplayer.render.skija.SkijaFluidBackground;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.muoniumplayer.render.skija.SkijaNatives;
 import io.github.humbleui.skija.*;
+import io.github.humbleui.types.RRect;
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.system.MemoryStack;
 
@@ -42,8 +44,9 @@ public final class DesktopPlayer {
 
     private static void run(PlayerCheck check) throws Exception {
         DesktopWindow.require(SDL_Init(SDL_INIT_VIDEO));
-        try (var window = new DesktopWindow(check != null)) {
-            if (check != null) window.resize(1440, 900);
+        boolean hidden = check != null && !check.visibleWindow();
+        try (var window = new DesktopWindow(hidden, true)) {
+            if (hidden) window.resize(1440, 900);
             if (!SkijaNatives.ensureLoaded()) throw new IllegalStateException(SkijaNatives.failure());
             DesktopArtwork.setWindowIcon(window);
             try (var context = Objects.requireNonNull(DirectContext.makeGL(), "No Skija GL context");
@@ -90,11 +93,18 @@ public final class DesktopPlayer {
                         TextInputFocus.Caret caret;
                         var canvas = Objects.requireNonNull(SkijaHost.beginFrame(), "No active canvas");
                         try {
+                            int radius = window.controls().radius();
+                            if (radius > 0) {
+                                canvas.clear(0);
+                                canvas.clipRRect(RRect.makeXYWH(0, 0, frame.width, frame.height, radius), true);
+                            }
                             canvas.drawImage(background, 0, 0);
                             caret = app.draw(Math.max(0, 1 - (nextTick - now) / (float) TICK));
                         } finally {
                             SkijaHost.endFrame();
                         }
+                        window.controls().paint(canvas, window.mouseX(), window.topY(), window.focused(),
+                                NCMTheme.isLightPreset());
                         events.caret(caret);
                         context.flushAndSubmit(frame.surface, false);
                         if (check != null) check.frame(window, app, events);

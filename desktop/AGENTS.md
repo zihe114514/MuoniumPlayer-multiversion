@@ -9,3 +9,5 @@
 - 日常验证 check、verifyWindow 和 verifyPlayer。截图和输入回归放 src/diagnostics。交付通过 package-native.ps1 构建带图标、UTF-8 进程清单、字体配置和运行依赖的原生程序及 MSI。安装测试在无既有安装的环境单独运行 packaging/windows/smoke-install.ps1。背景预览、Java 启动、原生验证及安装验证分别记录。
 - GraalVM 构建必须启用 --no-fallback。仅原生编译使用 LWJGL 的 JNI 版本视图。FFmpeg 提供者直接编译，保留公共生命周期、线程限制和本机库校验。不要在 AOT 路径动态定义 JVM 类，注册信息按实际版本和触点核对。
 - 修改可移植共享源码时同时验证受影响的 Minecraft 目标。桌面工程的 Gradle wrapper、依赖与发布方式独立于 MC 版本目录。
+- 桌面主窗口实现 PlayerWindow.Borderless。绘制和按键命中都在帧缓冲像素上，SDL 命中测试由窗口线程处理。普通窗口用 Windows 区域裁剪四角，最大化清除区域。成功交给系统的区域不能再释放。图形上下文和窗口销毁后释放命中回调。
+- 窗口改动另运行 .\gradlew.bat run --args=--verify-window，原生程序在单独的验证目录运行 --verify-window。发现用户已有安装时不替换或卸载，改为解开 MSI 核验文件并从解出的目录运行。

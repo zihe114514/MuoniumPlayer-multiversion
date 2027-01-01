@@ -35,9 +35,10 @@ final class DesktopEvents implements AutoCloseable {
 
     void dispatch(SDL_Event event) throws IOException {
         switch (event.type()) {
-            case SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED -> app.closeProbeWindow();
+            case SDL_EVENT_QUIT, SDL_EVENT_WINDOW_CLOSE_REQUESTED -> app.requestClose();
             case SDL_EVENT_WINDOW_RESIZED, SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED -> window.refresh();
             case SDL_EVENT_WINDOW_FOCUS_LOST -> clearInput();
+            case SDL_EVENT_WINDOW_MOUSE_LEAVE -> window.motion(-1, -1);
             case SDL_EVENT_MOUSE_MOTION -> window.motion(event.motion().x(), event.motion().y());
             case SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP -> {
                 var data = event.button();
@@ -45,6 +46,19 @@ final class DesktopEvents implements AutoCloseable {
                 if (button < 0) return;
                 window.motion(data.x(), data.y());
                 boolean down = event.type() == SDL_EVENT_MOUSE_BUTTON_DOWN;
+                var controls = window.controls();
+                if (button == 0 && down && controls.press(window.mouseX(), window.topY())) return;
+                if (button == 0 && !down && controls.captured()) {
+                    var command = controls.release(window.mouseX(), window.topY());
+                    if (command != null) switch (command) {
+                        case MINIMIZE -> window.minimize();
+                        case MAXIMIZE -> window.toggleMaximize();
+                        case CLOSE -> app.requestClose();
+                    }
+                    return;
+                }
+                if (button != 0 && controls.at(window.mouseX(), window.topY()) != null
+                        && (down || !Mouse.isButtonDown(button))) return;
                 Mouse.setPressed(button, down);
                 app.screen().button(window.mouseX(), window.topY(), button, down);
             }
@@ -100,6 +114,7 @@ final class DesktopEvents implements AutoCloseable {
     }
 
     private void clearInput() throws IOException {
+        window.controls().cancel();
         Keyboard.releaseAll();
         for (int i = 0; i <= 4 && app.running(); ++i) {
             if (!Mouse.isButtonDown(i)) continue;

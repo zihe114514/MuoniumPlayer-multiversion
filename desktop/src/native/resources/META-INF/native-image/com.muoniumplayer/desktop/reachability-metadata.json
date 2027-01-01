@@ -794,6 +794,7 @@
     {"type": "org.bytedeco.javacpp.chrono.SystemTime"},
     {"type": "org.bytedeco.javacpp.presets.javacpp", "methods": [{"name": "<init>", "parameterTypes": []}]},
     {"type": "org.jspecify.annotations.Nullable"},
+    {"type": "org.lwjgl.system.CallbackI", "jniAccessible": true, "methods": [{"name": "callback", "parameterTypes": ["long", "long"]}]},
     {"type": "org.lwjgl.system.JNI$JNIBindings"},
     {"type": "org.lwjgl.system.JNIBindingsImpl/0x000000002e068000", "methods": [{"name": "<init>", "parameterTypes": []}]},
     {"type": "org.lwjgl.system.MemoryBackendUnsafe$P64CL32"},

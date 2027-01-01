@@ -7,9 +7,13 @@ Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/
 1. 双击 MSI 安装，选择位置。可从开始菜单或桌面启动。打开后直接进入播放器首页。
 2. 在“资料库”拖入本地音乐或文件夹，确认导入。点击歌曲播放。空格暂停或恢复，点击底栏封面打开歌词，Ctrl+F 搜索。
 3. 从右上角齿轮打开全局设置。桌面版提供常规、播放、歌词、外观、缓存管理、账号与音源、关于。音乐平台的登录及网络功能依赖相应服务。
-4. Esc 逐层返回。关闭主窗口停止播放并退出。可从 Windows 已安装应用列表卸载。
+4. 右上角依次是最小化、最大化或还原、关闭。拖动顶栏空白处移动窗口，拖动边缘或四角调整大小。普通窗口为圆角，最大化时贴合工作区。最小化保留播放，关闭主窗口停止播放并退出。Esc 可逐层返回。可从 Windows 已安装应用列表卸载。
 
 配置、缓存和账号保存在当前用户的 %LOCALAPPDATA%\MuoniumPlayerDesktop，独立于安装位置和游戏实例。卸载保留用户资料。程序目录中的 DLL 和 lib\fontconfig.bfc 需与 EXE 一起保留。
+
+## 桌面窗口
+
+[窗口按钮](src/main/java/com/muoniumplayer/desktop/WindowControls.java)负责绘制和命中，[窗口轮廓](src/main/java/com/muoniumplayer/desktop/WindowCorners.java)负责 Windows 圆角。共享播放器只向窗口提供顶栏空白区域并为三个按钮留位。桌面端的缩放作用在内容上，窗口边缘始终与播放器贴合。
 
 ## 新功能改哪里
 
@@ -30,6 +34,8 @@ Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/
 .\gradlew.bat run
 .\gradlew.bat check verifyWindow verifyPlayer
 ~~~
+
+需要在真实可见窗口中检查按钮和圆角时，运行 .\gradlew.bat run --args=--verify-window。此命令使用独立的临时资料，在测试窗口中验证最小化、最大化、还原和关闭。
 
 check 校验共享界面的源码归属和无游戏类的独立类路径。verifyWindow 验证六种背景的 GPU 路径。verifyPlayer 启动真实窗口、音频和界面，使用临时资料目录、本地生成的静音 WAV 和同步文本，帧保存在 build/verified-player。背景预览仅用于绘图回归。
 

@@ -22,6 +22,7 @@ import com.muoniumplayer.core.rendering.DownloadDynamicIsland;
 import com.muoniumplayer.core.rendering.animation.Interpolations;
 import com.muoniumplayer.core.rendering.rendersystem.RenderSystem;
 import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.update.GameRestart;
 import com.muoniumplayer.core.utils.KeyboardUtils;
 import com.muoniumplayer.host.PlayerControls;
@@ -127,12 +128,15 @@ public final class DesktopApplication extends OpenAPI implements HudRenderDemand
     }
 
     TextInputFocus.Caret draw(float fraction) {
+        window.zoom(NCMPlayerConfig.getPlayerScale());
         RenderSystem.refreshResolution();
         Interpolations.calcFrameDelta();
         TextInputFocus.beginFrame();
         TextInputFocus.Caret caret;
         try {
             screen().drawScreen(window.mouseX(), window.pixelHeight() - 1 - window.mouseY(), fraction);
+            if (!(screen() instanceof NCMScreen player) || player.musicLyricsPanel != null
+                    || player.isModalOverlayActive()) window.controls().overlay();
             if (running() && (DownloadDynamicIsland.isDownloadActive()
                     || screen() instanceof NCMScreen && DownloadDynamicIsland.needsScreenOverlay())) {
                 DownloadDynamicIsland.render();
@@ -177,7 +181,8 @@ public final class DesktopApplication extends OpenAPI implements HudRenderDemand
     @Override public PlayerWindow playerWindow() { return window; }
     @Override public PlayerControls<ExtensionScreen> playerControls() { return this; }
     @Override public void resizeProbeWindow(int width, int height) { window.resize(width, height); }
-    @Override public void closeProbeWindow() { closing = true; }
+    void requestClose() { closing = true; }
+    @Override public void closeProbeWindow() { requestClose(); }
     @Override public void printMessage(String message) { System.out.println(message); }
     @Override public void registerEvent(EventHandler handler) { handlers.addIfAbsent(handler); }
     @Override public void unregisterEvent(EventHandler handler) { handlers.remove(handler); }

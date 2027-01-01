@@ -25,14 +25,17 @@ public final class DesktopLauncher {
 
     /** Both development and native launches establish the same working directory before starting the UI. */
     static void launch(String[] args, List<String> command, boolean logToFile) throws Exception {
-        boolean verify = args.length == 1 && args[0].equals("--verify");
-        if (!verify && args.length != 0) throw new IllegalArgumentException("Expected --verify or no arguments");
+        boolean buttons = args.length == 1 && args[0].equals("--verify-window");
+        boolean verify = buttons || args.length == 1 && args[0].equals("--verify");
+        if (!verify && args.length != 0) throw new IllegalArgumentException("Expected --verify, --verify-window or no arguments");
         Path profile = verify ? Files.createTempDirectory("MuoniumDesktop-check-") : userDirectory();
         Path home = Files.createDirectories(profile).toRealPath();
         var session = new ProcessBuilder(command).directory(home.toFile());
         var environment = session.environment();
         environment.put("MUONIUM_DESKTOP_PROFILE", home.toString());
         environment.remove("MUONIUM_DESKTOP_FRAMES");
+        if (buttons) environment.put("MUONIUM_WINDOW_TEST", "1");
+        else environment.remove("MUONIUM_WINDOW_TEST");
         Path logs = home.resolve("logs");
         if (verify) {
             logs = Path.of(System.getProperty("muonium.desktop.frames", home.resolve("frames").toString()))

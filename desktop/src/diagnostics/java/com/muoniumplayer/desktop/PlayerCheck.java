@@ -26,6 +26,9 @@ import static org.lwjgl.sdl.SDLScancode.*;
 /** Opt-in diagnostics. Exercise the production screen and capture pixels before SDL swaps buffers. */
 final class PlayerCheck {
     private final Path output;
+    private final WindowButtonCheck buttons = "1".equals(System.getenv("MUONIUM_WINDOW_TEST")) ? new WindowButtonCheck() : null;
+
+    boolean visibleWindow() { return buttons != null; }
     private final long started = System.nanoTime();
     private long changed = started;
     private enum Step {
@@ -62,6 +65,10 @@ final class PlayerCheck {
 
     void frame(DesktopWindow window, DesktopApplication app, DesktopEvents events) throws IOException {
         long now = System.nanoTime();
+        if (buttons != null) {
+            buttons.frame(window, app, events, output);
+            return;
+        }
         if (now - started > 150_000_000_000L || now - changed > 30_000_000_000L) {
             save("timeout-" + step);
             throw new IllegalStateException("Player never settled at stage " + step);
@@ -115,7 +122,7 @@ final class PlayerCheck {
             case GO_TO_LIBRARY -> {
                 if (elapsed < 500 || player.isModalOverlayActive()) return;
                 // Library entry at 1440 x 900. Use SDL button events, never OS-global input.
-                click(window, 137, 190);
+                click(window, 108, 158);
             }
             case LIBRARY -> {
                 if (elapsed < 1200 || !MusicLibrary.instance().ready()) return;
@@ -168,8 +175,8 @@ final class PlayerCheck {
             case RESUME -> {
                 var state = CloudMusic.getSnapshot();
                 if (!state.playing || state.positionMs <= pausedAt + 550) return;
-                if (!hovered(window, 75, 822)) return;
-                click(window, 75, 822);
+                if (!hovered(window, 48, 852)) return;
+                click(window, 48, 852);
             }
             case LYRICS -> {
                 if (elapsed < 1400) return;
@@ -184,7 +191,7 @@ final class PlayerCheck {
             case OPEN_QUEUE -> {
                 if (elapsed < 950 || player.musicLyricsPanel != null) return;
                 key(SDL_SCANCODE_SPACE);
-                click(window, 1316, 820);
+                click(window, 1348, 852);
             }
             case QUEUE -> {
                 if (elapsed < 800) return;
@@ -318,6 +325,10 @@ final class PlayerCheck {
     }
 
     void complete() {
+        if (buttons != null) {
+            buttons.complete();
+            return;
+        }
         if (step != Step.CLOSED) throw new IllegalStateException("Verification ended early at " + step);
         System.out.println("NCMScreen rendered in an isolated SDL window");
     }

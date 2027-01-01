@@ -6,6 +6,7 @@ import com.muoniumplayer.core.screens.ncm.together.ListenTogetherOverlay;
 
 import lombok.Getter;
 import com.muoniumplayer.host.PlayerControls;
+import com.muoniumplayer.host.PlayerWindow;
 import com.muoniumplayer.core.input.TouchGestures;
 import com.muoniumplayer.core.settings.NCMPlayerConfig;
 import com.muoniumplayer.core.settings.TouchSettings;
@@ -688,8 +689,12 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         return base <= 0f ? 0f : Math.min(1f, this.openingReveal.controlsAlpha() / base);
     }
 
+    private static PlayerWindow.Borderless borderless() {
+        return api != null && api.playerWindow() instanceof PlayerWindow.Borderless window ? window : null;
+    }
+
     public double getSpacing() {
-        return 16.0;
+        return borderless() == null ? 16.0 : 0.0;
     }
 
     /** 顶栏高（SPlayer {@code h-16}）。面板被压得很矮时不超过面板高的 12%。 */
@@ -708,6 +713,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
     }
 
     public double getPlayerCornerRadius() {
+        if (borderless() != null) return 0.0;
         return Math.max(8.0, Math.min(18.0, this.getPanelHeight() * .028));
     }
 
@@ -739,7 +745,8 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
 
     /** 返回用户选择的真实尺寸；响应式子组件负责在较小面板中重新排版。 */
     private double getEffectiveTargetScale() {
-        return NCMPlayerConfig.getPlayerScale();
+        // A desktop window applies zoom to its content, not to the outer bounds.
+        return borderless() == null ? NCMPlayerConfig.getPlayerScale() : 1.0;
     }
 
     private void updatePanelScaleAnimation() {
@@ -1045,7 +1052,7 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         drawLyricsAndTheme(mouseX, mouseY, input.forTarget(Target.LYRICS), cornerRadius);
         layers.draw(input.forTarget(Target.MODAL),
                 (panel, unit, delta) -> drawModal(panel, unit, mouseX, mouseY, delta, cornerRadius));
-        drawPlayerBorder(cornerRadius);
+        if (borderless() == null) drawPlayerBorder(cornerRadius);
     }
 
     private void drawSurface(double mouseX, double mouseY, float pageReveal, float controlsReveal,
@@ -1193,10 +1200,17 @@ public class NCMScreen extends ExtensionScreen implements SharedConstants, Share
         if (this.playlistsPanel != null && alpha * pageReveal > 0f) {
             NavigateBar.HeaderLayer header = this.playlistsPanel.getHeaderLayer();
             header.setAlpha(alpha * pageReveal);
-            header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), this.currentPanelBg.getWidth(),
+            var window = borderless();
+            double sx = WindowAdaptiveScale.inputScaleX();
+            double reserve = window == null ? 0 : window.captionWidth() / sx;
+            header.setBounds(this.currentPanelBg.getX(), this.basePanel.getY(), Math.max(1, this.currentPanelBg.getWidth() - reserve),
                     Math.max(0.0, this.currentPanelBg.getY() - this.basePanel.getY()));
             header.setMenuRoom(getPanelHeight() - header.getHeight() - getControlsHeight());
             header.renderWidget(mouseX, mouseY, input.forTarget(Target.HEADER));
+            if (window != null) {
+                window.titleBar(header.gapLeft() * sx, header.gapRight() * sx,
+                        header.getHeight() * WindowAdaptiveScale.inputScaleY());
+            }
         }
 
         if (this.controlsBar != null && (this.initialLayoutStage == 0 || this.initialLayoutStage >= 4)) {

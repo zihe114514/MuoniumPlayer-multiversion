@@ -3,26 +3,35 @@ package com.muoniumplayer.desktop;
 import com.muoniumplayer.host.PlayerWindow;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.sdl.SDL_HitTest;
+import org.lwjgl.sdl.SDL_Point;
 
 import static org.lwjgl.sdl.SDLError.SDL_GetError;
 import static org.lwjgl.sdl.SDLMouse.SDL_GetMouseState;
 import static org.lwjgl.sdl.SDLVideo.*;
 
 /** SDL owns the window, the render thread owns the GL context. All calls are on that thread. */
-final class DesktopWindow implements PlayerWindow, AutoCloseable {
+final class DesktopWindow implements PlayerWindow.Borderless, AutoCloseable {
     private final long window;
     private final long gl;
     private int width, height, logicalWidth, logicalHeight, x, y;
     private boolean pointerKnown, showOnPresent;
     private Resolution resolution;
+    private final WindowControls controls = new WindowControls();
+    private SDL_HitTest hitTest;
+    private WindowCorners corners;
+    private double zoom = 1.0;
 
-    DesktopWindow(boolean hidden) {
+    DesktopWindow(boolean hidden) { this(hidden, false); }
+
+    DesktopWindow(boolean hidden, boolean customFrame) {
         require(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 3));
         require(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 3));
         require(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_CORE));
         require(SDL_GL_SetAttribute(SDL_GL_ALPHA_SIZE, 8));
         require(SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 8));
         long flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_OPENGL | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+        if (customFrame) flags |= SDL_WINDOW_BORDERLESS;
         int initialWidth = 480, initialHeight = 300;
         if (!hidden) {
             try (var stack = MemoryStack.stackPush()) {
@@ -41,12 +50,20 @@ final class DesktopWindow implements PlayerWindow, AutoCloseable {
             GL.createCapabilities();
             if (!hidden) require(SDL_SetWindowMinimumSize(window, 720, 460));
             if (!hidden && !SDL_GL_SetSwapInterval(1)) System.err.println("VSync: " + SDL_GetError());
+            if (customFrame) corners = new WindowCorners(hwnd());
             refresh();
+            if (customFrame) {
+                hitTest = SDL_HitTest.create((id, point, userData) -> controls.hit(
+                        SDL_Point.nx(point) * (float) width / logicalWidth,
+                        SDL_Point.ny(point) * (float) height / logicalHeight));
+                require(SDL_SetWindowHitTest(window, hitTest, 0L));
+            }
             gl = context;
         } catch (RuntimeException | Error failure) {
             GL.setCapabilities(null);
             if (context != 0) SDL_GL_DestroyContext(context);
             SDL_DestroyWindow(window);
+            if (hitTest != null) hitTest.free();
             throw failure;
         }
     }
@@ -71,6 +88,8 @@ final class DesktopWindow implements PlayerWindow, AutoCloseable {
             require(SDL_GetWindowSize(window, w, h));
             logicalWidth = Math.max(1, w.get(0));
             logicalHeight = Math.max(1, h.get(0));
+            controls.resize(width, height, SDL_GetWindowDisplayScale(window), maximized());
+            if (corners != null && !minimized()) corners.update(width, height, controls.radius());
             if (!pointerKnown) {
                 var mx = stack.mallocFloat(1);
                 var my = stack.mallocFloat(1);
@@ -98,7 +117,21 @@ final class DesktopWindow implements PlayerWindow, AutoCloseable {
     int topY() { return height - y - 1; }
     int logicalX(double pixel) { return (int) Math.round(pixel * logicalWidth / Math.max(1, width)); }
     int logicalY(double pixel) { return (int) Math.round(pixel * logicalHeight / Math.max(1, height)); }
+    void zoom(double zoom) { this.zoom = zoom; }
+    @Override public double fixedWidth() { return PlayerWindow.Borderless.super.fixedWidth() / zoom; }
+    @Override public double fixedHeight() { return PlayerWindow.Borderless.super.fixedHeight() / zoom; }
+    @Override public double captionWidth() { return controls.reserved(); }
+    @Override public void titleBar(double left, double right, double height) { controls.titleBar(left, right, height); }
     long handle() { return window; }
+    WindowControls controls() { return controls; }
+    boolean maximized() { return (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED) != 0; }
+    void minimize() { require(SDL_MinimizeWindow(window)); }
+    void restore() { require(SDL_RestoreWindow(window)); }
+    void toggleMaximize() {
+        if (maximized()) restore();
+        else require(SDL_MaximizeWindow(window));
+    }
+
     long hwnd() {
         return org.lwjgl.sdl.SDLProperties.SDL_GetPointerProperty(
                 SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, 0L);
@@ -124,7 +157,13 @@ final class DesktopWindow implements PlayerWindow, AutoCloseable {
         try {
             require(SDL_GL_DestroyContext(gl));
         } finally {
-            SDL_DestroyWindow(window);
+            try { SDL_DestroyWindow(window); }
+            finally {
+                if (hitTest != null) {
+                    hitTest.free();
+                    hitTest = null;
+                }
+            }
         }
     }
 }

@@ -62,6 +62,7 @@ class SidebarHeader extends Panel {
     private double lastMouseX = -1e6;
     private double lastMouseY = -1e6;
     private SPlayerButton settingsButton;
+    private SPlayerButton refresh, downloads;
     private SearchBox searchBox;
     private SidebarAccountPill account;
     private boolean unread, download;
@@ -172,11 +173,15 @@ class SidebarHeader extends Panel {
         }
     }
 
+    /** Only the unoccupied part of the header is safe for a native caption drag. */
+    public double gapLeft() { return refresh.getX() + refresh.getWidth(); }
+    public double gapRight() { return download ? downloads.getX() : account.getX(); }
+
     private void buildActions() {
         // 刷新账号歌单：紧跟音源标签，常驻顶栏（不再收在设置菜单里，那是「一局只拉一次」的
         // 快照唯一的手动更新入口，得让人一眼看见）。与下载、公告同一形态的圆形图标按钮；
         // 刷新中由按钮自己的 loading 接管：图标换成旋转圆弧并禁点，转圈期间文案改成进行时。
-        SPlayerButton refresh = SPlayerButton.icon(SPlayerIcons.REFRESH, SPlayerButton.Variant.TERTIARY)
+        refresh = SPlayerButton.icon(SPlayerIcons.REFRESH, SPlayerButton.Variant.TERTIARY)
                 .iconMotion(0, 0, 28)
                 .loading(() -> REFRESH.spinning());
         refresh.setTooltip(() -> REFRESH.spinning() ? "正在刷新歌单…" : "刷新账号歌单");
@@ -220,7 +225,7 @@ class SidebarHeader extends Panel {
                 layout.account, this.buttonSize()));
         this.addChild(account);
 
-        SPlayerButton downloads = SPlayerButton.icon(SPlayerIcons.DOWNLOAD, SPlayerButton.Variant.TERTIARY)
+        downloads = SPlayerButton.icon(SPlayerIcons.DOWNLOAD, SPlayerButton.Variant.TERTIARY)
                 .iconMotion(0, .6, 0)
                 .badge(() -> DownloadCatalog.activeTasks() > 0 || DownloadCatalog.waitingTasks() > 0);
         downloads.setTooltip("下载管理");
