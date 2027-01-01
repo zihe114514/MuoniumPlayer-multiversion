@@ -1,0 +1,192 @@
+package com.muoniumplayer.ui.player.panels;
+
+import com.muoniumplayer.render.SPlayerIcons;
+import com.muoniumplayer.ui.components.AbstractWidget;
+import com.muoniumplayer.ui.components.container.Panel;
+import com.muoniumplayer.ui.player.NCMPanel;
+import com.muoniumplayer.ui.player.PlayerScreen;
+import com.muoniumplayer.ui.player.SPlayerStyle;
+import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
+
+import java.util.function.Supplier;
+
+/**
+ * 「先切页、后加载」的目标页：点了侧栏入口<b>立刻</b>切过来，这一页先亮出页头和加载态，
+ * 数据回来再原地换成真正的页面。
+ *
+ * <h2>为什么要有这一页</h2>
+ * <p>原来的 {@code PlayerScreen#navigateAsync} 是反过来的：盖着旧页转一枚转子，取到数据才一次性切页；
+ * 没有内容就留在旧页上吐一行会自己消失的字。用户的感受是「转圈了，但页面没切过去」，
+ * 也不知道点了之后自己身在何处。</p>
+ *
+ * <p>SPlayer 的做法是点了就 {@code router.push}：路由立刻跳到目标页，旧页先退、新页再进
+ * （{@code <Transition mode="out-in">}），目标页自己在「加载中 / 空状态 / 错误态」之间切。
+ * 这里照同样的次序：换页转场照常播，用户点完看到的就是那一页的页头。</p>
+ *
+ * <h2>线程与生命周期</h2>
+ * <ul>
+ *   <li>{@code loader} 在<b>工作线程</b>调用，只该取数据、不要碰 GL；返回页面的 {@code onInit}
+ *       仍由主线程在 {@link PlayerScreen#replaceCurrentPanel} 里触发。</li>
+ *   <li>结果回主线程时校验两件事：这一页还是不是当前内容页（
+ *       {@link PlayerScreen#isContentPanelActive}），宿主代际没变
+ *       （{@link PlayerScreen#getContentHostGeneration}）。用户已经点了别处、或者关了播放器又打开，
+ *       这份结果就作废 —— 不能把人从新页面硬拽走。</li>
+ *   <li>成功时用 {@code replaceCurrentPanel} 而不是 {@code setCurrentPanel}：加载页只是「取完去哪」
+ *       的中转，留在历史里的话按返回会退回它、再加载一遍再把人送走，返回键等于失效。</li>
+ * </ul>
+ */
+public final class DeferredPanel extends NCMPanel {
+
+    /** 页头左右留白（SPlayer 的 {@code px-5}）。 */
+    private static final double PAGE_MARGIN = SPlayerStyle.px(20);
+    /** 页头上留白（SPlayer 的 {@code pt-2}）。 */
+    private static final double HEADER_TOP = SPlayerStyle.px(8);
+    /** 标题行高（{@code text-2xl}，行高 36px）。 */
+    private static final double TITLE_LINE = SPlayerStyle.px(36);
+    /** 页头下留白（SPlayer 的 {@code pb-3}）；内容区从这里起排。 */
+    private static final double HEADER_BOTTOM = SPlayerStyle.px(12);
+
+    /** 页头标题；数据没回来之前它是这一页唯一确定的东西。 */
+    private final String title;
+    /** 空状态用哪枚图标；{@code null} 用 SPlayer 的 {@code music}。 */
+    private final String emptyIcon;
+    /** 空状态文案；{@code null} 用 SPlayer 的「暂无数据」。 */
+    private final String emptyMessage;
+    private final Supplier<NCMPanel> loader;
+
+    private final PanelStateWidget state = new PanelStateWidget();
+    /**
+     * 是否有在途的加载。
+     *
+     * <p>去重靠它而不是 {@code state.isLoading()}：重试的那一帧控件还在淡出错误态，
+     * {@code isLoading()} 仍是 false，连点两下会白发一个请求。这里是「请求发出去了没回来」
+     * 的真实状态，与控件正在演哪一段淡入淡出无关。</p>
+     */
+    private boolean loading;
+    /** 每次发起加载加一；回调靠它认出自己是不是最新那一次。 */
+    private long attempt;
+    /** 关闭播放器后为真：这一页不再属于任何宿主，迟到的一律作废。 */
+    private boolean released;
+
+    public DeferredPanel(String title, Supplier<NCMPanel> loader) {
+        this(title, null, null, loader);
+    }
+
+    public DeferredPanel(String title, String emptyIcon, String emptyMessage, Supplier<NCMPanel> loader) {
+        this.title = title == null ? "" : title;
+        this.emptyIcon = emptyIcon != null ? emptyIcon : SPlayerIcons.MUSIC;
+        this.emptyMessage = emptyMessage != null ? emptyMessage : "暂无数据";
+        this.loader = loader == null ? () -> null : loader;
+    }
+
+    /** 只覆盖由侧栏指定的目标，保留直达页面自带的默认栏目。 */
+    public void transferNavigationKey(NCMPanel target) {
+        if (getNavigationKey() != null) target.setNavigationKey(getNavigationKey());
+    }
+
+    @Override
+    public void onInit() {
+        // onInit 是「重新开始」：作废在途的那一次，并解除加载去重，
+        // 否则上一次还没回来时（账户元数据到达会重建整页）新的加载会被去重挡掉。
+        this.attempt++;
+        this.released = false;
+        this.loading = false;
+        this.getChildren().clear();
+
+        // 页头：SPlayer 的 text-2xl 粗体标题。数据到达换成真页面时，对方的页头在同一位置，
+        // 所以标题不会跳。
+        final AbstractWidget<?> header = new Panel() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                pageEntrance.advance();
+                pageEntrance.heading(SPlayerStyle.pageTitle(), DeferredPanel.this.title,
+                        this.getX() + PAGE_MARGIN, this.getY() + HEADER_TOP + TITLE_LINE * .5,
+                        Math.max(1.0, this.getWidth() - PAGE_MARGIN * 2),
+                        getAlpha(), 0, .68);
+            }
+        };
+        header.setClickable(false);
+        this.addChild(header);
+        header.setBeforeRenderCallback(() -> header.setBounds(0, 0, this.getWidth(), this.getHeight()));
+
+        // 状态组画在页头下面的整块内容区里，自己垂直居中。
+        this.addChild(this.state);
+        this.state.setBeforeRenderCallback(() -> this.state.setBounds(0, HEADER_TOP + TITLE_LINE + HEADER_BOTTOM,
+                Math.max(1.0, this.getWidth()), Math.max(1.0,
+                        this.getHeight() - HEADER_TOP - TITLE_LINE - HEADER_BOTTOM)));
+
+        this.startLoading();
+    }
+
+    /** 关闭播放器时调用：作废在途的那一次加载，别让它回来换页。 */
+    public void release() {
+        this.released = true;
+        this.loading = false;
+        this.attempt++;
+    }
+
+    /** 这一页是否还在等数据回来。宿主用它判断「用户正盯着一个加载中的页面」。 */
+    public boolean isLoading() {
+        return this.loading;
+    }
+
+    private void startLoading() {
+        // 去重放在最前面：重试期间连点、或同一帧两次触发，只发一个请求。
+        if (this.loading) return;
+        this.loading = true;
+        final long ticket = ++this.attempt;
+        final long hostGeneration = PlayerScreen.getInstance().getContentHostGeneration();
+        this.state.loading(null);
+        MultiThreadingUtil.runAsync(() -> {
+            NCMPanel loaded = null;
+            Throwable failure = null;
+            try {
+                loaded = this.loader.get();
+            } catch (Throwable throwable) {
+                failure = throwable;
+                System.err.println("[Music] 页面加载失败（" + this.title + "）: " + throwable);
+            }
+            final NCMPanel panel = loaded;
+            final Throwable error = failure;
+            MultiThreadingUtil.runOnMainThread(() -> this.deliver(ticket, hostGeneration, panel, error));
+        });
+    }
+
+    /** 结果回到主线程。先确认自己还是最新那一次、且仍在当前宿主里，再动界面。 */
+    private void deliver(long ticket, long hostGeneration, NCMPanel panel, Throwable error) {
+        final PlayerScreen screen = PlayerScreen.getInstance();
+        if (ticket != this.attempt || this.released) return;
+        this.loading = false;
+        if (hostGeneration != screen.getContentHostGeneration() || !screen.isContentPanelActive(this)) {
+            resumeLoadOnReturn(() -> {
+                if (ticket == this.attempt && !this.released) this.startLoading();
+            });
+            return;
+        }
+
+        if (error == null && panel != null) {
+            transferNavigationKey(panel);
+            screen.replaceCurrentPanel(panel);
+            return;
+        }
+        // 加载态 → 空状态 / 错误态：PanelStateWidget 自己按 out-in 先淡出转子再淡入新的一组。
+        if (error != null) {
+            this.state.error(describe(error), this::retry);
+        } else {
+            this.state.empty(this.emptyIcon, this.emptyMessage);
+        }
+    }
+
+    private void retry() {
+        this.startLoading();
+    }
+
+    /** 给用户看的失败原因：没有消息的异常退到类名，别留一行空白。 */
+    private static String describe(Throwable error) {
+        if (error == null) return "";
+        final String message = error.getMessage();
+        if (message != null && !message.trim().isEmpty()) return message.trim();
+        final String name = error.getClass().getSimpleName();
+        return name == null || name.isEmpty() ? "未知错误" : name;
+    }
+}

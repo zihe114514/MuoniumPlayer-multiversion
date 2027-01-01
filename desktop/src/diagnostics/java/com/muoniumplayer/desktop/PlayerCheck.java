@@ -1,13 +1,13 @@
 package com.muoniumplayer.desktop;
 
 import com.muoniumplayer.api.OpenAPI;
-import com.muoniumplayer.core.input.TextInputFocus;
-import com.muoniumplayer.core.screens.hud.HudSettingsModel;
-import com.muoniumplayer.core.ncm.music.CloudMusic;
-import com.muoniumplayer.core.ncm.music.library.MusicLibrary;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
-import com.muoniumplayer.core.settings.ConfigPaths;
-import com.muoniumplayer.core.settings.UserStorage;
+import com.muoniumplayer.platform.input.TextInputFocus;
+import com.muoniumplayer.ui.settings.SettingsModel;
+import com.muoniumplayer.player.CloudMusic;
+import com.muoniumplayer.library.MusicLibrary;
+import com.muoniumplayer.ui.player.PlayerScreen;
+import com.muoniumplayer.settings.ConfigPaths;
+import com.muoniumplayer.settings.UserStorage;
 import com.muoniumplayer.render.skija.SkijaHost;
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.system.MemoryStack;
@@ -74,7 +74,7 @@ final class PlayerCheck {
             throw new IllegalStateException("Player never settled at stage " + step);
         }
         long elapsed = (now - changed) / 1_000_000;
-        var player = NCMScreen.getInstance();
+        var player = PlayerScreen.getInstance();
         switch (step) {
             case OPEN -> {
                 expect(app.screen() == player && player.isHostOpen(), "The shared player is not the root view");
@@ -255,8 +255,9 @@ final class PlayerCheck {
     }
 
     private static void checkMusicSettings() {
-        expect(!OpenAPI.hasGameUi(), "Game controls in desktop session");
-        var categories = HudSettingsModel.categories();
+        expect(OpenAPI.getInstance() instanceof DesktopApplication desktop && desktop.playerControls() == desktop,
+                "Desktop controls must be owned by the SDL application");
+        var categories = SettingsModel.categories();
         var expected = List.of("常规设置", "播放设置", "歌词设置", "外观设置", "缓存管理", "账号与音源", "关于");
         expect(java.util.Arrays.stream(categories).map(category -> category.title).toList().equals(expected),
                 "Unexpected desktop settings catalog");
@@ -330,7 +331,7 @@ final class PlayerCheck {
             return;
         }
         if (step != Step.CLOSED) throw new IllegalStateException("Verification ended early at " + step);
-        System.out.println("NCMScreen rendered in an isolated SDL window");
+        System.out.println("PlayerScreen rendered in an isolated SDL window");
     }
 
     private void save(String name) throws IOException {

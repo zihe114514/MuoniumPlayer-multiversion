@@ -1,0 +1,133 @@
+package com.muoniumplayer.util.logging;
+
+import lombok.Getter;
+import lombok.SneakyThrows;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+
+public class LogManager {
+
+    @Getter
+    private static final LogLevel defaultLogLevel = LogLevel.INFO;
+
+    private static final Logger unknown = new Logger("Unknown");
+
+    public static Logger getLogger() {
+        return new Logger(getClassName(2));
+    }
+
+    private static String getClassName(int depth) {
+        String className = (new Throwable()).getStackTrace()[depth].getClassName();
+        return className.substring(className.lastIndexOf('.') + 1);
+    }
+
+    public static Logger getLogger(String name) {
+        return new Logger(name);
+    }
+
+    /**
+     * 时间戳格式化。SimpleDateFormat 非线程安全，而 print 被多个后台线程并发调用；
+     * 每次新建一个又纯属浪费——ThreadLocal 各留一份。
+     */
+    private static final ThreadLocal<SimpleDateFormat> TIME_FORMAT =
+            ThreadLocal.withInitial(() -> new SimpleDateFormat("hh:mm:ss"));
+
+    private static String getLocalTime() {
+        return TIME_FORMAT.get().format(new Date());
+    }
+
+    @SneakyThrows
+    public static void print(Logger loggerIn, LogLevel levelIn, String message, String name) {
+
+        if (!(levelIn.getLevel() >= (loggerIn.getOverrideLevel() != null ? loggerIn.getOverrideLevel() : LogManager.getDefaultLogLevel()).getLevel())) {
+            return;
+        }
+
+        String msg = ConsoleColors.GREEN_BRIGHT + "[" + getLocalTime() + "]" + ConsoleColors.RESET
+                + " [" + ConsoleColors.WHITE_BRIGHT + name + ConsoleColors.RESET + "/"
+                + getSymbolColor(levelIn) + levelIn + ConsoleColors.RESET + "] "
+                + getSymbolColor(levelIn) + message + ConsoleColors.RESET;
+
+        System.out.println(PrivateData.redact(msg));
+
+    }
+
+    private static String getSymbolColor(LogLevel symbol) {
+
+        switch (symbol) {
+            case DEBUG:
+                return ConsoleColors.WHITE;
+            case INFO:
+                return ConsoleColors.RESET;
+            case WARN:
+                return ConsoleColors.YELLOW_BRIGHT;
+            case ERROR:
+                return ConsoleColors.RED_BRIGHT;
+            case CRITICAL:
+                return ConsoleColors.RED_BACKGROUND_BRIGHT;
+            default:
+                return ConsoleColors.RESET;
+        }
+
+    }
+
+    private static String toString(Object o) {
+
+        if (o == null)
+            return "";
+
+        if (o instanceof Throwable) {
+            Throwable t = (Throwable) o;
+
+            StringWriter sw = new StringWriter();
+
+            PrintWriter pw = new PrintWriter(sw);
+
+            t.printStackTrace(pw);
+
+            return sw.toString();
+        }
+
+        return o.toString();
+    }
+
+    // "{}", "a"
+    public static String parse(String template, Object... args) {
+
+        try {
+            int count = 0;
+            while (template.contains("{}")) {
+
+                int length = template.length();
+                for (int i = 0; i < length; i++) {
+                    char c = template.charAt(i);
+                    if (c == '{') {
+                        if (i + 1 < length && template.charAt(i + 1) == '}') {
+                            String replacement = LogManager.toString(args[count]);
+                            template = template.substring(0, i) + replacement + template.substring(i + 2);
+                            break;
+                        }
+                    }
+                }
+                count++;
+            }
+
+            for (Object arg : args) {
+                if (arg instanceof Throwable) {
+                    String string = LogManager.toString((Throwable) arg);
+                    System.err.println(PrivateData.redact(string));
+                }
+            }
+
+            return template;
+        } catch (Exception e) {
+            System.out.println(PrivateData.redact(template));
+            e.printStackTrace();
+        }
+
+        return "";
+    }
+}

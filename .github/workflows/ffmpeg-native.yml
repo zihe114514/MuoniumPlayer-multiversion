@@ -5,7 +5,7 @@ name: FFmpeg audio and video-cover native candidates (Windows, Android arm64, Li
   workflow_dispatch:
   pull_request:
     paths:
-      - "native/ffmpeg/**"
+      - "MC/native/ffmpeg/**"
       - ".github/workflows/ffmpeg-native.yml"
 
 permissions:
@@ -29,18 +29,20 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: MC
       - name: Validate recipe guards and source-target plans
         run: |
-          python3 native/ffmpeg/test_recipe.py
+          python3 MC/native/ffmpeg/test_recipe.py
           for platform in windows-x86_64 linux-x86_64 android-arm64; do
-            python3 native/ffmpeg/recipe.py plan --platform "$platform" > /dev/null
+            python3 MC/native/ffmpeg/recipe.py plan --platform "$platform" > /dev/null
           done
       - name: Install test-only media tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg openssl
       - name: Generate clean codec, HLS and TLS fixtures
-        run: python3 native/ffmpeg/smoke.py fixtures .scratch/ffmpeg-fixtures
+        run: python3 MC/native/ffmpeg/smoke.py fixtures .scratch/ffmpeg-fixtures
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ffmpeg-test-media
@@ -72,6 +74,8 @@ jobs:
             artifact: ffmpeg-native-android-arm64
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: MC
       - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
         with:
           distribution: temurin
@@ -91,7 +95,7 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
       - name: Build exact-release audio and video-cover candidate
         run: |
-          python3 native/ffmpeg/recipe.py build --platform '${{ matrix.platform }}' --work '.scratch/native-${{ matrix.platform }}'
+          python3 MC/native/ffmpeg/recipe.py build --platform '${{ matrix.platform }}' --work '.scratch/native-${{ matrix.platform }}'
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: matrix.smoke
         with:
@@ -100,7 +104,7 @@ jobs:
       - name: Smoke JNI, codecs, HTTP, HTTPS and AES-128 HLS
         if: matrix.smoke
         run: |
-          python3 native/ffmpeg/smoke.py test --candidate '.scratch/native-${{ matrix.platform }}/ffmpeg-audio-candidate-${{ matrix.platform }}.jar' --fixtures .scratch/ffmpeg-fixtures --work '.scratch/smoke-${{ matrix.platform }}'
+          python3 MC/native/ffmpeg/smoke.py test --candidate '.scratch/native-${{ matrix.platform }}/ffmpeg-audio-candidate-${{ matrix.platform }}.jar' --fixtures .scratch/ffmpeg-fixtures --work '.scratch/smoke-${{ matrix.platform }}'
       - name: Upload internal platform candidate
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -135,6 +139,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          sparse-checkout: MC
       - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
         with:
           distribution: temurin
@@ -149,7 +155,7 @@ jobs:
           path: .scratch/ffmpeg-fixtures
       - name: Test the cross-compiled Windows artifact
         run: |
-          python native/ffmpeg/smoke.py test --candidate .scratch/windows-native/ffmpeg-audio-candidate-windows-x86_64.jar --fixtures .scratch/ffmpeg-fixtures --work .scratch/smoke-windows
+          python MC/native/ffmpeg/smoke.py test --candidate .scratch/windows-native/ffmpeg-audio-candidate-windows-x86_64.jar --fixtures .scratch/ffmpeg-fixtures --work .scratch/smoke-windows
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ffmpeg-native-windows-x86_64

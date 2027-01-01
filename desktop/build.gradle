@@ -6,12 +6,10 @@ plugins {
 repositories {
     mavenCentral()
     maven { url = 'https://maven.aliyun.com/repository/public' }
-    maven {
-        url = 'https://libraries.minecraft.net'
-        content { includeGroup 'org.lwjgl' }
-        metadataSources { artifact() }
-    }
 }
+
+version = file('src/main/resources/muonium/desktop.version').getText('UTF-8').trim()
+tasks.named('jar') { archiveFileName = 'muonium-desktop.jar' }
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(25)
 tasks.withType(JavaCompile).configureEach {
@@ -24,62 +22,11 @@ application {
     applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED']
 }
 
-// Compile the actual product, with desktop implementations for physical host services.
-def shared = file('../muonium-common/src')
-def gameOnly = [
-    'com/muoniumplayer/api/impl/WindowResolutionImpl.java',
-    'com/muoniumplayer/compat/mc/GameOpenAPI.java',
-    'com/muoniumplayer/compat/mc/GameWindow.java',
-    'com/muoniumplayer/compat/mc/GamePlayerControls.java',
-    'com/muoniumplayer/core/utils/KeyboardUtils.java',
-    'com/muoniumplayer/automix/ui/AutomixModelStep.java',
-    'com/muoniumplayer/core/ncm/music/acoustics/AcousticGeometry.java',
-    'com/muoniumplayer/core/ncm/music/MuoniumVoicechatPlugin.java',
-    'com/muoniumplayer/core/input/MusicKeybindDispatch.java',
-    'com/muoniumplayer/core/input/MusicKeyActions.java',
-    'com/muoniumplayer/party/lan/LanMpPlatform.java'
-] as Set
 sourceSets {
-    main {
-        java {
-            srcDir 'src/diagnostics/java'
-            srcDir new File(shared, 'main/java')
-            srcDir '../mpparty-common/src/main/java'
-            srcDir '../mpserver-core/src/main/java'
-            exclude 'com/muoniumplayer/core/screens/hudstudio/**'
-            exclude { entry ->
-                !entry.file.toPath().startsWith(projectDir.toPath()) && (gameOnly.contains(entry.path) ||
-                        (entry.path.startsWith('com/muoniumplayer/core/screens/onboarding/') &&
-                                entry.name != 'OnboardingState.java'))
-            }
-        }
-        resources {
-            srcDir new File(shared, 'main/resources')
-            exclude '**/*.pyc', '**/__pycache__/**'
-        }
-    }
-    test {
-        java {
-            srcDir new File(shared, 'test/java')
-            include 'com/muoniumplayer/desktop/**', 'com/muoniumplayer/host/PlayerWindowTest.java'
-            ['OpenAlUnderrunNative', 'OpenAlPcmSink', 'PcmOutputEncoding'].each {
-                include "com/muoniumplayer/core/audio/output/${it}Test.java"
-            }
-            include 'repackage/processing/sound/SteadyPlaybackTest.java'
-            include 'com/muoniumplayer/playback/**', 'com/muoniumplayer/core/lyrics/**'
-            include 'com/muoniumplayer/core/rendering/ui/motion/**'
-            include 'com/muoniumplayer/core/download/AudioDownloadProgressTest.java'
-            include 'com/muoniumplayer/core/ncm/music/library/LocalAudioFilesTest.java'
-            include 'com/muoniumplayer/core/ncm/music/lyrics/LyricDisplayTest.java'
-            ['PlaybackSpeedMath', 'IntegratedLoudnessMeter', 'SpectrumCapture',
-             'SpectrumTransform'].each { include "com/muoniumplayer/core/ncm/music/${it}Test.java" }
-            ['ClassicLyricPointer', 'PlayerIslandMotion',
-             'TrackNavigationMotion'].each { include "com/muoniumplayer/core/screens/ncm/${it}Test.java" }
-        }
-    }
+    main.java.srcDir 'src/diagnostics/java'
 }
 
-// Keep the namespace expected by the shared scripts without requiring a Minecraft project or its libs.
+// The script host uses a private namespace independent of the system classpath.
 def scriptEngine = tasks.register('relocateRhino', com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar) {
     destinationDirectory.set(layout.buildDirectory.dir('script-engine'))
     archiveBaseName.set('rhino-relocated')
@@ -121,7 +68,7 @@ dependencies {
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
-apply from: rootProject.file('../gradle/ffmpeg-audio.gradle')
+apply from: file('gradle/ffmpeg-audio.gradle')
 
 test {
     useJUnitPlatform()
@@ -129,8 +76,8 @@ test {
 }
 
 distributions.main.contents {
-    from('../LICENSE')
-    from('../NOTICE')
+    from('LICENSE')
+    from('NOTICE')
     from('README.md')
 }
 
@@ -154,35 +101,36 @@ tasks.register('verifyPlayer', JavaExec) {
     args '--verify'
 }
 
-// Check actual source-set membership as well as class identity. A copied page with the
-// same package and class name would otherwise pass a classpath-only check.
-tasks.register('verifySharedPlayer') {
+// Every production, test and packaging input has a single owner in this checkout.
+tasks.register('verifyDesktopIsolation') {
     group = 'verification'
-    description = 'Require the original screen, widgets and rendering code, with no forked desktop pages.'
-    def sharedJava = new File(shared, 'main/java')
-    def views = fileTree(sharedJava) {
-        include 'com/muoniumplayer/core/screens/ncm/**', 'com/muoniumplayer/core/screens/hud/**'
-        include 'com/muoniumplayer/core/rendering/ui/**'
-    }
-    inputs.files(views, sourceSets.main.java, fileTree('src/native/java'))
+    description = 'Reject source roots and linked resources outside the desktop product.'
     doLast {
-        def production = sourceSets.main.java.files
-        def missing = views.files - production
-        if (views.isEmpty() || !missing.isEmpty()) throw new GradleException("Missing shared UI inputs: $missing")
-        def copies = (fileTree('src') {
-            include '**/com/muoniumplayer/core/screens/**', '**/com/muoniumplayer/core/rendering/ui/**'
-        }).files
-        if (copies) throw new GradleException("Desktop UI fork: $copies")
-        def screen = new File(sharedJava, 'com/muoniumplayer/core/screens/ncm/NCMScreen.java')
-        if (!production.contains(screen)) throw new GradleException('NCMScreen must be compiled from muonium-common')
-        logger.lifecycle("Desktop compiles ${views.files.size()} original shared UI files.")
+        def base = projectDir.toPath().toRealPath()
+        def inputsToCheck = files(sourceSets.collect { it.allSource }, 'src/native', 'native',
+                'gradle/ffmpeg-audio.gradle', 'LICENSE', 'NOTICE')
+        sourceSets.each { source ->
+            source.allSource.srcDirs.each { folder ->
+                if (!folder.canonicalFile.toPath().startsWith(base)) {
+                    throw new GradleException("Source directory outside desktop: $folder")
+                }
+            }
+        }
+        inputsToCheck.asFileTree.each { entry ->
+            if (!entry.toPath().toRealPath().startsWith(base)) {
+                throw new GradleException("External desktop input: $entry")
+            }
+        }
+        if (!file('src/main/java/com/muoniumplayer/ui/player/PlayerScreen.java').isFile()) {
+            throw new GradleException('Missing desktop player screen')
+        }
     }
 }
-tasks.named('check') { dependsOn 'verifySharedPlayer' }
+tasks.named('check') { dependsOn 'verifyDesktopIsolation' }
 
 // Use the Java 17 view of LWJGL for closed-world compilation. Its Java 25 overlay
 // creates hidden FFM classes at startup. The base API exports the same calls via JNI.
-// Normal Gradle execution and Minecraft keep their own unmodified Maven dependencies.
+// The development runtime keeps the unmodified Maven dependencies.
 def lwjglCore = 'lwjgl-3.4.3.jar'
 def lwjglNativeInput = tasks.register('lwjglNativeInput', Zip) {
     archiveFileName = lwjglCore
@@ -197,7 +145,7 @@ def lwjglNativeInput = tasks.register('lwjglNativeInput', Zip) {
 tasks.register('nativeInputs', Sync) {
     group = 'distribution'
     description = 'Prepare classpath and native-only metadata for GraalVM on Windows x64.'
-    dependsOn 'verifySharedPlayer', 'jar', 'bundleFfmpegAudio', lwjglNativeInput
+    dependsOn 'verifyDesktopIsolation', 'jar', 'bundleFfmpegAudio', lwjglNativeInput
     into layout.buildDirectory.dir('native-input')
     from(configurations.runtimeClasspath) { exclude lwjglCore }
     from(lwjglNativeInput)

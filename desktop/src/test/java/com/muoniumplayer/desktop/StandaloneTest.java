@@ -1,22 +1,31 @@
 package com.muoniumplayer.desktop;
 
-import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.compat.lwjgl2.Mouse;
-import com.muoniumplayer.core.utils.KeyboardUtils;
-import com.muoniumplayer.core.lyrics.LyricGraphemeTimeline;
-import com.muoniumplayer.core.lyrics.LyricParser;
+import com.muoniumplayer.app.DesktopVersion;
+
+import com.muoniumplayer.platform.input.Keyboard;
+import com.muoniumplayer.platform.input.Mouse;
+import com.muoniumplayer.util.KeyboardUtils;
+import com.muoniumplayer.lyrics.LyricGraphemeTimeline;
+import com.muoniumplayer.lyrics.LyricParser;
 import com.muoniumplayer.playback.PlaybackClock;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class StandaloneTest {
-    @Test void fullPlayerIncludesSharedPagesButNoGameClient() {
+    @Test void versionMatchesTheDesktopPackage() throws java.io.IOException {
+        var path = java.nio.file.Path.of("src/main/resources/muonium/desktop.version");
+        var version = DesktopVersion.VERSION;
+        assertEquals(java.nio.file.Files.readString(path).trim(), version);
+        assertFalse(version.isBlank());
+    }
+
+    @Test void fullPlayerIncludesDesktopPagesButNoGameClient() {
         ClassLoader loader = DesktopApplication.class.getClassLoader();
-        for (String name : new String[]{"NCMScreen", "SPlayerSettingsSheet", "MusicLyricsPanel",
+        for (String name : new String[]{"PlayerScreen", "SPlayerSettingsSheet", "MusicLyricsPanel",
                 "MusicSearchOverlay", "panels/LibraryPanel", "panels/ControlsBar", "panels/HomePanel",
                 "panels/QueuePopover"}) {
-            String resource = "com/muoniumplayer/core/screens/ncm/" + name + ".class";
+            String resource = "com/muoniumplayer/ui/player/" + name + ".class";
             assertNotNull(loader.getResource(resource), resource);
         }
         assertNotNull(loader.getResource("META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar"));
@@ -26,11 +35,35 @@ class StandaloneTest {
                 "com/muoniumplayer/live/PlayerAgentV2.class", "com/muoniumplayer/compat/mc/GameWindow.class",
                 "com/muoniumplayer/core/screens/hudstudio/HudStudioScreen.class",
                 "com/muoniumplayer/core/screens/onboarding/OnboardingScreen.class",
+                "com/muoniumplayer/core/screens/ncm/NCMScreen.class",
+                "com/muoniumplayer/party/MpPartyClient.class", "yun/shan/mpsync/MpParty.class",
+                "com/muoniumplayer/core/lyrics3d/WorldLyricsRenderer.class", "com/muoniumplayer/core/update/GameRestart.class",
                 "fabric.mod.json", "META-INF/neoforge.mods.toml", "META-INF/mods.toml"}) {
             assertNull(loader.getResource(name), name);
         }
         assertNotNull(loader.getResource("shaders/fluid/pixi_renderer.sksl"));
         assertNotNull(loader.getResource("muonium/textures/first-light.png"));
+        assertNotNull(loader.getResource("muonium/native/windows-x86_64/MuoniumMedia.dll"));
+        assertNull(loader.getResource("assets/muonium/shaders/core/sonnet_canvas.json"));
+        assertNull(loader.getResource("muonium/presets/builtin/index.json"));
+    }
+
+    @Test void embeddedAudioLibraryHasTheWindowsBridge() throws java.io.IOException {
+        var loader = DesktopApplication.class.getClassLoader();
+        String path = "META-INF/muonium/ffmpeg/muonium-ffmpeg-audio.jar";
+        try (var data = loader.getResourceAsStream(path)) {
+            assertNotNull(data);
+            try (var zip = new java.util.zip.ZipInputStream(data)) {
+                var names = new java.util.HashSet<String>();
+                for (var entry = zip.getNextEntry(); entry != null; entry = zip.getNextEntry()) {
+                    names.add(entry.getName());
+                }
+                assertTrue(names.contains("com/muoniumplayer/ffmpeg/bridge/FfmpegServiceProvider.class"));
+                assertTrue(names.contains("org/bytedeco/ffmpeg/windows-x86_64/muoavutil.dll"));
+                assertTrue(names.contains("META-INF/muonium/ffmpeg/windows/build-manifest.json"));
+                assertFalse(names.stream().anyMatch(name -> name.contains("/embedded/android-arm64/")));
+            }
+        }
     }
 
     @Test void focusLossReleasesModifiersAndFractionalWheelIsConsumedOnlyOnce() {

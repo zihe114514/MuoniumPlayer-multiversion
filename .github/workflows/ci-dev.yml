@@ -3,8 +3,10 @@ name: CI (dev)
 "on":
   push:
     branches: ["dev"]
+    paths: ["MC/**", ".github/workflows/ci-dev.yml"]
   pull_request:
     branches: ["dev"]
+    paths: ["MC/**", ".github/workflows/ci-dev.yml"]
   workflow_dispatch:
 
 permissions:
@@ -20,6 +22,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          sparse-checkout: MC
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -42,13 +46,13 @@ jobs:
               throw "Incomplete Vulkan-Headers checkout. Missing $file"
             }
           }
-          cmake -S native/d3d12 -B native/d3d12/build -A x64 "-DVULKAN_HEADERS:PATH=$headers" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
+          cmake -S MC/native/d3d12 -B MC/native/d3d12/build -A x64 "-DVULKAN_HEADERS:PATH=$headers" -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DCMAKE_CXX_FLAGS=/utf-8
       - name: Compile DX12 bridge
-        run: cmake --build native/d3d12/build --config Release
+        run: cmake --build MC/native/d3d12/build --config Release
       - uses: actions/upload-artifact@v4
         with:
           name: dx12-win64
-          path: native/d3d12/build/Release/muonium_d3d12.dll
+          path: MC/native/d3d12/build/Release/muonium_d3d12.dll
           if-no-files-found: error
           retention-days: 7
 
@@ -128,11 +132,13 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          sparse-checkout: MC
 
       - uses: actions/download-artifact@v4
         with:
           name: dx12-win64
-          path: native/d3d12/build
+          path: MC/native/d3d12/build
 
       - name: Set up JDK ${{ matrix.java }}
         uses: actions/setup-java@v4
@@ -149,7 +155,7 @@ jobs:
       - name: Sanitize gradle.properties for CI
         shell: bash
         run: |
-          cd "${{ matrix.tree }}"
+          cd "MC/${{ matrix.tree }}"
           # gradle.properties 钉了本机设定，CI 上必须摘除（只改工作副本，不回写仓库）：
           #   1) org.gradle.java.home=C:/Users/... —— CI 无此路径，Gradle 直接拒启
           #   2) systemProp.*proxyHost/Port=127.0.0.1:7890 —— CI 无本地代理，
@@ -180,7 +186,7 @@ jobs:
       - name: Build and Test (${{ matrix.tree }} / ${{ matrix.loader }})
         shell: bash
         run: |
-          cd "${{ matrix.tree }}"
+          cd "MC/${{ matrix.tree }}"
           chmod +x gradlew
           # 编译 + 该加载器的单测（muonium-common 共享测试从各树挂载跑）
           # setup-java 已把 JAVA_HOME 指到矩阵对应的 JDK；无 java.home 属性时
@@ -195,7 +201,7 @@ jobs:
 
       - name: Verify lwjgl3ify release
         if: matrix.loader == 'client'
-        working-directory: 1.7.10-lwjgl3ify
+        working-directory: MC/1.7.10-lwjgl3ify
         shell: bash
         run: |
           set -euo pipefail
@@ -216,9 +222,9 @@ jobs:
       - name: Verify bundled DX12 bridge
         if: matrix.loader != 'client'
         shell: bash
-        working-directory: ${{ matrix.tree }}/${{ matrix.loader }}/build/libs
+        working-directory: MC/${{ matrix.tree }}/${{ matrix.loader }}/build/libs
         env:
-          BRIDGE: ${{ github.workspace }}/native/d3d12/build/muonium_d3d12.dll
+          BRIDGE: ${{ github.workspace }}/MC/native/d3d12/build/muonium_d3d12.dll
         run: |
           set -euo pipefail
           test -s "$BRIDGE"
@@ -238,7 +244,7 @@ jobs:
           # 只归档主 jar：build/libs 里混着 *-sources.jar（约 9 MB），那是给
           # 开发者看源码用的，CI 归档不需要
           path: |
-            ${{ matrix.tree }}/${{ matrix.loader }}/build/libs/MuoniumPlayer-*.jar
+            MC/${{ matrix.tree }}/${{ matrix.loader }}/build/libs/MuoniumPlayer-*.jar
             !**/*-slim.jar
             !**/*-sources.jar
             !**/*-dev.jar

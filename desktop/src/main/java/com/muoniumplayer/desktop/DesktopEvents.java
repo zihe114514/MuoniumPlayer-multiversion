@@ -1,9 +1,9 @@
 package com.muoniumplayer.desktop;
 
-import com.muoniumplayer.compat.lwjgl2.Keyboard;
-import com.muoniumplayer.compat.lwjgl2.Mouse;
-import com.muoniumplayer.core.input.TextInputFocus;
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.platform.input.Keyboard;
+import com.muoniumplayer.platform.input.Mouse;
+import com.muoniumplayer.platform.input.TextInputFocus;
+import com.muoniumplayer.ui.player.PlayerScreen;
 import org.lwjgl.sdl.SDL_Event;
 import org.lwjgl.sdl.SDL_Rect;
 import org.lwjgl.system.MemoryStack;
@@ -88,7 +88,7 @@ final class DesktopEvents implements AutoCloseable {
                 if (name != null && !name.isBlank()) files.add(Path.of(name));
             }
             case SDL_EVENT_DROP_COMPLETE -> {
-                if (!files.isEmpty() && app.screen() instanceof NCMScreen player)
+                if (!files.isEmpty() && app.screen() instanceof PlayerScreen player)
                     player.onFilesDrop(List.copyOf(files));
                 files.clear();
             }

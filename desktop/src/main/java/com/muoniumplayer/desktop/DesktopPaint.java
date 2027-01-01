@@ -2,7 +2,7 @@ package com.muoniumplayer.desktop;
 
 import com.muoniumplayer.api.impl.SkijaStateManager;
 import com.muoniumplayer.render.skija.SkijaImages;
-import com.muoniumplayer.compat.gl.GL11;
+import com.muoniumplayer.platform.gl.GL11;
 
 /** Skija can upload decoded CPU pixels without sharing the game's OpenGL object namespace. */
 final class DesktopPaint extends SkijaStateManager {

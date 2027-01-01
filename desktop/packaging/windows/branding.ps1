@@ -1,7 +1,7 @@
-param([string]$Version, [string]$Build, [string]$Shared)
+param([string]$Version, [string]$Build, [string]$Resources)
 $ErrorActionPreference = 'Stop'
 # Wrap the exact same PNG in a single-image Windows icon directory.
-$png = [IO.File]::ReadAllBytes("$Shared/resources/assets/muonium/icon.png")
+$png = [IO.File]::ReadAllBytes("$Resources/assets/muonium/icon.png")
 $width = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 16))
 $height = [Net.IPAddress]::NetworkToHostOrder([BitConverter]::ToInt32($png, 20))
 if ($width -ne $height -or $width -lt 1 -or $width -gt 256) { throw 'Expected a square, icon-sized PNG' }

@@ -1,0 +1,11 @@
+/.gradle/
+/build/
+/out/
+/.idea/
+*.iml
+*.log
+*.hprof
+hs_err_pid*
+/config/
+/MuoniumPlayer/
+!src/**/config/

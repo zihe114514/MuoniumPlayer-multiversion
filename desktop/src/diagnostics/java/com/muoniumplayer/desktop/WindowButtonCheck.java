@@ -1,6 +1,6 @@
 package com.muoniumplayer.desktop;
 
-import com.muoniumplayer.core.screens.ncm.NCMScreen;
+import com.muoniumplayer.ui.player.PlayerScreen;
 import com.muoniumplayer.render.skija.SkijaHost;
 import com.sun.jna.NativeLibrary;
 import com.sun.jna.Pointer;
@@ -30,7 +30,7 @@ final class WindowButtonCheck {
         if (changed != 0 && now - changed < 350_000_000L) return;
         switch (step) {
             case READY -> {
-                if (!NCMScreen.getInstance().isContentLayoutReady()) return;
+                if (!PlayerScreen.getInstance().isContentLayoutReady()) return;
                 long flags = SDL_GetWindowFlags(window.handle());
                 expect((flags & (SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE)) ==
                         (SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE) && (flags & SDL_WINDOW_HIDDEN) == 0, "frame");

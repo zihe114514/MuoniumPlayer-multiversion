@@ -1,0 +1,2467 @@
+package com.muoniumplayer.ui.player;
+
+import com.muoniumplayer.settings.PlayerPreferences;
+import com.muoniumplayer.ui.components.motion.ExponentialFollow;
+import com.muoniumplayer.source.spi.QrLoginState;
+import com.google.gson.JsonObject;
+import com.muoniumplayer.render.assets.FontManager;
+import com.muoniumplayer.source.OptionsUtil;
+import com.muoniumplayer.source.netease.CloudMusicApi;
+import com.muoniumplayer.source.bilibili.BilibiliMusicService;
+import com.muoniumplayer.source.bodian.BodianMusicService;
+import com.muoniumplayer.source.bodian.BodianSessionStore;
+import com.muoniumplayer.player.MusicServices;
+import com.muoniumplayer.player.CloudMusic;
+import com.muoniumplayer.source.kugou.KuGouMusicService;
+import com.muoniumplayer.source.kugou.KuGouAuth;
+import com.muoniumplayer.player.MusicPlatform;
+import com.muoniumplayer.source.netease.NeteaseAccountProfiles;
+import com.muoniumplayer.source.qishui.QishuiLoginBridge;
+import com.muoniumplayer.source.qishui.QishuiMusicService;
+import com.muoniumplayer.source.qishui.QishuiAccountProfiles;
+import com.muoniumplayer.player.QRCodeGenerator;
+import com.muoniumplayer.player.model.User;
+import com.muoniumplayer.render.BrandVectorIcons;
+import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.TextureManager;
+import com.muoniumplayer.render.font.CFontRenderer;
+import com.muoniumplayer.ui.components.motion.SettingsMotion;
+import com.muoniumplayer.ui.components.motion.Tween;
+import com.muoniumplayer.ui.player.effects.EffectsPalette;
+import com.muoniumplayer.render.texture.AccountAvatar;
+import com.muoniumplayer.render.texture.DynamicTexture;
+import com.muoniumplayer.ui.components.AbstractWidget;
+import com.muoniumplayer.ui.components.container.Panel;
+import com.muoniumplayer.ui.components.container.ScrollPanel;
+import com.muoniumplayer.ui.components.widgets.LabelWidget;
+import com.muoniumplayer.ui.components.widgets.RoundedButtonWidget;
+import com.muoniumplayer.ui.components.widgets.RoundedImageWidget;
+import com.muoniumplayer.ui.components.widgets.RoundedRectWidget;
+import com.muoniumplayer.ui.components.widgets.TextFieldWidget;
+import com.muoniumplayer.util.KeyboardUtils;
+import com.muoniumplayer.util.Location;
+import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
+import com.muoniumplayer.ui.components.PartyIcons;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.util.Base64;
+import java.util.List;
+import java.util.function.BooleanSupplier;
+import java.util.function.DoubleSupplier;
+import java.util.function.IntPredicate;
+import java.util.function.IntSupplier;
+import java.util.function.Supplier;
+
+/** 共享账号与音源中心。扫码与账号验证在后台运行，页面结果按代次发布。 */
+public final class AccountManagerOverlay extends MusicSourceOverlay {
+
+    private static final Location NETEASE_QR = Location.of("muonium/textures/account/netease_qr.png");
+    private static final Location QQ_QR = Location.of("muonium/textures/account/qq_qr.png");
+    private static final Location KUGOU_QR = Location.of("muonium/textures/account/kugou_qr.png");
+    private static final Location QISHUI_QR = Location.of("muonium/textures/account/qishui_qr.png");
+    private static final Location BILIBILI_QR = Location.of("muonium/textures/account/bilibili_qr.png");
+    private static final Location BODIAN_QR = Location.of("muonium/textures/account/bodian_qr.png");
+
+    /** 页眉占掉的高度：图标盘 / 返回键 34 见方 + 上下留白，标题与副标题都在这一段里。 */
+    private static final double HEADER_H = 54.0;
+    /** 二维码白盘边长。扫码靠明暗对比，盘必须是浅色，和主题无关。 */
+    private static final double QR_PLATE = 138.0;
+    private static final double STATUS_BLOCK = 30.0;
+    private static final double SAVED_ROW = 60.0;
+    /** 滚动区开头的让位（见 {@code plain} 的注释：悬停生长会越过上边界）。 */
+    private static final double LEAD = 6.0;
+
+    /** 分区之间的呼吸。本页所有区块间距都取它的整数倍（规范：12L 的整数倍）。 */
+    private static final double SECTION_GAP = 12.0;
+    /** 分区标题行高：sectionLabel 的 11L 竖条 + 上下留白，与音源浮层同一档。 */
+    private static final double SECTION_LABEL_ROW = 20.0;
+    /** 分区标题到它自己那块内容之间的间隙，同样 12。 */
+    private static final double SECTION_LABEL_GAP = 12.0;
+    /** 「标题 + 间隙」整段高度，各页算内容高度时直接加它。 */
+    private static final double SECTION_LABEL_BLOCK = SECTION_LABEL_ROW + SECTION_LABEL_GAP;
+    private static final double DETAIL_BUTTON_H = 28.0;
+    private static final double CREDENTIAL_FIELD_H = 28.0;
+    /** 同一组按钮之间的间隙。 */
+    private static final double BUTTON_GAP = 8.0;
+    /** 最底下一排按钮到弹窗下沿的留白（12 的整数倍）。 */
+    private static final double FOOTER_BOTTOM = 12.0;
+    /** 内容区与页脚之间也留 12。 */
+    private static final double FOOTER_TOP_GAP = 12.0;
+    private static final double QR_ROW = QR_PLATE + 8;
+    /** 身份卡高。 */
+    private static final double IDENTITY_CARD = 64.0;
+    private static final double IDENTITY_ROW = IDENTITY_CARD;
+    /** 身份卡头像盘边长与左留白（比总览卡大一档：这是这一页的主角）。 */
+    private static final double IDENTITY_AVATAR = 48.0;
+    private static final double IDENTITY_AVATAR_LEFT = 16.0;
+    /** 身份卡文字左边缘 = 左留白 + 头像 + 间距。 */
+    private static final double IDENTITY_TEXT_LEFT = IDENTITY_AVATAR_LEFT + IDENTITY_AVATAR + 12.0;
+    /** 登录方式分段器轨道高：内缩 4×2 + 滑块 20，滑块正好和主操作按钮一样高。 */
+    private static final double SEGMENT_TRACK = 28.0;
+    private static final double SEGMENT_ROW = SEGMENT_TRACK;
+    /** 已保存账号行：头像 32、文字左缘 = 左留白 12 + 头像 32 + 间距 12。 */
+    private static final double SAVED_AVATAR = 32.0;
+    private static final double SAVED_TEXT_LEFT = 12.0 + SAVED_AVATAR + 12.0;
+    /** 已保存账号行右侧小按钮：高 20、宽 40、圆角 6，右缘留 12。 */
+    private static final double SAVED_BUTTON_H = 20.0;
+    private static final double SAVED_BUTTON_W = 40.0;
+    private static final double SAVED_BUTTON_RIGHT = 12.0;
+    /**
+     * 登录成功后停留多久再换页。
+     *
+     * <p>不留这一下的话用户只看到界面闪了一下，分不清是登上了还是被关掉了。</p>
+     */
+    private static final long SUCCESS_HOLD_MILLIS = 850L;
+
+    private final AccountPage accountPage = new AccountPage();
+    private volatile String statusText = "";
+    /**
+     * 状态行语气：0 说明、1 成功、2 失败、3 进行中。
+     *
+     * <p>存语气而不是直接存颜色：说明态该跟着主题走（原来写死 {@code 0xAEB5C4}，浅色主题下几乎
+     * 看不见），而状态图标也得按语气挑 —— 拿颜色反推会在主题切换之后错配。</p>
+     */
+    private volatile int statusTone;
+    private volatile boolean requestRunning;
+    private volatile boolean qishuiAddAccountMode;
+    private boolean savedFromOverview;
+    /** 二维码贴图是否已就绪。没就绪时盘里放占位图标，而不是露出一片空白。 */
+    private volatile boolean qrReady;
+    private boolean scanned;
+    private volatile boolean loginSucceeded;
+    /**
+     * QQ 音乐有两条互不相干的扫码链路（QQ 的 ptlogin、微信开放平台的 OAuth）。这个选择必须显式保存，
+     * 才能保证选了微信之后走的是微信那条会话、而不是误用 QQ 的二维码。
+     */
+    private volatile QQLoginChannel qqLoginChannel = QQLoginChannel.QQ;
+
+    /**
+     * 酷狗这一次要按<b>哪个身份</b>扫码：标准版（酷狗音乐）还是概念版。
+     *
+     * <p>与 QQ 的「QQ / 微信」同性质——都是一个必须在发起会话前定下来的选择，因为
+     * 两条链路签出来的是<b>两种凭证</b>（二维码里嵌的 appid 一个是 1005、一个是 3116），
+     * 拿到 token 之后所有请求的 appid、签名盐与取流参数都得跟着它走。中途换档会出现
+     * 「扫码成功但什么都放不出」。</p>
+     *
+     * <p>不落盘：它只是「下一次扫码用哪个身份」，而登录成功之后该用哪个身份记在凭证里
+     * （{@code kugou_auth.json} 的 {@code profile} 字段）。</p>
+     */
+    private volatile boolean kuGouConceptLogin;
+
+    /** 二段选择器里左/右两半的文案。用「标准版 / 概念版」：用户要找的就是这两个词。 */
+    private static final String[] KUGOU_VARIANTS = {"标准版", "概念版"};
+
+    private static final double PROFILE_ROW = 46;
+
+    private enum QQLoginChannel {
+        QQ,
+        WECHAT
+    }
+
+    @Override
+    public void dispose() {
+        super.dispose();
+        accountPage.leave();
+    }
+
+    @Override
+    protected void leaveAccountPage() {
+        accountPage.leave();
+        savedFromOverview = false;
+        qishuiAddAccountMode = false;
+        requestRunning = false;
+    }
+
+    static boolean needsLogin(MusicPlatform platform) {
+        return platform == MusicPlatform.QISHUI && QishuiMusicService.isReauthRequired();
+    }
+
+    private void savedAccounts(MusicPlatform platform) {
+        if (accountPage.platform() == null) savedFromOverview = true;
+        switch (platform) {
+            case NETEASE -> showSavedNeteaseAccounts();
+            case BODIAN -> showSavedBodianAccounts();
+            case QISHUI -> showSavedQishuiAccounts();
+            default -> throw new IllegalArgumentException(platform.name());
+        }
+    }
+
+    private void detailHeader(Panel dialog, Runnable backAction, MusicPlatform platform,
+                              Supplier<String> title, Supplier<String> subtitle) {
+        backButton(dialog, backAction);
+        formTitle(dialog, platform, title, subtitle);
+    }
+
+    /**
+     * 头像位：三层叠着画，一层比一层更确切。
+     *
+     * <p>底盘（品牌色调）→ 未登录时的品牌字标 / 已登录时的昵称首字 → 头像照片。照片就绪就盖住
+     * 下面两层，没就绪也不会露出一个空盘。头像下载走 {@link AccountAvatar} 的按地址节流，
+     * 所以每帧都问一次是安全的。</p>
+     */
+    private void avatarSlot(final AbstractWidget<?> host, final MusicPlatform platform, final double size,
+                            final DoubleSupplier left, final DoubleSupplier centerY) {
+        final RoundedRectWidget disc = new RoundedRectWidget();
+        host.addChild(disc);
+        disc.setClickable(false);
+        disc.setRadius(size * .3);
+        disc.setBeforeRenderCallback(() -> {
+            disc.setBounds(size, size);
+            disc.setPosition(left.getAsDouble(), centerY.getAsDouble() - size * .5);
+            disc.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                    platform.getBrandColor(), MusicServices.isLoggedIn(platform) ? .32 : .16));
+        });
+
+        final Panel brandLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 0.0 : 1.0);
+        brandMark(brandLayer, platform, size * BrandVectorIcons.MARK_RATIO,
+                brandGlyph(platform), brandFont(platform),
+                () -> size * .5, () -> size * .5, platform::getBrandColor);
+
+        final Panel letterLayer = veil(disc, () -> MusicServices.isLoggedIn(platform) ? 1.0 : 0.0);
+        final CFontRenderer letterFont = size >= 48 ? FontManager.pf20bold : FontManager.pf16bold;
+        // 首字与它的宽度只在「昵称真的变了」时重算：原来每帧 initial()（会 new String）再量一次宽度，
+        // 既是红线禁止的每帧分配/测量，也让首帧只能读到上一帧的尺寸。页打开期间昵称基本不变，
+        // 真变了（异步资料到达）这里也会当场跟上。
+        final String[] seed = {null};
+        final String[] letterCache = {null};
+        final double[] letterWidth = {0.0};
+        final Supplier<String> letterText = () -> {
+            String name = MusicServices.getAccountName(platform);
+            if (name == null ? seed[0] != null : !name.equals(seed[0])) {
+                seed[0] = name;
+                letterCache[0] = initial(name);
+                letterWidth[0] = letterFont.getStringWidthD(letterCache[0]);
+            }
+            return letterCache[0];
+        };
+        // 先按当前昵称填一次缓存，避免首帧文字是 null。
+        letterText.get();
+        final LabelWidget letter = label(letterLayer, letterText, letterFont);
+        letter.setBeforeRenderCallback(() -> {
+            letter.setColor(0xFFFFFF);
+            letter.setPosition(size * .5 - letterWidth[0] * .5, inkTop(letter, size * .5));
+        });
+
+        final RoundedImageWidget photo = new RoundedImageWidget(
+                () -> AccountAvatar.textureOrNull(MusicServices.getAccountAvatarUrl(platform),
+                        MusicServices.getAccountAvatarLocation(platform)) == null
+                        ? null : MusicServices.getAccountAvatarLocation(platform),
+                0, 0, size, size);
+        disc.addChild(photo);
+        photo.setClickable(false);
+        photo.setRadius(size * .3);
+        photo.setLinearFilter(true);
+        photo.setBeforeRenderCallback(() -> {
+            photo.setBounds(size, size);
+            photo.setPosition(0, 0);
+        });
+    }
+    // ════════════════════════════ 二级页：某个平台的账号 ════════════════════════════
+
+    /** 听歌历史同步的授权文案。登录时的询问与详情页开关共用一份，避免同一件事出现两种说法。 */
+    private static final String SYNC_CONSENT_TITLE = "开启后会上报数据到网易云";
+    private static final String SYNC_CONSENT_BODY =
+            "开启后会收集你的电脑唯一标识符，包括但不限于 CPU、系统 OS、网卡、硬盘序列号、"
+                    + "IP 地址等信息。信息全部用于上报网易云客户端。";
+    private static final String SYNC_CONSENT_CONFIRM = "我已了解，开启";
+
+    @Override
+    protected void showDetail(MusicPlatform platform) {
+        if (platform == MusicPlatform.APPLE && !MusicServices.isLoggedIn(platform)) {
+            showAppleCookieLogin();
+            return;
+        }
+        showDetail(platform, false);
+    }
+
+    /** {@code addAccountByQr}：即便已经有网易云账号在线，也走扫码添加另一个账号的流程。 */
+    private void showDetail(final MusicPlatform platform, final boolean addAccountByQr) {
+        final long token = accountPage.open(platform);
+        qishuiAddAccountMode = platform == MusicPlatform.QISHUI && addAccountByQr;
+
+        requestRunning = false;
+        qrReady = false;
+        scanned = false;
+        // 成功动画的旗标也要跟着清：不清的话翻回来重看这张码时，盘上还压着一面对勾。
+        loginSucceeded = false;
+
+        final boolean loggedIn = MusicServices.isLoggedIn(platform);
+        if (platform == MusicPlatform.QISHUI && loggedIn) {
+            // 第一次启用存号器时，把当前活动账号补进列表；失败不会影响当前登录。
+            MultiThreadingUtil.runAsync(QishuiAccountProfiles::saveCurrent);
+        }
+        // 汽水的 Passport 取码/轮询要 a_bogus / msToken，只有官方安全组件在浏览器渲染进程里
+        // 算得出来，Java 侧没有。所以码由外部取码工具出：工具在就照常摆二维码，工具不在才
+        // 退回只留 Cookie 这一条路。<b>不做静默回落</b>——内置那条无签名请求必然被上游拒绝，
+        // 现象是「码出来了但永远扫不上」，比直接说缺工具难查得多。
+        final boolean qishuiBridgeReady = platform == MusicPlatform.QISHUI
+                && QishuiLoginBridge.isAvailable();
+        final boolean qishuiCookieOnly = platform == MusicPlatform.QISHUI && !qishuiBridgeReady;
+        // Apple 不取码：账号态在 cookies 文件里，登录页是 cookie 导入表单（与汽水
+        // 「缺外部工具」同形态——二维码区收起，身份卡照常展示）。
+        final boolean appleCookieOnly = platform == MusicPlatform.APPLE;
+        final boolean qrVisible = (!loggedIn || addAccountByQr) && !qishuiCookieOnly
+                && !appleCookieOnly;
+        final boolean identityVisible = !qrVisible && (loggedIn || !qishuiCookieOnly || appleCookieOnly);
+        final boolean qqChannelPicker = platform == MusicPlatform.QQ && !loggedIn;
+        final boolean wechat = platform == MusicPlatform.QQ && qqLoginChannel == QQLoginChannel.WECHAT;
+        // 酷狗的身份要在取码之前就定下来（两种客户端签的是两种凭证），所以选择器与二维码同页。
+        final boolean kugouVariantPicker = platform == MusicPlatform.KUGOU && !loggedIn;
+
+        final boolean qishuiExpired = platform == MusicPlatform.QISHUI && loggedIn
+                && QishuiMusicService.isReauthRequired();
+        statusText = addAccountByQr ? "正在准备扫码添加账号…"
+                : qishuiExpired ? "Cookie 已被上游拒绝：用外部工具重新获取一份 Cookie，再点下方按钮导入"
+                : loggedIn ? "当前账号已登录"
+                : platform == MusicPlatform.APPLE
+                ? "从 music.apple.com 网页端导出 cookies.txt，复制全部内容后点下方按钮导入"
+                : platform == MusicPlatform.QQ
+                ? (wechat ? "已选择微信登录，点下方按钮获取二维码" : "选择登录方式后，点击开始扫码")
+                : platform == MusicPlatform.KUGOU && kuGouConceptLogin
+                ? "已选酷狗概念版：请用概念版 App 扫码，标准版扫不开这张码"
+                : qishuiCookieOnly
+                ? "汽水扫码需要外部取码工具：把 QishuiCookieTool.exe 放到 "
+                        + QishuiLoginBridge.requiredPath() + "（网盘 / QQ 群可下载）"
+                : "正在获取登录二维码…";
+        statusTone = qishuiExpired ? 2 : !addAccountByQr && loggedIn ? 1 : 0;
+
+        beginPage();
+
+        // 页脚按钮排的高度随状态变。算不准的话，内容区要么被按钮盖住、要么白留一大块。
+        // 行数由调用点自己声明（footerRows）：谁和谁并排是排版决定，页高只认行数。
+        final double footerRows;
+        if (addAccountByQr) {
+            footerRows = 1;
+        } else if (platform == MusicPlatform.NETEASE) {
+            // 已登录 = 主按钮一行 + 「切换存号 / 历史同步」并排一行；未登录时保留扫码、Cookie 与本地换号入口。
+            footerRows = 2;
+        } else if (platform == MusicPlatform.KUGOU) {
+            // 已登录 = 主按钮 + 备选取流并排；未登录再加 Token 登录（与备选取流并排成第二行）。
+            footerRows = loggedIn ? 1 : 2;
+        } else if (platform == MusicPlatform.QISHUI) {
+            // 存号器与主按钮并排；缺外部工具且已登录时再并进「导入新的 Cookie」。
+            footerRows = (qishuiCookieOnly || qishuiExpired) && loggedIn ? 2 : 1;
+        } else if (platform == MusicPlatform.BODIAN) {
+            footerRows = !loggedIn && !addAccountByQr && !BodianMusicService.getSavedAccounts().isEmpty()
+                    ? 2 : 1;
+        } else {
+            footerRows = 1;
+        }
+        final double footer = FOOTER_BOTTOM + DETAIL_BUTTON_H
+                + (footerRows - 1) * (DETAIL_BUTTON_H + BUTTON_GAP) + FOOTER_TOP_GAP;
+
+        // 先选择登录方式，取码成功再展开白盘，未取码或失败时无需占位。
+        Tween codeReveal = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        double content = 4;
+        // 酷狗的身份排在二维码<b>上面</b>：它决定这张码由哪个 App 签，先选身份再扫码才是阅读顺序。
+        if (kugouVariantPicker) content += PROFILE_ROW + SECTION_GAP;
+        if (identityVisible) content += IDENTITY_ROW + SECTION_GAP;
+        content += STATUS_BLOCK;
+        if (qqChannelPicker) content += SECTION_GAP + SEGMENT_ROW;
+        // 酷狗已登录时多一块「账号权益」。它的高度必须在这里一并累加——分区是挂进滚动区的，
+        // 漏算的话小窗口下最后几行会被页脚盖住（与上面选择器那条同一个坑）。
+        if (benefitVisible()) content += SECTION_GAP + benefitBlockHeight();
+
+        // 单独的取码按钮在二维码就绪时收起，超时或请求失败时原位恢复。
+        boolean soloQr = qrVisible && footerRows == 1 && (addAccountByQr
+                || platform == MusicPlatform.QQ || platform == MusicPlatform.BILIBILI || platform == MusicPlatform.BODIAN);
+        Tween footerFold = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        DoubleSupplier reserved = () -> footer - (footer - 3) * footerFold.value();
+        final double fixedHeight = HEADER_H + content;
+        final Panel dialog = sheet(qrVisible ? 306 : 358, () -> {
+            double t = codeReveal.update(qrVisible && (qrReady || loginSucceeded) ? 1 : 0, SPlayerSettingsMotion.now());
+            footerFold.update(soloQr && qrReady && statusTone != 2 ? 1 : 0, SPlayerSettingsMotion.now());
+            return fixedHeight + QR_ROW * t + reserved.getAsDouble();
+        });
+        detailHeader(dialog, back(addAccountByQr ? () -> savedAccounts(platform) : this::showOverview), platform,
+                () -> (addAccountByQr ? "添加" : loggedIn ? "管理" : "登录") + platform.getDisplayName(),
+                () -> addAccountByQr ? "扫码成功后自动回到已保存账号"
+                        : loggedIn ? "登录凭据已保存在本机"
+                        : qishuiCookieOnly ? "未找到外部取码工具 · 可改用 Cookie 登录"
+                        : platform == MusicPlatform.APPLE ? "导入 cookies.txt 以访问个人资料和歌单"
+                        : "登录后可使用你的歌单");
+
+        final Panel body = body(dialog, () -> HEADER_H, reserved);
+        final ScrollPanel feed = feed(body);
+        strip(feed, 4);
+        if (qqChannelPicker) {
+            channelSegment(strip(feed, SEGMENT_ROW));
+            strip(feed, SECTION_GAP);
+        }
+        // 身份分区在最上面：先定「哪个客户端签这张码」，再看码 —— 顺序与操作顺序一致。
+        if (kugouVariantPicker) {
+            profileSegment(strip(feed, PROFILE_ROW));
+            strip(feed, SECTION_GAP);
+        }
+        if (qrVisible) {
+            qrBlock(strip(feed, () -> QR_ROW * codeReveal.value()), platform);
+        } else if (identityVisible) {
+            identityBlock(strip(feed, IDENTITY_ROW), 0, platform);
+            strip(feed, SECTION_GAP);
+        }
+        statusLine(strip(feed, STATUS_BLOCK), qrVisible);
+        // 酷狗已登录才有权益分区；高度与上面 content 里累加的是同一个函数。
+        if (benefitVisible()) {
+            strip(feed, SECTION_GAP);
+            benefitBlock(strip(feed, benefitBlockHeight()), platform);
+        }
+
+        // 主按钮与最重要的那颗次级并排成一行（paired），剩下的次级再两两成行：
+        // 原来最多三排全宽按钮竖着摞，页脚吃掉 100 多像素，工具气重。
+        // 谁和谁并排是排版决定，页高只认行数（footerRows）。
+        final boolean paired;
+        if (addAccountByQr) {
+            paired = false;
+        } else if (platform == MusicPlatform.APPLE) {
+            // Apple 没有扫码：主按钮就是「导入 / 更新 cookies」，独占一行。
+            paired = false;
+        } else if (platform == MusicPlatform.NETEASE) {
+            // 未登录：扫码与 Cookie 是两条平等入口，并排；已登录：退出登录独占一行。
+            paired = !loggedIn;
+        } else if (platform == MusicPlatform.KUGOU || platform == MusicPlatform.QISHUI) {
+            paired = true;
+        } else if (platform == MusicPlatform.BODIAN) {
+            paired = loggedIn && !addAccountByQr;
+        } else {
+            paired = false;
+        }
+        primaryAction(dialog, platform, loggedIn, addAccountByQr, paired, footerFold);
+        if (!addAccountByQr && platform == MusicPlatform.NETEASE) {
+            if (loggedIn) {
+                // 账号数在建页时读一次：原来是每帧 load()（每次都读配置文件）再拼字符串。
+                // 这一页只要切过账号就会整页重建，构建期快照不会显示过期数字。
+                final String savedLabel = "切换已保存账号（" + NeteaseAccountProfiles.load().size() + "）";
+                footerHalfButton(dialog, 1, false, () -> PartyIcons.GROUP, () -> savedLabel,
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showSavedNeteaseAccounts);
+                historySyncAction(dialog, 1);
+            } else {
+                footerHalfButton(dialog, 0, true, () -> PartyIcons.KEY, () -> "Cookie 登录",
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showCookieLogin);
+                footerButton(dialog, 1, () -> PartyIcons.GROUP, () -> "添加或切换已保存账号",
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT), this::showSavedNeteaseAccounts);
+            }
+        }
+        if (!addAccountByQr && platform == MusicPlatform.QISHUI) {
+            // 存号器始终与主按钮并排（主按钮在左，它占右半）；「导入新的 Cookie」只在
+            // 已登录且缺外部工具时出现，独占下一行（未登录时 Cookie 已升成主按钮，不需要它）。
+            final String savedLabel = "已保存账号（" + QishuiAccountProfiles.load().size() + "）";
+            footerHalfButton(dialog, 0, true, () -> PartyIcons.GROUP, () -> savedLabel,
+                    () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                    this::showSavedQishuiAccounts);
+            if ((qishuiCookieOnly || qishuiExpired) && loggedIn) {
+                footerButton(dialog, 1, () -> PartyIcons.KEY, () -> "导入新的 Cookie",
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showQishuiCookieLogin);
+            }
+        }
+        if (!addAccountByQr && platform == MusicPlatform.KUGOU) {
+            // 手上已经有 App 抓到的 token 时，不必为了换设备再扫一次码。与网易云那侧的
+            // 「Cookie 登录」同性质，所以同样与主按钮并排（主按钮在左，它占右半）。
+            if (!loggedIn) {
+                footerHalfButton(dialog, 0, true, () -> PartyIcons.KEY, () -> "Token 登录",
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showKuGouTokenLogin);
+            }
+            kuGouPrivUrlAction(dialog, loggedIn ? 0 : 1, loggedIn);
+        }
+        if (!addAccountByQr && platform == MusicPlatform.BODIAN) {
+            final String savedLabel = "已保存账号（" + BodianMusicService.getSavedAccounts().size() + "）";
+            if (loggedIn) {
+                footerHalfButton(dialog, 0, true, () -> PartyIcons.GROUP, () -> savedLabel,
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showSavedBodianAccounts);
+            } else if (!BodianMusicService.getSavedAccounts().isEmpty()) {
+                footerButton(dialog, 1, () -> PartyIcons.GROUP, () -> savedLabel,
+                        () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                        this::showSavedBodianAccounts);
+            }
+        }
+
+        // 网易云与 B 站都只有一条扫码链路，进页面就直接取码。QQ 必须先定下走 QQ 还是微信，
+        // 否则会拿 QQ 的码去问微信的状态；酷狗要先看清选的是哪个身份（两种客户端签两种凭证）。
+        // 汽水只有在外部取码工具在位时才会走到 qrVisible，所以可以直接进这一条。
+        if ((platform == MusicPlatform.NETEASE || platform == MusicPlatform.KUGOU
+                || platform == MusicPlatform.BILIBILI || platform == MusicPlatform.QISHUI
+                || platform == MusicPlatform.BODIAN) && qrVisible) {
+            startQrLogin(platform, token, addAccountByQr);
+        }
+        if (platform == MusicPlatform.NETEASE && loggedIn && !addAccountByQr) {
+            maybePromptListeningHistorySync();
+        }
+    }
+
+    private void statusLine(Panel row, boolean qr) {
+        Panel gate = veil(row, () -> cardGate(3));
+        if (qr) {
+            localNotice(row, true);
+            RoundedRectWidget dot = new RoundedRectWidget();
+            gate.addChild(dot);
+            dot.setClickable(false).setRadius(3).setBeforeRenderCallback(() -> {
+                dot.setBounds(14, 12, 6, 6);
+                dot.setColor(statusTone == 2 ? BAD_COLOR : loginSucceeded ? OK_COLOR : accent());
+            });
+        }
+        LabelWidget caption = label(gate, () -> {
+            if (!qr || statusTone == 2) return statusText;
+            if (loginSucceeded) return "登录成功";
+            if (scanned) return "已扫码，请在手机上确认";
+            if (qrReady && accountPage.platform() == MusicPlatform.QISHUI) return statusText;
+            if (qrReady) return "等待扫码";
+            return statusText;
+        }, FontManager.pf16);
+        caption.setTooltip(() -> statusText);
+        caption.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+        caption.setBeforeRenderCallback(() -> {
+            caption.setColor(statusTone == 2 ? BAD_COLOR : statusTone == 1 ? OK_COLOR : primary());
+            caption.setMaxWidth(Math.max(1, row.getWidth() - (qr ? 124 : 36)));
+            caption.setPosition(qr ? 25 : 18, inkTop(caption, 15));
+        });
+    }
+
+    /** 扫码时不在二维码上叠加任何动效。 */
+    private void qrBlock(final Panel row, final MusicPlatform platform) {
+        final RoundedRectWidget board = new RoundedRectWidget();
+        row.addChild(board);
+        board.setClickable(false);
+        board.setRadius(8);
+
+        final RoundedImageWidget image = new RoundedImageWidget(
+                () -> qrReady ? getQrLocation(platform) : null, 0, 0, QR_PLATE - 16, QR_PLATE - 16);
+        board.addChild(image);
+        image.setClickable(false);
+        image.setRadius(4);
+        image.setLinearFilter(true);
+        image.setBeforeRenderCallback(() -> {
+            image.setBounds(QR_PLATE - 16, QR_PLATE - 16);
+            image.setPosition(8, 8);
+        });
+
+        Tween done = new Tween(0, 230, SettingsMotion.EASE_OUT);
+        board.setBeforeRenderCallback(() -> {
+            double gate = SheetClock.window(row.getHeight() / QR_ROW, .92, 1);
+            double x = row.getWidth() >= 278 ? 13 : (row.getWidth() - QR_PLATE) * .5;
+            board.setBounds(x, 2 + 7 * (1 - gate), QR_PLATE, QR_PLATE);
+            board.setColor(0xFFFFFF);
+            board.setAlpha((float) gate);
+            double complete = done.update(loginSucceeded ? 1 : 0, SPlayerSettingsMotion.now());
+            image.setAlpha((float) (1 - complete));
+        });
+        Panel success = veil(board, done::value);
+        icon(success, PartyIcons.CHECK, ICON_XL, () -> QR_PLATE * .5,
+                () -> QR_PLATE * .5 + 8 * (1 - done.value()), () -> 0x16845D);
+
+        // 每个步骤跟随登录会话，轮询数据只在主线程发布。
+        Panel guide = new Panel();
+        row.addChild(guide);
+        guide.setClickable(false).setBeforeRenderCallback(() -> {
+            guide.setBounds(165, 9, Math.max(1, row.getWidth() - 174), 126);
+            guide.setAlpha(row.getWidth() < 278 ? 0 : (float) SheetClock.window(row.getHeight() / QR_ROW, .9, 1));
+        });
+        qrStep(guide, 0, () -> "打开" + scanClientName(platform), "使用已登录的账号");
+        qrStep(guide, 1, () -> "扫描二维码", "使用应用内的扫一扫");
+        qrStep(guide, 2, () -> "确认登录", "在手机上点击确认");
+    }
+
+    private void qrStep(Panel guide, int index, Supplier<String> title, String instruction) {
+        int y = 20 + index * 41;
+        Tween lit = new Tween(0, SettingsMotion.ITEM_IN_MS, SettingsMotion.EASE_OUT);
+        RoundedRectWidget disc = new RoundedRectWidget();
+        guide.addChild(disc);
+        disc.setClickable(false).setRadius(9).setBeforeRenderCallback(() -> {
+            boolean active = index == 0 || (index == 1 ? qrReady : scanned || loginSucceeded);
+            double t = lit.update(active ? 1 : 0, SPlayerSettingsMotion.now());
+            disc.setBounds(2, y - 9, 18, 18);
+            disc.setColor(mix(secondary(), accent(), t));
+            disc.setFillAlpha((float) (.09 + .1 * t));
+        });
+        String number = String.valueOf(index + 1);
+        line(disc, () -> number, FontManager.pf18bold, 6, 9, 6, () -> mix(secondary(), accent(), lit.value()));
+        if (index < 2) {
+            RoundedRectWidget link = new RoundedRectWidget();
+            guide.addChild(link);
+            link.setClickable(false).setBounds(10.5, y + 12, 1, 17);
+            link.setColor(secondary());
+            link.setFillAlpha(.19f);
+        }
+        line(guide, title, FontManager.pf18bold, 27, y - 5, 27, this::primary);
+        line(guide, () -> instruction, FontManager.pf16, 27, y + 7, 27, this::secondary);
+    }
+
+    private void identityBlock(final Panel row, final int slot, final MusicPlatform platform) {
+        final Card card = plain(card(row, slot, () -> 0, () -> IDENTITY_CARD,
+                () -> PlayerTheme.settingsPalette().panel()));
+        card.outlined = false;
+        avatarSlot(card, platform, IDENTITY_AVATAR, () -> IDENTITY_AVATAR_LEFT,
+                () -> card.getHeight() * .5);
+
+        final Panel vipLayer = veil(card, () -> isAccountVip(platform) ? 1.0 : 0.0);
+        final RoundedRectWidget vip = pill(vipLayer, () -> PartyIcons.VIP, () -> "会员", () -> VIP_COLOR,
+                () -> vipLayer.getWidth() - 14, () -> vipLayer.getHeight() * .5);
+
+        final LabelWidget name = label(card, () -> MusicServices.getAccountName(platform),
+                FontManager.pf14bold);
+        name.setBeforeRenderCallback(() -> {
+            name.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            name.setMaxWidth(Math.max(1, card.getWidth() - IDENTITY_TEXT_LEFT - 20
+                    - (isAccountVip(platform) ? vip.getWidth() + 22 : 0)));
+            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            name.setPosition(IDENTITY_TEXT_LEFT, inkTop(name, card.getHeight() * .5 - 10));
+        });
+
+        final LabelWidget meta = label(card, () -> identityMeta(platform), FontManager.pf12);
+        meta.setBeforeRenderCallback(() -> {
+            meta.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            meta.setMaxWidth(Math.max(1, card.getWidth() - IDENTITY_TEXT_LEFT - 20
+                    - (isAccountVip(platform) ? vip.getWidth() + 22 : 0)));
+            meta.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            meta.setPosition(IDENTITY_TEXT_LEFT, inkTop(meta, card.getHeight() * .5 + 11));
+        });
+    }
+
+    // ───────────────────────── 酷狗账号权益 ─────────────────────────
+
+    /** 权益卡的内边距、行高与分隔线两侧的留白。行高与页脚按钮同高，整页纵向节奏一致。 */
+    private static final double BENEFIT_PAD = 14.0;
+    private static final double BENEFIT_LINE = 22.0;
+    private static final double BENEFIT_RULE_GAP = 10.0;
+    /** 产品线最多四条（超级 / 豪华 / 概念 / 畅听），固定开四个槽，高度不随条数变。 */
+    private static final int BENEFIT_PRODUCT_SLOTS = 4;
+
+    /** 权益随查看的账号走，切换内容来源不应改变正在查看的权益。 */
+    private boolean benefitVisible() {
+        return accountPage.platform() == MusicPlatform.KUGOU
+                && KuGouMusicService.isLoggedIn();
+    }
+
+    /**
+     * 免费听那一行画不画。
+     *
+     * <p>只有概念版身份才有这条权益，所以只有它显示。这是<b>唯一</b>的判据：{@link #benefitBlockHeight()}
+     * 算高度与 {@link #benefitBlock} 隐藏那一行都调它——两边各写一遍的话，迟早会出现
+     * 「高度算了、行没画」或反过来的错位。</p>
+     */
+    private static boolean benefitShowsFreeListen() {
+        return KuGouMusicService.isConceptProfile();
+    }
+
+    /**
+     * 权益分区的总高度（含分区标题）。
+     *
+     * <p>构建期算页高时调一次、每帧排版时再调，两边永远同源——算不准的话内容区要么被页脚
+     * 盖住、要么白留一大块。产品线槽位是固定的，所以这个值在一次建页里是常量。</p>
+     */
+    private double benefitBlockHeight() {
+        if (!benefitVisible()) return 0.0;
+        double card = BENEFIT_PAD + BENEFIT_PRODUCT_SLOTS * BENEFIT_LINE
+                + BENEFIT_RULE_GAP + BENEFIT_LINE + BENEFIT_PAD;
+        if (benefitShowsFreeListen()) card += BENEFIT_RULE_GAP + BENEFIT_LINE;
+        return SECTION_LABEL_BLOCK + card;
+    }
+
+    /** 统计行（累计听歌 / 等级）的顶端。 */
+    private static double benefitStatsTop() {
+        return BENEFIT_PAD + BENEFIT_PRODUCT_SLOTS * BENEFIT_LINE + BENEFIT_RULE_GAP;
+    }
+
+    /** 免费听那一行的顶端。 */
+    private static double benefitFreeListenTop() {
+        return benefitStatsTop() + BENEFIT_LINE + BENEFIT_RULE_GAP;
+    }
+
+    /**
+     * 酷狗账号权益分区：生效中的会员产品线、累计听歌与等级、免费听资格。
+     *
+     * <p>数据全部来自 {@link KuGouMusicService} 的内存快照（登录后在后台回填），这里<b>不发任何请求</b>：
+     * 账号面板跑在渲染线程。快照没就绪时如实写「确认中」，不拿空白冒充「没有权益」——
+     * 「没问到」和「不是会员」必须分得开。</p>
+     *
+     * <p>文案走 supplier、位置走固定行号，所以渲染回调里没有文本测量，也没有条件重排。</p>
+     */
+    private void benefitBlock(final Panel row, final MusicPlatform platform) {
+        sectionLabel(row, "账号权益", () -> 4.0, platform::getBrandColor);
+        final double cardHeight = benefitBlockHeight() - SECTION_LABEL_BLOCK;
+        final Card card = plain(card(row, 1, () -> SECTION_LABEL_BLOCK, () -> cardHeight,
+                () -> mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                        platform.getBrandColor(), .08)));
+        card.setRadius(8.0);
+
+        // ── 产品线：四个槽，各一枚圆点 + 名称（左）与到期（右对齐） ──
+        for (int index = 0; index < BENEFIT_PRODUCT_SLOTS; index++) {
+            final int line = index;
+            final double centerY = BENEFIT_PAD + line * BENEFIT_LINE + BENEFIT_LINE * .5;
+
+            final RoundedRectWidget dot = new RoundedRectWidget();
+            card.addChild(dot);
+            final LabelWidget name = label(card, () -> benefitProductName(line), FontManager.pf12);
+            final LabelWidget expires = label(card, () -> benefitProductExpiry(line), FontManager.pf12);
+
+            // 槽位用没用上由文案决定：名称为空即隐藏，不再另存一份可见性状态。
+            dot.setClickable(false).setRadius(3.0).setBeforeRenderCallback(() -> {
+                boolean used = !name.getLabel().isEmpty();
+                dot.setHidden(!used);
+                dot.setBounds(6, 6);
+                dot.setPosition(BENEFIT_PAD, centerY - 3);
+                dot.setColor(platform.getBrandColor());
+            });
+            name.setBeforeRenderCallback(() -> {
+                name.setHidden(name.getLabel().isEmpty());
+                name.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+                name.setPosition(BENEFIT_PAD + 18, inkTop(name, centerY));
+            });
+            expires.setBeforeRenderCallback(() -> {
+                expires.setHidden(expires.getLabel().isEmpty());
+                expires.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+                expires.setPosition(card.getWidth() - BENEFIT_PAD - expires.getWidth(), inkTop(expires, centerY));
+            });
+        }
+
+        // ── 分隔线 ──
+        final RoundedRectWidget rule = new RoundedRectWidget();
+        card.addChild(rule);
+        rule.setClickable(false).setRadius(1.0).setBeforeRenderCallback(() -> {
+            rule.setBounds(Math.max(1, card.getWidth() - BENEFIT_PAD * 2), 1);
+            rule.setPosition(BENEFIT_PAD, benefitStatsTop() - BENEFIT_RULE_GAP * .5);
+            rule.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            rule.setAlpha(.16f);
+        });
+
+        // ── 统计行：累计听歌（左）与等级（右对齐） ──
+        final double statsCenter = benefitStatsTop() + BENEFIT_LINE * .5;
+        final LabelWidget listen = label(card, AccountManagerOverlay::benefitListenText, FontManager.pf12);
+        listen.setBeforeRenderCallback(() -> {
+            listen.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            listen.setPosition(BENEFIT_PAD, inkTop(listen, statsCenter));
+        });
+        final LabelWidget grade = label(card, AccountManagerOverlay::benefitGradeText, FontManager.pf12bold);
+        grade.setBeforeRenderCallback(() -> {
+            grade.setHidden(grade.getLabel().isEmpty());
+            grade.setColor(platform.getBrandColor());
+            grade.setPosition(card.getWidth() - BENEFIT_PAD - grade.getWidth(), inkTop(grade, statsCenter));
+        });
+
+        // ── 免费听：概念版独有，不需要会员。不画时整块不占高度（见 benefitShowsFreeListen） ──
+        final LabelWidget freeListen = label(card, () -> "免费听  已生效 · 付费曲可听标准音质", FontManager.pf12);
+        freeListen.setBeforeRenderCallback(() -> {
+            freeListen.setHidden(!benefitShowsFreeListen());
+            freeListen.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            freeListen.setPosition(BENEFIT_PAD, inkTop(freeListen, benefitFreeListenTop() + BENEFIT_LINE * .5));
+        });
+    }
+
+    /** 第 {@code line} 条产品线的名称；槽位没用上时返回空串（界面据此隐藏整行）。 */
+    private static String benefitProductName(int line) {
+        com.muoniumplayer.source.kugou.KuGouAccountApi.Membership membership = KuGouMusicService.getMembership();
+        if (membership == null) return line == 0 ? "会员权益确认中…" : "";
+        if (membership.activeProducts.isEmpty()) return line == 0 ? "未开通会员" : "";
+        if (line >= membership.activeProducts.size()) return "";
+        return membership.activeProducts.get(line).label;
+    }
+
+    /** 第 {@code line} 条产品线的到期日（只取日期）；没有可说的就返回空串。 */
+    private static String benefitProductExpiry(int line) {
+        com.muoniumplayer.source.kugou.KuGouAccountApi.Membership membership = KuGouMusicService.getMembership();
+        if (membership == null || line >= membership.activeProducts.size()) return "";
+        String expires = membership.activeProducts.get(line).expiresAt;
+        int space = expires.indexOf(' ');
+        String date = space > 0 ? expires.substring(0, space) : expires;
+        return date.isEmpty() ? "已开通" : date + " 到期";
+    }
+
+    /** 「累计听歌」：服务端值没拉到时如实写一个破折号，不显示 0。 */
+    private static String benefitListenText() {
+        long seconds = KuGouMusicService.getGradeListenSeconds();
+        return seconds < 0L ? "累计听歌  —" : "累计听歌  " + KuGouMusicService.formatListenDuration(seconds);
+    }
+
+    /** 听歌等级；没拉到时返回空串（等级标签整枚隐藏）。 */
+    private static String benefitGradeText() {
+        int grade = KuGouMusicService.getGradeLevel();
+        return grade < 0 ? "" : "Lv." + grade;
+    }
+
+    /**
+     * QQ 的登录方式分段控件。
+     *
+     * <p>做成一条轨道加一颗会滑的滑块，而不是两颗各自换色的按钮：滑块的位置本身就说明了
+     * 「这是二选一」，而两颗独立按钮看上去像两个可以各自开关的选项。</p>
+     */
+    private void channelSegment(final Panel row) {
+        SegmentControl.Spec spec = loginMethods(0);
+        SegmentControl.attach(veil(row, () -> cardGate(0)), () -> {
+            spec.width = Math.max(1, row.getWidth() - 26);
+            return spec;
+        }, () -> qqLoginChannel == QQLoginChannel.WECHAT ? 1 : 0, this::accent, this::accent,
+                EMPTY_GLYPHS, new String[]{"QQ 扫码", "微信登录"}, index -> {
+            if (requestRunning) return false;
+            qqLoginChannel = index == 0 ? QQLoginChannel.QQ : QQLoginChannel.WECHAT;
+            statusText = qqLoginChannel == QQLoginChannel.QQ ? "使用手机 QQ 扫码" : "使用微信扫码";
+            statusTone = 0;
+            return true;
+        });
+    }
+
+    private static final String[] EMPTY_GLYPHS = {"", ""};
+
+    /** 身份改变时先作废旧码，避免用另一种客户端扫描。 */
+    private void profileSegment(final Panel row) {
+        profilePicker(row, 4.0, () -> cardGate(0), () -> kuGouConceptLogin, index -> {
+            boolean concept = index == 1;
+            if (concept == kuGouConceptLogin) return true;
+            kuGouConceptLogin = concept;
+            restartKuGouQr();
+            return true;
+        });
+    }
+
+    /** 扫码与 Token 表单共用同一选择器。 */
+    private void profilePicker(final Panel row, final double top, final DoubleSupplier gate,
+                               final BooleanSupplier selected,
+                               final IntPredicate onSelect) {
+        Panel layer = veil(row, gate);
+        SegmentControl.Spec spec = loginMethods(top);
+        SegmentControl.attach(layer, () -> {
+            spec.width = Math.max(1, row.getWidth() - 26);
+            return spec;
+        }, () -> selected.getAsBoolean() ? 1 : 0, this::accent, this::accent, EMPTY_GLYPHS, KUGOU_VARIANTS, onSelect);
+        line(layer, () -> selected.getAsBoolean() ? "请使用酷狗概念版 App" : "请使用酷狗音乐 App",
+                FontManager.pf16, 14, top + 36, 28, this::secondary);
+    }
+
+    private void restartKuGouQr() {
+        long token = accountPage.renew();
+        requestRunning = false;
+        qrReady = false;
+        scanned = false;
+        statusText = kuGouConceptLogin
+                ? "已切到酷狗概念版，正在重新获取二维码…"
+                : "已切回酷狗音乐，正在重新获取二维码…";
+        statusTone = 0;
+        startQrLogin(MusicPlatform.KUGOU, token);
+    }
+
+    // ════════════════════════════ 页脚按钮 ════════════════════════════
+    //
+    // 页脚的摆位只有两句话：主按钮（行 0 左半或全宽）与并排的那颗次级（行 0 右半），
+    // 其余次级两两一行。行号从 0 起，行内半宽各占一半、中间隔 BUTTON_GAP —— 原来
+    // 「每颗独占一排、从下往上按序号摞」的写法在三排以上时页脚比内容还高。
+
+    /** 页脚第 {@code row} 行的全宽按钮（独占一排）。 */
+    private RoundedButtonWidget footerButton(final Panel dialog, final int row,
+                                             final Supplier<String> glyph, final Supplier<String> text,
+                                             final IntSupplier ink, final Runnable onClick) {
+        return footerAction(dialog, row, -1, glyph, text, ink, onClick);
+    }
+
+    /** 页脚第 {@code row} 行的半宽按钮；{@code right} 决定它在左半还是右半。 */
+    private RoundedButtonWidget footerHalfButton(final Panel dialog, final int row, final boolean right,
+                                                 final Supplier<String> glyph, final Supplier<String> text,
+                                                 final IntSupplier ink, final Runnable onClick) {
+        return footerAction(dialog, row, right ? 1 : 0, glyph, text, ink, onClick);
+    }
+
+    private RoundedButtonWidget footerAction(Panel dialog, int row, int column, Supplier<String> glyph,
+                                              Supplier<String> text, IntSupplier ink, Runnable click) {
+        RoundedButtonWidget button = action(dialog, glyph, text, FontManager.pf16bold, ink, click);
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        button.setBeforeRenderCallback(() -> {
+            double full = Math.max(1, dialog.getWidth() - 2 * (PAD + CARD_INSET));
+            double w = column < 0 ? full : Math.max(1, (full - BUTTON_GAP) * .5);
+            double hot = hover.update(button.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            double t = footerGate();
+            button.setClickable(!closing && t > .5);
+            button.setAlpha((float) t);
+            button.setBounds(PAD + CARD_INSET + (column == 1 ? full - w : 0),
+                    dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H - row * (DETAIL_BUTTON_H + BUTTON_GAP)
+                            + 5 * (1 - t), w, DETAIL_BUTTON_H);
+            button.setRadius(9 + hot * 2);
+            button.setColor(mix(primary(), accent(), hot));
+            button.setFillAlpha((float) (.07 + hot * .09));
+        });
+        return button;
+    }
+
+    private void primaryAction(final Panel dialog, final MusicPlatform platform,
+                               final boolean loggedIn, final boolean addAccountByQr,
+                               final boolean paired, Tween footerFold) {
+        final boolean signOut = loggedIn && !addAccountByQr;
+        // 汽水没登录、又没装外部取码工具时，主按钮才是 Cookie 登录：不该挂一颗必然取码失败的按钮。
+        final boolean qishuiCookie = platform == MusicPlatform.QISHUI && !loggedIn && !addAccountByQr
+                && !QishuiLoginBridge.isAvailable();
+        // Apple 没有扫码：登录 = 导入 cookies，退出 = 清 cookies。主按钮的两种形态都指向
+        // 同一个登录页（页内已登录时主按钮是退出，登录页页脚里才是重新导入）。
+        final boolean appleCookie = platform == MusicPlatform.APPLE && !addAccountByQr && !signOut;
+        Tween hover = new Tween(0, SettingsMotion.HOVER_MS, SettingsMotion.EASE_OUT);
+        IntSupplier base = () -> signOut ? BAD_COLOR : accent();
+        final RoundedButtonWidget button = action(dialog,
+                () -> signOut ? PartyIcons.LOGOUT : requestRunning ? PartyIcons.HOURGLASS : PartyIcons.KEY,
+                () -> signOut ? (requestRunning ? "正在退出…" : "退出登录")
+                        : loginSucceeded ? "登录成功"
+                        : requestRunning ? "等待扫码…"
+                        : addAccountByQr || (statusTone == 2 && !appleCookie && !qishuiCookie) ? "重新获取二维码"
+                        : appleCookie ? "导入 cookies 登录" : qishuiCookie ? "Cookie 登录" : "开始扫码登录",
+                FontManager.pf16bold, () -> EffectsPalette.contrast(base.getAsInt(), 0xFFFFFF) >= 4.5 ? 0xFFFFFF : 0x101010,
+                () -> {
+                    if (loginSucceeded) return;
+                    if (addAccountByQr) {
+                        if (requestRunning) {
+                            statusText = "等待扫码中，正在持续检查登录状态…";
+                            statusTone = 3;
+                        } else {
+                            startQrLogin(platform, accountPage.generation(), true);
+                        }
+                    } else if (appleCookie) {
+                        showAppleCookieLogin();
+                    } else if (MusicServices.isLoggedIn(platform)) {
+                        if (signOut) logout(platform);
+                    } else if (qishuiCookie) {
+                        showQishuiCookieLogin();
+                    } else if (!requestRunning) {
+                        startQrLogin(platform, accountPage.generation());
+                    }
+                });
+
+        // 页脚闸直接写在按钮自己的 alpha 上：veil 子层管不住 action() 里挂在按钮上的图标与文字。
+        button.setRadius(6.0);
+        button.setBeforeRenderCallback(() -> {
+            double full = Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2);
+            double width = paired ? full * .5 - BUTTON_GAP * .5 : full;
+            double gate = footerGate() * (1 - footerFold.value());
+            button.setClickable(gate > .5 && !closing);
+            button.setAlpha((float) gate);
+            button.setBounds(Math.max(1, width), DETAIL_BUTTON_H);
+            button.setPosition(PAD + CARD_INSET,
+                    dialog.getHeight() - FOOTER_BOTTOM - DETAIL_BUTTON_H);
+            double hot = hover.update(button.isHovering() ? 1 : 0, SPlayerSettingsMotion.now());
+            button.setRadius(9 + 2 * hot);
+            button.setColor(mix(base.getAsInt(), primary(), hot * .08));
+        });
+    }
+
+    /**
+     * 听歌历史开关的两种文案。
+     *
+     * <p>预构造而不是在 supplier 里拼字符串：LabelWidget 的 supplier 每帧都要读一次，
+     * 拼接会变成每帧一次小分配（性能红线第 1 条）。</p>
+     */
+    private static final String HISTORY_SYNC_ON = "听歌历史同步：已开启";
+    private static final String HISTORY_SYNC_OFF = "听歌历史同步：已关闭";
+
+    private void historySyncAction(final Panel dialog, final int row) {
+        footerHalfButton(dialog, row, true, () -> PartyIcons.SYNC,
+                () -> PlayerPreferences.isNeteaseListeningHistorySyncEnabled() ? HISTORY_SYNC_ON : HISTORY_SYNC_OFF,
+                () -> PlayerPreferences.isNeteaseListeningHistorySyncEnabled()
+                        ? OK_COLOR : PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                () -> {
+                    if (PlayerPreferences.isNeteaseListeningHistorySyncEnabled()) {
+                        // 关闭是收回授权，立即生效，不需要再确认一次。
+                        applyListeningHistorySync(false);
+                        return;
+                    }
+                    // 开启等于一次隐私授权：压暗页面、居中弹出模态确认，用户明确同意之前不写配置、
+                    // 也不允许操作下层界面（确认层在所有播放器内容之上，并独占鼠标与键盘）。
+                    PlayerScreen.getInstance().openConfirmation(SYNC_CONSENT_TITLE, SYNC_CONSENT_BODY,
+                            SYNC_CONSENT_CONFIRM, () -> applyListeningHistorySync(true));
+                    // 这里同时把「问过」记下：用户已经自己找到这个开关了，登录时不必再弹一次。
+                    PlayerPreferences.markNeteaseListeningHistorySyncAsked();
+                });
+    }
+
+    /**
+     * 登录成功后就地问一次要不要开听歌历史同步。
+     *
+     * <p>这一项过去只藏在账号详情页的一个按钮里，登录完没有任何提示，等于默认没人知道它存在。
+     * 放在登录成功这一刻问，是因为此时用户的注意力正落在「我的账号」上，要不要把播放记录带回
+     * 网易云这件事的语境最清楚。标记先落盘再弹窗：窗口被直接关掉也算问过，否则每次登录都会
+     * 再弹一遍。</p>
+     */
+    private void maybePromptListeningHistorySync() {
+        if (!PlayerPreferences.shouldAskNeteaseListeningHistorySync()) return;
+        PlayerScreen screen = PlayerScreen.getInstance();
+        if (screen == null) return;
+        PlayerPreferences.markNeteaseListeningHistorySyncAsked();
+        screen.openConfirmation(SYNC_CONSENT_TITLE, SYNC_CONSENT_BODY, SYNC_CONSENT_CONFIRM,
+                () -> applyListeningHistorySync(true));
+    }
+
+    /**
+     * 写入听歌历史同步开关并刷新状态行。开启只会从确认框的回调进来，
+     * 因此「用户已明确同意」是这个方法被调用的前提。
+     */
+    private void applyListeningHistorySync(boolean enabled) {
+        PlayerPreferences.setNeteaseListeningHistorySyncEnabled(enabled);
+        statusText = enabled
+                ? "已开启：仅同步本地实际播放达到阈值的网易云歌曲"
+                : "已关闭：后续播放仅保留在本地播放器";
+        statusTone = enabled ? 1 : 0;
+    }
+
+    // ════════════════════════════ 三级页：Cookie 登录 ════════════════════════════
+
+    /** Cookie 导入会先校验登录状态，成功之后才替换本地会话。 */
+    private void showCookieLogin() {
+        showCookieLogin(false);
+    }
+
+    private Panel credentialSheet(double statusTop) {
+        return sheet(388, () -> statusTop + STATUS_BLOCK + FOOTER_TOP_GAP + CREDENTIAL_FIELD_H + FOOTER_BOTTOM);
+    }
+
+    private void showCookieLogin(boolean adding) {
+        final long token = accountPage.open(MusicPlatform.NETEASE);
+        requestRunning = false;
+        statusText = "粘贴网易云 Cookie 后进行验证";
+        statusTone = 0;
+        beginPage();
+
+        // 这一页没有滚动区（只有一行输入），高度按「页头 → 12 → 分区标题 → 12 → 输入 → 12 →
+        // 状态行 → 12 → 主按钮 → 12」精确累加：全是 12 的整数倍，窗口再矮也不会互相压住。
+        // 与其他页共用 468 宽，翻页不横跳。
+        final double contentTop = HEADER_H + SECTION_GAP;
+        final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final Panel dialog = credentialSheet(statusTop);
+        detailHeader(dialog, back(adding ? this::showSavedNeteaseAccounts : () -> showDetail(MusicPlatform.NETEASE)), MusicPlatform.NETEASE,
+                () -> "Cookie 登录",
+                () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.NETEASE,
+                "粘贴 MUSIC_U、MUSIC_A 或完整 Cookie 字符串", 4096, true);
+
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> statusTop);
+
+        final RoundedButtonWidget confirm = action(dialog,
+                () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
+                () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
+                () -> submitCookie(cookieBox, token, adding));
+        confirm.setRadius(6.0);
+        confirm.setBeforeRenderCallback(() -> {
+            confirm.setClickable(footerGate() > .5);
+            confirm.setAlpha((float) footerGate());
+            confirm.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
+            confirm.setPosition(PAD + CARD_INSET,
+                    dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
+            confirm.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    confirm.isHovering() ? .16 : 0.0));
+        });
+    }
+
+    /**
+     * 凭据页的「分区标题 + 输入框」组合，三页（网易云 Cookie / 汽水 Cookie / 酷狗 Token）共用。
+     *
+     * <p>抽出来的原因与输入框版式本身一样：圆角底、内缩、聚焦描边分散在三页里迟早走样。
+     * 标题与输入框接同一块闸（凭据页没有滚动卡片，输入框就扮演那张卡，跟卡片档一起落位）。</p>
+     *
+     * @return 建好的输入框，调用方自己留着读文本
+     */
+    private TextFieldWidget credentialFieldRow(final Panel dialog, final double top,
+                                               final MusicPlatform platform,
+                                               final String placeholder, final int maxLength,
+                                               final boolean password) {
+        final Panel gate = veil(dialog, () -> cardGate(0));
+        // 标题也挂进闸：否则整页都在瀑布里渐入，唯独这行字第一帧就全亮。
+        // veil 铺满 dialog，坐标与直接挂 dialog 完全一致。
+        sectionLabel(gate, "登录凭据", () -> top, platform::getBrandColor);
+
+        final double fieldTop = top + SECTION_LABEL_BLOCK;
+        final RoundedRectWidget field = new RoundedRectWidget();
+        gate.addChild(field);
+        field.setClickable(false);
+        field.setRadius(9);
+        field.setBeforeRenderCallback(() -> {
+            field.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
+            field.setPosition(PAD + CARD_INSET, fieldTop);
+            field.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.INPUT_BACKGROUND));
+        });
+
+        final TextFieldWidget input = new TextFieldWidget(FontManager.pf12);
+        gate.addChild(input);
+        input.getTextField().setMaxStringLength(maxLength);
+        if (password) input.getTextField().isPassword = true;
+        input.setEnabled(true);
+        // 凭据页只有一件事可做，首个输入框自动聚焦。
+        input.setFocused(true);
+        input.setPlaceholder(placeholder);
+        input.drawUnderline(false);
+        input.setBeforeRenderCallback(() -> {
+            input.setBounds(Math.max(1, field.getWidth() - 20), Math.max(1, field.getHeight() - 10));
+            input.setPosition(field.getRelativeX() + 10, field.getRelativeY() + 5);
+            input.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            input.setDisabledTextColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+        });
+        // 聚焦辉光：alpha 走真毫秒 ease（半衰期 55ms），点亮/熄灭都是渐变的 ——
+        // 原来布尔硬切（.7 : 0），切走焦点时描边「啪」一下消失，像出错了一样。
+        // 描边必须挂在输入框底板上：挂到 gate 那种铺满弹窗的容器上，会沿整窗边亮一圈。
+        final ExponentialFollow glow = new ExponentialFollow(1.0);
+        stroke(field, 9.0, () -> PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), () ->
+                glow.update(input.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
+        return input;
+    }
+
+    private void submitCookie(final TextFieldWidget cookieField, final long token, boolean adding) {
+        if (requestRunning) return;
+        final String cookie = cookieField.getText() == null ? "" : cookieField.getText().trim();
+        if (cookie.isEmpty()) {
+            statusText = "请先粘贴 Cookie";
+            statusTone = 2;
+            return;
+        }
+        requestRunning = true;
+        statusText = "正在验证 Cookie…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            try {
+                JsonObject result = CloudMusicApi.loginStatusWithCookie(cookie).toJsonObject();
+                if (!hasProfile(result)) {
+                    throw new IllegalStateException("Cookie 无效、已过期或缺少登录凭据");
+                }
+                // 上面那次校验用的是一次性的 per-request Cookie，还没碰 OptionsUtil。
+                // 只有校验通过才写进当前会话。
+                if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                CloudMusic.loadNCM(cookie);
+                if (CloudMusic.profile == null) {
+                    throw new IllegalStateException("登录资料加载失败");
+                }
+                NeteaseAccountProfiles.saveCurrent();
+                publishQrStatus(MusicPlatform.NETEASE, token, "Cookie 登录成功", 1);
+                DownloadDynamicIsland.showNetworkConnectionSuccess("网易云账号");
+                Thread.sleep(SUCCESS_HOLD_MILLIS);
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                    requestRunning = false;
+                    PlayerScreen.getInstance().markDirty();
+                    back(adding ? this::showSavedNeteaseAccounts : this::showOverview).run();
+                    maybePromptListeningHistorySync();
+                });
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable throwable) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                    requestRunning = false;
+                    statusText = "Cookie 登录失败：" + safeMessage(throwable);
+                    statusTone = 2;
+                    DownloadDynamicIsland.showNetworkConnectionFailure("网易云账号", safeMessage(throwable));
+                });
+            }
+        });
+    }
+
+    private static boolean hasProfile(JsonObject result) {
+        if (result == null) return false;
+        if (result.has("profile") && result.get("profile").isJsonObject()) return true;
+        return result.has("data") && result.get("data").isJsonObject()
+                && result.getAsJsonObject("data").has("profile")
+                && result.getAsJsonObject("data").get("profile").isJsonObject();
+    }
+
+    // ════════════════════════════ 三级页：汽水 Cookie 登录 ════════════════════════════
+
+    /** 「粘贴」这颗次按钮的固定宽度，剩下的都给「验证并登录」。 */
+    private static final double QISHUI_PASTE_W = 96.0;
+
+    // ── Apple Music：cookies 导入登录页 ─────────────────────────────────────
+
+    /** 多行文件保留原始换行。仅显示粘贴状态，按下登录后才交给现有导入流程。 */
+    private void showAppleCookieLogin() {
+        long token = accountPage.open(MusicPlatform.APPLE);
+        requestRunning = false;
+        statusTone = 0;
+        statusText = "";
+        beginPage();
+        boolean online = MusicServices.isLoggedIn(MusicPlatform.APPLE);
+        Panel dialog = sheet(296, () -> 192);
+        detailHeader(dialog, back(online ? () -> showDetail(MusicPlatform.APPLE) : this::showOverview),
+                MusicPlatform.APPLE, () -> online ? "更新 Apple Music 登录" : "登录 Apple Music",
+                () -> "登录后可使用你的歌单");
+        Panel body = veil(dialog, () -> cardGate(0));
+        line(body, () -> "从已登录的 music.apple.com 导出 cookies.txt，", FontManager.pf16, 13, 57, 26, this::secondary);
+        line(body, () -> "复制文件的全部内容，粘贴后点击登录。", FontManager.pf16, 13, 70, 26, this::secondary);
+        line(body, () -> "cookies.txt", FontManager.pf16bold, 13, 93, 26, this::primary);
+        String[] draft = {null};
+        Runnable paste = () -> {
+            if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
+            String text = KeyboardUtils.getClipboardString();
+            draft[0] = text == null || text.isBlank() ? null : text;
+            statusTone = draft[0] == null ? 2 : 0;
+            statusText = draft[0] == null ? "剪贴板是空的" : "已粘贴，不显示凭据内容";
+        };
+        RoundedRectWidget field = new RoundedRectWidget();
+        dialog.addChild(field);
+        field.setRadius(6).setShouldOverrideMouseCursor(true);
+        field.onPrimaryClick(paste);
+        field.setBeforeRenderCallback(() -> {
+            double gate = cardGate(1);
+            field.setBounds(13, 103 + 4 * (1 - gate), Math.max(1, dialog.getWidth() - 26), 24);
+            field.setAlpha((float) gate);
+            field.setClickable(gate > .5);
+            field.setColor(draft[0] == null ? primary() : accent());
+            field.setFillAlpha(field.isHovering() ? .13f : .08f);
+        });
+        line(field, () -> draft[0] == null ? "点击粘贴文件内容" : "••••••••••••", FontManager.pf16, 9, 12, 40, this::secondary);
+        pasteIcon(field, paste);
+        line(veil(dialog, () -> cardGate(2)), () -> statusText, FontManager.pf16, 13, 141, 26, this::statusColor);
+        localNotice(dialog, false);
+        submitButton(dialog, () -> requestRunning ? "验证中…" : "登录", () -> submitAppleCookies(token, draft[0]));
+    }
+
+    private void submitAppleCookies(long token, String cookies) {
+        if (requestRunning || !isCurrent(MusicPlatform.APPLE, token)) return;
+        if (cookies == null || cookies.trim().isEmpty()) {
+            statusText = "请先粘贴 cookies.txt 的内容";
+            statusTone = 2;
+            return;
+        }
+        requestRunning = true;
+        statusText = "正在校验 cookies…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            String outcome;
+            int tone;
+            try {
+                String imported = com.muoniumplayer.source.apple.AppleCookieSupport
+                        .importCookies(cookies);
+                if (imported == null) {
+                    outcome = "这不像一份 cookies.txt：应包含多行制表符分隔的 cookie 记录";
+                    tone = 2;
+                } else {
+                    com.muoniumplayer.source.apple.AppleApiClient.AccountProbe probe =
+                            com.muoniumplayer.source.apple.AppleApiClient.probeAccount();
+                    if (probe.valid && probe.subscriptionActive) {
+                        outcome = "已导入并验证：订阅有效，本人歌单与逐词歌词已解锁";
+                        tone = 1;
+                    } else if (probe.valid) {
+                        outcome = imported.isEmpty()
+                                ? "已导入（游客 cookies：无 media-user-token，无本人歌单）"
+                                : "已导入：账号有效，但该 Apple ID 无 Apple Music 订阅（完整版不可用）";
+                        tone = 0;
+                    } else {
+                        outcome = "已导入，但验证未通过：" + probe.reason;
+                        tone = 2;
+                    }
+                }
+            } catch (Throwable throwable) {
+                outcome = "导入失败：" + (throwable.getMessage() == null
+                        ? throwable.getClass().getSimpleName() : throwable.getMessage());
+                tone = 2;
+            }
+            final String finalOutcome = outcome;
+            final int finalTone = tone;
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.APPLE, token)) return;
+                requestRunning = false;
+                statusText = finalOutcome;
+                statusTone = finalTone;
+                if (finalTone == 1) loginComplete();
+            });
+        });
+    }
+
+    /**
+     * 汽水音乐的手动 Cookie 入口。
+     *
+     * <p>为什么要有这一页：汽水 Passport 的扫码链路要在 Chromium 渲染进程里跑官方安全组件
+     * 生成 a_bogus / msToken，Java 侧复现不了，所以 mod 内不能做扫码。但拿到 cookie 之后的
+     * 全部 /luna/pc/* 接口都不需要签名——于是切成一前一后两个进程：外部工具负责扫码换
+     * cookie，这里负责把那段文本验一遍再用。两边只交换文本，不共享代码。
+     */
+    private void showQishuiCookieLogin() {
+        final long token = accountPage.open(MusicPlatform.QISHUI);
+        requestRunning = false;
+        statusText = "粘贴 Cookie 后会先打一次账号接口验证";
+        statusTone = 0;
+        beginPage();
+
+        // 与网易云 Cookie 页同一套纵向网格与 468 页宽（见 showCookieLogin 的注释）。
+        final double contentTop = HEADER_H + SECTION_GAP;
+        final double statusTop = contentTop + SECTION_LABEL_BLOCK + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final Panel dialog = credentialSheet(statusTop);
+        detailHeader(dialog, back(() -> {
+                    if (qishuiAddAccountMode) showSavedQishuiAccounts();
+                    else if (needsLogin(MusicPlatform.QISHUI)) showOverview();
+                    else showDetail(MusicPlatform.QISHUI);
+                }), MusicPlatform.QISHUI, () -> "Cookie 登录",
+                () -> "需要外部工具获取 Cookie：网盘 / QQ群下载 · 仅本地保存");
+        // 不遮成密码框：cookie 过期是常态，用户得能看清自己贴进去的到底是哪一份。
+        final TextFieldWidget cookieBox = credentialFieldRow(dialog, contentTop, MusicPlatform.QISHUI,
+                "粘贴 sessionid=... 或完整 Cookie 字符串", 8192, false);
+
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> statusTop);
+
+        // 显式给一颗粘贴按钮，而不是进页面就自动读剪贴板：剪贴板里可能是别的东西。
+        // 两颗按钮左右并排（粘贴固定 96 宽在左、验证吃剩余），整排接页脚闸。
+        final RoundedButtonWidget paste = action(dialog, () -> PartyIcons.LINK, () -> "粘贴",
+                FontManager.pf12bold, () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                () -> fillQishuiCookieFromClipboard(cookieBox));
+        paste.setRadius(6.0);
+        paste.setBeforeRenderCallback(() -> {
+            paste.setClickable(footerGate() > .5);
+            paste.setAlpha((float) footerGate());
+            paste.setBounds(QISHUI_PASTE_W, CREDENTIAL_FIELD_H);
+            paste.setPosition(PAD + CARD_INSET, dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
+            paste.setColor(paste.isHovering()
+                    ? PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_HOVER)
+                    : PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND));
+        });
+
+        final RoundedButtonWidget confirm = action(dialog,
+                () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
+                () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
+                () -> submitQishuiCookie(cookieBox, token));
+        confirm.setRadius(6.0);
+        confirm.setBeforeRenderCallback(() -> {
+            confirm.setClickable(footerGate() > .5);
+            confirm.setAlpha((float) footerGate());
+            confirm.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2
+                    - QISHUI_PASTE_W - BUTTON_GAP), CREDENTIAL_FIELD_H);
+            confirm.setPosition(PAD + CARD_INSET + QISHUI_PASTE_W + BUTTON_GAP,
+                    dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
+            confirm.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    confirm.isHovering() ? .16 : 0.0));
+        });
+    }
+
+    /** 填进输入框而不是直接提交：让用户先看见自己要导入的到底是什么。 */
+    private void fillQishuiCookieFromClipboard(final TextFieldWidget cookieField) {
+        String text = KeyboardUtils.getClipboardString();
+        if (text == null || text.trim().isEmpty()) {
+            statusText = "剪贴板是空的：先用外部工具（网盘 / QQ群下载）换取汽水 Cookie，再复制过来";
+            statusTone = 2;
+            return;
+        }
+        cookieField.setText(text.trim());
+        statusText = "已填入剪贴板内容，可继续编辑，再点「验证并登录」";
+        statusTone = 1;
+    }
+
+    private void submitQishuiCookie(final TextFieldWidget cookieField, final long token) {
+        if (requestRunning) return;
+        final String cookie = cookieField.getText() == null ? "" : cookieField.getText().trim();
+        if (cookie.isEmpty()) {
+            statusText = "请先粘贴 Cookie";
+            statusTone = 2;
+            return;
+        }
+        requestRunning = true;
+        statusText = "正在验证 Cookie…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            final QishuiMusicService.CookieImport result;
+            try {
+                result = QishuiMusicService.importCookie(cookie);
+            } catch (Throwable throwable) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                    requestRunning = false;
+                    statusText = "Cookie 登录失败：" + safeMessage(throwable);
+                    statusTone = 2;
+                });
+                return;
+            }
+            if (!result.success) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                    requestRunning = false;
+                    statusText = "Cookie 登录失败：" + result.message;
+                    statusTone = 2;
+                    DownloadDynamicIsland.showNetworkConnectionFailure("汽水音乐账号", result.message);
+                });
+                return;
+            }
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                statusText = result.message + (result.nickname.isEmpty() ? "" : "：" + result.nickname);
+                statusTone = 1;
+                DownloadDynamicIsland.showNetworkConnectionSuccess("汽水音乐账号");
+            });
+            try {
+                Thread.sleep(SUCCESS_HOLD_MILLIS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                requestRunning = false;
+                PlayerScreen.getInstance().markDirty();
+                if (qishuiAddAccountMode) {
+                    qishuiAddAccountMode = false;
+                    showSavedQishuiAccounts();
+                } else {
+                    showDetail(MusicPlatform.QISHUI);
+                }
+            });
+        });
+    }
+    // ════════════════════════════ 三级页：酷狗 token 登录 ════════════════════════════
+
+    /**
+     * 酷狗的 {@code token} + {@code userid} 粘贴登录。
+     *
+     * <p><b>必须是 App 侧的 token。</b>浏览器 Cookie 里那个 {@code token} 是 Web 会话凭证
+     * （{@code a_id=1014}），在网关上稳定报 {@code 20006}——那不是参数写错，是两种凭证本就不同源。
+     * 占位符与状态行都写着这件事，否则用户会拿浏览器 Cookie 反复试。</p>
+     *
+     * <p>校验走「必须登录态」的只读请求，失败时<b>什么都不写</b>：本地原来登着谁就还是谁。</p>
+     */
+    private void showKuGouTokenLogin() {
+        final long token = accountPage.open(MusicPlatform.KUGOU);
+        requestRunning = false;
+        // 这一页内的身份选择单独一份：粘贴进来的 token 是哪个客户端签的，只有用户知道，
+        // 不能拿「上一次扫码选了谁」替它决定。
+        final boolean[] concept = {kuGouConceptLogin};
+        statusText = "只有酷狗 App 抓包或扫码得到的 token 才能通过校验";
+        statusTone = 0;
+        beginPage();
+
+        // 与两个 Cookie 页同一套纵向网格与 468 页宽，只是多一行输入。身份选择器提到<b>最上面</b>：
+        // 这张 token 是哪个客户端签的，决定后面所有请求走哪套签名与盐，必须先定。
+        final double contentTop = HEADER_H + SECTION_GAP;
+        final double profileTop = contentTop;
+        final double labelTop = profileTop + PROFILE_ROW + SECTION_GAP;
+        final double tokenTop = labelTop + SECTION_LABEL_BLOCK;
+        final double userIdTop = tokenTop + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final double statusTop = userIdTop + CREDENTIAL_FIELD_H + SECTION_GAP;
+        final Panel dialog = credentialSheet(statusTop);
+        detailHeader(dialog, back(() -> showDetail(MusicPlatform.KUGOU)), MusicPlatform.KUGOU,
+                () -> "Token 登录",
+                () -> "仅本地保存 · 校验失败不会覆盖当前登录状态");
+        // 身份选择器排在最上面，接页脚闸（整页最后落位）。
+        profilePicker(dialog, profileTop, this::footerGate, () -> concept[0], index -> {
+            // 进场没到位不接点击：与页脚按钮同一道闸（命中区在控件内部，宿主只能守回调）。
+            if (footerGate() <= .5) return false;
+            boolean picked = index == 1;
+            if (picked == concept[0]) return true;
+            concept[0] = picked;
+            statusText = picked
+                    ? "已按概念版身份校验：token 要抓自酷狗概念版 App"
+                    : "已按标准版身份校验：token 要抓自酷狗音乐 App";
+            statusTone = 0;
+            return true;
+        });
+        // 两块输入框与分区标题接同一块闸（凭据页的「卡片」就是它们）。
+        final Panel gate = veil(dialog, () -> cardGate(0));
+        sectionLabel(gate, "登录凭据", () -> labelTop, MusicPlatform.KUGOU::getBrandColor);
+        final TextFieldWidget tokenField = textField(gate, dialog, tokenTop,
+                "粘贴 App 侧 token（不是浏览器 Cookie 里的 token）", 4096, true);
+        final TextFieldWidget userIdField = textField(gate, dialog, userIdTop,
+                "userid（纯数字的酷狗 ID）", 32, false);
+
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> statusTop);
+
+        // 「粘贴 token」在左、「验证并登录」在右，与汽水 Cookie 页同一排型。
+        final RoundedButtonWidget paste = action(dialog, () -> PartyIcons.LINK, () -> "粘贴 token",
+                FontManager.pf12bold, () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT),
+                () -> fillKuGouTokenFromClipboard(tokenField));
+        paste.setRadius(6.0);
+        paste.setBeforeRenderCallback(() -> {
+            paste.setClickable(footerGate() > .5);
+            paste.setAlpha((float) footerGate());
+            paste.setBounds(QISHUI_PASTE_W, CREDENTIAL_FIELD_H);
+            paste.setPosition(PAD + CARD_INSET, dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
+            paste.setColor(paste.isHovering()
+                    ? PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_HOVER)
+                    : PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND));
+        });
+
+        final RoundedButtonWidget confirm = action(dialog,
+                () -> requestRunning ? PartyIcons.HOURGLASS : PartyIcons.CHECK,
+                () -> requestRunning ? "正在校验…" : "验证并登录", FontManager.pf12bold, () -> 0xFFFFFF,
+                () -> submitKuGouToken(tokenField, userIdField, concept, token));
+        confirm.setRadius(6.0);
+        confirm.setBeforeRenderCallback(() -> {
+            confirm.setClickable(footerGate() > .5);
+            confirm.setAlpha((float) footerGate());
+            confirm.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2
+                    - QISHUI_PASTE_W - BUTTON_GAP), CREDENTIAL_FIELD_H);
+            confirm.setPosition(PAD + CARD_INSET + QISHUI_PASTE_W + BUTTON_GAP,
+                    dialog.getHeight() - FOOTER_BOTTOM - CREDENTIAL_FIELD_H);
+            confirm.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    confirm.isHovering() ? .16 : 0.0));
+        });
+    }
+
+    /**
+     * 一个「圆角底 + 输入框」的组合。
+     *
+     * <p>抽出来是因为 token 登录这一页有两个输入框，而这两处版式必须完全一致——
+     * 复制两份的结果通常是第二个框的描边忘了接、焦点看起来永远停在第一个上。</p>
+     *
+     * @param host 挂载点（通常是一块已经接好闸的容器）；定位仍按 {@code dialog} 算
+     */
+    private TextFieldWidget textField(final AbstractWidget<?> host, final Panel dialog, final double y,
+                                      final String placeholder, final int maxLength,
+                                      final boolean autoFocus) {
+        final RoundedRectWidget backing = new RoundedRectWidget();
+        host.addChild(backing);
+        backing.setClickable(false);
+        backing.setRadius(9);
+        backing.setBeforeRenderCallback(() -> {
+            backing.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), CREDENTIAL_FIELD_H);
+            backing.setPosition(PAD + CARD_INSET, y);
+            backing.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.INPUT_BACKGROUND));
+        });
+
+        final TextFieldWidget field = new TextFieldWidget(FontManager.pf12);
+        host.addChild(field);
+        field.getTextField().setMaxStringLength(maxLength);
+        // 不遮成密码框：凭证过期是常态，用户得能看清自己贴进去的到底是哪一份。
+        field.setEnabled(true);
+        if (autoFocus) field.setFocused(true);
+        field.setPlaceholder(placeholder);
+        field.drawUnderline(false);
+        field.setBeforeRenderCallback(() -> {
+            field.setBounds(Math.max(1, backing.getWidth() - 20), Math.max(1, backing.getHeight() - 10));
+            field.setPosition(backing.getRelativeX() + 10, backing.getRelativeY() + 5);
+            field.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            field.setDisabledTextColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+        });
+        // 聚焦辉光：与 credentialFieldRow 同一条 55ms 半衰期，两框切换焦点时渐变交接。
+        // 挂在 backing（输入框底板）上，不挂在铺满弹窗的 gate 上。
+        final ExponentialFollow glow = new ExponentialFollow(autoFocus ? 1.0 : 0.0);
+        stroke(backing, 9.0, () -> PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), () ->
+                glow.update(field.isFocused() ? 1.0 : 0.0, 55.0 / SheetClock.speed(), SPlayerStyle.frameNanos()) * .7);
+        return field;
+    }
+
+    /** 填进输入框而不是直接提交：让用户先看见自己要导入的到底是什么。 */
+    private void fillKuGouTokenFromClipboard(final TextFieldWidget tokenField) {
+        String text = KeyboardUtils.getClipboardString();
+        if (text == null || text.trim().isEmpty()) {
+            statusText = "剪贴板是空的：先复制酷狗 App 的 token";
+            statusTone = 2;
+            return;
+        }
+        tokenField.setText(text.trim());
+        statusText = "已填入剪贴板内容，可继续编辑，再点「验证并登录」";
+        statusTone = 1;
+    }
+
+    private void submitKuGouToken(final TextFieldWidget tokenField, final TextFieldWidget userIdField,
+                                  final boolean[] concept, final long token) {
+        if (requestRunning) return;
+        final String value = tokenField.getText() == null ? "" : tokenField.getText().trim();
+        final String userId = userIdField.getText() == null ? "" : userIdField.getText().trim();
+        if (value.isEmpty() || userId.isEmpty()) {
+            statusText = "token 与 userid 都要填，缺一不可";
+            statusTone = 2;
+            return;
+        }
+        requestRunning = true;
+        statusText = "正在用这条凭证打一次只读请求…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            // loginWithToken 内部就是「先落盘 → 用必须登录态的接口验一次 → 不通就回滚」，
+            // 所以这里不需要自己再判一次权限；它返回 false 时本地状态没有被碰过。
+            final boolean ok = KuGouMusicService.loginWithToken(value, userId, concept[0]);
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.KUGOU, token)) return;
+                requestRunning = false;
+                if (ok) {
+                    statusText = "登录成功：" + KuGouMusicService.getProfileLabel();
+                    statusTone = 1;
+                    DownloadDynamicIsland.showNetworkConnectionSuccess("酷狗账号");
+                } else {
+                    statusText = "校验失败：不是 App 侧 token、已失效，或签发客户端选错";
+                    statusTone = 2;
+                    DownloadDynamicIsland.showNetworkConnectionFailure("酷狗账号", "token 校验未通过");
+                    return;
+                }
+                PlayerScreen.getInstance().markDirty();
+                back(() -> showDetail(MusicPlatform.KUGOU)).run();
+            });
+        });
+    }
+
+    /**
+     * 「备选取流 /v6」开关，放在酷狗账号页。
+     *
+     * <p>为什么不放进设置页而放这里：它只对酷狗有意义，而且是一条<b>没有定论</b>的路径——
+     * 本仓只在标准版身份下实测过它失败，概念版从没测过。默认关，开着也只会在
+     * {@code /v5/url} 阶梯与老 trackercdn 都拿不到地址时多打一次请求，所以它不会
+     * 拖慢正常播放，只是一个「什么都不行了再试它一下」的最后兜底。</p>
+     */
+    /** 备选取流开关的两种文案：预构造，理由同 {@link #HISTORY_SYNC_ON}。 */
+    private static final String KUGOU_FALLBACK_ON = "备选取流 /v6：已开启";
+    private static final String KUGOU_FALLBACK_OFF = "备选取流 /v6：已关闭";
+
+    private void kuGouPrivUrlAction(final Panel dialog, final int row, final boolean shareRow) {
+        final Supplier<String> glyph = () -> PartyIcons.WARNING;
+        final Supplier<String> text = () -> PlayerPreferences.isKuGouPrivUrlFallbackEnabled()
+                ? KUGOU_FALLBACK_ON : KUGOU_FALLBACK_OFF;
+        final IntSupplier ink = () -> PlayerPreferences.isKuGouPrivUrlFallbackEnabled()
+                ? OK_COLOR : PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT);
+        final Runnable onClick = () -> {
+            boolean enabled = !PlayerPreferences.isKuGouPrivUrlFallbackEnabled();
+            PlayerPreferences.setKuGouPrivUrlFallbackEnabled(enabled);
+            statusText = enabled
+                    ? "已开启：前两级拿不到地址时再试 /v6/priv_url；结果会打在日志里（概念版未实测）"
+                    : "已关闭：取流只走实测可用的 /v5/url 与老 trackercdn";
+            statusTone = enabled ? 2 : 0;
+        };
+        // 已登录时它和「退出登录」并排；未登录时独占 Token 登录下面那一行。
+        if (shareRow) {
+            footerHalfButton(dialog, row, true, glyph, text, ink, onClick);
+        } else {
+            footerButton(dialog, row, glyph, text, ink, onClick);
+        }
+    }
+
+    // ════════════════════════════ 三级页：已保存账号 ════════════════════════════
+
+    private Runnable savedBack(MusicPlatform platform) {
+        return back(savedFromOverview ? this::showOverview : () -> showDetail(platform));
+    }
+
+    private void showSavedBodianAccounts() {
+        final long token = accountPage.open(MusicPlatform.BODIAN);
+        requestRunning = false;
+        statusText = "点一行验证并切换；移除只删除本地快捷记录";
+        statusTone = 0;
+        beginPage();
+
+        final List<BodianSessionStore.Account> accounts = BodianMusicService.getSavedAccounts();
+        final double listHeight = accounts.isEmpty()
+                ? 84.0 : Math.min(accounts.size() * SAVED_ROW, 4 * SAVED_ROW);
+        final double content = SECTION_GAP + listHeight + SECTION_GAP;
+        final double footer = FOOTER_TOP_GAP + DETAIL_BUTTON_H + SECTION_GAP + STATUS_BLOCK;
+        final Panel dialog = sheet(468, () -> HEADER_H + content + footer);
+        detailHeader(dialog, savedBack(MusicPlatform.BODIAN), MusicPlatform.BODIAN,
+                () -> "波点音乐已保存账号", () -> "本地切换 · 最多保存 8 个");
+
+        final Panel body = body(dialog, () -> HEADER_H, () -> footer);
+        final ScrollPanel feed = feed(body);
+        strip(feed, SECTION_GAP);
+        if (accounts.isEmpty()) {
+            emptyState(strip(feed, 84.0));
+        } else {
+            final Location avatarLocation = Location.of("muonium/textures/account/bodian_avatar.png");
+            for (int i = 0; i < accounts.size(); i++) {
+                final BodianSessionStore.Account account = accounts.get(i);
+                savedAccountRow(strip(feed, SAVED_ROW), i, BodianSessionStore.isActive(account),
+                        MusicPlatform.BODIAN, account.getDisplayName(), account.getMeta(),
+                        account.avatarUrl, avatarLocation,
+                        () -> switchBodianAccount(account, token),
+                        () -> removeBodianAccount(account));
+            }
+        }
+        strip(feed, SECTION_GAP);
+
+        final RoundedButtonWidget add = action(dialog, () -> PartyIcons.PERSON_ADD, () -> "扫码添加账号",
+                FontManager.pf12bold, () -> 0xFFFFFF, () -> {
+                    if (!requestRunning) showDetail(MusicPlatform.BODIAN, true);
+                });
+        add.setRadius(6.0);
+        add.setBeforeRenderCallback(() -> {
+            add.setClickable(footerGate() > .5);
+            add.setAlpha((float) footerGate());
+            add.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), DETAIL_BUTTON_H);
+            add.setPosition(PAD + CARD_INSET, dialog.getHeight() - STATUS_BLOCK - SECTION_GAP
+                    - DETAIL_BUTTON_H);
+            add.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    add.isHovering() ? .16 : 0.0));
+        });
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> dialog.getHeight() - STATUS_BLOCK);
+    }
+
+    private void switchBodianAccount(final BodianSessionStore.Account account, final long token) {
+        requestRunning = true;
+        statusText = "正在验证并切换波点账号…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            boolean success = BodianMusicService.switchAccount(account);
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.BODIAN, token)) return;
+                requestRunning = false;
+                if (!success) {
+                    statusText = "切换失败：凭据可能已过期";
+                    statusTone = 2;
+                    return;
+                }
+                PlayerScreen.getInstance().markDirty();
+                showDetail(MusicPlatform.BODIAN);
+            });
+        });
+    }
+
+    private void removeBodianAccount(final BodianSessionStore.Account account) {
+        PlayerScreen screen = PlayerScreen.getInstance();
+        if (screen == null) return;
+        screen.openConfirmation("移除波点已保存账号",
+                "只从本地列表移除「" + account.getDisplayName() + "」，不会退出当前账号。",
+                "移除", () -> {
+                    BodianMusicService.removeSavedAccount(account);
+                    showSavedBodianAccounts();
+                    statusText = "已移除「" + account.getDisplayName() + "」";
+                    statusTone = 1;
+                });
+    }
+
+    private void showSavedQishuiAccounts() {
+        final long token = accountPage.open(MusicPlatform.QISHUI);
+        requestRunning = false;
+        statusText = "点一行即可切换；移除只删除本地快捷记录";
+        statusTone = 0;
+        beginPage();
+
+        final List<QishuiAccountProfiles.Account> accounts = QishuiAccountProfiles.load();
+        final double listHeight = accounts.isEmpty()
+                ? 84.0 : Math.min(accounts.size() * SAVED_ROW, 4 * SAVED_ROW);
+        // 内容 = 顶部 12 + 列表 + 底部 12；页脚 = 上间隙 12 + 主按钮 22 + 12 + 状态行 30。
+        final double content = SECTION_GAP + listHeight + SECTION_GAP;
+        final double footer = FOOTER_TOP_GAP + DETAIL_BUTTON_H + SECTION_GAP + STATUS_BLOCK;
+        final Panel dialog = sheet(468, () -> HEADER_H + content + footer);
+        detailHeader(dialog, savedBack(MusicPlatform.QISHUI), MusicPlatform.QISHUI,
+                () -> "汽水已保存账号", () -> "本地切换 · 最多保存 8 个");
+
+        final Panel body = body(dialog, () -> HEADER_H, () -> footer);
+        final ScrollPanel feed = feed(body);
+        strip(feed, SECTION_GAP);
+        if (accounts.isEmpty()) {
+            emptyState(strip(feed, 84.0));
+        } else {
+            for (int i = 0; i < accounts.size(); i++) {
+                final QishuiAccountProfiles.Account account = accounts.get(i);
+                savedAccountRow(strip(feed, SAVED_ROW), i, QishuiAccountProfiles.isActive(account),
+                        MusicPlatform.QISHUI, account.getDisplayName(), account.getMeta(),
+                        account.getAvatarUrl(), account.getAvatarLocation(),
+                        () -> switchQishuiAccount(account, token),
+                        () -> removeQishuiAccount(account));
+            }
+        }
+        strip(feed, SECTION_GAP);
+
+        final boolean bridgeReady = QishuiLoginBridge.isAvailable();
+        final RoundedButtonWidget add = action(dialog,
+                () -> bridgeReady ? PartyIcons.PERSON_ADD : PartyIcons.KEY,
+                () -> bridgeReady ? "扫码添加" : "Cookie 添加", FontManager.pf12bold,
+                () -> 0xFFFFFF, () -> {
+                    if (requestRunning) return;
+                    if (bridgeReady) showDetail(MusicPlatform.QISHUI, true);
+                    else {
+                        qishuiAddAccountMode = true;
+                        showQishuiCookieLogin();
+                    }
+                });
+        add.setRadius(6.0);
+        add.setBeforeRenderCallback(() -> {
+            add.setClickable(footerGate() > .5);
+            add.setAlpha((float) footerGate());
+            add.setBounds(Math.max(1, dialog.getWidth() - (PAD + CARD_INSET) * 2), DETAIL_BUTTON_H);
+            add.setPosition(PAD + CARD_INSET, dialog.getHeight() - STATUS_BLOCK - SECTION_GAP
+                    - DETAIL_BUTTON_H);
+            add.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    add.isHovering() ? .16 : 0.0));
+        });
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> dialog.getHeight() - STATUS_BLOCK);
+    }
+
+    private void qishuiAccountRow(final Panel row, final int slot,
+                                  final QishuiAccountProfiles.Account account, final long token) {
+        final boolean current = QishuiAccountProfiles.isActive(account);
+        final Card[] self = new Card[1];
+        final Card card = card(row, slot, () -> 0.0, () -> 52.0, () -> current
+                ? mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                MusicPlatform.QISHUI.getBrandColor(), .22)
+                : mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_HOVER), self[0].hover));
+        self[0] = card;
+        card.setShouldOverrideMouseCursor(!current);
+        card.setOnClickCallback((x, y, button) -> {
+            if (button != 0 || requestRunning || current) return false;
+            switchQishuiAccount(account, token);
+            return true;
+        });
+        stroke(card, 12.0, MusicPlatform.QISHUI::getBrandColor, () -> current ? .5 : 0.0);
+
+        final RoundedRectWidget disc = new RoundedRectWidget();
+        card.addChild(disc);
+        disc.setClickable(false);
+        disc.setRadius(11);
+        disc.setBeforeRenderCallback(() -> {
+            disc.setBounds(36, 36);
+            disc.setPosition(12, card.getHeight() * .5 - 18);
+            disc.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                    MusicPlatform.QISHUI.getBrandColor(), .30));
+        });
+        final String initial = initial(account.getDisplayName());
+        // 墨迹宽度是常量串的度量，构建期量一次就够：放进渲染回调等于每帧做一次文本测量。
+        final double initialWidth = FontManager.pf16bold.getStringWidthD(initial);
+        final LabelWidget letter = label(disc, initial, FontManager.pf16bold);
+        letter.setBeforeRenderCallback(() -> {
+            letter.setColor(0xFFFFFF);
+            letter.setPosition(18 - initialWidth * .5, inkTop(letter, 18.0));
+        });
+        final Location avatar = account.getAvatarLocation();
+        final RoundedImageWidget photo = new RoundedImageWidget(
+                () -> AccountAvatar.textureOrNull(account.getAvatarUrl(), avatar) == null ? null : avatar,
+                0, 0, 36, 36);
+        disc.addChild(photo);
+        photo.setClickable(false);
+        photo.setRadius(11);
+        photo.setLinearFilter(true);
+        photo.setBeforeRenderCallback(() -> {
+            photo.setBounds(36, 36);
+            photo.setPosition(0, 0);
+        });
+
+        final RoundedRectWidget remove = new RoundedRectWidget();
+        card.addChild(remove);
+        remove.setRadius(9);
+        remove.setShouldOverrideMouseCursor(true);
+        remove.setOnClickCallback((x, y, button) -> {
+            if (button != 0 || requestRunning) return false;
+            removeQishuiAccount(account);
+            return true;
+        });
+        remove.setBeforeRenderCallback(() -> {
+            remove.setBounds(26, 26);
+            remove.setPosition(Math.max(0, card.getWidth() - 38), card.getHeight() * .5 - 13);
+            remove.setColor(remove.isHovering()
+                    ? mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND), BAD_COLOR, .35)
+                    : PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND));
+        });
+        icon(remove, PartyIcons.CLOSE, ICON_S, () -> 13.0, () -> 13.0,
+                () -> remove.isHovering() ? 0xFFFFFF
+                        : PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+
+        final Panel currentLayer = veil(card, () -> current ? 1.0 : 0.0);
+        final RoundedRectWidget flag = pill(currentLayer, () -> PartyIcons.CHECK, () -> "当前",
+                () -> OK_COLOR, () -> currentLayer.getWidth() - 46, () -> currentLayer.getHeight() * .5);
+        final LabelWidget name = label(card, account::getDisplayName, FontManager.pf12bold);
+        name.setBeforeRenderCallback(() -> {
+            name.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            name.setMaxWidth(Math.max(1, card.getWidth() - 58 - 54 - (current ? flag.getWidth() : 0)));
+            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            name.setPosition(58, inkTop(name, card.getHeight() * .5 - 8));
+        });
+        final LabelWidget meta = label(card, account.getMeta(), FontManager.pf12);
+        meta.setBeforeRenderCallback(() -> {
+            meta.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            meta.setMaxWidth(Math.max(1, card.getWidth() - 58 - 54 - (current ? flag.getWidth() : 0)));
+            meta.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            meta.setPosition(58, inkTop(meta, card.getHeight() * .5 + 8));
+        });
+    }
+
+    private void switchQishuiAccount(final QishuiAccountProfiles.Account account, final long token) {
+        requestRunning = true;
+        statusText = "正在验证并切换汽水账号…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            QishuiMusicService.CookieImport result = QishuiAccountProfiles.switchTo(account);
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.QISHUI, token)) return;
+                requestRunning = false;
+                if (!result.success) {
+                    statusText = "切换失败：" + result.message;
+                    statusTone = 2;
+                    return;
+                }
+                PlayerScreen.getInstance().markDirty();
+                showDetail(MusicPlatform.QISHUI);
+            });
+        });
+    }
+
+    private void removeQishuiAccount(final QishuiAccountProfiles.Account account) {
+        PlayerScreen screen = PlayerScreen.getInstance();
+        if (screen == null) return;
+        screen.openConfirmation("移除汽水已保存账号",
+                "只从本地列表移除「" + account.getDisplayName() + "」，不会退出当前账号。",
+                "移除", () -> {
+                    QishuiAccountProfiles.remove(account);
+                    showSavedQishuiAccounts();
+                    statusText = "已移除「" + account.getDisplayName() + "」";
+                    statusTone = 1;
+                });
+    }
+
+    private void showSavedNeteaseAccounts() {
+        final long token = accountPage.open(MusicPlatform.NETEASE);
+        requestRunning = false;
+        statusText = "点一行即可切换；删除只移除本地记录，不会退出账号";
+        statusTone = 0;
+        beginPage();
+
+        final List<NeteaseAccountProfiles.Account> accounts = NeteaseAccountProfiles.load();
+        // 最多先给四行的高度，再多就滚 —— 八个账号全摊开会把弹窗顶到视口边上。
+        final double listHeight = accounts.isEmpty()
+                ? 84.0 : Math.min(accounts.size() * SAVED_ROW, 4 * SAVED_ROW);
+        final Panel dialog = sheet(468, () -> HEADER_H + LEAD + listHeight + 84.0);
+        subHeader(dialog, savedBack(MusicPlatform.NETEASE), () -> "已保存账号",
+                () -> "本地切换 · 最多保存 8 个",
+                MusicPlatform.NETEASE::getBrandColor);
+
+        final Panel body = body(dialog, () -> HEADER_H, () -> 84.0);
+        final ScrollPanel feed = feed(body);
+        strip(feed, LEAD);
+        if (accounts.isEmpty()) {
+            emptyState(strip(feed, 84.0));
+        } else {
+            for (int i = 0; i < accounts.size(); i++) {
+                final NeteaseAccountProfiles.Account account = accounts.get(i);
+                // meta 文案与「是不是当前账号」都在建页时定下来：前者是纯字符串，后者要读配置。
+                final String meta = account.id == null || account.id.trim().isEmpty()
+                        ? "本地凭据" : "网易云 ID " + account.id;
+                savedAccountRow(strip(feed, SAVED_ROW), i, NeteaseAccountProfiles.isActive(account),
+                        MusicPlatform.NETEASE, account.getDisplayName(), meta,
+                        account.getAvatarUrl(), account.getAvatarLocation(),
+                        () -> switchAccount(account, token),
+                        () -> removeAccount(account));
+            }
+        }
+
+        // 扫码是主路径；Cookie 添加是给手上已经有凭据的人留的，所以做成次级样式。
+        // 两颗 50/50 并排（原来 54/46 是随手的比例，不成对的间隙看着像量错了）。
+        // 这一页的纵向网格与详情页不同（按钮距底 76、tip 距底 30），位置在这里手写，
+        // 不走 footerHalfButton 的详情页公式。宽度必须每帧现算：建页那一刻弹窗还没量出尺寸，
+        // 构建期读到的getWidth() 是 0，把 1 像素宽定格成永远。
+        final RoundedButtonWidget scan = action(dialog, () -> PartyIcons.PERSON_ADD, () -> "扫码添加",
+                FontManager.pf12bold, () -> 0xFFFFFF, () -> {
+                    if (requestRunning) return;
+                    showDetail(MusicPlatform.NETEASE, true);
+                });
+        scan.setRadius(6.0);
+        scan.setBeforeRenderCallback(() -> {
+            double pairWidth = Math.max(1.0, (dialog.getWidth() - (PAD + CARD_INSET) * 2 - BUTTON_GAP) * .5);
+            scan.setClickable(footerGate() > .5);
+            scan.setAlpha((float) footerGate());
+            scan.setBounds(pairWidth, 30);
+            scan.setPosition(PAD + CARD_INSET, dialog.getHeight() - 76);
+            scan.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), 0xFFFFFF,
+                    scan.isHovering() ? .16 : 0.0));
+        });
+
+        final RoundedButtonWidget byCookie = action(dialog, () -> PartyIcons.KEY, () -> "Cookie 添加",
+                FontManager.pf12bold, () -> PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT), () -> {
+                    if (requestRunning) return;
+                    showCookieLogin(true);
+                });
+        byCookie.setRadius(6.0);
+        byCookie.setBeforeRenderCallback(() -> {
+            double pairWidth = Math.max(1.0, (dialog.getWidth() - (PAD + CARD_INSET) * 2 - BUTTON_GAP) * .5);
+            byCookie.setClickable(footerGate() > .5);
+            byCookie.setAlpha((float) footerGate());
+            byCookie.setBounds(pairWidth, 30);
+            byCookie.setPosition(PAD + CARD_INSET + pairWidth + BUTTON_GAP, dialog.getHeight() - 76);
+            byCookie.setColor(byCookie.isHovering()
+                    ? PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_HOVER)
+                    : PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND));
+        });
+
+        tip(veil(dialog, this::footerGate), this::statusGlyph, () -> statusText, this::statusColor,
+                () -> dialog.getHeight() - 30);
+    }
+
+    private void emptyState(final Panel row) {
+        // 空态整块跟第一张卡同档到场：没有列表可排瀑布时，它就是那张卡。
+        final Panel gate = veil(row, () -> cardGate(0));
+        icon(gate, PartyIcons.PERSON_ADD, ICON_XL, () -> row.getWidth() * .5, () -> 30.0,
+                () -> PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+        final String text = "还没有保存过账号";
+        // 常量文案的墨迹宽度在构建期量一次：渲染回调里不能再做文本测量。
+        final double textWidth = FontManager.pf12bold.getStringWidthD(text);
+        final LabelWidget caption = label(gate, text, FontManager.pf12bold);
+        caption.setBeforeRenderCallback(() -> {
+            caption.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            caption.setPosition(row.getWidth() * .5 - textWidth * .5, inkTop(caption, 58.0));
+        });
+    }
+
+    /**
+     * 已保存账号的一行（网易云 / 汽水共用）。
+     *
+     * <p>两个平台的「已保存账号」页结构完全一样：一行一个账号，左边头像、中间名字与副标题、
+     * 右边「当前」标记与删除键，点整行切换。原来这里写死了网易云的账号类型、品牌色与 meta 文案，
+     * 汽水那边只能另起一份；把会变的那几样（平台、名称、meta、头像地址、两个动作）当参数传进来，
+     * 一份实现管两边，行高、间距与 hover 语言也就自然一致了。</p>
+     *
+     * <p>「是不是当前账号」由调用方在建页时算好传进来，而不是每帧问：判活要去读配置里的凭据，
+     * 那不是每帧该做的事；而这一页只要切过账号就会换页重建。</p>
+     *
+     * @param current 这一行是不是当前生效的账号（建页时快照）
+     * @param onSwitch 点整行切换；当前行不可点
+     * @param onRemove 点右侧删除键
+     */
+    private void savedAccountRow(final Panel row, final int slot, final boolean current,
+                                 final MusicPlatform platform, final String displayName, final String metaText,
+                                 final String avatarUrl, final Location avatarLocation,
+                                 final Runnable onSwitch, final Runnable onRemove) {
+        final Card[] self = new Card[1];
+        final Card card = card(row, slot, () -> 0.0, () -> 52.0, () -> current
+                ? mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                platform.getBrandColor(), .22)
+                : mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_HOVER), self[0].hover));
+        self[0] = card;
+        card.setShouldOverrideMouseCursor(!current);
+        card.setOnClickCallback((x, y, button) -> {
+            if (button != 0 || requestRunning || current) return false;
+            onSwitch.run();
+            return true;
+        });
+        card.outlined = false;
+        if (current) {
+            RoundedRectWidget marker = new RoundedRectWidget();
+            card.addChild(marker);
+            marker.setClickable(false).setRadius(1.5).setBeforeRenderCallback(() -> {
+                marker.setBounds(0, 14, 2.5, 24);
+                marker.setColor(platform.getBrandColor());
+            });
+        }
+
+        savedAvatar(card, platform, displayName, avatarUrl, avatarLocation);
+
+        final RoundedRectWidget remove = new RoundedRectWidget();
+        card.addChild(remove);
+        remove.setRadius(9);
+        remove.setShouldOverrideMouseCursor(true);
+        remove.setOnClickCallback((x, y, button) -> {
+            if (button != 0 || requestRunning) return false;
+            onRemove.run();
+            return true;
+        });
+        remove.setBeforeRenderCallback(() -> {
+            remove.setBounds(26, 26);
+            remove.setPosition(Math.max(0, card.getWidth() - 38), card.getHeight() * .5 - 13);
+            remove.setColor(remove.isHovering()
+                    ? mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND), BAD_COLOR, .35)
+                    : PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND));
+        });
+        icon(remove, PartyIcons.CLOSE, ICON_S, () -> 13.0, () -> 13.0,
+                () -> remove.isHovering() ? 0xFFFFFF : PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+
+        final Panel currentLayer = veil(card, () -> current ? 1.0 : 0.0);
+        final RoundedRectWidget flag = pill(currentLayer, () -> PartyIcons.CHECK, () -> "使用中",
+                () -> OK_COLOR, () -> currentLayer.getWidth() - 46, () -> currentLayer.getHeight() * .5);
+
+        final LabelWidget name = label(card, () -> displayName, FontManager.pf16bold);
+        name.setBeforeRenderCallback(() -> {
+            name.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            name.setMaxWidth(Math.max(1, card.getWidth() - 58 - 54 - (current ? flag.getWidth() : 0)));
+            name.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            name.setPosition(58, inkTop(name, card.getHeight() * .5 - 8));
+        });
+
+        final LabelWidget metaLabel = label(card, () -> metaText, FontManager.pf12);
+        metaLabel.setBeforeRenderCallback(() -> {
+            metaLabel.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            metaLabel.setMaxWidth(Math.max(1, card.getWidth() - 58 - 54 - (current ? flag.getWidth() : 0)));
+            metaLabel.setWidthLimitType(LabelWidget.WidthLimitType.TRIM_TO_WIDTH);
+            metaLabel.setPosition(58, inkTop(metaLabel, card.getHeight() * .5 + 8));
+        });
+    }
+
+    /**
+     * 已保存账号行左边的头像位：品牌色底盘 → 昵称首字 → 头像照片，三层叠着画。
+     *
+     * <p>与 {@link #savedAvatar(Card, NeteaseAccountProfiles.Account)} 的区别只在数据来源，
+     * 这样汽水的账号不必为了画一个头像而先被包装成网易云的账号类型。</p>
+     */
+    private void savedAvatar(final Card card, final MusicPlatform platform, final String displayName,
+                             final String avatarUrl, final Location avatarLocation) {
+        final RoundedRectWidget disc = new RoundedRectWidget();
+        card.addChild(disc);
+        disc.setClickable(false);
+        disc.setRadius(11);
+        disc.setBeforeRenderCallback(() -> {
+            disc.setBounds(36, 36);
+            disc.setPosition(12, card.getHeight() * .5 - 18);
+            disc.setColor(mix(PlayerScreen.getColor(PlayerScreen.ColorType.ELEMENT_BACKGROUND),
+                    platform.getBrandColor(), .30));
+        });
+
+        final String first = initial(displayName);
+        // 同上：首字是常量串，宽度构建期量一次。
+        final double firstWidth = FontManager.pf16bold.getStringWidthD(first);
+        final LabelWidget letter = label(disc, first, FontManager.pf16bold);
+        letter.setBeforeRenderCallback(() -> {
+            letter.setColor(0xFFFFFF);
+            letter.setPosition(18 - firstWidth * .5, inkTop(letter, 18.0));
+        });
+
+        final RoundedImageWidget photo = new RoundedImageWidget(
+                () -> AccountAvatar.textureOrNull(avatarUrl, avatarLocation) == null ? null : avatarLocation,
+                0, 0, 36, 36);
+        disc.addChild(photo);
+        photo.setClickable(false);
+        photo.setRadius(11);
+        photo.setLinearFilter(true);
+        photo.setBeforeRenderCallback(() -> {
+            photo.setBounds(36, 36);
+            photo.setPosition(0, 0);
+        });
+    }
+
+    private void switchAccount(final NeteaseAccountProfiles.Account account, final long token) {
+        requestRunning = true;
+        statusText = "正在切换账号…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            boolean success = NeteaseAccountProfiles.switchTo(account);
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(MusicPlatform.NETEASE, token)) return;
+                requestRunning = false;
+                if (!success) {
+                    // 失败就留在这一页：换页会把这行提示冲掉，用户不知道刚才发生了什么。
+                    statusText = "账号切换失败，Cookie 可能已过期";
+                    statusTone = 2;
+                    return;
+                }
+                PlayerScreen.getInstance().markDirty();
+                // 成功回上一级（网易云账号页）：这一页的任务已经完成了。
+                back(() -> showDetail(MusicPlatform.NETEASE)).run();
+            });
+        });
+    }
+
+    private void removeAccount(final NeteaseAccountProfiles.Account account) {
+        PlayerScreen screen = PlayerScreen.getInstance();
+        if (screen == null) return;
+        screen.openConfirmation("移除已保存账号",
+                "只从本地列表里移除「" + account.getDisplayName() + "」，不会退出当前登录，也不会影响网易云账号本身。",
+                "移除", () -> {
+                    NeteaseAccountProfiles.remove(account);
+                    // 先重建再写状态：重建那一步会把状态行重置成默认说明。
+                    showSavedNeteaseAccounts();
+                    statusText = "已移除「" + account.getDisplayName() + "」";
+                    statusTone = 1;
+                });
+    }
+    // ════════════════════════════ 扫码登录 ════════════════════════════
+
+    private void startQrLogin(MusicPlatform platform, long token) {
+        startQrLogin(platform, token, false);
+    }
+
+    /**
+     * 让一次扫码会话一直活到上游给出终态。状态变更都发回主线程，
+     * 所以「等待」「已扫码」不会在轮询还在跑的时候凭空消失。
+     */
+    private void startQrLogin(MusicPlatform platform, long token, boolean addAccountByQr) {
+        if (requestRunning || closing || !accountPage.accepts(platform, token)) return;
+        requestRunning = true;
+        qrReady = false;
+        scanned = false;
+        // 上一轮的成功动画要收回去：不收回的话重新取码时盘上还压着一面对勾。
+        loginSucceeded = false;
+        publishQrStatus(platform, token, "正在获取登录二维码…", 0);
+
+        // 微信是一条独立的会话：取码与轮询都必须成对地走微信那两个方法。在这里一次性定下来，
+        // 循环里就不会出现「用 QQ 的码去问微信的状态」这类跨链路误用。
+        final boolean wechat = platform == MusicPlatform.QQ && qqLoginChannel == QQLoginChannel.WECHAT;
+        // 酷狗同理：概念版与标准版签的是两种凭证。轮询这一侧不必再传一次——
+        // createQrSession 已经把身份记在 KuGouMusicService 的会话里，checkQr 跟着它走。
+        final boolean kuGouConcept = platform == MusicPlatform.KUGOU && kuGouConceptLogin;
+        MultiThreadingUtil.runAsync(() -> {
+            try {
+                AccountQrSession session = new AccountQrSession(platform, wechat, kuGouConcept);
+                if (!isCurrent(platform, token)) return;
+                loadQrTexture(platform, session.content(), token);
+                publishQrStatus(platform, token, "等待扫码 · 正在持续检查登录状态…", 3);
+                int transientErrors = 0;
+
+                while (isCurrent(platform, token)) {
+                    // 二维码已经初始化了 内置音源层 的登录会话。不要在每次轮询时重新套用旧的网易云
+                    // cookie：那会在 内置音源层 落盘之前就把刚扫上的账号弄失效。
+                    QrLoginState state = session.poll();
+                    if (!isCurrent(platform, token)) return;
+                    if (state == QrLoginState.WAITING) {
+                        transientErrors = 0;
+                        publishQrStatus(platform, token, waitingText(platform), 3);
+                    } else if (state == QrLoginState.SCANNED) {
+                        transientErrors = 0;
+                        MultiThreadingUtil.runOnMainThread(() -> {
+                            if (isCurrent(platform, token)) scanned = true;
+                        });
+                        publishQrStatus(platform, token, "已扫码，请在手机上确认…", 3);
+                    } else if (state == QrLoginState.CONFIRMED) {
+                        if (platform == MusicPlatform.QISHUI) {
+                            QishuiAccountProfiles.saveCurrent();
+                        } else if (platform == MusicPlatform.NETEASE) {
+                            String confirmedCookie = OptionsUtil.getCookie();
+                            if (confirmedCookie == null || confirmedCookie.trim().isEmpty()) {
+                                throw new IllegalStateException("服务端未返回有效登录凭据");
+                            }
+                            CloudMusic.loadNCM(confirmedCookie);
+                            if (CloudMusic.profile == null) {
+                                throw new IllegalStateException("登录资料加载失败");
+                            }
+                            NeteaseAccountProfiles.saveCurrent();
+                        } else if (platform == MusicPlatform.QQ) {
+                            MusicServices.QQ.refreshQQAccountData();
+                        }
+                        // 酷狗的资料与歌单已经在 checkQrCodeSession 确认那一刻异步拉起，这里不再重复。
+                        if (!isCurrent(platform, token)) return;
+                        publishQrStatus(platform, token, addAccountByQr ? "扫码成功，账号已添加" : "登录成功", 1);
+                        DownloadDynamicIsland.showNetworkConnectionSuccess(platform.getDisplayName() + "账号");
+                        // 让成功动画整轮走完再换页。亮一下就跳走的话用户只看到界面闪了一下，
+                        // 分不清是登上了还是被关掉了。
+                        Thread.sleep(startLoginSuccessAnimation(platform, token));
+                        MultiThreadingUtil.runOnMainThread(() -> {
+                            if (!isCurrent(platform, token)) return;
+                            PlayerScreen.getInstance().markDirty();
+                            if (addAccountByQr) savedAccounts(platform);
+                            else back(this::showOverview).run();
+
+                            if (platform == MusicPlatform.NETEASE) {
+                                maybePromptListeningHistorySync();
+                            }
+                        });
+                        return;
+                    } else if (state == QrLoginState.EXPIRED) {
+                        publishQrStatus(platform, token, "二维码已过期，点下方按钮重新获取", 2);
+                        DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "二维码已过期");
+                        return;
+                    } else if (state == QrLoginState.ERROR) {
+                        transientErrors++;
+                        if (transientErrors >= 3) {
+                            publishQrStatus(platform, token, "登录状态检查失败，点下方按钮重新获取", 2);
+                            DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", "状态检查失败");
+                            return;
+                        }
+                        publishQrStatus(platform, token, "检查连接波动，正在继续检查（" + transientErrors + "/3）…", 3);
+                    }
+                    Thread.sleep(2000L);
+                }
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            } catch (Throwable throwable) {
+                if (isCurrent(platform, token)) {
+                    publishQrStatus(platform, token, "二维码登录失败：" + safeMessage(throwable), 2);
+                    DownloadDynamicIsland.showNetworkConnectionFailure(platform.getDisplayName() + "登录", safeMessage(throwable));
+                }
+            } finally {
+                // 汽水的码是外部进程在替我们取的：不管是登上了、过期了还是人翻页走了，
+                // 都要通知它一声，让它从这一轮会话里退出来、转为空闲等下次复用。
+                // 注意是「转空闲」而不是「杀进程」——杀掉的话下次取码要重新自解压 88 MB；
+                // 而且风控那一次人是还在外部窗口里操作的，一杀就等于把他的验证作废。
+                if (platform == MusicPlatform.QISHUI) QishuiMusicService.cancelQrLogin();
+            }
+        });
+    }
+
+    /**
+     * 「等待扫码」那一行字。
+     *
+     * <p>汽水要照抄外部取码工具的话：上游要求二次验证时，工具已经把验证窗口弹出来了，
+     * 人正在<b>游戏外</b>操作，游戏里这句还写「等待扫码」就是在骗人。</p>
+     */
+    private String waitingText(MusicPlatform platform) {
+        if (platform == MusicPlatform.QISHUI) {
+            String hint = QishuiMusicService.getQrStatusHint();
+            if (hint != null && !hint.isEmpty()) return hint;
+        }
+        return "等待扫码 · 正在持续检查登录状态…";
+    }
+
+    private long startLoginSuccessAnimation(MusicPlatform platform, long token) {
+        MultiThreadingUtil.runOnMainThread(() -> {
+            if (isCurrent(platform, token)) loginSucceeded = true;
+        });
+        return SUCCESS_HOLD_MILLIS;
+    }
+
+    private void publishQrStatus(MusicPlatform platform, long token, String text, int tone) {
+        MultiThreadingUtil.runOnMainThread(() -> {
+            if (!isCurrent(platform, token)) return;
+            if (tone == 2) requestRunning = false;
+            statusText = text;
+            statusTone = tone;
+        });
+    }
+
+    private void logout(MusicPlatform platform) {
+        if (requestRunning) return;
+        long token = accountPage.renew();
+        requestRunning = true;
+        statusText = "正在退出登录…";
+        statusTone = 3;
+        MultiThreadingUtil.runAsync(() -> {
+            try {
+                MusicServices.logout(platform);
+            } catch (Throwable throwable) {
+                MultiThreadingUtil.runOnMainThread(() -> {
+                    if (!isCurrent(platform, token)) return;
+                    requestRunning = false;
+                    statusText = "退出失败：" + safeMessage(throwable);
+                    statusTone = 2;
+                });
+                return;
+            }
+            MultiThreadingUtil.runOnMainThread(() -> {
+                if (!isCurrent(platform, token)) return;
+                PlayerScreen.getInstance().markDirty();
+                back(this::showOverview).run();
+            });
+        });
+    }
+
+    private void loadQrTexture(MusicPlatform platform, String content, long token) throws Exception {
+        BufferedImage image;
+        // 有的端点回一段可重新编码的文本，有的直接回一张画好的 PNG，这一句挑的是后者。
+        // <b>QQ 必须按平台写死</b>：它回的是<b>不带 {@code data:} 前缀</b>的裸 base64，
+        // 只看前缀会把那段 base64 当成二维码文本去重画，画出来的码扫不出登录。
+        // 其余平台按内容前缀判断，于是「上游给图」与「本地生成」能共用一条路径——
+        // 酷狗概念版走前者（从没实测过，上游给什么图就用什么图），标准版仍是后者（实测能扫）。
+        // 汽水现在走后者：外部取码工具给的是一条 {@code https://} 扫码链接，由这里自己画成码，
+        // 工具那张 PNG 根本不必传过来——少一次图片编解码，也少一处可能画歪的地方。
+        boolean upstreamImage = platform == MusicPlatform.QQ
+                || (content != null && content.startsWith("data:image"));
+        if (upstreamImage) {
+            String encoded = content == null ? "" : content;
+            int comma = encoded.indexOf(',');
+            if (comma >= 0) encoded = encoded.substring(comma + 1);
+            image = ImageIO.read(new ByteArrayInputStream(Base64.getDecoder().decode(encoded)));
+        } else {
+            image = QRCodeGenerator.generateQRCode(content, 128, 128);
+        }
+        if (image == null || !isCurrent(platform, token)) throw new IllegalStateException("二维码图片为空");
+        final BufferedImage finalImage = image;
+        MultiThreadingUtil.runOnMainThread(() -> {
+            if (!isCurrent(platform, token)) return;
+            TextureManager manager = TextureManager.getInstance();
+            Location location = getQrLocation(platform);
+            if (manager.getTexture(location) != null) manager.deleteTexture(location);
+            manager.loadTexture(location, new DynamicTexture(finalImage));
+            // 只有走到这里才算「盘里真有一张能扫的码」。拿贴图存在与否判断会误判：
+            // 同一平台上一次会话留下的旧贴图还在表里。
+            qrReady = true;
+        });
+    }
+
+    private boolean isCurrent(MusicPlatform platform, long token) {
+        return !closing && accountPage.accepts(platform, token);
+    }
+
+    private Location getQrLocation(MusicPlatform platform) {
+        if (platform == MusicPlatform.KUGOU) return KUGOU_QR;
+        if (platform == MusicPlatform.QISHUI) return QISHUI_QR;
+        if (platform == MusicPlatform.BILIBILI) return BILIBILI_QR;
+        if (platform == MusicPlatform.BODIAN) return BODIAN_QR;
+        return platform == MusicPlatform.QQ ? QQ_QR : NETEASE_QR;
+    }
+
+    // ════════════════════════════ 文案与状态 ════════════════════════════
+
+    /** 扫码提示里该出现的客户端名。微信那条链路要扫的是微信，不是 QQ 音乐。 */
+    private String scanClientName(MusicPlatform platform) {
+        if (platform == MusicPlatform.QQ && qqLoginChannel == QQLoginChannel.WECHAT) return "微信";
+        if (platform == MusicPlatform.KUGOU) {
+            // <b>没登录时问的是「这一次要扫哪个身份」，已登录时问的是「这张凭证是哪个客户端签的」</b>：
+            // 两者不是一回事——选了概念版还没扫，提示就该让人用概念版 App；已经登上了，
+            // 再按选择器说就成了假话（凭证可能是上次登的标准版）。
+            return (MusicServices.isLoggedIn(platform)
+                    ? KuGouMusicService.isConceptProfile() : kuGouConceptLogin)
+                    ? "酷狗概念版客户端" : "酷狗音乐客户端";
+        }
+        if (platform == MusicPlatform.QISHUI) return "抖音 App";
+        if (platform == MusicPlatform.BILIBILI) return "哔哩哔哩 App";
+        if (platform == MusicPlatform.BODIAN) return "波点音乐 App";
+        if (platform == MusicPlatform.QQ) return "手机 QQ";
+        return "网易云音乐客户端";
+    }
+
+    private String identityMeta(MusicPlatform platform) {
+        if (platform == MusicPlatform.NETEASE) {
+            User profile = CloudMusic.profile;
+            if (profile != null) return "网易云 ID " + profile.getId();
+        }
+        if (platform == MusicPlatform.QISHUI) {
+            String douyinId = QishuiMusicService.getDouyinId();
+            if (!douyinId.isEmpty()) return "抖音 ID " + douyinId;
+            String accountId = QishuiMusicService.getAccountId();
+            if (!accountId.isEmpty()) return "汽水账号 " + accountId;
+        }
+        if (platform == MusicPlatform.BILIBILI) {
+            String uid = BilibiliMusicService.getAccountId();
+            if (!uid.isEmpty()) return "B 站 UID " + uid;
+        }
+        if (platform == MusicPlatform.BODIAN) {
+            String uid = BodianMusicService.getAccountId();
+            if (!uid.isEmpty()) return "波点 UID " + uid;
+        }
+        if (platform == MusicPlatform.KUGOU) {
+            // 身份<b>跟着凭证走，不跟着选择器走</b>：一台机器上两种客户端的账号都可能登过，
+            // 而这次会话选的是「下一次扫码用哪个身份」，与已经登着的那个不是一回事。
+            String name = KuGouMusicService.getAccountName();
+            String label = KuGouMusicService.getProfileLabel();
+            String meta = name == null || name.isEmpty() ? label + " · 已登录" : label + " · " + name;
+            // 概念版身份但 user_verify 没过：最常见原因是拿标准版 App 扫了概念版码。
+            // 只提示不拦截——网络抖动也会落在这里，凭证本身未必无效。
+            if (KuGouMusicService.isConceptProfile() && !KuGouAuth.isUserVerified()) {
+                meta += " · 凭证校验未过，建议用概念版 App 重扫";
+            }
+            return meta;
+        }
+        if (platform == MusicPlatform.APPLE) {
+            // Apple 不暴露账号标识；cookies 里有 media-user-token 也只是个 opaque 令牌，
+            // 展示它只会诱导用户把它当密码贴去别处。
+            return com.muoniumplayer.source.apple.AppleMusicService.isLoggedIn()
+                    ? "Apple Music · cookies 已验证" : "Apple Music · 未登录";
+        }
+        return platform.getDisplayName() + " · 已登录";
+    }
+
+    static boolean isAccountVip(MusicPlatform platform) {
+        if (platform == MusicPlatform.YOUTUBE || platform == MusicPlatform.SPOTIFY) return false;
+        if (platform == MusicPlatform.BODIAN) {
+            return MusicServices.isLoggedIn(platform) && BodianMusicService.isVipAccount();
+        }
+        if (platform == MusicPlatform.QISHUI) {
+            return MusicServices.isLoggedIn(platform) && QishuiMusicService.isVipAccount();
+        }
+        if (platform == MusicPlatform.BILIBILI) {
+            return MusicServices.isLoggedIn(platform) && BilibiliMusicService.isVipAccount();
+        }
+        if (platform == MusicPlatform.APPLE) {
+            // cookies 里没有可查的订阅档位；不写这条会掉进 isNeteaseVip 的默认档 ——
+            // 它对非 NETEASE 平台恒 false，行为碰巧正确，但那是个巧合不是约定。
+            return false;
+        }
+        if (platform == MusicPlatform.KUGOU) {
+            // 与侧栏账号胶囊的徽标同源（KuGouMusicService.membershipBadgeText）：四条产品线里
+            // 任一生效即亮。不写这条的话酷狗会员也会掉进 isNeteaseVip 的默认档恒 false。
+            return MusicServices.isLoggedIn(platform) && KuGouMusicService.membershipBadgeText() != null;
+        }
+        return isNeteaseVip(platform);
+    }
+
+    /**
+     * 是不是「网易云 + 已登录 + 会员」。
+     *
+     * <p>三个条件缺一不可：QQ 没有对应的会员字段（酷狗有自己的分支，见 {@link #isAccountVip}），而 {@code CloudMusic.profile} 在切到别的
+     * 来源之后仍然留着上一次的网易云资料，只看 profile 会让 QQ 卡上也挂一枚网易云会员标。</p>
+     */
+    private static boolean isNeteaseVip(MusicPlatform platform) {
+        if (platform != MusicPlatform.NETEASE || !MusicServices.isLoggedIn(platform)) return false;
+        User profile = CloudMusic.profile;
+        return profile != null && profile.isVipMember();
+    }
+
+    private int statusColor() {
+        if (statusTone == 1) return OK_COLOR;
+        if (statusTone == 2) return BAD_COLOR;
+        if (statusTone == 3) return WARN_COLOR;
+        return PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT);
+    }
+
+    private String statusGlyph() {
+        if (statusTone == 1) return PartyIcons.CLOUD_DONE;
+        if (statusTone == 2) return PartyIcons.WARNING;
+        if (statusTone == 3) return PartyIcons.HOURGLASS;
+        return PartyIcons.INFO;
+    }
+
+    private String safeMessage(Throwable throwable) {
+        String message = throwable == null ? null : throwable.getMessage();
+        return message == null || message.trim().isEmpty() ? "未知错误" : message;
+    }
+}

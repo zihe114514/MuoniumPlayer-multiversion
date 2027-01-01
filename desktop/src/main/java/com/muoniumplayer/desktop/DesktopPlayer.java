@@ -1,7 +1,7 @@
 package com.muoniumplayer.desktop;
 
-import com.muoniumplayer.core.input.TextInputFocus;
-import com.muoniumplayer.core.screens.ncm.NCMTheme;
+import com.muoniumplayer.platform.input.TextInputFocus;
+import com.muoniumplayer.ui.player.PlayerTheme;
 import com.muoniumplayer.render.skija.GlassBackdrop;
 import com.muoniumplayer.render.skija.SkijaFluidBackground;
 import com.muoniumplayer.render.skija.SkijaHost;
@@ -104,7 +104,7 @@ public final class DesktopPlayer {
                             SkijaHost.endFrame();
                         }
                         window.controls().paint(canvas, window.mouseX(), window.topY(), window.focused(),
-                                NCMTheme.isLightPreset());
+                                PlayerTheme.isLightPreset());
                         events.caret(caret);
                         context.flushAndSubmit(frame.surface, false);
                         if (check != null) check.frame(window, app, events);

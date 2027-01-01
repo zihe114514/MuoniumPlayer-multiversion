@@ -29,7 +29,7 @@
     {"type": "com.google.gson.internal.LinkedTreeMap"},
     {"type": "com.google.gson.internal.bind.JavaTimeTypeAdapters", "methods": [{"name": "<init>", "parameterTypes": []}]},
     {
-      "type": "com.muoniumplayer.core.management.FontManager",
+      "type": "com.muoniumplayer.render.assets.FontManager",
       "fields": [
         {"name": "actionIcon34"},
         {"name": "actionIcon38"},
@@ -80,10 +80,10 @@
         {"name": "youtubeIcon34"}
       ]
     },
-    {"type": "com.muoniumplayer.core.ncm.music.dto.Album", "fields": [{"name": "id"}, {"name": "name"}, {"name": "picUrl"}, {"name": "translatedName"}]},
-    {"type": "com.muoniumplayer.core.ncm.music.dto.Artist", "fields": [{"name": "aliasName"}, {"name": "id"}, {"name": "name"}, {"name": "translatedName"}]},
+    {"type": "com.muoniumplayer.player.model.Album", "fields": [{"name": "id"}, {"name": "name"}, {"name": "picUrl"}, {"name": "translatedName"}]},
+    {"type": "com.muoniumplayer.player.model.Artist", "fields": [{"name": "aliasName"}, {"name": "id"}, {"name": "name"}, {"name": "translatedName"}]},
     {
-      "type": "com.muoniumplayer.core.ncm.music.dto.Music",
+      "type": "com.muoniumplayer.player.model.Music",
       "fields": [
         {"name": "additionalTitle"},
         {"name": "album"},
@@ -100,8 +100,8 @@
         {"name": "translatedName"}
       ]
     },
-    {"type": "com.muoniumplayer.core.ncm.music.dto.PlayList", "fields": [{"name": "count"}, {"name": "coverUrl"}, {"name": "createTime"}, {"name": "creator"}, {"name": "description"}, {"name": "id"}, {"name": "name"}, {"name": "playCount"}]},
-    {"type": "com.muoniumplayer.core.ncm.music.dto.User", "fields": [{"name": "avatarUrl"}, {"name": "id"}, {"name": "name"}, {"name": "signature"}, {"name": "vip"}]},
+    {"type": "com.muoniumplayer.player.model.PlayList", "fields": [{"name": "count"}, {"name": "coverUrl"}, {"name": "createTime"}, {"name": "creator"}, {"name": "description"}, {"name": "id"}, {"name": "name"}, {"name": "playCount"}]},
+    {"type": "com.muoniumplayer.player.model.User", "fields": [{"name": "avatarUrl"}, {"name": "id"}, {"name": "name"}, {"name": "signature"}, {"name": "vip"}]},
     {"type": "com.muoniumplayer.desktop.DesktopPlayer", "jniAccessible": true, "methods": [{"name": "main", "parameterTypes": ["java.lang.String[]"]}]},
     {"type": "com.muoniumplayer.ffmpeg.bridge.FfmpegServiceProvider", "methods": [{"name": "<init>", "parameterTypes": []}]},
     {"type": "com.sun.crypto.provider.AESCipher$General", "methods": [{"name": "<init>", "parameterTypes": []}]},
@@ -1001,7 +1001,7 @@
     {"type": "sun.util.resources.cldr.TimeZoneNames"},
     {"type": "sun.util.resources.cldr.TimeZoneNames_en"},
     {"type": "sun.util.resources.cldr.TimeZoneNames_en_US"},
-    {"type": {"proxy": ["com.muoniumplayer.core.interfaces.User32Interface"]}},
+    {"type": {"proxy": ["com.muoniumplayer.api.services.User32Interface"]}},
     {"type": {"proxy": ["com.sun.jna.platform.win32.Crypt32"]}},
     {"type": {"proxy": ["com.sun.jna.platform.win32.Kernel32"]}}
   ]

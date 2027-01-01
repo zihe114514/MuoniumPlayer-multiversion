@@ -1,0 +1,72 @@
+package com.muoniumplayer.player;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/** Passive final-mix capture. Only a visible consumer schedules FFT; audio thread only copies PCM. */
+public final class AudioSpectrumAnalyzer {
+    public static final int BANDS = SpectrumTransform.BANDS;
+    private static final SpectrumCapture CAPTURE = new SpectrumCapture();
+    private static final SpectrumTransform TRANSFORM = new SpectrumTransform();
+    private static final float[] LEFT = new float[SpectrumCapture.SIZE], RIGHT = new float[SpectrumCapture.SIZE];
+    private static final float[] WORK = new float[BANDS];
+    private static final long[] METADATA = new long[2];
+    private static final AtomicBoolean PENDING = new AtomicBoolean();
+    private static volatile Frame latest = new Frame(new float[BANDS],0L);
+    private static boolean attached;
+    private static volatile boolean unavailable;
+    private static long nextAnalysis;
+    private static final Runnable ANALYZE = () -> {
+        try {
+            if (!CAPTURE.requested(System.nanoTime()) || !CAPTURE.copyTo(LEFT,RIGHT,METADATA)) return;
+            TRANSFORM.analyze(LEFT,RIGHT,(int)METADATA[0],WORK);
+            latest=new Frame(WORK.clone(),METADATA[1]);
+        } catch (Throwable failure) {
+            unavailable=true;
+            CAPTURE.suspend();
+        } finally { PENDING.set(false); }
+    };
+    private static final class Worker {
+        static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(1), task -> {
+            Thread thread=new Thread(task,"Muonium-Spectrum");
+            thread.setDaemon(true); thread.setPriority(Thread.MIN_PRIORITY); return thread;
+        });
+        static { EXECUTOR.allowCoreThreadTimeOut(true); }
+    }
+    public static final class Frame {
+        private final float[] bands;
+        public final long capturedAt;
+        private Frame(float[] bands,long capturedAt) { this.bands=bands; this.capturedAt=capturedAt; }
+        public void copyTo(float[] destination) { System.arraycopy(bands,0,destination,0,BANDS); }
+        /** 单个频段 0..1；越界一律给 0，调用方不用自己防。 */
+        public float band(int index) {
+            if (index < 0 || index >= BANDS) return 0f;
+            return bands[index];
+        }
+    }
+    private AudioSpectrumAnalyzer() { }
+    /** Render-thread entry point. At most one FFT task may be queued or executing. */
+    public static Frame requestFrame(long now) {
+        if (unavailable) return latest;
+        try {
+            if (!attached) {
+                // 输出观察者是单槽位：改走 EngineOutputTap 分发器，把槽让给多路监听
+                // （语音广播与频谱共用同一条最终混音 PCM）。
+                EngineOutputTap.install();
+                EngineOutputTap.addListener(CAPTURE::acceptLive);
+                attached=true;
+            }
+            CAPTURE.request(now);
+            if (now >= nextAnalysis && CAPTURE.hasFrame() && PENDING.compareAndSet(false,true)) {
+                nextAnalysis=now+33_333_333L;
+                try { Worker.EXECUTOR.execute(ANALYZE); }
+                catch (RuntimeException failure) { PENDING.set(false); throw failure; }
+            }
+        } catch (Throwable failure) { unavailable=true; CAPTURE.suspend(); }
+        return latest;
+    }
+    public static void suspend() { CAPTURE.suspend(); }
+}

@@ -1,6 +1,6 @@
 # MuoniumPlayer 桌面版
 
-Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/main/java/com/muoniumplayer/core/screens/ncm/NCMScreen.java) 绘制首页、导航、曲库、搜索、播放栏、歌词、队列和设置。安装版采用 GraalVM Native Image，用户无需另装 Java、Minecraft 或模组加载器。
+MuoniumPlayer Desktop 是独立的 Windows x64 音乐播放器。安装版使用 GraalVM Native Image，无需安装 Java、Minecraft 或模组加载器。
 
 ## 使用
 
@@ -13,18 +13,24 @@ Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/
 
 ## 桌面窗口
 
-[窗口按钮](src/main/java/com/muoniumplayer/desktop/WindowControls.java)负责绘制和命中，[窗口轮廓](src/main/java/com/muoniumplayer/desktop/WindowCorners.java)负责 Windows 圆角。共享播放器只向窗口提供顶栏空白区域并为三个按钮留位。桌面端的缩放作用在内容上，窗口边缘始终与播放器贴合。
+[窗口按钮](src/main/java/com/muoniumplayer/desktop/WindowControls.java)负责绘制和命中，[窗口轮廓](src/main/java/com/muoniumplayer/desktop/WindowCorners.java)负责 Windows 圆角。[播放器页面](src/main/java/com/muoniumplayer/ui/player/PlayerScreen.java) 为三个按钮留位，向窗口提供可拖动的顶栏空白区域。桌面端的缩放作用在内容上，窗口边缘始终与播放器贴合。
 
 ## 新功能改哪里
 
-| 要做的事 | 维护位置 |
-| --- | --- |
-| 修改界面和交互 | [共享页面](../muonium-common/src/main/java/com/muoniumplayer/core/screens/ncm) 和 [基础控件](../muonium-common/src/main/java/com/muoniumplayer/core/rendering/ui) |
-| 扩展播放、音源或曲库 | [共享播放与曲库](../muonium-common/src/main/java/com/muoniumplayer/core/ncm/music) |
-| 调整桌面窗口、输入或画布 | [桌面宿主](src/main/java/com/muoniumplayer/desktop) 和 [画布](src/main/java/com/muoniumplayer/render/skija/SkijaHost.java) |
-| 验证、编译原生代码、制作 MSI | [验证](src/diagnostics/java/com/muoniumplayer/desktop)、[原生入口](src/native)、[安装程序](packaging/windows) |
+桌面版有自己的主界面、配置、音源、播放、音频和安装程序。保留一个 Gradle 工程。可以把本目录单独复制到空目录构建，首次解析构建依赖需要联网或已准备好的 Gradle 缓存。
 
-音乐功能默认共用。游戏专属操作由 [PlayerControls.Game](../muonium-common/src/main/java/com/muoniumplayer/host/PlayerControls.java) 提供。游戏专属设置在共享设置模型标记，设置搜索也读取同一模型。桌面工程排除游戏引导界面和 HUD 工作室，保留播放器自己的歌词页与音效工作台。两个产品独立构建，已有安装需更新版本才能获得新代码。
+| 功能 | 入口 |
+| --- | --- |
+| 首页、搜索、曲库入口、底栏和队列 | [页面](src/main/java/com/muoniumplayer/ui/player/panels) · [通用控件](src/main/java/com/muoniumplayer/ui/components) |
+| 播放、切歌、队列、进度 | [播放器](src/main/java/com/muoniumplayer/player) · [时钟与监督](src/main/java/com/muoniumplayer/playback) |
+| 平台接入和用户资料 | [音源](src/main/java/com/muoniumplayer/source) · [资料与偏好](src/main/java/com/muoniumplayer/settings) |
+| 文件导入、下载和歌词 | [曲库](src/main/java/com/muoniumplayer/library) · [下载](src/main/java/com/muoniumplayer/download) · [歌词](src/main/java/com/muoniumplayer/lyrics) |
+| 声音、混音和解码 | [音频](src/main/java/com/muoniumplayer/audio) · [AUTOMIX](src/main/java/com/muoniumplayer/automix) · [FFmpeg](src/ffmpegBridge/java/com/muoniumplayer/ffmpeg/bridge) |
+| 应用启动与窗口 | [初始化](src/main/java/com/muoniumplayer/app) · [窗口与输入](src/main/java/com/muoniumplayer/desktop) · [Skija](src/main/java/com/muoniumplayer/render/skija) |
+| 全局设置和外观 | [设置模型](src/main/java/com/muoniumplayer/ui/settings/SettingsModel.java) · [主题](src/main/java/com/muoniumplayer/ui/player/PlayerTheme.java) |
+| 版本和安装包 | [版本号](src/main/resources/muonium/desktop.version) · [原生入口](src/native) · [打包](packaging/windows) |
+
+只需在 desktop.version 写入三段数字版本。开发版、设置页、程序属性和安装包使用同一版本号。更新时保留安装程序的 UpgradeCode 和应用资料目录。更多约定见[维护说明](AGENTS.md)。
 
 ## 本地构建
 
@@ -37,7 +43,7 @@ Windows x64 音乐播放器。使用同一份 [NCMScreen](../muonium-common/src/
 
 需要在真实可见窗口中检查按钮和圆角时，运行 .\gradlew.bat run --args=--verify-window。此命令使用独立的临时资料，在测试窗口中验证最小化、最大化、还原和关闭。
 
-check 校验共享界面的源码归属和无游戏类的独立类路径。verifyWindow 验证六种背景的 GPU 路径。verifyPlayer 启动真实窗口、音频和界面，使用临时资料目录、本地生成的静音 WAV 和同步文本，帧保存在 build/verified-player。背景预览仅用于绘图回归。
+check 会运行单元测试和 verifyDesktopIsolation，检查独立源码目录、播放器入口、资源和运行类路径。verifyWindow 验证六种背景的 GPU 路径。verifyPlayer 启动真实窗口、音频和界面，使用临时资料目录、本地生成的静音 WAV 和同步文本，帧保存在 build/verified-player。背景预览仅用于绘图回归。
 
 制作安装包需要 GraalVM Community for JDK 25、Visual Studio 2022 x64 C++ 工具链、Windows SDK 和 WiX Toolset 3.14.1。日常打包只需一条命令。Gradle 缓存齐全后可加 -Offline。
 
@@ -49,7 +55,7 @@ check 校验共享界面的源码归属和无游戏类的独立类路径。verif
 
 在 build/windows 的新目录中生成 MSI、SHA-256 文件、原生程序目录及读回结果。-Quick 选择更快的原生编译优化档，仍强制 --no-fallback。保留 Native Image 生成的 java.dll 和 jvm.dll 接口桥以及字体、图像和声音所用的本地库。
 
-原生编译使用 LWJGL 3.4.3 的 Java 17 JNI 实现。Java 25 的多版本覆盖会在启动时生成隐藏类。输入选择只作用于 nativeInputs。FFmpeg 使用同一份校验过的解码桥，改由 Native Image 直接编译提供者。内置 Rhino 支持解释执行。原生版不自动下载需要动态加载外部 JAR 的 Closure 编译器，依赖这类转译的第三方脚本不在本版验证范围内。反射或 JNI 的调用路径变化后，复核原生元数据并重跑相应页面，不能只运行普通 Java 测试。
+原生编译使用 LWJGL 3.4.3 的 Java 17 JNI 实现。Java 25 的多版本覆盖会在启动时生成隐藏类。输入选择只作用于 nativeInputs。FFmpeg 的 Windows x64 运行库和许可证随本目录维护，Native Image 直接编译解码提供者。内置 Rhino 支持解释执行。原生版不自动下载需要动态加载外部 JAR 的 Closure 编译器，依赖这类转译的第三方脚本不在本版验证范围内。反射或 JNI 的调用路径变化后，复核原生元数据并重跑相应页面，不能只运行普通 Java 测试。
 
 验证 MSI 时，在没有既有安装的测试账号下执行以下命令。它会真实安装到新的临时位置，比对每个文件，运行无外部 Java 环境的界面测试，随后卸载并检查无关文件仍在。安装测试不创建真实用户快捷方式，另从 MSI 表验证两个入口。
 

@@ -46,11 +46,9 @@ if ($VcVars) {
 }
 foreach ($tool in 'cl.exe','link.exe','rc.exe','editbin.exe') { Get-Command $tool -ErrorAction Stop | Out-Null }
 
-$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$shared = Join-Path $root 'muonium-common/src/main'
-$identity = Get-Content -Raw -LiteralPath "$shared/java/com/muoniumplayer/core/MuoniumPlayerExtension.java"
-if ($identity -notmatch 'public static final String VERSION = "(\d+\.\d+\.\d+)"') { throw 'Unknown player version' }
-$version = $Matches[1]
+$resources = Join-Path $PSScriptRoot 'src/main/resources'
+$version = (Get-Content -Raw -LiteralPath "$resources/muonium/desktop.version").Trim()
+if ($version -notmatch '^[0-9]+[.][0-9]+[.][0-9]+$') { throw 'Invalid desktop version' }
 $folder = New-Item -ItemType Directory -Force -Path $Destination
 $build = (New-Item -ItemType Directory -Path (Join-Path $folder.FullName ("$version-" + (Get-Date -Format 'yyyyMMdd-HHmmss')))).FullName
 $image = (New-Item -ItemType Directory -Path "$build/MuoniumPlayer").FullName
@@ -68,7 +66,7 @@ try {
     $sources = @(Get-ChildItem -LiteralPath 'src/native/java' -Filter '*.java' -Recurse -File | ForEach-Object FullName)
     & "$graal/bin/javac.exe" --add-modules org.graalvm.nativeimage -proc:none -encoding UTF-8 -cp $classpath -d $classes @sources
     if ($LASTEXITCODE) { throw 'Could not compile Native Image integration' }
-    & "$PSScriptRoot/packaging/windows/branding.ps1" -Version $version -Build $build -Shared $shared
+    & "$PSScriptRoot/packaging/windows/branding.ps1" -Version $version -Build $build -Resources $resources
 } finally { Pop-Location }
 
 Push-Location $image
@@ -93,7 +91,7 @@ try {
     foreach ($name in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll') {
         Copy-Item -LiteralPath "$graal/bin/$name" -Destination $image
     }
-    foreach ($name in 'LICENSE','NOTICE') { Copy-Item -LiteralPath "$root/$name" -Destination $image }
+    foreach ($name in 'LICENSE','NOTICE') { Copy-Item -LiteralPath "$PSScriptRoot/$name" -Destination $image }
     $legal = [System.Text.StringBuilder]::new()
     foreach ($module in 'java.base','java.desktop','java.logging','java.management','java.net.http',
                         'java.sql','java.xml','jdk.charsets','jdk.crypto.ec','jdk.localedata','jdk.unsupported') {

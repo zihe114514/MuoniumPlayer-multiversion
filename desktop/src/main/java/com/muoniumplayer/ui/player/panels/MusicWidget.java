@@ -1,0 +1,831 @@
+package com.muoniumplayer.ui.player.panels;
+
+import com.muoniumplayer.render.assets.FontManager;
+import com.muoniumplayer.player.CloudMusic;
+import com.muoniumplayer.player.PlaybackPresentation;
+import com.muoniumplayer.player.switching.CrossSourceSwitcher;
+import com.muoniumplayer.source.gdstudio.GdStudioMusicService;
+import com.muoniumplayer.library.LocalPlaylistStore;
+import com.muoniumplayer.source.bodian.BodianMusicService;
+import com.muoniumplayer.player.MusicPlatform;
+import com.muoniumplayer.player.MusicServices;
+import com.muoniumplayer.source.qishui.QishuiMusicService;
+import com.muoniumplayer.player.model.Music;
+import com.muoniumplayer.player.model.PlayList;
+import com.muoniumplayer.render.DownloadDynamicIsland;
+import com.muoniumplayer.render.FoliaLucideIcons;
+import com.muoniumplayer.render.PlayerQueueIcons;
+import com.muoniumplayer.render.SPlayerIcons;
+import com.muoniumplayer.render.TextureManager;
+import com.muoniumplayer.render.font.CFontRenderer;
+import com.muoniumplayer.render.texture.Textures;
+import com.muoniumplayer.ui.components.widgets.IconWidget;
+import com.muoniumplayer.ui.components.widgets.LabelWidget;
+import com.muoniumplayer.ui.components.widgets.LucideIconWidget;
+import com.muoniumplayer.ui.components.widgets.RoundedImageWidget;
+import com.muoniumplayer.ui.components.widgets.RoundedRectWidget;
+import com.muoniumplayer.ui.player.PlayerScreen;
+import com.muoniumplayer.ui.player.SPlayerStyle;
+import com.muoniumplayer.ui.player.SheetHeroRelay;
+import com.muoniumplayer.ui.player.SheetClock;
+import com.muoniumplayer.ui.player.TrackSelectionMotion;
+import com.muoniumplayer.util.Location;
+import com.muoniumplayer.util.other.multithreading.MultiThreadingUtil;
+
+import java.awt.*;
+
+/**
+ */
+public class MusicWidget extends RoundedRectWidget {
+
+    private static final double DEFAULT_COVER_LEFT_INSET = 30.0;
+    enum RowLayout { STANDARD, COMPACT }
+    // 歌单与单曲搜索共用行首几何。与行高 30、封面 24 一样，均为 GUI 逻辑单位。
+    static final double TRACK_LIST_SIDE_INSET = 6.0;
+    static final double TRACK_ROW_COVER_LEFT_INSET = 18.0;
+    static final double TRACK_INDEX_CENTER = TRACK_ROW_COVER_LEFT_INSET * .5;
+    private static final double PLAYING_WAVE_WIDTH = 9.0;
+    private static final double PLAYING_WAVE_COVER_GAP = 5.0;
+
+    /** 时长文本与行右边缘之间的留白。 */
+    private static final double DURATION_RIGHT_MARGIN = 8.0;
+    /** 右侧每一枚操作图标的边长。 */
+    private static final double ACTION_ICON_SIZE = 20.0;
+    /** 右侧控件彼此之间的间距。 */
+    private static final double ACTION_GAP = 4.0;
+    /** 一小时的毫秒数：到这个长度 {@link TrackRowText#formatDuration(long)} 才会多出小时位。 */
+    private static final long ONE_HOUR_MILLIS = 3600_000L;
+
+    private TrackSelectionMotion selectionMotion = new TrackSelectionMotion();
+    private PlaybackPresentation presentation = new PlaybackPresentation(null, null, 0L);
+    private boolean displaySelected;
+    private float rowHover, actions, batchReveal, waveMotion;
+    private float checkLevel = -1f;
+    private long lastOver, clickedAt;
+    private long contextRevision = -1;
+    private float contextLevel, queuedLevel = -1;
+
+    @Override
+    public void onRender(double mouseX, double mouseY) {
+        if (like != null) like.syncPermissions();
+        super.onRender(mouseX, mouseY);
+        // 父行的 isHovering 在按钮接管鼠标时为 false。用整行矩形保持操作区连续。
+        boolean over = testHovered(mouseX, mouseY) && (contextMenuHost == null || !contextMenuHost.isOpen());
+        long now = SPlayerStyle.frameNanos();
+        boolean menuOwner = contextMenuHost != null && contextMenuHost.isOpen()
+                && contextRevision == contextMenuHost.revision();
+        contextLevel = SPlayerStyle.approach(contextLevel, menuOwner ? 1 : 0);
+        if (contextLevel > 0) {
+            double inset = SPlayerStyle.px(1.5);
+            SPlayerStyle.stroke(getX() + inset, getY() + inset, getWidth() - inset * 2,
+                    getHeight() - inset * 2, SPlayerStyle.RADIUS_LG, SPlayerStyle.px(1.2),
+                    SPlayerStyle.a(SPlayerStyle.primary(), .55 * contextLevel, getAlpha()));
+        }
+        if (over) lastOver = now;
+        rowHover = SPlayerStyle.approach(rowHover, over ? 1f : 0f);
+        actions = SPlayerStyle.approach(actions, over || (lastOver != 0 && now - lastOver < 65_000_000L) ? 1f : 0f);
+        batchReveal = SPlayerStyle.approach(batchReveal, batch != null && batch.isActive() ? 1f : 0f);
+        float pulse = clickedAt == 0 ? 0f : Math.max(0f, 1f - Math.max(0L, now - clickedAt) / 160_000_000f);
+        if (pulse == 0f) clickedAt = 0;
+        rrHoverIndicator.setAlpha(displaySelected ? pulse : Math.max(rowHover, pulse));
+        rrHoverIndicator.setFillAlpha(.06f + .05f * pulse);
+    }
+
+    float actionOpacity() {
+        return .72f + .28f * Math.max(actions, contextLevel);
+    }
+    private double selectionEmphasis;
+    private long feedbackNanos;
+
+    public PlayList playList;
+    public Music music;
+    boolean coverLoaded = false;
+    /** 进场进度与那段落位矩阵，见 {@link PanelItemEntrance}。 */
+    private final PanelItemEntrance entrance = new PanelItemEntrance();
+    private int index;
+    private final RowStyle style;
+    private final RoundedRectWidget rrHoverIndicator;
+    private final RoundedRectWidget rrPlayingIndicator;
+    private final RoundedImageWidget cover;
+    private final LabelWidget lblMusicIndex, lblMusicName, lblMusicArtist, lblMusicDuration;
+    private final LikeButton like;
+    private double titleCenterY;
+    private Location coverLocation;
+    private long durationMillis = Long.MIN_VALUE;
+    private String durationLabel;
+    private double entranceEased = 1.0;
+    /** 第一次被渲染时向它领一个错峰号；{@code null} 表示这一行不做进场。 */
+    private PanelItemEntrance.RevealQueue entranceQueue;
+    private final double coverLeftInset;
+    private final boolean compactRow;
+    /**
+     * 承接右键菜单的宿主：由所在的页面提供，是页面<b>最后一个</b>子控件，所以盖在滚动区之上、
+     * 也最先吃到点击。为 {@code null} 时这一行不在任何有菜单的页面里（比如灵动岛搜索结果），
+     * 右键退回原来的「直接换源」。
+     */
+    private DropdownMenu contextMenuHost;
+
+    /** 批量选择会话；{@code null} 或未激活时这一行按常规画（序号位是数字，点击播放）。 */
+    private TrackBatch batch;
+
+    public void setBatch(TrackBatch batch) {
+        this.batch = batch;
+    }
+
+    /** 由页面在建行之后调用，把这一行的右键接到页面的菜单上。 */
+    public void setContextMenuHost(DropdownMenu host) {
+        if (contextMenuHost != host) contextRevision = -1;
+        this.contextMenuHost = host;
+    }
+
+    public MusicWidget(Music music, PlayList playList, int index) {
+        this(music, playList, index, RowLayout.STANDARD);
+    }
+
+    MusicWidget(Music initialMusic, PlayList playList, int initialIndex, RowLayout layout) {
+        super(0, 0, 0, 30);
+        this.music = initialMusic;
+        useClickBounds();
+        this.index = initialIndex;
+        this.playList = playList;
+        this.style = RowStyle.of(music, playList);
+        this.compactRow = layout == RowLayout.COMPACT;
+        this.coverLeftInset = compactRow ? TRACK_ROW_COVER_LEFT_INSET : DEFAULT_COVER_LEFT_INSET;
+
+        rrHoverIndicator = new RoundedRectWidget();
+        this.addChild(rrHoverIndicator);
+        rrHoverIndicator
+                .setAlpha(0f)
+                .setFillAlpha(.06f)
+                .setClickable(false);
+        // SPlayer 歌单行的悬停：hover:bg-on-surface/6。
+        rrHoverIndicator.setBeforeRenderCallback(() -> rrHoverIndicator
+                .setMargin(0)
+                .setRadius(SPlayerStyle.RADIUS_LG)
+                .setColor(SPlayerStyle.onSurface()));
+
+        rrPlayingIndicator = new RoundedRectWidget() {
+            @Override public void onRender(double mouseX, double mouseY) {
+                float opacity = getAlpha();
+                if (opacity < .01f) return;
+                int accent = PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT);
+                double glow = selectionMotion.burst() * .10 + selectionMotion.settledGlow() * .06;
+                // SPlayer 歌单行的「正在播放」：整行 bg-primary/14，歌名变主色（见歌名的回调）。
+                roundedRect(getX(), getY(), getWidth(), getHeight(), SPlayerStyle.RADIUS_LG,
+                        reAlpha(accent, (float) (opacity * (.14 + glow))));
+                // 只在点击后扫过一次；所有光片夹在本行内部，不溢出滚动区。
+                double sweep = selectionMotion.sweep();
+                if (sweep < 1.0) {
+                    double head = (getWidth() + 100) * sweep - 100;
+                    for (int part = 0; part < 12; part++) {
+                        double left = Math.max(4, head + part * 7);
+                        double right = Math.min(getWidth() - 4, head + part * 7 + 7);
+                        if (right > left) roundedRect(getX() + left, getY() + 2, right - left,
+                                getHeight() - 4, 0, reAlpha(accent,
+                                (float) (opacity * .13 * Math.sin((part + 1) / 13.0 * Math.PI) * (1 - sweep))));
+                    }
+                }
+                // 序号位让给状态动画：准备中为三颗呼吸点，起播后为三根均衡器音柱。
+                if (batchReveal >= 1f) return;
+                opacity *= 1f - batchReveal;
+                boolean moving = CloudMusic.isAudibleNow();
+                waveMotion = SPlayerStyle.approach(waveMotion, moving ? 1f : 0f);
+                double waveLeft = compactRow ? TRACK_INDEX_CENTER - PLAYING_WAVE_WIDTH * .5 : Math.max(0.0,
+                        coverLeftInset - PLAYING_WAVE_COVER_GAP - PLAYING_WAVE_WIDTH);
+                for (int bar = 0; bar < 3; bar++) {
+                    double wave = selectionMotion.pulse(bar);
+                    double height = presentation.preparing ? 2.5 : 3 + wave * 7 * waveMotion;
+                    roundedRect(getX() + waveLeft + bar * 3.5, getY() + (getHeight() - height) * .5,
+                            2, height, 1, reAlpha(accent,
+                            (float) (opacity * (presentation.preparing ? .4 + wave * .6 : 1))));
+                }
+            }
+        };
+        this.addChild(rrPlayingIndicator);
+        rrPlayingIndicator.setClickable(false);
+        rrPlayingIndicator.setBeforeRenderCallback(() -> rrPlayingIndicator
+                .setMargin(0).setRadius(SPlayerStyle.RADIUS_LG));
+
+        this.setBeforeRenderCallback(() -> {
+
+            // 只在这个 music 被渲染的时候才加载封面；GD 封面未就绪时下一帧重试
+            if (!coverLoaded) {
+                coverLoaded = this.loadCover();
+            }
+
+            this.setBounds(this.getParentWidth(), 30);
+            // SPlayer 的歌单行没有自己的底（也没有斑马纹）：静止时透出内容区底色，玻璃主题下
+            // 透出的就是内容区那层玻璃。只有悬停与正在播放两层高亮（见上面两个指示控件）。
+            // 走 setFillAlpha 而不是 setAlpha：歌名、歌手、徽标与右侧图标都是子控件。
+            this.setColor(SPlayerStyle.onSurface());
+            this.setFillAlpha(0f);
+
+            presentation = CloudMusic.playbackPresentation();
+            boolean selected = presentation.isSelected(music);
+            long now = SPlayerStyle.frameNanos();
+            double elapsed = feedbackNanos == 0 ? 16 : Math.min(100, Math.max(0, (now - feedbackNanos) / 1_000_000.0));
+            feedbackNanos = now;
+            if (selected) {
+                selectionMotion.update(presentation.displayKey(), presentation.requestNanos,
+                        presentation.preparing, now, SheetClock.speed());
+                // 点击第一帧就亮，而不是等若干帧指数逼近才知道自己选中了。
+                if (!displaySelected) selectionEmphasis = Math.max(.72, selectionEmphasis);
+            }
+            displaySelected = selected;
+            double target = selected ? 1 : 0;
+            if (selectionEmphasis != target) {
+                selectionEmphasis = target + (selectionEmphasis - target) * Math.exp(-elapsed / 80.0);
+                if (Math.abs(selectionEmphasis - target) < .004) selectionEmphasis = target;
+            }
+            rrPlayingIndicator.setAlpha((float) selectionEmphasis);
+            rrHoverIndicator.setHidden(false);
+
+            this.setRadius(SPlayerStyle.RADIUS_LG);
+        });
+
+        this.setOnClickCallback((x, y, i) -> {
+            if (i == 0 || i == 1 || i == 2) clickedAt = SPlayerStyle.frameNanos();
+
+            // 批量模式下整行点击是「勾选 / 取消勾选」，不是播放；右键与中键保持原样。
+            if (i == 0 && this.batch != null && this.batch.isActive()) {
+                this.batch.toggle(this.music);
+                return true;
+            }
+            if (i == 0) {
+                var tracks = playList.playableTracks();
+                if (playList.isLocalPlaylist() && (index < 0 || index >= tracks.size()
+                        || tracks.get(index) != music)) return true;
+                CloudMusic.currentPlaylistContext = playList.isSearchMode() ? null : playList;
+                if (playList.isPersonalFm()) {
+                    CloudMusic.playFm(playList.getMusics(), index);
+                } else if (playList.isSearchResultList()) {
+                    // 搜索结果不顺着搜索排序往下播，改为接用户的"最近播放"。
+                    CloudMusic.playFromSearchSelection(this.music, playList.getMusics(), index);
+                } else if (playList.hasPreview()) {
+                    CloudMusic.playPlaylist(playList, index);
+                } else {
+                    CloudMusic.play(playList.getMusics(), index);
+                }
+            } else if (i == 1) {
+                // 右键 = 歌曲操作菜单（SPlayer 的 SContextMenu）：播放 / 下一首播放 / 添加到歌单 /
+                // 从歌单移除 / 换源 / 同名搜索 / 喜欢 / 复制。原先独占右键的「换源」现在是其中一项。
+                if (this.contextMenuHost != null) {
+                    TrackMenu.showOnRow(this.contextMenuHost, this.music, playList, index, this, x, y);
+                    if (contextMenuHost.isOpen()) contextRevision = contextMenuHost.revision();
+                } else {
+                    CrossSourceSwitcher.requestManualSwitch(this.music, playList, index);
+                }
+            } else if (i == 2) {
+                // 中键 = 给这一行手动选词（保持不变）。弹窗只认这一行的这首歌：预览时钟停住、
+                // 钉词也只写它的 stableKey。
+                PlayerScreen.getInstance().openLyricSearch(this.music);
+            }
+
+            return true;
+        });
+
+        coverLocation = LibraryCovers.location(music);
+        cover = new RoundedImageWidget(() -> coverLocation, 0, 0, 0, 0);
+        this.addChild(cover);
+        cover.fadeOnArrival(alpha -> SPlayerStyle.approach((float) alpha, 1f));
+        cover.setLinearFilter(true);
+        cover.setBeforeRenderCallback(() -> {
+            cover.setRadius(SPlayerStyle.RADIUS_MD);
+            cover.setBounds(24, 24);
+            cover.centerVertically();
+            cover.setPosition(this.coverLeftInset, cover.getRelativeY());
+            if ((this.music.isLocal() || this.playList != null && this.playList.isSearchResultList()) && cover.getWidgetAlpha() < .99f) {
+                SPlayerStyle.fill(cover.getX(), cover.getY(), 24, 24, SPlayerStyle.RADIUS_MD,
+                        SPlayerStyle.a(SPlayerStyle.onSurface(), .07, getAlpha()));
+                SPlayerIcons.draw(SPlayerIcons.MUSIC, cover.getX() + 12, cover.getY() + 12, 11,
+                        SPlayerStyle.a(SPlayerStyle.onSurfaceVariant(), .55, getAlpha()));
+            }
+        });
+        cover.setClickable(false);
+
+        lblMusicIndex = new LabelWidget();
+        updateIndexLabel();
+        this.addChild(lblMusicIndex);
+
+        lblMusicIndex.setBeforeRenderCallback(() -> {
+            // 批量模式下序号让位给复选框。
+            float number = displaySelected ? 0f : (float) (1.0 - selectionEmphasis);
+            lblMusicIndex.setAlpha(number * (1f - batchReveal) * (1f - rowHover));
+            if (displaySelected)
+                lblMusicIndex.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            else
+                lblMusicIndex.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            lblMusicIndex.centerVertically();
+            double indexX = compactRow
+                    ? TRACK_INDEX_CENTER - lblMusicIndex.getWidth() * .5
+                    : cover.getRelativeX() - 4 - lblMusicIndex.getWidth();
+            lblMusicIndex.setPosition(indexX, lblMusicIndex.getRelativeY());
+        });
+
+        lblMusicIndex.setClickable(false);
+
+        // 序号、悬停播放、播放波形和批量选择共享紧凑行的列中心。
+        RoundedRectWidget batchCheckbox = new RoundedRectWidget() {
+            @Override
+            public void onRender(double mouseX, double mouseY) {
+                TrackBatch batch = MusicWidget.this.batch;
+                float alpha = this.getAlpha();
+                if (rowHover > 0f && !displaySelected && batchReveal < 1f) {
+                    double cx = compactRow ? TRACK_INDEX_CENTER : (coverLeftInset - 4) * .5;
+                    double cy = getY() + getHeight() * .5;
+                    double size = Math.min(11, coverLeftInset - 4);
+                    double over = rowHover * (1 - selectionEmphasis) * (1 - batchReveal);
+                    SPlayerStyle.circle(getX() + cx, cy, Math.min(size * .78, cx - 1) * over,
+                            SPlayerStyle.a(SPlayerStyle.primary(), .13 * over, alpha));
+                    SPlayerIcons.draw(SPlayerIcons.PLAY, getX() + cx + .35 * rowHover, cy,
+                            size * (.68 + .32 * rowHover), SPlayerStyle.a(SPlayerStyle.primary(),
+                                    rowHover * (1 - selectionEmphasis) * (1 - batchReveal), alpha), true);
+                }
+                if (batch == null || batchReveal <= 0) return;
+                alpha *= batchReveal;
+                float target = batch.isSelected(MusicWidget.this.music) ? 1f : 0f;
+                checkLevel = checkLevel < 0 ? target : SPlayerStyle.approach(checkLevel, target);
+                double box = 12.0;
+                double radius = 3.0;
+                double centerX = compactRow ? TRACK_INDEX_CENTER : coverLeftInset - 4.0 - box * .5;
+                double left = centerX - box * .5;
+                double top = (MusicWidget.this.getHeight() - box) * .5;
+                // 换算到屏幕坐标再画：上面的 left/top 是行内坐标，要加上本控件此刻的绝对原点。
+                // SPlayerStyle.fill/stroke 与 roundedRect 一样收的是屏幕坐标 —— 直接修行内坐标会画到
+                // 屏幕左上角，行首就什么都没有。
+                double x = MusicWidget.this.getX() + left;
+                double y = MusicWidget.this.getY() + top;
+                if (checkLevel > 0f) {
+                    SPlayerStyle.fill(x, y, box, box, radius, SPlayerStyle.a(SPlayerStyle.primary(), checkLevel, alpha));
+                }
+                if (checkLevel < 1f) {
+                    // 未选中态：用四条 fill 画一个镂空的方框（中间透出行自己的背景）。
+                    // 不能用 SPlayerStyle.stroke：行是在滚动区的模板裁剪里渲染的，那期间
+                    // SkijaClip.recording() 为真，stroke 直接返回、一条线都画不出来；fill 走形状登记，
+                    // 由裁剪器回放，所以画得出。也不靠「外框实心 + 内框填页面底色」——
+                    // 行悬停/选中时底色会变，内框填固定色会在行上留一个补丁。
+                    double border = 1.5;
+                    int ink = SPlayerStyle.a(SPlayerStyle.onSurface(), .55 * (1 - checkLevel), alpha);
+                    double inner = box - border * 2.0;
+                    SPlayerStyle.fill(x, y, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + box - border, box, border, border * .5, ink);
+                    SPlayerStyle.fill(x, y + border, border, inner, 0, ink);
+                    SPlayerStyle.fill(x + box - border, y + border, border, inner, 0, ink);
+                }
+                if (checkLevel > 0f) {
+                    SPlayerIcons.draw(SPlayerIcons.CHECK, MusicWidget.this.getX() + centerX, y + box * .5,
+                            box * (.44 + .31 * checkLevel), SPlayerStyle.a(SPlayerStyle.onPrimary(), .96 * checkLevel, alpha));
+                }
+            }
+        };
+        // 控件自己铺满整行：它的绘制全走屏幕坐标，bounds 只决定「这一帧要不要渲染它」。
+        batchCheckbox.setBeforeRenderCallback(() -> batchCheckbox.setBounds(
+                MusicWidget.this.getWidth(), MusicWidget.this.getHeight()));
+        this.addChild(batchCheckbox);
+        batchCheckbox.setClickable(false);
+
+        TrackBadges badges = new TrackBadges(style.dirty);
+        if (style.vip) badges.add("VIP", TrackBadges.Tone.ACCENT, false);
+        if (style.trial || style.apple) badges.add("试听", TrackBadges.Tone.MUTED, true);
+        if (style.digital) badges.add("专辑", TrackBadges.Tone.MUTED, false);
+        if (style.cloud) badges.add("网盘", TrackBadges.Tone.MUTED, false);
+        if (style.quality != null && !style.quality.isEmpty()) badges.add(style.quality, TrackBadges.Tone.ACCENT, false);
+        if (!style.gdLabel.isEmpty()) badges.add(style.gdLabel, TrackBadges.Tone.SOURCE, false);
+        if (style.dolby) badges.add("全景声", TrackBadges.Tone.ATMOS, false);
+        if (style.instrumental) badges.add("伴奏", TrackBadges.Tone.MUTED, false);
+
+        lblMusicName = new LabelWidget(TrackRowText.title(music), FontManager.pf14bold);
+        this.addChild(lblMusicName);
+        lblMusicName.setWidthLimitType(LabelWidget.WidthLimitType.SCROLL).setBeforeRenderCallback(() -> {
+            lblMusicName.setColor(displaySelected ? SPlayerStyle.primary() : SPlayerStyle.onSurface());
+            double left = cover.getRelativeX() + cover.getWidth() + 4;
+            CFontRenderer titleFont = lblMusicName.getFont();
+            double height = titleFont == null ? lblMusicName.getHeight() : titleFont.getFontHeight();
+            titleCenterY = (getHeight() - height) * .5 - 2;
+            lblMusicName.setPosition(left, titleCenterY - badges.titleInkCenter(titleFont, lblMusicName.getLabel(), height));
+            // 试听状态随登录与播放变化。复用行只读当前曲目，隐藏的标签不再占位。
+            boolean trial = (style.trial && (QishuiMusicService.vipContentRestrictedToTrial()
+                    || this.music.isQishuiTrialResolve())) || (style.apple && this.music.isApplePreviewOnly());
+            double space = Math.max(0, getWidth() - left - rightActionsReserve());
+            String source = this.music.getUnblockedSourceLabel();
+            double used = badges.layout(space - 40, trial, unblockBadgeText(this.music, source), !source.isEmpty());
+            lblMusicName.setMaxWidth(space - used);
+        });
+        this.addChild(badges);
+        badges.setBeforeRenderCallback(() -> badges.setPosition(
+                lblMusicName.getRelativeX() + lblMusicName.getWidth(), titleCenterY - badges.getHeight() * .5));
+
+        lblMusicArtist = new LabelWidget(TrackRowText.artistLine(music), FontManager.pf14);
+        this.addChild(lblMusicArtist);
+
+        lblMusicArtist
+                .setWidthLimitType(LabelWidget.WidthLimitType.SCROLL)
+                .setBeforeRenderCallback(() -> {
+                    if (displaySelected)
+                        lblMusicArtist.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+                    else
+                        lblMusicArtist.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+                    lblMusicArtist.centerVertically();
+                    lblMusicArtist.setPosition(cover.getRelativeX() + cover.getWidth() + 4, lblMusicArtist.getRelativeY() + lblMusicArtist.getHeight() * .5 + 2);
+                    lblMusicArtist.setMaxWidth(this.getWidth() - (cover.getRelativeX() + cover.getWidth() + 4 + rightActionsReserve()));
+                });
+
+        lblMusicArtist.setClickable(false);
+
+        // 第三方源在搜索响应中不返回时长；时长是在
+        // 解码过程中测量的，因此标签实时读取该值，而不是在构建时固定为 00:00。
+        lblMusicDuration = new LabelWidget(this::durationText, FontManager.pf14bold);
+        this.addChild(lblMusicDuration);
+        lblMusicDuration.setBeforeRenderCallback(() -> {
+            if (displaySelected)
+                lblMusicDuration.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.PRIMARY_TEXT));
+            else
+                lblMusicDuration.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            lblMusicDuration.centerVertically();
+            lblMusicDuration.setPosition(this.getWidth() - 8 - lblMusicDuration.getWidth(), lblMusicDuration.getRelativeY());
+        });
+        lblMusicDuration.setClickable(false);
+
+        // ===== 收藏：歌曲喜欢/取消喜欢 + 加入歌单 =====
+        // 酷狗也走这两个按钮。原先它们被写死成 music.isNetease()，所以切到酷狗后整排收藏控件
+        // 直接消失——不是"点了没反应"，是根本没画出来。现在改成"当前源是否支持收藏"。
+
+        final boolean playlistAddable = style.addable;
+        // 红心那一颗（描边与实心红心两态、爆心、取消收藏的二次确认）整个交给 {@link LikeButton}，
+        // 私人 FM 的 hero 卡用的是同一份。这里只报位置：挂在固定的时长槽位左边缘上，而不是时长
+        // 标签的左边缘 —— 后者宽度随数字变化，会让每一行的图标列各自漂移，上下两行对不齐。
+        like = new LikeButton(this, music,
+                () -> actionsAnchorX(lblMusicDuration) - ACTION_GAP - LikeButton.BOX);
+
+        // 图标走字体（player-action-icons U+E113 方框加号）而不是 playlist.png：字形按实际字号
+        // 运行时生成，不再受离线烘图的尺寸/裁切影响，也和相邻的「下一首播放」共用同一套墨迹对齐。
+        IconWidget btnAddToPlaylist = PlayerQueueIcons.newAddToPlaylistButton(20);
+        this.addChild(btnAddToPlaylist);
+        btnAddToPlaylist.setShouldOverrideMouseCursor(true);
+        btnAddToPlaylist.useClickBounds();
+        btnAddToPlaylist.setTooltip("加入歌单");
+        btnAddToPlaylist.setHidden(!playlistAddable);
+        btnAddToPlaylist.setClickable(playlistAddable);
+        btnAddToPlaylist.setBeforeRenderCallback(() -> {
+            btnAddToPlaylist.setAlpha(actionOpacity());
+            btnAddToPlaylist.setColor(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT));
+            btnAddToPlaylist.centerVertically();
+            // 未登录时红心不参与绘制，隐藏控件的坐标可能仍为零。
+            double right = like.isLikeable() ? like.getRelativeX() : actionsAnchorX(lblMusicDuration);
+            btnAddToPlaylist.setPosition(right - ACTION_GAP - btnAddToPlaylist.getWidth(),
+                    btnAddToPlaylist.getRelativeY());
+        });
+        btnAddToPlaylist.setOnClickCallback((x, y, button) -> {
+            if (button != 0 || !playlistAddable)
+                return false;
+            // 这块板从「+」飞到弹窗顶部那行歌名上：它要说的是「你要动的是这一首」，
+            // 而那枚「+」本身就是「给这一首加进去」—— 两者是同一个操作的两端。
+            PlayerScreen.getInstance().openAddToPlaylist(music, SheetHeroRelay.from(
+                    btnAddToPlaylist.getX(), btnAddToPlaylist.getY(),
+                    btnAddToPlaylist.getWidth(), btnAddToPlaylist.getHeight(), 5.0,
+                    () -> PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT)));
+            return true;
+        });
+
+        // ===== 下一首播放：把这首歌插到当前歌曲之后，按点击顺序排队 =====
+        // 对所有源都可用，而不仅限于网易云：它只重排本地播放队列，因此它
+        // 不需要任何账户或 API。
+        // 图标走字体（player-queue-icons U+E309）而不是贴图：烘成 PNG 的那一版把字形放大并裁掉了
+        // 一角，且每个播放器缩放下都要重新采样。
+        IconWidget btnPlayNext = PlayerQueueIcons.newPlayNextButton(20);
+        this.addChild(btnPlayNext);
+        btnPlayNext.setShouldOverrideMouseCursor(true);
+        btnPlayNext.useClickBounds();
+        btnPlayNext.setTooltip(() -> queuedLevel >= .5f ? "已在待播队列中" : "下一首播放");
+        btnPlayNext.setBeforeRenderCallback(() -> {
+            boolean queued = CloudMusic.isQueuedNext(music);
+            float target = queued ? 1f : 0f;
+            queuedLevel = queuedLevel < 0 ? target : SPlayerStyle.approach(queuedLevel, target);
+            btnPlayNext.setAlpha(Math.max(queuedLevel, actionOpacity()));
+            btnPlayNext.setColor(SPlayerStyle.mix(PlayerScreen.getColor(PlayerScreen.ColorType.SECONDARY_TEXT),
+                    PlayerScreen.getColor(PlayerScreen.ColorType.ACCENT), queuedLevel));
+            btnPlayNext.centerVertically();
+            // 图标列从右往左是「时长槽位 ← 收藏 ← 加入歌单 ← 下一首」。取最靠右那个可见控件当锚点：
+            // 隐藏的控件位置不可靠（B 站就只有收藏没有加入歌单，全不支持的源两个都没有），
+            // 回退到固定的时长槽位会让下一首图标压到红心身上。
+            double anchorX = playlistAddable ? btnAddToPlaylist.getRelativeX()
+                    : like.isLikeable() ? like.getRelativeX()
+                    : actionsAnchorX(lblMusicDuration);
+            btnPlayNext.setPosition(anchorX - ACTION_GAP - btnPlayNext.getWidth(), btnPlayNext.getRelativeY());
+            if (queuedLevel > 0) {
+                double size = btnPlayNext.getWidth();
+                double radius = size * (.33 + .12 * queuedLevel);
+                SPlayerStyle.circle(btnPlayNext.getX() + size * .5, btnPlayNext.getY() + btnPlayNext.getHeight() * .5,
+                        radius, SPlayerStyle.a(SPlayerStyle.primary(), .13 * queuedLevel, getAlpha()));
+            }
+        });
+        btnPlayNext.setOnClickCallback((x, y, button) -> {
+            if (button != 0)
+                return false;
+            if (CloudMusic.playNextResult(music) == CloudMusic.PlayNextResult.QUEUED) {
+                PlayerScreen.getInstance().flyToQueue(btnPlayNext.getX() + btnPlayNext.getWidth() * .5,
+                        btnPlayNext.getY() + btnPlayNext.getHeight() * .5);
+            }
+            return true;
+        });
+
+        // ===== 从当前自建歌单移除 =====
+        if (canRemoveFromPlaylist(playList)) {
+            LucideIconWidget btnRemoveFromList = new LucideIconWidget(() -> FoliaLucideIcons.CLOSE,
+                    () -> "✕", FontManager.pf14bold, 0, 0, ACTION_ICON_SIZE, ACTION_ICON_SIZE);
+            this.addChild(btnRemoveFromList);
+            btnRemoveFromList.setTooltip("从歌单移除");
+            btnRemoveFromList.useClickBounds();
+            btnRemoveFromList.setBeforeRenderCallback(() -> {
+                btnRemoveFromList.setAlpha(actionOpacity());
+                btnRemoveFromList.centerVertically();
+                btnRemoveFromList.setPosition(btnPlayNext.getRelativeX() - ACTION_GAP
+                        - btnRemoveFromList.getWidth(), btnRemoveFromList.getRelativeY());
+                // 只在悬停时提亮：常驻一枚深色叉号排在行尾，会被读成「这一行有什么不对」。
+                btnRemoveFromList.setColor(PlayerScreen.getColor(btnRemoveFromList.isHovering()
+                        ? PlayerScreen.ColorType.PRIMARY_TEXT : PlayerScreen.ColorType.SECONDARY_TEXT));
+            });
+            btnRemoveFromList.setOnClickCallback((x, y, button) -> {
+                if (button != 0) return false;
+                if (playList.isLocalPlaylist()) {
+                    Music target = music;
+                    LocalPlaylistStore.edit(() -> LocalPlaylistStore.removeTrack(playList, target),
+                            (removed, failure) -> TrackBatch.removed(playList, target, Boolean.TRUE.equals(removed)));
+                    return true;
+                }
+                TrackMenu.removeBodianTrack(this.music, playList);
+                return true;
+            });
+        }
+    }
+
+    /** Only rows with the same badge geometry and action set share a child tree. */
+    record RowStyle(boolean dirty, boolean digital, boolean vip, boolean trial, boolean apple,
+                    boolean cloud, boolean dolby, boolean instrumental, String quality, String gdLabel,
+                    boolean likeable, boolean addable, boolean removable) {
+        static RowStyle of(Music music, PlayList list) {
+            boolean digital = music.isDigitalAlbumTrack();
+            return new RowStyle(music.isDirty(), digital, music.hasVipRestriction() && !digital,
+                    music.isQishui() && music.hasVipRestriction(), music.isApple(), music.isCloudSong(),
+                    music.isDolbyAtmos(), music.isInstrumental(), music.getHighestQualityLabel(),
+                    music.isGd() ? GdStudioMusicService.displayName(music.getGdPlatform()) : "",
+                    LikeButton.canFavourite(music) && (list == null || !list.isReadOnlySelection()),
+                    canAddToPlaylist(music) && (list == null || !list.isReadOnlySelection()),
+                    canRemoveFromPlaylist(list));
+        }
+    }
+
+    RowStyle rowStyle() { return style; }
+    int sourceIndex() { return index; }
+
+    private void updateIndexLabel() {
+        String number = String.valueOf(index + 1);
+        CFontRenderer font = FontManager.pf14bold;
+        if (compactRow && number.length() >= 4) {
+            font = number.length() == 4 ? FontManager.pf12bold : FontManager.pf10bold;
+        }
+        lblMusicIndex.setLabel(number);
+        lblMusicIndex.setFont(font);
+        // 复用行的第一帧也要按新序号居中，不能等 LabelWidget 画完才得到宽高。
+        if (font != null) lblMusicIndex.setBounds(font.getStringWidthD(number), font.getStringHeight(number));
+    }
+
+    void moveToIndex(int sourceIndex) {
+        if (index == sourceIndex) return;
+        index = sourceIndex;
+        updateIndexLabel();
+    }
+
+    private String durationText() {
+        long duration = music.getDuration();
+        if (durationLabel == null || durationMillis != duration) {
+            durationMillis = duration;
+            durationLabel = TrackRowText.formatDuration(duration);
+        }
+        return durationLabel;
+    }
+
+    void rebind(Music song, int sourceIndex) {
+        resetForReuse();
+        music = song;
+        index = sourceIndex;
+        coverLocation = LibraryCovers.location(song);
+        coverLoaded = false;
+        cover.fadeIn();
+        updateIndexLabel();
+        lblMusicName.setLabel(TrackRowText.title(song));
+        lblMusicArtist.setLabel(TrackRowText.artistLine(song));
+        like.rebind(song);
+        displaySelected = false;
+        selectionEmphasis = 0;
+        feedbackNanos = 0;
+        rowHover = actions = waveMotion = 0f;
+        checkLevel = -1f;
+        batchReveal = batch != null && batch.isActive() ? 1f : 0f;
+        lastOver = clickedAt = 0;
+        contextRevision = -1;
+        contextLevel = 0;
+        queuedLevel = -1;
+        selectionMotion = new TrackSelectionMotion();
+        rrHoverIndicator.setAlpha(0f);
+        rrPlayingIndicator.setAlpha(0f);
+        entrance.reset();
+        entranceQueue = null;
+        entranceEased = 1;
+        setAlpha(1f);
+        setTransformations(null);
+    }
+
+    float coverOpacity() { return cover.getWidgetAlpha(); }
+    void restoreCoverOpacity(float alpha) { cover.setAlpha(alpha); }
+    boolean entranceStarted() { return entrance.isStarted(); }
+
+    /**
+     * 「加入歌单」该不该画出来。
+     *
+     * <p>弹的是网易云歌单选择框，一首 B 站稿件塞不进去，所以只有落在网易云曲库里的源才开放。
+     * 例外是本机自建歌单：它的曲目存在本地、取流按逐曲的 {@code source} 分支走，任何源的歌都放得进 ——
+     * 所以只要用户手上有一张本地单，这颗按钮对他就是有效的，不该因为当前源不支持云端歌单就藏掉。</p>
+     */
+    /** 包内可见：歌曲右键菜单与行上的「加入歌单」按钮共用这一条能力判定。 */
+    static boolean canAddToPlaylist(Music music) {
+        return music != null && (music.isNetease() || music.isQQ() || music.isKuGou()
+                || music.isBodian() || LocalPlaylistStore.hasAny());
+    }
+
+    /** 包内可见：歌曲右键菜单与行上的「✕」共用这一条能力判定。 */
+    static boolean canRemoveFromPlaylist(PlayList playlist) {
+        if (playlist != null && playlist.isReadOnlySelection()) return false;
+        if (playlist == null) return false;
+        if (playlist.isLocalPlaylist()) return true;
+        return playlist.getPlatform() == MusicPlatform.BODIAN
+                && playlist.getPlatformPlaylistId() != null
+                && playlist.getPlatformPlaylistId().startsWith("pl-5-")
+                && !BodianMusicService.isVirtualPlaylistId(playlist.getPlatformPlaylistId())
+                && MusicServices.isLoggedIn(MusicPlatform.BODIAN);
+    }
+
+    /**
+     * 让曲目行有一次进场：淡入 + 从下方落进来 + 微微放大。
+     *
+     * <p>动作本身在 {@link PanelItemEntrance} 里（主页的歌单卡片用的是同一套）。位移与缩放全走
+     * 矩阵，不改动它们真实的布局边界（从而保持滚动和点击检测的稳定）。</p>
+     *
+     * <p>这里只挂发号器，不立刻起算：{@code ScrollPanel} 不渲染视口外的行，所以本控件第一次被
+     * 渲染就是它刚滚进视口的那一帧。建页时就把号发完的话，下面的行在你滚到它之前早演完了。</p>
+     */
+    public MusicWidget setEntranceAnimation(PanelItemEntrance.RevealQueue queue) {
+        this.entranceQueue = queue;
+        this.entranceEased = 0.0;
+        this.setAlpha(0f);
+        this.setTransformations(() -> {
+            this.updateEntranceAnimation();
+            PanelItemEntrance.applyTransform(this.entranceEased);
+        });
+        return this;
+    }
+
+    private void updateEntranceAnimation() {
+        if (!this.entrance.isStarted()) {
+            if (this.entranceQueue == null) return;
+            this.entrance.begin(this.entranceQueue, this.entranceQueue.nextDelayMillis());
+        }
+        if (entrance.isFinished()) {
+            return;
+        }
+
+        this.entranceEased = entrance.tick();
+        this.setAlpha((float) this.entranceEased);
+        if (entrance.isFinished()) {
+            // 摘掉变换：一首 200 行的歌单不该为已经停住的行一直付一次 pushMatrix。
+            this.setTransformations(null);
+        }
+    }
+
+    private void finishEntranceAnimation() {
+        this.entrance.finishImmediately();
+        this.entranceEased = 1.0;
+        this.setAlpha(1f);
+        this.setTransformations(null);
+    }
+
+    /** Do not bring a half-transparent row back when fast scrolling reverses direction. */
+    @Override
+    public void onViewportExit() {
+        rowHover = actions = waveMotion = 0f;
+        lastOver = clickedAt = 0;
+        contextRevision = -1;
+        contextLevel = 0;
+        queuedLevel = -1;
+        if (!this.entrance.isFinished()) {
+            this.finishEntranceAnimation();
+        }
+    }
+
+    /** Finish the row before its parent page is dropped by an interrupted navigation. */
+    @Override
+    public void finishTransientAnimations() {
+        this.finishEntranceAnimation();
+        this.entranceQueue = null;
+        super.finishTransientAnimations();
+    }
+
+    /**
+     * 时长文本占用的固定槽位宽度。
+     *
+     * <p>时长用的是比例字体：pf14bold 里 {@code '1'} 只有 3.5 逻辑像素，{@code '0'} / {@code '8'} 是 5.0，
+     * 于是同样五个字符的 {@code "11:11"} 量出来 16.0、{@code "00:00"} 量出来 22.0，宽度能差 6 个逻辑像素。
+     * 右侧那几枚图标原来是一路挂在时长标签左边缘上的，因此每一行的图标列都跟着自己那首歌的数字宽度
+     * 左右漂移，上下相邻两行就对不齐——尤其是列表末尾几行凑在一起时最明显。</p>
+     *
+     * <p>这里按"用最宽的那个数字铺满模板"算出一个固定槽位：图标挂在槽位左边缘，列因此是死的；时长文本
+     * 本身仍然右对齐贴着行的右边缘（数字按右边缘对齐，与主流播放器一致）。宽度是从字体现量的，以后换
+     * 字体或改字号都会自己跟着变，不留经验常数。</p>
+     *
+     * <p>是否留出小时位按这一行自己的时长决定。一个歌单里"有小时"基本是全有或全无（普通歌单一首都没有，
+     * 混音 / 播客歌单全都有），所以两种常见情况下都是完美对齐；极少数混排歌单里也只是退回到原来的行为，
+     * 不会比现在更差，而给每一行都无条件留出小时位会白扔 12 个逻辑像素。</p>
+     *
+     * <p>刻意做成包级可见而不是私有：这条算式的正确性完全取决于字体的真实度量，需要能离线量。</p>
+     */
+    static double durationSlotWidth(boolean withHours) {
+        CFontRenderer fr = FontManager.pf14bold;
+        double digit = 0.0;
+        for (char c = '0'; c <= '9'; c++) {
+            digit = Math.max(digit, fr.getCharWidth(c, '\0'));
+        }
+        double colon = fr.getCharWidth(':', '\0');
+        return digit * (withHours ? 6 : 4) + colon * (withHours ? 2 : 1);
+    }
+
+    private double durationSlotWidth(LabelWidget lblMusicDuration) {
+        // 再拿标签自己的实测宽度兜一层底：字形是懒加载的，首帧 getCharWidth 会返回 0；万一以后
+        // formatDuration 的格式变了，槽位也不会窄到把文本压进图标底下。
+        return Math.max(durationSlotWidth(this.music.getDuration() >= ONE_HOUR_MILLIS),
+                lblMusicDuration.getWidth());
+    }
+
+    /** 右侧图标列的锚点，也就是时长槽位的左边缘。 */
+    private double actionsAnchorX(LabelWidget lblMusicDuration) {
+        return this.getWidth() - DURATION_RIGHT_MARGIN - durationSlotWidth(lblMusicDuration);
+    }
+
+    /**
+     * 右侧那一组控件（时长 + 图标）实际占掉的宽度，标题与艺术家按它留白。
+     *
+     * <p>原先这里写的是固定 {@code 80 / 40}。那是「加入歌单」与「下一首播放」两枚图标加进来之前的数字，
+     * 现在实际占用是 102 / 54，于是长标题会一直滑到图标底下（标题用的是滚动式限宽，看起来就是文字从图标
+     * 下面穿过去）。改成和图标锚点同一套算式之后，两边永远一致。</p>
+     */
+    private double rightActionsReserve() {
+        double slot = durationSlotWidth(this.music.getDuration() >= ONE_HOUR_MILLIS);
+        // 「下一首」人人都有，另外几枚按各自的开关数。之前这里写死成 isNetease() ? 3 : 1，
+        // 于是酷狗/B 站画了三枚却只留一枚的宽度，长标题会滑到图标底下。
+        boolean readOnly = this.playList != null && this.playList.isReadOnlySelection();
+        int iconCount = 1 + (!readOnly && canAddToPlaylist(this.music) ? 1 : 0)
+                + (!readOnly && LikeButton.canFavourite(this.music) ? 1 : 0)
+                + (canRemoveFromPlaylist(this.playList) ? 1 : 0);
+        return DURATION_RIGHT_MARGIN + slot + iconCount * (ACTION_GAP + ACTION_ICON_SIZE);
+    }
+
+    /**
+     * 换源 / 解灰 / 灰色标签。
+     *
+     * <p>一枚徽标三种念法，前缀说的是<b>换了什么</b>：别的平台换进来的曲目 →
+     * 「已换源 · 落点」，本平台自己解出来的第三方流 → 「解灰 · 源名」，其中脚本流的源名是
+     * 「lx/渠道显示名」（例：{@code lx/酷我}），换源落到某平台官方流时落点是那个平台的显示名（「网易云」）；
+     * 官方链路取不到流且「音乐是否可用」判定为不可用 → 「灰」。合成一枚而不是三枚，是因为
+     * 这些状态互斥，分开占位会在长标题上白白吃掉一段宽度。</p>
+     *
+     * <p>「落到哪家」必须由徽标说清楚：换源成功与换源失败在这一行上原本长得一模一样，
+     * 而玩家判断「我的会员能不能听到原曲」看的正是这一位。</p>
+     */
+    static String unblockBadgeText(Music music) {
+        return music == null ? "" : unblockBadgeText(music, music.getUnblockedSourceLabel());
+    }
+
+    private static String unblockBadgeText(Music music, String source) {
+        if (!source.isEmpty()) {
+            // 换进来的是「另一首歌」，解灰换的只是「一条取流地址」，两个词不能混用。
+            return (music.isCrossSourceSwitched() ? "已换源 · " : "解灰 · ") + source;
+        }
+        return music.isGreyDetected() ? "灰" : "";
+    }
+
+    private boolean loadCover() {
+        TextureManager textureManager = TextureManager.getInstance();
+        Location coverLoc = coverLocation;
+        if (textureManager.getTexture(coverLoc) != null)
+            return true;
+
+        if (music.isLocal()) return LibraryCovers.request(music, coverLoc);
+        String url = music.getCoverUrl(64);
+        if (url == null || url.trim().isEmpty()) {
+            // GD 封面仍在异步预取中：返回 false，下一帧重新尝试，避免对空串发起无效下载。
+            return false;
+        }
+        Textures.downloadTextureAndLoadAsync(url, coverLoc);
+        return true;
+    }
+
+}

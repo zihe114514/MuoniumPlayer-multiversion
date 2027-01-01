@@ -25,7 +25,7 @@ try {
 } finally { $process.Dispose() }
 
 $log = [IO.File]::ReadAllText("$Frames/desktop.log")
-if ($log -notmatch 'NCMScreen rendered in an isolated SDL window' -or $log -notmatch 'Paused at (\d+) ms, checked again' -or
+if ($log -notmatch 'PlayerScreen rendered in an isolated SDL window' -or $log -notmatch 'Paused at (\d+) ms, checked again' -or
         $log -match 'UnsupportedCharsetException|NoClassDefFoundError|Exception in thread|MissingReflectionRegistration|UnsatisfiedLinkError|UnsupportedFeatureError|MissingResourceRegistration|MissingJNIRegistration|Could not initialize class|Failed to get charset|Version of org.bytedeco:ffmpeg could not be found') {
     throw "Native runtime failed verification. See $Frames/desktop.log"
 }

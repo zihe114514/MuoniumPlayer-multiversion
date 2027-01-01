@@ -1,0 +1,85 @@
+// Private JavaCPP bridge used by the desktop decoder and the native Windows build.
+def ffmpegVersion = '8.1.2-1.5.14'
+def javaCppVersion = '1.5.14'
+def runtimeVersion = '8.1.2-1.5.14-media.2'
+if (providers.gradleProperty('muoniumAudioRepository').isPresent()) {
+    def localAudioRepository = repositories.maven { url = uri(providers.gradleProperty('muoniumAudioRepository').get()) }
+    repositories.exclusiveContent {
+        forRepositories(localAudioRepository)
+        filter { includeGroup 'org.bytedeco' }
+    }
+}
+configurations { ffmpegJava { transitive = false } }
+dependencies {
+    ffmpegJava "org.bytedeco:javacpp:${javaCppVersion}"
+    ffmpegJava "org.bytedeco:ffmpeg:${ffmpegVersion}"
+}
+
+sourceSets { ffmpegBridge {} }
+sourceSets.ffmpegBridge.compileClasspath += files(sourceSets.main.java.destinationDirectory)
+sourceSets.ffmpegBridge.compileClasspath += configurations.ffmpegJava
+tasks.named('compileFfmpegBridgeJava').configure {
+    dependsOn tasks.named('compileJava')
+}
+
+def windowsRoot = file('native/ffmpeg/prebuilt/windows-x86_64')
+def windowsManifest = new File(windowsRoot, 'manifest.json')
+if (!windowsManifest.isFile()) throw new GradleException('Missing verified Windows FFmpeg native build input')
+def runtimeTask = tasks.register('bundleFfmpegAudio', Jar) {
+    group = 'build'
+    description = 'Bundles the JavaCPP bridge and verified Windows x64 libraries'
+    archiveBaseName = 'muonium-ffmpeg-audio'
+    archiveVersion = runtimeVersion
+    destinationDirectory = layout.buildDirectory.dir('ffmpeg-runtime')
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    includeEmptyDirs = false
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    manifest.attributes('Muonium-FFmpeg-Version': ffmpegVersion,
+            'Muonium-Native-Provenance': 'windows-x64-source-slim')
+    from(sourceSets.ffmpegBridge.output)
+    from({ configurations.ffmpegJava.collect { zipTree(it) } }) {
+        exclude 'META-INF/MANIFEST.MF', 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA'
+        exclude '**/module-info.class', 'META-INF/versions/**'
+        exclude 'META-INF/native-image/**/jniavdevice/**', 'META-INF/native-image/**/jniavfilter/**'
+        exclude 'org/bytedeco/ffmpeg/avdevice/**', 'org/bytedeco/ffmpeg/avfilter/**'
+        exclude 'org/bytedeco/ffmpeg/global/avdevice.class', 'org/bytedeco/ffmpeg/global/avfilter.class'
+        exclude 'org/bytedeco/ffmpeg/presets/avdevice.class', 'org/bytedeco/ffmpeg/presets/avfilter.class'
+    }
+    from(windowsRoot) { include '**/*.dll'; into 'org/bytedeco' }
+    from(windowsManifest) { into 'META-INF/muonium/ffmpeg/windows'; rename { 'build-manifest.json' } }
+    from(file('native/ffmpeg/licenses')) { into 'META-INF/muonium/ffmpeg/licenses'; exclude '.gitattributes' }
+    inputs.file(windowsManifest)
+    doFirst {
+        def metadata = new groovy.json.JsonSlurper().parse(windowsManifest)
+        metadata.files.each { relative, expected ->
+            def input = new File(windowsRoot, relative)
+            if (!input.isFile() || input.length() != expected.bytes) throw new GradleException("Missing or incomplete FFmpeg native: ${relative}")
+            def digest = java.security.MessageDigest.getInstance('SHA-256').digest(input.bytes).encodeHex().toString()
+            if (digest != expected.sha256) throw new GradleException("FFmpeg native input hash mismatch: ${relative}")
+        }
+        def stockNames = ['avutil-60.dll', 'swresample-6.dll', 'avcodec-62.dll', 'avformat-62.dll', 'swscale-9.dll']
+        def nativeDir = new File(windowsRoot, 'ffmpeg/windows-x86_64')
+        stockNames.each { name ->
+            if (new File(nativeDir, name).exists()) throw new GradleException("Windows FFmpeg native still uses the stock base name: ${name}")
+        }
+        ['muoavutil.dll', 'muoresampler.dll', 'muocodec62.dll', 'muoformat62.dll', 'muoscale9.dll'].each { name ->
+            if (!new File(nativeDir, name).isFile()) throw new GradleException("Missing renamed Windows FFmpeg native: ${name}")
+        }
+    }
+    doLast { logger.lifecycle("FFmpeg audio runtime: ${archiveFile.get().asFile.length()} bytes (Windows x64)") }
+}
+
+dependencies {
+    // Tests exercise the bridge classes and JavaCPP directly; the main application is compiled independently.
+    testImplementation files(runtimeTask)
+}
+
+// The embedded runtime is copied as an opaque resource. Do not put it on the development runtime classpath.
+tasks.named('processResources').configure {
+    dependsOn(runtimeTask)
+    from(runtimeTask) {
+        into 'META-INF/muonium/ffmpeg'
+        rename { 'muonium-ffmpeg-audio.jar' }
+    }
+}

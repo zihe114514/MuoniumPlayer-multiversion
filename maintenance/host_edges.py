@@ -12,6 +12,11 @@ from zipfile import ZipFile
 
 GAME = ("net.minecraft.", "com.mojang.", "net.fabricmc.", "net.neoforged.", "net.minecraftforge.", "cpw.mods.")
 SCREEN = "com.muoniumplayer.core.screens.ncm.NCMScreen"
+APP_SCREEN = "com.muoniumplayer.ui.player.PlayerScreen"
+GAME_ONLY = GAME + ("com.muoniumplayer.live.", "com.muoniumplayer.party.", "yun.shan.mpsync.",
+                    "com.muoniumplayer.compat.mc.", "com.muoniumplayer.core.screens.ncm.",
+                    "com.muoniumplayer.core.lyrics3d.")
+DESKTOP_ONLY = ("com.muoniumplayer.desktop.", "com.muoniumplayer.app.", "com.muoniumplayer.ui.player.")
 
 
 DESKTOP = "com.muoniumplayer.desktop.DesktopApplication"
@@ -57,18 +62,31 @@ def inspect(jar):
 
 
 def compare_inputs(player, desktop):
-    """Desktop ships the shared assets. The game can additionally carry its own localized resources."""
-    prefix = "com/muoniumplayer/core/screens/ncm/"
+    """Check resources independently. Report overlap for review; the UI trees may evolve separately."""
+    game_root = "com/muoniumplayer/core/screens/ncm/"
+    app_root = "com/muoniumplayer/ui/player/"
     roots = ("assets/muonium/", "muonium/", "shaders/", "com/muoniumplayer/viper/")
     with ZipFile(player) as game, ZipFile(desktop) as app:
-        def screens(archive):
-            return {path for path in archive.namelist() if path.startswith(prefix) and path.endswith(".class")}
+        def screens(archive, prefix):
+            return {path[len(prefix):] for path in archive.namelist() if path.startswith(prefix) and path.endswith(".class")}
 
         def assets(archive):
             return {path for path in archive.namelist()
                     if path.startswith(roots) and not path.endswith(("/", ".class"))}
 
-        a, b = screens(game), screens(app)
+        a, b = screens(game, game_root), screens(app, app_root)
+        if screens(app, game_root) or screens(game, app_root):
+            raise ValueError("An archive contains the other product's UI")
+        if "NCMScreen.class" not in a or "PlayerScreen.class" not in b:
+            raise ValueError("Missing a product's own main player screen")
+        for archive in (game, app):
+            for name in ("muonium/textures/first-light.png", "shaders/fluid/pixi_renderer.sksl"):
+                if name not in archive.namelist() or not archive.getinfo(name).file_size:
+                    raise ValueError("Missing player resource " + name)
+        if "muonium/desktop.version" in game.namelist() or "muonium/desktop.version" not in app.namelist():
+            raise ValueError("Desktop version must belong to the desktop package only")
+        if any(n in app.namelist() for n in ("fabric.mod.json","META-INF/neoforge.mods.toml","META-INF/mods.toml")):
+            raise ValueError("Game loader metadata leaked into the desktop package")
         content = assets(app)
         if not a or not b or not content:
             raise ValueError("Missing player classes or assets")
@@ -89,16 +107,19 @@ def compare_inputs(player, desktop):
 
 
 def report(player, desktop):
-    if SCREEN not in player or not {SCREEN, DESKTOP, LAUNCHER}.issubset(desktop):
+    if SCREEN not in player or not {APP_SCREEN, DESKTOP, LAUNCHER}.issubset(desktop):
         raise ValueError("Both artifacts must include the player, and the desktop its standalone entry point")
-    if SCREEN not in desktop[DESKTOP]:
-        raise ValueError("The desktop host must open the shared player")
+    if APP_SCREEN not in desktop[DESKTOP]:
+        raise ValueError("The desktop host must open its own player")
     return {
         "sharedClassNames": sorted(player.keys() & desktop.keys()),
         "directScreenDependencies": sorted(n for n in player[SCREEN] if n.startswith(GAME)),
-        "desktopHostClasses": sorted(c for c in desktop if c.startswith(GAME)),
+        "gameDesktopReferences": sorted((n, dep) for n, refs in player.items()
+                                        for dep in refs if dep.startswith(DESKTOP_ONLY)),
+        "gameDesktopClasses": sorted(c for c in player if c.startswith(DESKTOP_ONLY)),
+        "desktopHostClasses": sorted(c for c in desktop if c.startswith(GAME_ONLY)),
         "desktopHostReferences": sorted((n, dep) for n, refs in desktop.items()
-                                        for dep in refs if dep.startswith(GAME)),
+                                        for dep in refs if dep.startswith(GAME_ONLY)),
         "transitiveHostPaths": paths_to_host(player, SCREEN),
     }
 
@@ -110,7 +131,7 @@ if __name__ == "__main__":
     views = compare_inputs(Path(sys.argv[1]), Path(sys.argv[2]))
     data["playerInputs"] = views
     print(json.dumps(data, indent=2))
-    if views["differentTopLevelClasses"] or views["missingAssetsInGame"] or views["differentAssets"]:
-        sys.exit("Player view or shared asset mismatch")
+    if data["gameDesktopReferences"] or data["gameDesktopClasses"]:
+        sys.exit("Desktop code leaked into the game")
     if data["directScreenDependencies"] or data["desktopHostReferences"] or data["desktopHostClasses"]:
         sys.exit("Direct host references detected")

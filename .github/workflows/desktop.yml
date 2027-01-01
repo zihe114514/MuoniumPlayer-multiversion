@@ -1,0 +1,32 @@
+name: Desktop
+
+"on":
+  push:
+    branches: ["dev"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  pull_request:
+    branches: ["dev"]
+    paths: ["desktop/**", ".github/workflows/desktop.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: desktop
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run desktop tests and prepare native inputs
+        run: .\gradlew.bat check nativeInputs --max-workers=2 --console=plain
